@@ -86,10 +86,6 @@ function buildExtendedPublicMetrics(state: GameState) {
     pop: capValue(state.pop || 48, 1_000_000),
     techCount: capValue(techCount(state), 1000),
     megaCount: capValue((state.megaProjects || []).filter((p) => p.claimed).length, 1000),
-    tradeScore: capValue(
-      (state.intlTrade?.exportRevenue || 0) + (state.intlTrade?.completedCount || 0) * 50_000,
-      1e14,
-    ),
     stability,
   };
 }
@@ -1525,4 +1521,87 @@ export async function claimRewardOnline(params: {
     return { usedServer: false };
   }
 }
+
+export interface AssistantTurnInput {
+  role: 'user' | 'model';
+  text: string;
+}
+
+export interface AssistantChatResponse {
+  ok: boolean;
+  answer?: string;
+  refused?: boolean;
+  remainingDaily?: number;
+  code?: string;
+  error?: string;
+  retryAfterSec?: number;
+}
+
+export async function askEconomyAssistant(params: {
+  question: string;
+  history?: AssistantTurnInput[];
+}): Promise<AssistantChatResponse> {
+  const cleanQuestion = params.question.trim().slice(0, 500);
+  if (!cleanQuestion) {
+    return { ok: false, code: 'INVALID_QUESTION', error: 'Please enter a question first.' };
+  }
+
+  const fnBase =
+    typeof import.meta !== 'undefined' && import.meta.env
+      ? (import.meta.env.VITE_FUNCTIONS_BASE_URL as string | undefined)
+      : undefined;
+
+  if (!auth?.currentUser) {
+    return {
+      ok: false,
+      code: 'UNAUTHENTICATED',
+      error: 'Sign in with a cloud account to ask the AI Economic Advisor.',
+    };
+  }
+  if (!fnBase || !fnBase.trim()) {
+    return {
+      ok: false,
+      code: 'FUNCTIONS_URL_NOT_CONFIGURED',
+      error: 'Cloud Functions endpoint is not configured for this build (VITE_FUNCTIONS_BASE_URL missing).',
+    };
+  }
+
+  try {
+    const token = await auth.currentUser.getIdToken();
+    const res = await fetch(`${fnBase.replace(/\/$/, '')}/geminiEconomyAssistant`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        question: cleanQuestion,
+        history: (params.history || []).slice(-6),
+      }),
+    });
+
+    const data = (await res.json().catch(() => null)) as AssistantChatResponse | null;
+    if (!res.ok || !data?.ok) {
+      return {
+        ok: false,
+        code: data?.code || `HTTP_${res.status}`,
+        retryAfterSec: data?.retryAfterSec,
+        error:
+          data?.error ||
+          (res.status === 503
+            ? 'Gemini AI Economic Advisor is not configured on the server yet.'
+            : 'Unable to reach the AI Economic Advisor right now.'),
+      };
+    }
+
+    return data;
+  } catch {
+    return {
+      ok: false,
+      code: 'NETWORK_ERROR',
+      error: 'Network error reaching the AI Economic Advisor. Please try again.',
+    };
+  }
+}
+
 

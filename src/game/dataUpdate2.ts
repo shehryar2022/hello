@@ -9,7 +9,6 @@ import type {
   StickerDef,
   TechCategory,
   TechDef,
-  TradeGoodDef,
 } from './types';
 
 export const NEW_BUILDINGS_2_0: BuildingDef[] = [
@@ -1175,7 +1174,7 @@ export const NEW_POLICIES_2_0: PolicyCategoryDef[] = [
     desc: 'Manages emergency grain, steel, semiconductor & battery stockpiles.',
     options: [
       { stance: 0, label: 'Just-In-Time Supply', cost: 0, pros: ['Zero warehousing fee'], cons: ['Exposed to price swings'], summary: 'Market-paced supply chain' },
-      { stance: 1, label: 'National Buffer Stockpiles', cost: 44_000, pros: ['−0.8% Inflation', '+10% Trade contract capacity'], cons: ['+10% Logistics maint'], summary: 'Stabilizes raw inputs & exports' },
+      { stance: 1, label: 'National Buffer Stockpiles', cost: 44_000, pros: ['−0.8% Inflation', '+10% Strategic supply buffer'], cons: ['+10% Logistics maint'], summary: 'Stabilizes raw inputs & strategic reserves' },
       { stance: 2, label: 'Circular Recycling Act', cost: 36_000, pros: ['−12% Industrial maint', '+4 Happiness'], cons: ['−5% Raw extraction yield'], summary: 'Reclaims steel & battery minerals' },
     ],
   },
@@ -1587,9 +1586,6 @@ export const NEW_ACHIEVEMENTS_2_0: AchievementDef[] = [
   { id: 'ach_tech_30', n: 'Innovation Superpower', tier: 'Gold', cat: 'civic', desc: 'Unlock 30 National Research Upgrades.', f: (s) => Object.values(s.tech || {}).filter((v) => Number(v) > 0).length, goal: 30, rewardGems: 8, rewardCash: 12_000_000 },
   { id: 'ach_tech_50', n: 'Total Scientific Mastery', tier: 'Diamond', cat: 'civic', desc: 'Complete all 50 Research Upgrades across 10 disciplines.', f: (s) => Object.values(s.tech || {}).filter((v) => Number(v) > 0).length, goal: 50, rewardGems: 20, rewardCash: 250_000_000 },
   { id: 'ach_pol_10', n: 'Reform Cabinet', tier: 'Silver', cat: 'civic', desc: 'Enact non-default stances across 10 National Policies.', f: (s) => Object.values(s.pol || {}).filter((v) => Number(v) > 0).length, goal: 10, rewardGems: 4, rewardCash: 500_000 },
-  { id: 'ach_trade_5', n: 'Maritime Merchant', tier: 'Bronze', cat: 'diplomacy', desc: 'Complete 5 International Trade contracts.', f: (s) => Math.floor(s.intlTrade?.completedCount || 0), goal: 5, rewardGems: 3, rewardCash: 250_000 },
-  { id: 'ach_trade_25', n: 'Global Trade Hub', tier: 'Gold', cat: 'diplomacy', desc: 'Complete 25 International Trade contracts.', f: (s) => Math.floor(s.intlTrade?.completedCount || 0), goal: 25, rewardGems: 7, rewardCash: 8_000_000 },
-  { id: 'ach_trade_rev_50m', n: 'Export Powerhouse', tier: 'Diamond', cat: 'diplomacy', desc: 'Earn ₨ 50,000,000 total revenue from International Exports.', f: (s) => Math.floor(s.intlTrade?.exportRevenue || 0), goal: 50_000_000, rewardGems: 10, rewardCash: 15_000_000 },
   { id: 'ach_stk_50', n: 'Curator of the Realm', tier: 'Diamond', cat: 'diplomacy', desc: 'Collect 50 unique national stickers.', f: (s) => Object.keys(s.stk || {}).filter((k) => (s.stk?.[k] || 0) > 0).length, goal: 50, rewardGems: 10, rewardCash: 10_000_000 },
   { id: 'ach_pop_200', n: 'Demographic Boom', tier: 'Gold', cat: 'civic', desc: 'Grow national population to 200M citizens.', f: (s) => Math.floor(s.pop || 0), goal: 200, rewardGems: 6, rewardCash: 4_000_000 },
   { id: 'ach_hap_95', n: 'Utopian Standard', tier: 'Diamond', cat: 'civic', desc: 'Sustain 95% citizen Happiness.', f: (s) => Math.floor(s.hap || 0), goal: 95, rewardGems: 8, rewardCash: 5_000_000 },
@@ -1602,7 +1598,6 @@ export const NEW_ACHIEVEMENTS_2_0: AchievementDef[] = [
   { id: 'ach_jobs_5000', n: 'Full Employment Charter', tier: 'Silver', cat: 'civic', desc: 'Create 5,000 active jobs across national industries.', f: (s) => estimateNationalJobs(s), goal: 5000, rewardGems: 5, rewardCash: 2_000_000 },
   { id: 'ach_energy_surplus_500', n: 'Grid Power Exporter', tier: 'Silver', cat: 'economy', desc: 'Maintain +500 MW net national electricity surplus.', f: (s) => estimateGridSurplusMw(s), goal: 500, rewardGems: 5, rewardCash: 1_800_000 },
   { id: 'ach_streak_30', n: 'Monthly Governance Pillar', tier: 'Gold', cat: 'diplomacy', desc: 'Maintain a 30-day daily governance streak.', f: (s) => Math.floor(s.streak || 0), goal: 30, rewardGems: 10, rewardCash: 10_000_000 },
-  { id: 'ach_trade_50', n: 'Intercontinental Clearinghouse', tier: 'Diamond', cat: 'diplomacy', desc: 'Complete 50 International Trade contracts.', f: (s) => Math.floor(s.intlTrade?.completedCount || 0), goal: 50, rewardGems: 12, rewardCash: 25_000_000 },
 ];
 
 // ==================== 10 LONG-TERM CHALLENGES ====================
@@ -1612,38 +1607,8 @@ export const CHALLENGES_2_0: ChallengeDef[] = [
   { id: 'chal_upgrade_sum_100', name: 'Century of Modernization', desc: 'Accumulate 100 total upgrade levels across buildings.', tier: 'Standard', f: (s) => Object.values(s.gx?.lvl || {}).reduce((a, v) => a + Math.max(0, (Number(v) || 1) - 1), 0), goal: 100, rewardCoins: 4_000_000, rewardGems: 5 },
   { id: 'chal_upgrade_sum_400', name: 'Steel & Silicon Retrofit', desc: 'Accumulate 400 total upgrade levels across your city.', tier: 'Grand', f: (s) => Object.values(s.gx?.lvl || {}).reduce((a, v) => a + Math.max(0, (Number(v) || 1) - 1), 0), goal: 400, rewardCoins: 65_000_000, rewardGems: 14 },
   { id: 'chal_tech_25', name: 'National Science Academy', desc: 'Research 25 technologies across the 10 R&D disciplines.', tier: 'Elite', f: (s) => Object.values(s.tech || {}).filter((v) => Number(v) > 0).length, goal: 25, rewardCoins: 18_000_000, rewardGems: 9 },
-  { id: 'chal_trade_15', name: 'Continental Merchant Fleet', desc: 'Complete 15 International Trade contracts.', tier: 'Standard', f: (s) => Math.floor(s.intlTrade?.completedCount || 0), goal: 15, rewardCoins: 5_000_000, rewardGems: 6 },
   { id: 'chal_fuse_15', name: 'Master Sticker Alchemist', desc: 'Fuse 15 sticker upgrades in the Collector Workshop.', tier: 'Standard', f: (s) => Math.floor(s.fused || 0), goal: 15, rewardCoins: 3_000_000, rewardGems: 5 },
   { id: 'chal_rank_18', name: 'Chancellor Ascension', desc: 'Achieve National Rank 18 (Eternal Chancellor).', tier: 'Elite', f: (s) => Math.floor(s.rank || 1), goal: 18, rewardCoins: 120_000_000, rewardGems: 15 },
   { id: 'chal_rank_25', name: 'Eternal Sovereign Horizon', desc: 'Complete the full 25-rank national journey.', tier: 'Grand', f: (s) => Math.floor(s.rank || 1), goal: 25, rewardCoins: 500_000_000, rewardGems: 25 },
   { id: 'chal_streak_30', name: 'Unbroken Governance', desc: 'Reach a 30-day governance login streak.', tier: 'Grand', f: (s) => Math.floor(s.streak || 0), goal: 30, rewardCoins: 20_000_000, rewardGems: 12 },
-];
-
-// ==================== INTERNATIONAL TRADE SYSTEM ====================
-export const TRADE_GOODS: TradeGoodDef[] = [
-  { id: 'grain', name: 'Staple Grain & Produce', icon: '🌾', baseExportPrice: 1_250, baseImportPrice: 1_650, unitLabel: 'tons', sectorHint: 'agriculture', minRank: 1, effectLabel: 'Steady export cash · import eases food inflation' },
-  { id: 'textiles', name: 'Refined Textiles', icon: '🧵', baseExportPrice: 2_400, baseImportPrice: 3_150, unitLabel: 'bales', sectorHint: 'industry', minRank: 2, effectLabel: 'High-volume garment exports' },
-  { id: 'steel', name: 'Structural Steel Coils', icon: '⚙️', baseExportPrice: 6_800, baseImportPrice: 8_900, unitLabel: 'tons', sectorHint: 'industry', minRank: 4, effectLabel: 'Supports mega construction & export trade' },
-  { id: 'pharmaceuticals', name: 'Biotech Pharmaceuticals', icon: '💊', baseExportPrice: 14_500, baseImportPrice: 18_800, unitLabel: 'crates', sectorHint: 'healthcare_edu', minRank: 6, effectLabel: 'High-margin medical exports' },
-  { id: 'clean_energy', name: 'Cross-Border Grid Power', icon: '⚡', baseExportPrice: 9_200, baseImportPrice: 12_200, unitLabel: 'MWh', sectorHint: 'energy', minRank: 5, effectLabel: 'Monetizes surplus grid capacity' },
-  { id: 'machinery', name: 'Precision Machinery', icon: '🚜', baseExportPrice: 22_000, baseImportPrice: 28_500, unitLabel: 'units', sectorHint: 'industry', minRank: 8, effectLabel: 'Heavy industrial export contracts' },
-  { id: 'electronics', name: 'Consumer Electronics', icon: '🔌', baseExportPrice: 34_000, baseImportPrice: 44_200, unitLabel: 'pallets', sectorHint: 'technology', minRank: 10, effectLabel: 'High-tech manufacturing exports' },
-  { id: 'ai_chips', name: 'Sub-3nm AI Accelerators', icon: '💠', baseExportPrice: 78_000, baseImportPrice: 102_000, unitLabel: 'wafers', sectorHint: 'technology', minRank: 13, effectLabel: 'Apex semiconductor trade yields' },
-];
-
-export const TRADE_PARTNERS: ReadonlyArray<{ code: string; name: string; tariffBias: number }> = [
-  { code: 'AE', name: 'Gulf Maritime Exchange', tariffBias: 1.04 },
-  { code: 'DE', name: 'Eurozone Industrial Corridor', tariffBias: 1.06 },
-  { code: 'SG', name: 'Pacific Straits Hub', tariffBias: 1.08 },
-  { code: 'US', name: 'Atlantic Consumer Union', tariffBias: 1.1 },
-  { code: 'JP', name: 'Tokyo Precision Clearing', tariffBias: 1.07 },
-  { code: 'GB', name: 'Thames Financial Basin', tariffBias: 1.05 },
-];
-
-export const TRADE_MILESTONES: ReadonlyArray<{ id: string; count: number; rewardCoins: number; rewardGems: number; label: string }> = [
-  { id: 'tm_3', count: 3, rewardCoins: 250_000, rewardGems: 2, label: '3 Contracts Completed' },
-  { id: 'tm_10', count: 10, rewardCoins: 1_500_000, rewardGems: 4, label: '10 Contracts Completed' },
-  { id: 'tm_25', count: 25, rewardCoins: 8_000_000, rewardGems: 7, label: '25 Contracts Completed' },
-  { id: 'tm_50', count: 50, rewardCoins: 30_000_000, rewardGems: 12, label: '50 Contracts Completed' },
-  { id: 'tm_100', count: 100, rewardCoins: 120_000_000, rewardGems: 20, label: '100 Contracts Completed' },
 ];

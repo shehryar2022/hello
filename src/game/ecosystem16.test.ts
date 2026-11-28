@@ -7,7 +7,6 @@ import {
   CHALLENGES_ALL,
   GX_PROJECT_TYPES,
   TECH_TREE,
-  TRADE_GOODS,
 } from './constants';
 import {
   BUILDING_META_OVERRIDES_16,
@@ -40,9 +39,7 @@ import {
   freshState,
   getBondLimits,
   getDiplomacyBonuses,
-  getIntlTradeCapacity,
   getTechLevel,
-  getTradeGoodQuote,
   migrateState,
   rollDynamicEventIfDue,
   tickResourceStockpiles,
@@ -142,24 +139,6 @@ test('Part 16.3: 101 tech upgrades across all 18 research branches with lab gati
   const lv2 = applyUnlockTech(lv1.state, 'agentic_workflow_os');
   assert.equal(lv2.ok, true, lv2.reason);
   assert.equal(getTechLevel(lv2.state, 'agentic_workflow_os'), 2);
-});
-
-test('Part 16.4: All 18 commodities enforce importPrice >= 1.55 * exportPrice anti-arbitrage spread', () => {
-  assert.equal(TRADE_GOODS.length, 18);
-  const now = 1_750_000_000_000;
-  const s = freshState();
-  s.b.ports = 2;
-  s.b.airports = 2;
-  const cap = getIntlTradeCapacity(s);
-  assert.ok(cap.maxConcurrent >= 2);
-
-  for (const g of TRADE_GOODS) {
-    const q = getTradeGoodQuote(g.id, s, now);
-    assert.ok(
-      q.importPrice >= q.exportPrice * 1.55,
-      `Arbitrage risk on ${g.id}: import=${q.importPrice} vs export=${q.exportPrice}`,
-    );
-  }
 });
 
 test('Part 16.5 & 16.6: Resource chains, storage cap, shortages/surpluses & workforce skill pipeline', () => {
@@ -266,9 +245,9 @@ test('Part 16.7, 16.8 & 16.9: Sovereign bonds debt ceiling, Diplomacy treaties, 
   assert.ok(computeNationalDevelopmentIndex(s, stab) > 0);
 });
 
-test('Part 16.10, 16.11 & 16.13: Achievements (54), Challenges (16), 13 Leaderboard modes & lossless v2Pack <= 50 chunks', () => {
-  assert.equal(ACHIEVEMENTS.length, 54);
-  assert.equal(CHALLENGES_ALL.length, 16);
+test('Part 16.10, 16.11 & 16.13: Achievements (49), Challenges (14), Leaderboard metrics & lossless v2Pack <= 50 chunks', () => {
+  assert.equal(ACHIEVEMENTS.length, 49);
+  assert.equal(CHALLENGES_ALL.length, 14);
 
   const now = 1_750_000_000_000;
   let s = freshState();
@@ -318,7 +297,6 @@ test('Part 16.10, 16.11 & 16.13: Achievements (54), Challenges (16), 13 Leaderbo
     pop: 150,
     techCount: 18,
     megaCount: 4,
-    tradeScore: 250_000,
     stability: 84,
     stats: {
       buildings: 100,
@@ -333,6 +311,70 @@ test('Part 16.10, 16.11 & 16.13: Achievements (54), Challenges (16), 13 Leaderbo
   assert.equal(lb.population, 150);
   assert.equal(lb.researchProg, 18);
   assert.equal(lb.megaProjects, 4);
-  assert.equal(lb.tradePerf, 250_000);
   assert.equal(lb.stability, 84);
+});
+
+test('Legacy saves containing intlTrade & packed v2.it migrate cleanly without data loss', () => {
+  const s = freshState();
+  s.cash = 12_345_678;
+  s.gems = 42;
+  s.rank = 9;
+  s.b.farms = 15;
+  s.b.petrochemical_refinery = 3;
+  s.resources = { stock: { oil: 120, food: 80 } };
+  s.cos = ['frame_neon'];
+  s.cosEq = { frame: 'frame_neon' };
+
+  const cleaned = cleanSavePayload(s) as Record<string, unknown>;
+  const existingLog = Array.isArray(cleaned.provBudgetLog) ? (cleaned.provBudgetLog as string[]) : [];
+  const rawChunks = existingLog
+    .filter((entry) => typeof entry === 'string' && entry.startsWith('v2:'))
+    .map((entry) => entry.slice(3))
+    .join('');
+  const v2Parsed = JSON.parse(rawChunks) as Record<string, unknown>;
+  v2Parsed.it = { c: [{ id: 'old_contract' }], rev: 500000, n: 4, ib: Date.now() + 60_000 };
+  const rebuiltJson = JSON.stringify(v2Parsed);
+  const patchedChunks: string[] = [];
+  for (let i = 0; i < rebuiltJson.length; i += 440) {
+    patchedChunks.push(`v2:${rebuiltJson.slice(i, i + 440)}`);
+  }
+
+  const legacySave = {
+    ...cleaned,
+    provBudgetLog: patchedChunks,
+    intlTrade: { active: [{ id: 'legacy_active' }], totalRev: 99_999, totalCompleted: 7 },
+  };
+
+  const migrated = migrateState(legacySave as never);
+  assert.equal((migrated as unknown as Record<string, unknown>).intlTrade, undefined);
+  assert.equal(migrated.cash, 12_345_678);
+  assert.equal(migrated.gems, 42);
+  assert.equal(migrated.rank, 9);
+  assert.equal(migrated.b.farms, 15);
+  assert.equal(migrated.b.petrochemical_refinery, 3);
+  assert.equal(migrated.resources?.stock?.oil, 120);
+  assert.deepEqual(migrated.cos, ['frame_neon']);
+  assert.equal(migrated.cosEq?.frame, 'frame_neon');
+
+  const reCleaned = cleanSavePayload(migrated);
+  const reLog = (reCleaned.provBudgetLog as string[])
+    .filter((entry) => typeof entry === 'string' && entry.startsWith('v2:'))
+    .map((entry) => entry.slice(3))
+    .join('');
+  const reV2 = JSON.parse(reLog) as Record<string, unknown>;
+  assert.equal(reV2.it, undefined);
+});
+
+test('computeEconomySnapshot memoization matches active/expired booster windows', () => {
+  const s = freshState();
+  s.b.farms = 10;
+  s.b.factories = 5;
+  s.activeFx = { incomeBoostMult: 2, incomeBoostEnd: 1_800_000_060_000, incomeBoostId: 'x2' };
+
+  const activeA = computeEconomySnapshot(s, { nowMs: 1_800_000_000_000 });
+  const activeB = computeEconomySnapshot(s, { nowMs: 1_800_000_010_000 });
+  const expired = computeEconomySnapshot(s, { nowMs: 1_800_000_090_000 });
+
+  assert.equal(activeA.net, activeB.net);
+  assert.ok(activeA.net > expired.net);
 });

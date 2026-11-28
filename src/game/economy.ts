@@ -26,9 +26,6 @@ import {
   STICKERS,
   SUBSCRIPTIONS,
   TECH_TREE,
-  TRADE_GOODS,
-  TRADE_MILESTONES,
-  TRADE_PARTNERS,
   TZ,
   WORLD_EVENTS,
   EV_LEN_MS,
@@ -40,14 +37,12 @@ import {
   computeMegaProjectMaintPerSec,
   computeNationalStability,
   computeResourceEcosystem,
-  computeResourceStorageCap,
   computeWorkforceMetrics,
   getActiveDynamicEvent,
   getBondLimits,
   getDiplomacyBonuses,
 } from './ecosystem16';
 import type {
-  ActiveTradeContract,
   BoosterDef,
   BoosterId,
   BuildingDef,
@@ -57,17 +52,27 @@ import type {
   EconomySnapshot,
   ExcludeAllBuildingCategory,
   GameState,
-  IntlTradeState,
   LocalMegaProjectSlot,
   NationalDecisionDef,
   PolicyCategoryId,
   ProjectType,
   RankDef,
-  TradeGoodDef,
-  TradeGoodId,
   UpgradeHistoryEntry,
   UpgradeQueueSlot,
 } from './types';
+
+// Pre-indexed O(1) lookup tables for static catalogs
+const BUILDINGS_BY_ID = new Map(BUILDINGS.map((b) => [b.id, b] as const));
+const TECH_BY_ID = new Map(TECH_TREE.map((t) => [t.id, t] as const));
+const BUILDING_POLICIES_BY_ID = new Map(BUILDING_POLICIES.map((p) => [p.id, p] as const));
+const BOOSTERS_BY_ID = new Map(BOOSTERS.map((b) => [b.id, b] as const));
+const SUBSCRIPTIONS_BY_ID = new Map(SUBSCRIPTIONS.map((s) => [s.id, s] as const));
+const STICKERS_BY_ID = new Map(STICKERS.map((s) => [s.id, s] as const));
+const NATIONAL_POLICIES_BY_ID = new Map(NATIONAL_POLICIES.map((p) => [p.id, p] as const));
+const NATIONAL_DECISIONS_BY_ID = new Map(NATIONAL_DECISIONS.map((d) => [d.id, d] as const));
+const CHALLENGES_BY_ID = new Map(CHALLENGES_ALL.map((c) => [c.id, c] as const));
+const GOVS_BY_ID = new Map(GOVS.map((g) => [g.id, g] as const));
+const POLICY_PRESETS_BY_ID = new Map(POLICY_PRESETS.map((p) => [p.id, p] as const));
 
 export const LEGACY_PROVINCE_MIGRATED_KEY = '__prov_migrated_v1';
 export const RANK_V2_MIGRATION_KEY = 'rankV2';
@@ -149,7 +154,7 @@ export function gxHappinessMod(s: GameState): number {
 }
 
 export function getGovDefinition(s: GameState) {
-  return GOVS.find((g) => g.id === s.gov) || GOVS[0];
+  return GOVS_BY_ID.get(s.gov) || GOVS[0];
 }
 
 export function currentWorldEvent(nowMs: number) {
@@ -166,7 +171,11 @@ export function currentWorldEvent(nowMs: number) {
 
 export function stickerUniqueCount(s: GameState): number {
   const st = s.stk || {};
-  return Object.keys(st).filter((k) => STICKERS.some((x) => x.id === k) && st[k] > 0).length;
+  let count = 0;
+  for (const [k, v] of Object.entries(st)) {
+    if (v > 0 && STICKERS_BY_ID.has(k)) count += 1;
+  }
+  return count;
 }
 
 export function stickerBonus(s: GameState): number {
@@ -186,13 +195,17 @@ export function hasTech(s: GameState, techId: string): boolean {
 }
 
 export function techCount(s: GameState): number {
-  return TECH_TREE.filter((t) => getTechLevel(s, t.id) > 0).length;
+  let count = 0;
+  for (const t of TECH_TREE) {
+    if (getTechLevel(s, t.id) > 0) count += 1;
+  }
+  return count;
 }
 
 export function getActiveSubscription(s: GameState, nowMs = Date.now()) {
   const sub = s.sub;
   if (!sub?.tier || !sub.exp || sub.exp <= nowMs) return null;
-  const def = SUBSCRIPTIONS.find((x) => x.id === sub.tier);
+  const def = SUBSCRIPTIONS_BY_ID.get(sub.tier);
   if (!def) return null;
   return {
     def,
@@ -295,7 +308,7 @@ export function canChangePolicyStance(
   stance: 0 | 1 | 2,
   nowMs = Date.now(),
 ): { ok: boolean; reason?: string; cost: number; cooldownLeftMs: number } {
-  const cat = NATIONAL_POLICIES.find((p) => p.id === catId);
+  const cat = NATIONAL_POLICIES_BY_ID.get(catId);
   if (!cat) return { ok: false, reason: 'Unknown policy category', cost: 0, cooldownLeftMs: 0 };
   const cur = getPolicyStance(s, catId);
   if (cur === stance) return { ok: false, reason: 'Already active', cost: 0, cooldownLeftMs: 0 };
@@ -328,7 +341,7 @@ export function applyChangePolicyStance(
 ): { ok: boolean; state: GameState; cost: number; label?: string; reason?: string } {
   const check = canChangePolicyStance(s, catId, stance, nowMs);
   if (!check.ok) return { ok: false, state: s, cost: check.cost, reason: check.reason };
-  const cat = NATIONAL_POLICIES.find((p) => p.id === catId)!;
+  const cat = NATIONAL_POLICIES_BY_ID.get(catId)!;
   const opt = cat.options[stance];
 
   const nextPol: Record<string, 0 | 1 | 2> = { ...(s.pol || {}) };
@@ -460,7 +473,7 @@ export function presetToFiscalDraft(
   baseDraft: Record<string, number>,
   presetId: 'balanced' | 'revenue' | 'welfare',
 ): Record<string, number> {
-  const preset = POLICY_PRESETS.find((p) => p.id === presetId);
+  const preset = POLICY_PRESETS_BY_ID.get(presetId);
   if (!preset) return baseDraft;
   const next = { ...baseDraft };
   for (const [k, rawVal] of Object.entries(preset.values)) {
@@ -493,7 +506,7 @@ export function getBoosterActivationInfo(
   usedToday: number;
   dailyLimit: number;
 } {
-  const def = BOOSTERS.find((b) => b.id === boosterId);
+  const def = BOOSTERS_BY_ID.get(boosterId);
   if (!def) {
     return { active: false, activeLeftSec: 0, cooldownLeftSec: 0, usedToday: 0, dailyLimit: 1 };
   }
@@ -703,7 +716,7 @@ export function getConstructionQueue(s: GameState, nowMs = Date.now()): Construc
   for (const [k, rawFinish] of Object.entries(ms)) {
     if (!k.startsWith(QUEUE_FINISH_PREFIX)) continue;
     const buildingId = k.slice(QUEUE_FINISH_PREFIX.length);
-    const def = BUILDINGS.find((b) => b.id === buildingId);
+    const def = BUILDINGS_BY_ID.get(buildingId);
     if (!def) continue;
     const finishAt = Math.floor(Number(rawFinish) || 0);
     if (finishAt <= 0) continue;
@@ -720,7 +733,7 @@ export function canStartBuildingConstruction(
   qty: 1 | 5,
   nowMs = Date.now(),
 ): { ok: boolean; reason?: string; cost: number; durationSec: number } {
-  const def = BUILDINGS.find((b) => b.id === id);
+  const def = BUILDINGS_BY_ID.get(id);
   if (!def) return { ok: false, reason: 'Unknown building', cost: 0, durationSec: 0 };
 
   const currentRank = Math.max(MIN_RANK, Math.floor(Number(s.rank) || MIN_RANK));
@@ -746,7 +759,7 @@ export function canStartBuildingConstruction(
   }
 
   if (def.reqTech && !hasTech(s, def.reqTech)) {
-    const techDef = TECH_TREE.find((t) => t.id === def.reqTech);
+    const techDef = TECH_BY_ID.get(def.reqTech);
     return {
       ok: false,
       reason: `Requires ${techDef?.n || def.reqTech} research`,
@@ -808,7 +821,7 @@ export function applyStartBuildingConstruction(
     };
   }
 
-  const def = BUILDINGS.find((b) => b.id === id)!;
+  const def = BUILDINGS_BY_ID.get(id)!;
   const count = s.b?.[id] || 0;
   const clampedQty = Math.min(qty, 10_000 - count);
   const nextCash = Math.max(0, s.cash - check.cost);
@@ -864,7 +877,7 @@ export function tickConstructionQueue(
     if (!k.startsWith(QUEUE_FINISH_PREFIX)) continue;
     const buildingId = k.slice(QUEUE_FINISH_PREFIX.length);
     const finishAt = Number(rawFinish) || 0;
-    const def = BUILDINGS.find((b) => b.id === buildingId);
+    const def = BUILDINGS_BY_ID.get(buildingId);
     if (!def) {
       delete nextMilestones[k];
       delete nextMilestones[`${QUEUE_QTY_PREFIX}${buildingId}`];
@@ -982,7 +995,7 @@ export function getBuildingUpgradeQuote(
   buildingId: string,
   nowMs = Date.now(),
 ): BuildingUpgradeQuote | null {
-  const def = BUILDINGS.find((b) => b.id === buildingId);
+  const def = BUILDINGS_BY_ID.get(buildingId);
   if (!def) return null;
   const count = Math.max(0, Math.floor(Number(s.b?.[buildingId]) || 0));
   const curLevel = Math.max(1, Math.min(MAX_BUILDING_LEVEL, Math.floor(Number(s.gx?.lvl?.[buildingId]) || 1)));
@@ -1091,7 +1104,7 @@ export function tickUpgradeQueue(
   let changed = false;
 
   for (const slot of queue) {
-    const def = BUILDINGS.find((b) => b.id === slot.buildingId);
+    const def = BUILDINGS_BY_ID.get(slot.buildingId);
     if (!def) {
       changed = true;
       continue;
@@ -1139,7 +1152,7 @@ export function canDemolishBuilding(
   id: string,
   qty = 1,
 ): { ok: boolean; reason?: string; refund: number } {
-  const def = BUILDINGS.find((b) => b.id === id);
+  const def = BUILDINGS_BY_ID.get(id);
   if (!def) return { ok: false, reason: 'Unknown building', refund: 0 };
   const count = Math.max(0, Math.floor(Number(s.b?.[id]) || 0));
   const clamped = Math.max(1, Math.floor(qty));
@@ -1183,12 +1196,12 @@ export function applyDemolishBuilding(
 // ---------- Per-Building Management Policies ----------
 
 export function getBuildingPolicyDef(id?: BuildingPolicyId | string): BuildingPolicyDef {
-  return BUILDING_POLICIES.find((p) => p.id === id) || BUILDING_POLICIES[0];
+  return (id ? BUILDING_POLICIES_BY_ID.get(id as BuildingPolicyId) : undefined) || BUILDING_POLICIES[0];
 }
 
 export function getActiveBuildingPolicyId(s: GameState, buildingId: string): BuildingPolicyId {
   const raw = s.bPolicies?.[buildingId];
-  if (raw && BUILDING_POLICIES.some((p) => p.id === raw)) return raw;
+  if (raw && BUILDING_POLICIES_BY_ID.has(raw)) return raw;
   return 'standard';
 }
 
@@ -1201,11 +1214,11 @@ export function canSetBuildingPolicy(
   buildingId: string,
   policyId: BuildingPolicyId,
 ): { ok: boolean; reason?: string; cost: number } {
-  const def = BUILDINGS.find((b) => b.id === buildingId);
+  const def = BUILDINGS_BY_ID.get(buildingId);
   if (!def) return { ok: false, reason: 'Unknown building', cost: 0 };
   const owned = Math.max(0, Math.floor(Number(s.b?.[buildingId]) || 0));
   if (owned < 1) return { ok: false, reason: 'Build at least 1 unit first', cost: 0 };
-  const pol = BUILDING_POLICIES.find((p) => p.id === policyId);
+  const pol = BUILDING_POLICIES_BY_ID.get(policyId);
   if (!pol) return { ok: false, reason: 'Unknown policy', cost: 0 };
   if (!isBuildingPolicyAllowedFor(def, pol)) {
     return { ok: false, reason: `Not applicable to ${def.cat} sector`, cost: 0 };
@@ -1303,7 +1316,7 @@ export function applyEnactNationalDecision(
   decisionId: string,
   nowMs = Date.now(),
 ): { ok: boolean; state: GameState; summary?: string; reason?: string } {
-  const def = NATIONAL_DECISIONS.find((d) => d.id === decisionId);
+  const def = NATIONAL_DECISIONS_BY_ID.get(decisionId);
   if (!def) return { ok: false, state: s, reason: 'Unknown decision' };
   const check = canEnactNationalDecision(s, def, nowMs);
   if (!check.ok) return { ok: false, state: s, reason: check.reason };
@@ -1358,7 +1371,11 @@ export function applyEnactNationalDecision(
 }
 
 export function unlockedAchievementCount(s: GameState): number {
-  return ACHIEVEMENTS.filter((a) => Boolean(s.achievements?.[a.id])).length;
+  let count = 0;
+  for (const a of ACHIEVEMENTS) {
+    if (s.achievements?.[a.id]) count += 1;
+  }
+  return count;
 }
 
 // ---------- Timed National Research Queue (110 Techs across 18 Categories) ----------
@@ -1368,7 +1385,7 @@ export function canStartResearch(
   techId: string,
   nowMs = Date.now(),
 ): { ok: boolean; reason?: string; cost: number; durSec: number } {
-  const def = TECH_TREE.find((t) => t.id === techId);
+  const def = TECH_BY_ID.get(techId);
   if (!def) return { ok: false, reason: 'Unknown research', cost: 0, durSec: 0 };
   const curLvl = getTechLevel(s, techId);
   const maxLvl = Math.max(1, def.maxLevel ?? 1);
@@ -1388,7 +1405,7 @@ export function canStartResearch(
     return { ok: false, reason: `Requires Rank ${def.reqRank}`, cost: def.cost, durSec: def.durSec };
   }
   if (def.reqLabBuilding && (s.b?.[def.reqLabBuilding] || 0) <= 0) {
-    const labDef = BUILDINGS.find((b) => b.id === def.reqLabBuilding);
+    const labDef = BUILDINGS_BY_ID.get(def.reqLabBuilding);
     return {
       ok: false,
       reason: `Requires ${labDef?.n || def.reqLabBuilding} facility`,
@@ -1399,7 +1416,7 @@ export function canStartResearch(
   if (def.prereq?.length) {
     const missing = def.prereq.find((pid) => !hasTech(s, pid));
     if (missing) {
-      const mDef = TECH_TREE.find((t) => t.id === missing);
+      const mDef = TECH_BY_ID.get(missing);
       return { ok: false, reason: `Requires prerequisite: ${mDef?.n || missing}`, cost: def.cost, durSec: def.durSec };
     }
   }
@@ -1445,7 +1462,7 @@ export function tickResearchQueue(
 ): { state: GameState; completedTechId: string | null; completedName: string | null } {
   const q = s.resQueue;
   if (!q || !q.techId) return { state: s, completedTechId: null, completedName: null };
-  const def = TECH_TREE.find((t) => t.id === q.techId);
+  const def = TECH_BY_ID.get(q.techId);
   if (!def) {
     return { state: { ...s, resQueue: null }, completedTechId: null, completedName: null };
   }
@@ -1467,269 +1484,6 @@ export function tickResearchQueue(
       gx: {
         ...s.gx,
         log: [`Research Completed: ${def.n}${maxLvl > 1 ? ` Lv ${nextLvl}` : ''}`, ...(s.gx?.log || [])].slice(0, 8),
-      },
-    },
-  };
-}
-
-// ---------- International Trade Engine (18 Goods, Dynamic Anti-Arbitrage Pricing) ----------
-
-export interface TradeGoodQuote {
-  good: TradeGoodDef;
-  exportPrice: number;
-  importPrice: number;
-  demandTrendPct: number;
-  unlocked: boolean;
-}
-
-export function getIntlTradeCapacity(s: GameState): {
-  maxConcurrent: number;
-  maxUnitsPerOrder: number;
-  dailyVolumeCap: number;
-  dailyVolumeUsed: number;
-} {
-  const b = s.b || {};
-  const portInfra =
-    (b.ports || 0) +
-    (b.airports || 0) +
-    (b.deep_sea_port || 0) +
-    (b.intl_airport_terminal || 0) +
-    (b.logistics_center || 0) +
-    (b.trade_center || 0) +
-    (b.cargo_mega_hub || 0) +
-    (b.inland_dry_port || 0) +
-    (b.smart_cold_warehouse || 0);
-  const resCapMult = getPolicyStance(s, 'p_res') === 1 ? 1.15 : 1;
-  const maxConcurrent = Math.min(5, 1 + Math.floor(portInfra / 4) + (hasTech(s, 'auto_customs') ? 1 : 0));
-  const maxUnitsPerOrder = Math.min(75, Math.round((8 + portInfra * 2 + Math.floor((s.rank || 1) * 1.6)) * resCapMult));
-  const dailyVolumeCap = Math.min(900, Math.round((80 + portInfra * 25 + (s.rank || 1) * 18) * resCapMult));
-  const dailyVolumeUsed = Math.max(0, Math.floor(s.intlTrade?.dailyVolumeUsed || 0));
-  return { maxConcurrent, maxUnitsPerOrder, dailyVolumeCap, dailyVolumeUsed };
-}
-
-export function getTradeGoodQuote(
-  goodId: TradeGoodId,
-  s: GameState,
-  nowMs = Date.now(),
-): TradeGoodQuote {
-  const good = TRADE_GOODS.find((g) => g.id === goodId) || TRADE_GOODS[0];
-  // Deterministic 10-minute global market window wave
-  const bucket = Math.floor(nowMs / 600_000);
-  const seed = goodId.split('').reduce((acc, ch) => acc * 31 + ch.charCodeAt(0), bucket);
-  const wave = Math.sin(seed * 0.73); // -1 .. +1
-  const demandTrendPct = Math.round(wave * 14); // -14% .. +14%
-
-  const dip = getDiplomacyBonuses(s);
-  const activeDyn = getActiveDynamicEvent(s, nowMs);
-  const dynTradeMult = activeDyn ? activeDyn.def.tradeMult : 1;
-
-  const tradeBoost =
-    getTechTradeBonus(s) +
-    dip.tradeBonusPct / 100 +
-    (getPolicyStance(s, 'p_mar') === 1 ? 0.18 : 0) +
-    (getPolicyStance(s, 'p_trd') === 1 ? 0.16 : 0) +
-    (getPolicyStance(s, 'p_env') === 2 ? 0.04 : 0);
-  const cappedExportMult = Math.min(1.32, (1 + tradeBoost * 0.38) * dynTradeMult);
-  const exportPrice = Math.max(10, Math.round(good.baseExportPrice * (1 + demandTrendPct / 100) * cappedExportMult));
-  const importDisc = getPolicyStance(s, 'p_mar') === 2 ? 0.88 : 1;
-  // Strict anti-arbitrage spread: importPrice is ALWAYS >= 1.55 * exportPrice
-  const rawImport = Math.round(good.baseImportPrice * (1 - demandTrendPct * 0.005) * importDisc);
-  const importPrice = Math.max(Math.ceil(exportPrice * 1.55), rawImport);
-
-  return {
-    good,
-    exportPrice,
-    importPrice,
-    demandTrendPct,
-    unlocked: (s.rank || MIN_RANK) >= good.minRank,
-  };
-}
-
-export function canStartTradeContract(
-  s: GameState,
-  goodId: TradeGoodId,
-  partner: string,
-  direction: 'export' | 'import',
-  units: number,
-  nowMs = Date.now(),
-): { ok: boolean; reason?: string; upfrontCost: number; expectedPayout: number; durSec: number; unitPrice: number } {
-  const quote = getTradeGoodQuote(goodId, s, nowMs);
-  if (!quote.unlocked) {
-    return { ok: false, reason: `Requires Rank ${quote.good.minRank}`, upfrontCost: 0, expectedPayout: 0, durSec: 0, unitPrice: 0 };
-  }
-  const partnerDef = TRADE_PARTNERS.find((p) => p.code === partner || p.name === partner);
-  if (!partnerDef) {
-    return { ok: false, reason: 'Invalid trade partner', upfrontCost: 0, expectedPayout: 0, durSec: 0, unitPrice: 0 };
-  }
-  const cap = getIntlTradeCapacity(s);
-  const activeContracts = (s.intlTrade?.contracts || []).filter((c) => !c.completed);
-  if (activeContracts.length >= cap.maxConcurrent) {
-    return { ok: false, reason: `All ${cap.maxConcurrent} trade slots busy`, upfrontCost: 0, expectedPayout: 0, durSec: 0, unitPrice: 0 };
-  }
-  const clampedUnits = Math.max(1, Math.min(cap.maxUnitsPerOrder, Math.floor(units)));
-  const dayStr = KARACHI_YMD_COMPACT.format(new Date(nowMs));
-  const usedToday = s.intlTrade?.lastDayKey === dayStr ? cap.dailyVolumeUsed : 0;
-  if (usedToday + clampedUnits > cap.dailyVolumeCap) {
-    return { ok: false, reason: `Daily freight cap reached (${usedToday}/${cap.dailyVolumeCap})`, upfrontCost: 0, expectedPayout: 0, durSec: 0, unitPrice: 0 };
-  }
-
-  const unitPrice =
-    direction === 'export'
-      ? Math.round(quote.exportPrice * partnerDef.tariffBias)
-      : quote.importPrice;
-  const totalValue = unitPrice * clampedUnits;
-  // Export requires a small logistics dispatch fee (22% of gross value); net gain on settlement is 78% of value
-  const upfrontCost = direction === 'export' ? Math.max(50, Math.round(totalValue * 0.22)) : totalValue;
-  const expectedPayout = direction === 'export' ? totalValue : 0;
-  const durSec = Math.max(15, Math.min(60, 18 + Math.floor(clampedUnits * 0.6)));
-
-  if (!Number.isFinite(s.cash) || s.cash < upfrontCost) {
-    return { ok: false, reason: 'Not enough Coins', upfrontCost, expectedPayout, durSec, unitPrice };
-  }
-  return { ok: true, upfrontCost, expectedPayout, durSec, unitPrice };
-}
-
-export function applyStartTradeContract(
-  s: GameState,
-  goodId: TradeGoodId,
-  partner: string,
-  direction: 'export' | 'import',
-  units: number,
-  nowMs = Date.now(),
-): { ok: boolean; state: GameState; contract?: ActiveTradeContract; reason?: string } {
-  const check = canStartTradeContract(s, goodId, partner, direction, units, nowMs);
-  if (!check.ok) return { ok: false, state: s, reason: check.reason };
-  const partnerDef = TRADE_PARTNERS.find((p) => p.code === partner || p.name === partner) || TRADE_PARTNERS[0];
-
-  const cap = getIntlTradeCapacity(s);
-  const clampedUnits = Math.max(1, Math.min(cap.maxUnitsPerOrder, Math.floor(units)));
-  const dayStr = KARACHI_YMD_COMPACT.format(new Date(nowMs));
-  const usedToday = s.intlTrade?.lastDayKey === dayStr ? cap.dailyVolumeUsed : 0;
-
-  const contract: ActiveTradeContract = {
-    id: `tr_${nowMs}_${Math.floor(Math.random() * 999)}`,
-    partner: partnerDef.code,
-    goodId,
-    direction,
-    units: clampedUnits,
-    unitPrice: check.unitPrice,
-    totalValue: check.unitPrice * clampedUnits,
-    finishAt: Math.floor(nowMs + check.durSec * 1000),
-    durSec: check.durSec,
-  };
-
-  const prev: IntlTradeState = s.intlTrade || {
-    contracts: [],
-    completedCount: 0,
-    exportRevenue: 0,
-    importSpend: 0,
-    milestonesClaimed: {},
-  };
-
-  return {
-    ok: true,
-    contract,
-    state: {
-      ...s,
-      cash: Math.max(0, s.cash - check.upfrontCost),
-      intlTrade: {
-        ...prev,
-        contracts: [...(prev.contracts || []), contract].slice(-8),
-        importSpend: prev.importSpend + (direction === 'import' ? check.upfrontCost : 0),
-        lastDayKey: dayStr,
-        dailyVolumeUsed: usedToday + clampedUnits,
-      },
-    },
-  };
-}
-
-export function tickIntlTradeContracts(
-  s: GameState,
-  nowMs = Date.now(),
-): { state: GameState; settled: ActiveTradeContract[] } {
-  const trade = s.intlTrade;
-  if (!trade || !Array.isArray(trade.contracts) || trade.contracts.length === 0) {
-    return { state: s, settled: [] };
-  }
-  const active: ActiveTradeContract[] = [];
-  const settled: ActiveTradeContract[] = [];
-  let cashAdd = 0;
-  let exportRevAdd = 0;
-  let importBuffUntil = trade.importBuffUntil || 0;
-  let hapAdd = 0;
-  const nextStock: Record<string, number> = { ...(s.resources?.stock || {}) };
-  const cap = computeResourceStorageCap(s);
-  const perCap = Math.max(250, Math.round(cap / 6));
-
-  for (const c of trade.contracts) {
-    if (!c.completed && c.finishAt <= nowMs) {
-      settled.push(c);
-      if (c.direction === 'export') {
-        cashAdd += c.totalValue;
-        exportRevAdd += c.totalValue;
-      } else {
-        importBuffUntil = Math.max(importBuffUntil, nowMs + 180_000);
-        hapAdd += 1;
-        nextStock[c.goodId] = Math.min(perCap, (Number(nextStock[c.goodId]) || 0) + c.units * 4);
-      }
-    } else if (!c.completed) {
-      active.push(c);
-    }
-  }
-
-  if (settled.length === 0) return { state: s, settled: [] };
-
-  return {
-    settled,
-    state: {
-      ...s,
-      cash: Math.min(1e13, (s.cash || 0) + cashAdd),
-      hap: Math.min(100, (s.hap || 60) + hapAdd),
-      resources: {
-        stock: nextStock,
-        cap,
-      },
-      intlTrade: {
-        ...trade,
-        contracts: active,
-        completedCount: (trade.completedCount || 0) + settled.length,
-        exportRevenue: Math.min(1e14, (trade.exportRevenue || 0) + exportRevAdd),
-        importBuffUntil,
-      },
-    },
-  };
-}
-
-export function claimTradeMilestone(
-  s: GameState,
-  milestoneId: string,
-): { ok: boolean; state: GameState; rewardCoins: number; rewardGems: number; reason?: string } {
-  const def = TRADE_MILESTONES.find((m) => m.id === milestoneId);
-  if (!def) return { ok: false, state: s, rewardCoins: 0, rewardGems: 0, reason: 'Unknown trade milestone' };
-  const trade = s.intlTrade || {
-    contracts: [],
-    completedCount: 0,
-    exportRevenue: 0,
-    importSpend: 0,
-    milestonesClaimed: {},
-  };
-  if (trade.milestonesClaimed?.[milestoneId]) {
-    return { ok: false, state: s, rewardCoins: 0, rewardGems: 0, reason: 'Already claimed' };
-  }
-  if ((trade.completedCount || 0) < def.count) {
-    return { ok: false, state: s, rewardCoins: 0, rewardGems: 0, reason: `Complete ${def.count} contracts first` };
-  }
-  return {
-    ok: true,
-    rewardCoins: def.rewardCoins,
-    rewardGems: def.rewardGems,
-    state: {
-      ...s,
-      cash: Math.min(1e13, (s.cash || 0) + def.rewardCoins),
-      gems: Math.min(1e9, Math.floor((s.gems || 0) + def.rewardGems)),
-      intlTrade: {
-        ...trade,
-        milestonesClaimed: { ...(trade.milestonesClaimed || {}), [milestoneId]: 1 },
       },
     },
   };
@@ -2051,7 +1805,7 @@ export function claimChallenge(
   s: GameState,
   challengeId: string,
 ): { ok: boolean; state: GameState; coinsAdded: number; gemsAdded: number; reason?: string } {
-  const def = CHALLENGES_ALL.find((c) => c.id === challengeId);
+  const def = CHALLENGES_BY_ID.get(challengeId);
   if (!def) return { ok: false, state: s, coinsAdded: 0, gemsAdded: 0, reason: 'Unknown challenge' };
   if (s.challenges?.[challengeId]) {
     return { ok: false, state: s, coinsAdded: 0, gemsAdded: 0, reason: 'Challenge already claimed' };
@@ -2152,6 +1906,73 @@ export function getResearchSpeedMult(s: GameState, nowMs = Date.now()): number {
   return Math.max(0.6, mult);
 }
 
+const SNAPSHOT_WEAK_CACHE = new WeakMap<GameState, Map<string, EconomySnapshot>>();
+
+interface StructuralSnapshotEntry {
+  state: GameState;
+  cacheKey: string;
+  cashVal: number;
+  snapshot: EconomySnapshot;
+}
+
+let lastStructuralSnapshot: StructuralSnapshotEntry | null = null;
+
+function buildSnapshotCacheKey(
+  s: GameState,
+  tradeTier: number,
+  ignoreTemp: boolean,
+  worldEvKey: string,
+  dynEvId: string,
+  subTier: string,
+  shopBoostId: string,
+  shopBoostMult: number,
+  prodBoost: boolean,
+  empBoost: boolean,
+  resBoost: boolean,
+  bldSpeedBoost: boolean,
+  gemBoost: boolean,
+): string {
+  return `${tradeTier}|${ignoreTemp ? 1 : 0}|${worldEvKey}|${dynEvId}|${subTier}|${shopBoostId}:${shopBoostMult}|${prodBoost ? 1 : 0}${empBoost ? 1 : 0}${resBoost ? 1 : 0}${bldSpeedBoost ? 1 : 0}${gemBoost ? 1 : 0}`;
+}
+
+function sameEconomyInputs(a: GameState, b: GameState): boolean {
+  return (
+    a.b === b.b &&
+    a.gx === b.gx &&
+    a.pol === b.pol &&
+    a.tech === b.tech &&
+    a.techLvls === b.techLvls &&
+    a.bPolicies === b.bPolicies &&
+    a.gov === b.gov &&
+    a.hap === b.hap &&
+    a.appr === b.appr &&
+    a.pop === b.pop &&
+    a.rank === b.rank &&
+    a.tax === b.tax &&
+    a.wel === b.wel &&
+    a.edu === b.edu &&
+    a.fuel === b.fuel &&
+    a.carbon === b.carbon &&
+    a.luxury === b.luxury &&
+    a.corp === b.corp &&
+    a.gst === b.gst &&
+    a.prop === b.prop &&
+    a.duty === b.duty &&
+    a.tourism === b.tourism &&
+    a.digital === b.digital &&
+    a.wealth === b.wealth &&
+    a.rd === b.rd &&
+    a.green === b.green &&
+    a.transitSub === b.transitSub &&
+    a.stk === b.stk &&
+    a.resources === b.resources &&
+    a.finance === b.finance &&
+    a.diplomacy === b.diplomacy &&
+    a.megaProjects === b.megaProjects &&
+    a.cos === b.cos
+  );
+}
+
 export function computeEconomySnapshot(
   s: GameState,
   options?: { tradeTier?: number; nowMs?: number; ignoreTempBoosters?: boolean },
@@ -2159,6 +1980,55 @@ export function computeEconomySnapshot(
   const tradeTier = options?.tradeTier ?? 0;
   const nowMs = options?.nowMs ?? Date.now();
   const ignoreTemp = options?.ignoreTempBoosters ?? false;
+
+  const worldEv = currentWorldEvent(nowMs);
+  const worldEvKey = worldEv ? `${worldEv.ev.n}:${worldEv.ev.m}` : '';
+  const activeDyn = getActiveDynamicEvent(s, nowMs);
+  const dynEvId = activeDyn ? activeDyn.def.id : '';
+  const activeSub = getActiveSubscription(s, nowMs);
+  const subTier = activeSub ? activeSub.def.id : '';
+  const prodBoostActive = !ignoreTemp && isBoosterActive(s, 'prod_boost', nowMs);
+  const empBoostActive = !ignoreTemp && isBoosterActive(s, 'emp_boost', nowMs);
+  const researchBoostActive = !ignoreTemp && isBoosterActive(s, 'research_boost', nowMs);
+  const bldSpeedBoostActive = isBoosterActive(s, 'build_speed_boost', nowMs);
+  const shopBoostInfo = ignoreTemp ? { active: false, id: '', mult: 1, leftSec: 0 } : getActiveShopIncomeBooster(s, nowMs);
+  const growthBoostActive = !ignoreTemp && shopBoostInfo.active && shopBoostInfo.id === 'growth_boost';
+  const gemBoostActive = !ignoreTemp && (s.boost || 0) > 0;
+
+  const cacheKey = buildSnapshotCacheKey(
+    s,
+    tradeTier,
+    ignoreTemp,
+    worldEvKey,
+    dynEvId,
+    subTier,
+    shopBoostInfo.id,
+    shopBoostInfo.mult,
+    prodBoostActive,
+    empBoostActive,
+    researchBoostActive,
+    bldSpeedBoostActive,
+    gemBoostActive,
+  );
+
+  let perStateMap = SNAPSHOT_WEAK_CACHE.get(s);
+  const refHit = perStateMap?.get(cacheKey);
+  if (refHit) return refHit;
+
+  const cashVal = Number.isFinite(Number(s.cash)) ? Number(s.cash) : 0;
+  if (
+    lastStructuralSnapshot &&
+    lastStructuralSnapshot.cacheKey === cacheKey &&
+    lastStructuralSnapshot.cashVal === cashVal &&
+    sameEconomyInputs(lastStructuralSnapshot.state, s)
+  ) {
+    if (!perStateMap) {
+      perStateMap = new Map();
+      SNAPSHOT_WEAK_CACHE.set(s, perStateMap);
+    }
+    perStateMap.set(cacheKey, lastStructuralSnapshot.snapshot);
+    return lastStructuralSnapshot.snapshot;
+  }
 
   const pTax = getPolicyStance(s, 'p_tax');
   const pInd = getPolicyStance(s, 'p_ind');
@@ -2180,12 +2050,6 @@ export function computeEconomySnapshot(
   const pTou = getPolicyStance(s, 'p_tou');
   const pHou = getPolicyStance(s, 'p_hou');
   const pRes = getPolicyStance(s, 'p_res');
-
-  const prodBoostActive = !ignoreTemp && isBoosterActive(s, 'prod_boost', nowMs);
-  const empBoostActive = !ignoreTemp && isBoosterActive(s, 'emp_boost', nowMs);
-  const researchBoostActive = !ignoreTemp && isBoosterActive(s, 'research_boost', nowMs);
-  const shopBoostInfo = ignoreTemp ? { active: false, id: '', mult: 1, leftSec: 0 } : getActiveShopIncomeBooster(s, nowMs);
-  const growthBoostActive = !ignoreTemp && shopBoostInfo.active && shopBoostInfo.id === 'growth_boost';
 
   const sectorRaw: Record<ExcludeAllBuildingCategory, number> = {
     residential: 0,
@@ -2441,13 +2305,11 @@ export function computeEconomySnapshot(
 
   const ecoRes = computeResourceEcosystem(s);
   const dip = getDiplomacyBonuses(s);
-  const activeDyn = getActiveDynamicEvent(s, nowMs);
 
   let baseTradeExportBonus =
     tradeTier * 0.05 +
     getTechTradeBonus(s) +
     dip.tradeBonusPct / 100 +
-    ((s.intlTrade?.importBuffUntil || 0) > nowMs ? 0.06 : 0) +
     Math.min(
       0.48,
       (b.ports || 0) * 0.02 +
@@ -2519,11 +2381,10 @@ export function computeEconomySnapshot(
   if (pTax === 1) prodMult *= 1.08;
   else if (pTax === 2) prodMult *= 0.96;
 
-  const worldEv = currentWorldEvent(nowMs);
   const evMult = (worldEv ? worldEv.ev.m : 1) * (activeDyn ? activeDyn.def.incomeMult : 1);
   const gov = getGovDefinition(s);
-  const subMult = getActiveSubscription(s, nowMs)?.def.incomeMult ?? 1;
-  const gemBoost = !ignoreTemp && (s.boost || 0) > 0 ? 2 : 1;
+  const subMult = activeSub?.def.incomeMult ?? 1;
+  const gemBoost = gemBoostActive ? 2 : 1;
   const tempMult = Math.min(2.5 / Math.max(1, growthTradeLift), shopBoostInfo.mult * gemBoost);
 
   const rankDef = RANKS[Math.max(MIN_RANK, Math.min(MAX_RANK, Math.floor(s.rank || MIN_RANK)))] || RANKS[MIN_RANK];
@@ -2593,7 +2454,7 @@ export function computeEconomySnapshot(
   const bondInterestCost = Math.min(Math.max(0, preDebtNet * 0.35), bondLimits.interestPerSec);
   const net = preDebtNet - bondInterestCost;
 
-  return {
+  const result: EconomySnapshot = {
     gross: buildingGross,
     net,
     buildingGross,
@@ -2635,6 +2496,14 @@ export function computeEconomySnapshot(
     netBudget: net,
     resourceNet: ecoRes.net,
   };
+
+  if (!perStateMap) {
+    perStateMap = new Map();
+    SNAPSHOT_WEAK_CACHE.set(s, perStateMap);
+  }
+  perStateMap.set(cacheKey, result);
+  lastStructuralSnapshot = { state: s, cacheKey, cashVal, snapshot: result };
+  return result;
 }
 
 // ---------- Player Ranks (1..25, multi-factor economic gates) ----------

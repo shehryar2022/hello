@@ -1,11 +1,39 @@
+import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { FieldValue, getFirestore } from 'firebase-admin/firestore';
+import { defineSecret } from 'firebase-functions/params';
 import { onRequest } from 'firebase-functions/v2/https';
+import {
+  buildAssistantSystemPrompt,
+  buildVerifiedEconomyContext,
+  checkAndConsumeRateLimit,
+  detectDisallowedIntent,
+  resolveGeminiModel,
+  sanitizeAssistantHistory,
+  sanitizeAssistantQuestion,
+  type AiUsageRecord,
+} from './assistant';
 
 const app = getApps().length > 0 ? getApp() : initializeApp();
 const adminDb = getFirestore(app);
 const adminAuth = getAuth(app);
+const geminiApiKey = defineSecret('GEMINI_API_KEY');
+
+let cachedGeminiKey = '';
+let cachedGeminiClient: GoogleGenAI | null = null;
+
+function getGeminiClient(apiKey: string): GoogleGenAI {
+  if (cachedGeminiClient && cachedGeminiKey === apiKey) {
+    return cachedGeminiClient;
+  }
+  cachedGeminiKey = apiKey;
+  cachedGeminiClient = new GoogleGenAI({
+    apiKey,
+    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  });
+  return cachedGeminiClient;
+}
 
 interface ServerRankRule {
   id: number;
@@ -415,7 +443,6 @@ const SERVER_REWARD_CAPS = {
     wk_fuse_3: 3,
     wk_hap_80: 4,
     wk_tech_4: 6,
-    wk_trade_3: 4,
     wk_upg_10: 5,
     wk_pol_6: 3,
     wk_proj_2: 5,
@@ -447,9 +474,6 @@ const SERVER_REWARD_CAPS = {
     ach_tech_30: { gems: 8, cash: 12_000_000 },
     ach_tech_50: { gems: 20, cash: 250_000_000 },
     ach_pol_10: { gems: 4, cash: 500_000 },
-    ach_trade_5: { gems: 3, cash: 250_000 },
-    ach_trade_25: { gems: 7, cash: 8_000_000 },
-    ach_trade_rev_50m: { gems: 10, cash: 15_000_000 },
     ach_stk_50: { gems: 10, cash: 10_000_000 },
     ach_pop_200: { gems: 6, cash: 4_000_000 },
     ach_hap_95: { gems: 8, cash: 5_000_000 },
@@ -462,7 +486,6 @@ const SERVER_REWARD_CAPS = {
     ach_jobs_5000: { gems: 5, cash: 2_000_000 },
     ach_energy_surplus_500: { gems: 5, cash: 1_800_000 },
     ach_streak_30: { gems: 10, cash: 10_000_000 },
-    ach_trade_50: { gems: 12, cash: 25_000_000 },
     ach_city_1500: { gems: 18, cash: 400_000_000 },
     ach_diversity_100: { gems: 10, cash: 20_000_000 },
     ach_diversity_180: { gems: 20, cash: 250_000_000 },
@@ -474,7 +497,6 @@ const SERVER_REWARD_CAPS = {
     ach_treaties_6: { gems: 15, cash: 75_000_000 },
     ach_res_5000: { gems: 6, cash: 5_000_000 },
     ach_bond_repaid: { gems: 8, cash: 10_000_000 },
-    ach_trade_100: { gems: 18, cash: 150_000_000 },
   } as Record<string, { gems: number; cash: number }>,
   milestones: {
     m_first_bldg: 1,
@@ -1082,3 +1104,189 @@ export const verifyRewardClaim = onRequest(async (req, res) => {
     res.status(status).json({ ok: false, error: msg });
   }
 });
+
+/**
+ * Authenticated Google Gemini AI Economic Advisor endpoint.
+ * Reads verified player nation metrics server-side from Firestore, enforces per-user cooldown
+ * and daily/window rate limits, and never exposes API credentials to the client.
+ */
+export const geminiEconomyAssistant = onRequest(
+  { secrets: [geminiApiKey], cors: false },
+  async (req, res) => {
+    const corsAllowed = setCors(req, res);
+    if (req.method === 'OPTIONS') {
+      res.status(corsAllowed ? 204 : 403).send('');
+      return;
+    }
+    if (!corsAllowed) {
+      res.status(403).json({ ok: false, code: 'ORIGIN_NOT_ALLOWED', error: 'Origin not allowed.' });
+      return;
+    }
+    if (req.method !== 'POST') {
+      res.status(405).json({ ok: false, code: 'METHOD_NOT_ALLOWED', error: 'Method not allowed.' });
+      return;
+    }
+
+    const uid = await verifyBearerUid(req.headers.authorization);
+    if (!uid) {
+      res.status(401).json({ ok: false, code: 'UNAUTHORIZED', error: 'Sign in required to use the AI Economic Advisor.' });
+      return;
+    }
+
+    const body = (req.body || {}) as { question?: unknown; history?: unknown };
+    const qRes = sanitizeAssistantQuestion(body.question);
+    if (!qRes.ok) {
+      res.status(400).json({ ok: false, code: 'INVALID_QUESTION', error: qRes.error });
+      return;
+    }
+
+    const disallowed = detectDisallowedIntent(qRes.text);
+    if (disallowed.disallowed) {
+      res.status(200).json({
+        ok: true,
+        answer: disallowed.refusalMessage,
+        refused: true,
+      });
+      return;
+    }
+
+    let apiKey = '';
+    try {
+      apiKey = (geminiApiKey.value() || process.env.GEMINI_API_KEY || '').trim();
+    } catch {
+      apiKey = (process.env.GEMINI_API_KEY || '').trim();
+    }
+    if (!apiKey) {
+      res.status(503).json({
+        ok: false,
+        code: 'GEMINI_NOT_CONFIGURED',
+        error: 'Gemini AI Economic Advisor is not configured on the server yet.',
+      });
+      return;
+    }
+
+    const nowMs = Date.now();
+    const dayKey = serverDayKey(nowMs);
+    const usageRef = adminDb.doc(`players/${uid}/private/aiUsage`);
+
+    const limitResult = await adminDb.runTransaction(async (tx) => {
+      const usageSnap = await tx.get(usageRef);
+      const prev = (usageSnap.exists ? usageSnap.data() : undefined) as AiUsageRecord | undefined;
+      const decision = checkAndConsumeRateLimit(nowMs, dayKey, prev);
+      if (!decision.allowed) {
+        return decision;
+      }
+      tx.set(usageRef, { ...decision.nextRecord, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+      return decision;
+    });
+
+    if (!limitResult.allowed) {
+      res.status(429).json({
+        ok: false,
+        code: limitResult.code,
+        retryAfterSec: limitResult.retryAfterSec,
+        error: limitResult.reason,
+      });
+      return;
+    }
+
+    try {
+      const [saveSnap, playerSnap, walletSnap] = await Promise.all([
+        adminDb.doc(`saves/${uid}`).get(),
+        adminDb.doc(`players/${uid}`).get(),
+        adminDb.doc(`players/${uid}/private/wallet`).get(),
+      ]);
+
+      const saveData = ((saveSnap.exists ? saveSnap.data()?.save : null) || {}) as Record<string, unknown>;
+      const playerData = (playerSnap.exists ? playerSnap.data() : null) || {};
+      const walletData = (walletSnap.exists ? walletSnap.data() : null) || {};
+
+      const ctx = buildVerifiedEconomyContext(
+        saveData,
+        playerData as Record<string, unknown>,
+        walletData as Record<string, unknown>,
+      );
+      const systemInstruction = buildAssistantSystemPrompt(ctx);
+      const history = sanitizeAssistantHistory(body.history);
+
+      const contents = [
+        ...history.map((turn) => ({
+          role: turn.role,
+          parts: [{ text: turn.text }],
+        })),
+        {
+          role: 'user' as const,
+          parts: [{ text: qRes.text }],
+        },
+      ];
+
+      const model = resolveGeminiModel(process.env.GEMINI_MODEL);
+      const ai = getGeminiClient(apiKey);
+
+      const timeoutMs = 22_000;
+      const genPromise = ai.models.generateContent({
+        model,
+        contents,
+        config: {
+          systemInstruction,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        },
+      });
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        const timer = setTimeout(() => reject(new Error('GEMINI_TIMEOUT')), timeoutMs);
+        if (typeof (timer as { unref?: () => void }).unref === 'function') {
+          (timer as { unref: () => void }).unref();
+        }
+      });
+
+      const response = await Promise.race([genPromise, timeoutPromise]);
+      const answer = typeof response.text === 'string' ? response.text.trim() : '';
+      if (!answer) {
+        res.status(502).json({
+          ok: false,
+          code: 'EMPTY_RESPONSE',
+          error: 'The AI advisor returned an empty response. Please rephrase your question.',
+        });
+        return;
+      }
+
+      res.status(200).json({
+        ok: true,
+        answer,
+        model,
+        remainingDaily: limitResult.remainingDaily,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err || 'UNKNOWN_ERROR');
+      if (msg === 'GEMINI_TIMEOUT') {
+        res.status(504).json({
+          ok: false,
+          code: 'GEMINI_TIMEOUT',
+          error: 'Gemini advisor timed out. Please try again in a moment.',
+        });
+        return;
+      }
+      if (/429|RESOURCE_EXHAUSTED|quota/i.test(msg)) {
+        res.status(429).json({
+          ok: false,
+          code: 'GEMINI_QUOTA_EXCEEDED',
+          error: 'Gemini API quota temporarily reached. Please try again shortly.',
+        });
+        return;
+      }
+      if (/401|403|API_KEY_INVALID|PERMISSION_DENIED/i.test(msg)) {
+        res.status(503).json({
+          ok: false,
+          code: 'GEMINI_NOT_CONFIGURED',
+          error: 'Server Gemini API configuration could not be authenticated.',
+        });
+        return;
+      }
+      res.status(502).json({
+        ok: false,
+        code: 'GEMINI_REQUEST_FAILED',
+        error: 'Unable to reach Gemini advisor right now. Please try again.',
+      });
+    }
+  },
+);

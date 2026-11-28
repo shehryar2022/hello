@@ -116,8 +116,17 @@ export const LandmarkPreviewCanvas = memo(function LandmarkPreviewCanvas({
       const isSw = /swiftshader|llvmpipe|software/i.test(rName);
 
       let lastTs = performance.now();
+      const scheduleNextFrame = () => {
+        if (disposed || document.hidden) return;
+        if (isSw) {
+          rafId = window.setTimeout(() => renderLoop(performance.now()), 90);
+        } else {
+          rafId = requestAnimationFrame(renderLoop);
+        }
+      };
+
       const renderLoop = (now: number) => {
-        if (disposed || !renderer) return;
+        if (disposed || !renderer || document.hidden) return;
         const dt = Math.min(0.08, Math.max(0.005, (now - lastTs) / 1000));
         lastTs = now;
         if (!dragActive) {
@@ -129,18 +138,28 @@ export const LandmarkPreviewCanvas = memo(function LandmarkPreviewCanvas({
           if (ap.kind === 'beacon') ap.obj.rotation.y += dt * ap.speed;
         }
         renderer.render(scene, camera);
+        scheduleNextFrame();
+      };
+
+      const onVisibilityChange = () => {
+        if (disposed) return;
+        if (document.hidden) {
+          cancelAnimationFrame(rafId);
+          window.clearTimeout(rafId);
+        } else {
+          lastTs = performance.now();
+          scheduleNextFrame();
+        }
+      };
+      document.addEventListener('visibilitychange', onVisibilityChange);
+
+      renderer.render(scene, camera);
+      if (!document.hidden) {
         if (isSw) {
-          rafId = window.setTimeout(() => renderLoop(performance.now()), 90);
+          rafId = window.setTimeout(() => renderLoop(performance.now()), 120);
         } else {
           rafId = requestAnimationFrame(renderLoop);
         }
-      };
-
-      renderer.render(scene, camera);
-      if (isSw) {
-        rafId = window.setTimeout(() => renderLoop(performance.now()), 120);
-      } else {
-        rafId = requestAnimationFrame(renderLoop);
       }
 
       const ro = typeof ResizeObserver !== 'undefined'
@@ -160,6 +179,7 @@ export const LandmarkPreviewCanvas = memo(function LandmarkPreviewCanvas({
         disposed = true;
         cancelAnimationFrame(rafId);
         window.clearTimeout(rafId);
+        document.removeEventListener('visibilitychange', onVisibilityChange);
         ro?.disconnect();
         dom.removeEventListener('pointerdown', onDown);
         window.removeEventListener('pointermove', onMove);

@@ -1,6 +1,7 @@
 import React, { memo, useEffect, useMemo, useState } from 'react';
 import { ACHIEVEMENTS, CHALLENGES_ALL, WEEKLY_MISSIONS } from '../../game/constants';
 import {
+  DAILY_QUEST_POOL,
   formatCountdownShort,
   getDailyQuestsView,
   getDailyRewardsView,
@@ -181,11 +182,11 @@ export const RewardsDashboard = memo(function RewardsDashboard({
         )}
       </section>
 
-      {/* SECTION 2: DAILY QUESTS (5 ROTATED DAILY FROM 20-QUEST POOL) */}
+      {/* SECTION 2: DAILY QUESTS */}
       <section className="rw-section" aria-label="Daily Quests" data-testid="daily-quests-section">
         <div className="tradelim" style={{ marginTop: 4 }}>
           <span>
-            <Compass size={14} color="#3fe0b0" /> Daily Quests (5 of 20 Daily Pool)
+            <Compass size={14} color="#3fe0b0" /> Daily Quests (5 of {DAILY_QUEST_POOL.length} Daily Pool)
           </span>
           <b>
             {dailyQuestsView.claimedCount}/5 Claimed · {activeDayKey}

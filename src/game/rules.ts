@@ -40,13 +40,10 @@ import {
   SUBSCRIPTIONS,
   TECH_CATEGORY_META,
   TECH_TREE,
-  TRADE_GOODS,
-  TRADE_MILESTONES,
   TZ,
   WEEKLY_MISSIONS,
 } from './constants';
 import type {
-  ActiveTradeContract,
   BoosterDef,
   BuildingPolicyId,
   CityTimeMode,
@@ -55,7 +52,6 @@ import type {
   EquippedCosmetics,
   GameState,
   GameThemeId,
-  IntlTradeState,
   LeaderboardMode,
   LocalMegaProjectSlot,
   PlayerProfile,
@@ -69,7 +65,6 @@ import type {
   SubPromoState,
   SubscriptionDef,
   SubscriptionTierId,
-  TradeGoodId,
   UpgradeHistoryEntry,
   UpgradeQueueSlot,
 } from './types';
@@ -98,7 +93,6 @@ import {
   applyStartBuildingUpgrade,
   applyStartLocalMegaProject,
   applyStartResearch,
-  applyStartTradeContract,
   BOOSTER_ACTIVE_PREFIX,
   BOOSTER_DAILY_PREFIX,
   buildingCost,
@@ -115,11 +109,9 @@ import {
   canStartBuildingUpgrade,
   canStartLocalMegaProject,
   canStartResearch,
-  canStartTradeContract,
   claimChallenge,
   claimLocalMegaProject,
   claimLocalMegaProjectStageMilestone,
-  claimTradeMilestone,
   computeEconomySnapshot,
   currentWorldEvent,
   extractFiscalDraft,
@@ -139,7 +131,6 @@ import {
   getFiscalCommitCost,
   getFiscalCooldownLeftMs,
   getGovDefinition,
-  getIntlTradeCapacity,
   getLocalMegaProjectStageQuote,
   getNationalDecisionCooldownLeftSec,
   getPolicyCooldownLeftMs,
@@ -155,7 +146,6 @@ import {
   getTechMaintReduction,
   getTechResearchSpeedBonus,
   getTechTradeBonus,
-  getTradeGoodQuote,
   getUpgradeQueue,
   gxAverageCondition,
   gxHappinessMod,
@@ -181,7 +171,6 @@ import {
   taxInfo,
   techCount,
   tickConstructionQueue,
-  tickIntlTradeContracts,
   tickLocalMegaProjects,
   tickResearchQueue,
   tickUpgradeQueue,
@@ -312,13 +301,6 @@ export function freshState(): GameState {
     upgQueue: [],
     upgHist: [],
     resQueue: null,
-    intlTrade: {
-      contracts: [],
-      completedCount: 0,
-      exportRevenue: 0,
-      importSpend: 0,
-      milestonesClaimed: {},
-    },
     challenges: {},
     megaProjects: [],
     mig: { [RANK_V2_MIGRATION_KEY]: 1 },
@@ -454,7 +436,6 @@ interface PackedV2Extension {
   uq?: UpgradeQueueSlot[];
   uh?: UpgradeHistoryEntry[];
   rq?: ResearchQueueSlot | null;
-  it?: IntlTradeState;
   ch?: Record<string, number>;
   mp?: LocalMegaProjectSlot[];
   mg?: Record<string, number>;
@@ -968,42 +949,6 @@ export function migrateState(
     s.resQueue = null;
   }
 
-  const rawIt = (raw?.intlTrade && typeof raw.intlTrade === 'object' ? raw.intlTrade : v2Pack?.it) as IntlTradeState | undefined;
-  const validGoodSet = new Set<string>(TRADE_GOODS.map((g) => g.id));
-  const cleanContracts: ActiveTradeContract[] = Array.isArray(rawIt?.contracts)
-    ? rawIt.contracts
-        .filter((c): c is ActiveTradeContract => Boolean(c && typeof c === 'object' && validGoodSet.has(c.goodId)))
-        .slice(0, 8)
-        .map((c) => ({
-          id: String(c.id || 'tr').slice(0, 32),
-          partner: String(c.partner || 'EU Market').slice(0, 32),
-          goodId: c.goodId as TradeGoodId,
-          direction: c.direction === 'import' ? 'import' : 'export',
-          units: Math.max(1, Math.min(200, Math.floor(Number(c.units) || 1))),
-          unitPrice: Math.max(1, Math.min(1e9, Math.floor(Number(c.unitPrice) || 100))),
-          totalValue: Math.max(1, Math.min(1e12, Math.floor(Number(c.totalValue) || 100))),
-          finishAt: Math.max(0, Math.min(1e13, Math.floor(Number(c.finishAt) || now))),
-          durSec: Math.max(5, Math.min(600, Math.floor(Number(c.durSec) || 20))),
-          completed: Boolean(c.completed),
-        }))
-    : [];
-  const cleanTradeMil: Record<string, number> = {};
-  if (rawIt?.milestonesClaimed && typeof rawIt.milestonesClaimed === 'object') {
-    for (const tm of TRADE_MILESTONES) {
-      if (Number(rawIt.milestonesClaimed[tm.id]) > 0) cleanTradeMil[tm.id] = 1;
-    }
-  }
-  s.intlTrade = {
-    contracts: cleanContracts,
-    completedCount: Math.max(0, Math.min(1_000_000, Math.floor(Number(rawIt?.completedCount) || 0))),
-    exportRevenue: Math.max(0, Math.min(1e14, Math.floor(Number(rawIt?.exportRevenue) || 0))),
-    importSpend: Math.max(0, Math.min(1e14, Math.floor(Number(rawIt?.importSpend) || 0))),
-    importBuffUntil: rawIt?.importBuffUntil ? Math.max(0, Math.min(1e13, Math.floor(Number(rawIt.importBuffUntil)))) : undefined,
-    milestonesClaimed: cleanTradeMil,
-    lastDayKey: typeof rawIt?.lastDayKey === 'string' ? rawIt.lastDayKey.slice(0, 16) : undefined,
-    dailyVolumeUsed: Math.max(0, Math.min(100_000, Math.floor(Number(rawIt?.dailyVolumeUsed) || 0))),
-  };
-
   const rawCh = (raw?.challenges && typeof raw.challenges === 'object' ? raw.challenges : v2Pack?.ch) as Record<string, unknown> | undefined;
   const cleanCh: Record<string, number> = {};
   if (rawCh && typeof rawCh === 'object') {
@@ -1133,6 +1078,7 @@ export function migrateState(
   delete (migrated as unknown as Record<string, unknown>).provinces;
   delete (migrated as unknown as Record<string, unknown>).provBudgetLog;
   delete (migrated as unknown as Record<string, unknown>).provTxs;
+  delete (migrated as unknown as Record<string, unknown>).intlTrade;
   return migrated;
 }
 
@@ -1293,14 +1239,6 @@ export function cleanSavePayload(s: GameState, nowMs = Date.now()): Record<strin
   if (normalized.upgQueue && normalized.upgQueue.length > 0) pack.uq = normalized.upgQueue;
   if (normalized.upgHist && normalized.upgHist.length > 0) pack.uh = normalized.upgHist.slice(0, 20);
   if (normalized.resQueue) pack.rq = normalized.resQueue;
-  if (
-    normalized.intlTrade &&
-    ((normalized.intlTrade.contracts?.length || 0) > 0 ||
-      (normalized.intlTrade.completedCount || 0) > 0 ||
-      Object.keys(normalized.intlTrade.milestonesClaimed || {}).length > 0)
-  ) {
-    pack.it = normalized.intlTrade;
-  }
   if (normalized.challenges && Object.keys(normalized.challenges).length > 0) pack.ch = normalized.challenges;
   if (normalized.megaProjects && normalized.megaProjects.length > 0) pack.mp = normalized.megaProjects;
   if (normalized.mig && Object.keys(normalized.mig).length > 0) pack.mg = normalized.mig;
@@ -1757,7 +1695,6 @@ export function applyOfflineEarnings(
   let working = tickConstructionQueue(s, nowMs).state;
   working = tickUpgradeQueue(working, nowMs).state;
   working = tickResearchQueue(working, nowMs).state;
-  working = tickIntlTradeContracts(working, nowMs).state;
   working = tickLocalMegaProjects(working, nowMs).state;
 
   const clampedT = !working.t || working.t > nowMs + 60_000 ? nowMs : working.t;
@@ -2790,7 +2727,6 @@ export function computeLeaderboardMetrics(p: PlayerProfile) {
   const population = Math.max(1, Math.round(Number(p.pop) || (48 + Math.round(bldgs * 1.4))));
   const researchProg = Math.max(0, Math.round(Number(p.techCount) || Math.floor(rankNum * 1.6)));
   const megaProjects = Math.max(0, Math.round(Number(p.megaCount) || Math.floor(rankNum / 4)));
-  const tradePerf = Math.max(0, Math.round(Number(p.tradeScore) || (cashTraded + trades * 50_000)));
   const stability = Math.max(0, Math.min(100, Math.round((Number(p.stability) || Math.min(96, 55 + rankNum * 1.5)) * 10) / 10));
 
   return {
@@ -2805,7 +2741,6 @@ export function computeLeaderboardMetrics(p: PlayerProfile) {
     population,
     researchProg,
     megaProjects,
-    tradePerf,
     stability,
   };
 }
@@ -2951,7 +2886,6 @@ export {
   applyStartBuildingUpgrade,
   applyStartLocalMegaProject,
   applyStartResearch,
-  applyStartTradeContract,
   buildingCost,
   bulkBuildingCost,
   canAdvanceLocalMegaProjectStage,
@@ -2965,11 +2899,9 @@ export {
   canStartBuildingUpgrade,
   canStartLocalMegaProject,
   canStartResearch,
-  canStartTradeContract,
   claimChallenge,
   claimLocalMegaProject,
   claimLocalMegaProjectStageMilestone,
-  claimTradeMilestone,
   computeEconomySnapshot,
   currentWorldEvent,
   extractFiscalDraft,
@@ -2988,7 +2920,6 @@ export {
   getFiscalCommitCost,
   getFiscalCooldownLeftMs,
   getGovDefinition,
-  getIntlTradeCapacity,
   getLocalMegaProjectStageQuote,
   getNationalDecisionCooldownLeftSec,
   getPolicyCooldownLeftMs,
@@ -3004,7 +2935,6 @@ export {
   getTechMaintReduction,
   getTechResearchSpeedBonus,
   getTechTradeBonus,
-  getTradeGoodQuote,
   getUpgradeQueue,
   gxAverageCondition,
   gxHappinessMod,
@@ -3022,7 +2952,6 @@ export {
   taxInfo,
   techCount,
   tickConstructionQueue,
-  tickIntlTradeContracts,
   tickLocalMegaProjects,
   tickResearchQueue,
   tickUpgradeQueue,

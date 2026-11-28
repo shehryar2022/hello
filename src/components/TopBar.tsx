@@ -126,6 +126,34 @@ export const TopBar = React.memo<TopBarProps>(({
       </div>
     </header>
   );
+}, (prev, next) => {
+  if (
+    prev.uid !== next.uid ||
+    prev.pubProfile?.username !== next.pubProfile?.username ||
+    prev.pubProfile?.id !== next.pubProfile?.id ||
+    prev.rankPosition !== next.rankPosition ||
+    prev.unreadNotifs !== next.unreadNotifs ||
+    prev.previewFrameId !== next.previewFrameId ||
+    prev.previewNameEffectId !== next.previewNameEffectId ||
+    prev.onOpenProfile !== next.onOpenProfile ||
+    prev.onOpenSettings !== next.onOpenSettings ||
+    prev.onOpenNotifications !== next.onOpenNotifications ||
+    prev.onOpenAuth !== next.onOpenAuth
+  ) {
+    return false;
+  }
+  const p = prev.state;
+  const n = next.state;
+  return (
+    Math.floor(p.day) === Math.floor(n.day) &&
+    p.rank === n.rank &&
+    Math.floor(p.cash) === Math.floor(n.cash) &&
+    Math.floor(p.gems) === Math.floor(n.gems) &&
+    p.country?.[0] === n.country?.[0] &&
+    p.eqStk === n.eqStk &&
+    p.cosEq === n.cosEq &&
+    p.cos === n.cos
+  );
 });
 
 interface NavBarProps {

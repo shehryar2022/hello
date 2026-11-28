@@ -105,7 +105,6 @@ export const QuestsTab: React.FC<QuestsTabProps> = memo(({
     p.stk === n.stk &&
     p.tech === n.tech &&
     p.techLvls === n.techLvls &&
-    p.intlTrade === n.intlTrade &&
     p.upgHist === n.upgHist &&
     p.megaProjects === n.megaProjects &&
     p.diplomacy === n.diplomacy &&

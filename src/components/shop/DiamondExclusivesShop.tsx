@@ -563,7 +563,7 @@ export const DiamondExclusivesShop = memo(function DiamondExclusivesShop({
                         <span>+{inspectedLandmark.incomePctBonus}% National Income</span>
                         <span>+{inspectedLandmark.hapBonus} Happiness</span>
                         {inspectedLandmark.tradeBonusPct > 0 && (
-                          <span>+{inspectedLandmark.tradeBonusPct}% Trade Bonus</span>
+                          <span>+{inspectedLandmark.tradeBonusPct}% Export &amp; Treaty Bonus</span>
                         )}
                       </div>
                       <div className="dx-landmark-insp-acts">
@@ -659,7 +659,7 @@ export const DiamondExclusivesShop = memo(function DiamondExclusivesShop({
                             </div>
                             <small className="dx-portrait-sub">
                               +{asset.incomePctBonus}% Inc · +{asset.hapBonus} Hap
-                              {asset.tradeBonusPct > 0 ? ` · +${asset.tradeBonusPct}% Trade` : ''}
+                              {asset.tradeBonusPct > 0 ? ` · +${asset.tradeBonusPct}% Export` : ''}
                             </small>
                             <p className="dx-portrait-desc">{asset.desc}</p>
 

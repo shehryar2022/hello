@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   createUserWithEmailAndPassword,
   getRedirectResult,
@@ -32,17 +32,37 @@ import {
   SettingsModal,
   type DialogConfig,
 } from './components/modals/GameModals';
-import { GiftTableModal } from './components/modals/GiftTableModal';
 import { UpdateRequiredModal } from './components/modals/UpdateRequiredModal';
 import { NavBar, TopBar } from './components/TopBar';
 import { BuildTab } from './components/tabs/BuildTab';
-import { GiftsTab } from './components/tabs/GiftsTab';
-import { GovtTab } from './components/tabs/GovtTab';
-import { PlayersTab } from './components/tabs/PlayersTab';
-import { PolicyTab } from './components/tabs/PolicyTab';
-import { QuestsTab } from './components/tabs/QuestsTab';
-import { ShopTab } from './components/tabs/ShopTab';
-import { StickersTab } from './components/tabs/StickersTab';
+
+const GiftTableModal = lazy(() =>
+  import('./components/modals/GiftTableModal').then((m) => ({ default: m.GiftTableModal })),
+);
+const GiftsTab = lazy(() =>
+  import('./components/tabs/GiftsTab').then((m) => ({ default: m.GiftsTab })),
+);
+const GovtTab = lazy(() =>
+  import('./components/tabs/GovtTab').then((m) => ({ default: m.GovtTab })),
+);
+const PlayersTab = lazy(() =>
+  import('./components/tabs/PlayersTab').then((m) => ({ default: m.PlayersTab })),
+);
+const PolicyTab = lazy(() =>
+  import('./components/tabs/PolicyTab').then((m) => ({ default: m.PolicyTab })),
+);
+const QuestsTab = lazy(() =>
+  import('./components/tabs/QuestsTab').then((m) => ({ default: m.QuestsTab })),
+);
+const ShopTab = lazy(() =>
+  import('./components/tabs/ShopTab').then((m) => ({ default: m.ShopTab })),
+);
+const StickersTab = lazy(() =>
+  import('./components/tabs/StickersTab').then((m) => ({ default: m.StickersTab })),
+);
+const AssistantChat = lazy(() =>
+  import('./components/AssistantChat').then((m) => ({ default: m.AssistantChat })),
+);
 import {
   buildInitialCloudState,
   buildOnboardingSeedState,
@@ -146,8 +166,6 @@ import {
   SUBSCRIPTIONS,
   TAB_META,
   TECH_TREE,
-  TRADE_GOODS,
-  TRADE_MILESTONES,
   WEEKLY_MISSIONS,
 } from './game/constants';
 import {
@@ -190,7 +208,6 @@ import {
   applyStartBuildingUpgrade,
   applyStartLocalMegaProject,
   applyStartResearch,
-  applyStartTradeContract,
   applyUnlockTech,
   buyStickerCrate,
   calculateGdp,
@@ -203,7 +220,6 @@ import {
   claimLocalMegaProjectStageMilestone,
   claimMilestone,
   claimSubscriptionDaily,
-  claimTradeMilestone,
   cleanStickersMap,
   computeDailyAndOfflineChecks,
   computeEconomySnapshot,
@@ -232,7 +248,6 @@ import {
   targetApproval,
   targetHappiness,
   tickConstructionQueue,
-  tickIntlTradeContracts,
   tickLocalMegaProjects,
   tickResearchQueue,
   tickResourceStockpiles,
@@ -281,7 +296,6 @@ import type {
   ShopSubTab,
   SubscriptionTierId,
   TabId,
-  TradeGoodId,
   TradeOffer,
 } from './game/types';
 
@@ -2176,7 +2190,6 @@ export default function App() {
       const queueCompleted = tickConstructionQueue(curSnap, nowSrv).completed;
       const upgradeCompleted = tickUpgradeQueue(curSnap, nowSrv).completed;
       const researchCompleted = tickResearchQueue(curSnap, nowSrv).completedName;
-      const tradeSettled = tickIntlTradeContracts(curSnap, nowSrv).settled;
       const megaCompleted = tickLocalMegaProjects(curSnap, nowSrv).finishedTypes;
       const preRolledDyn = tickCountRef.current % 15 === 0 ? rollDynamicEventIfDue(curSnap, nowSrv) : curSnap;
       const newDynEvent =
@@ -2341,7 +2354,6 @@ export default function App() {
         let nextSim = tickConstructionQueue(nextNational, nowSrv).state;
         nextSim = tickUpgradeQueue(nextSim, nowSrv).state;
         nextSim = tickResearchQueue(nextSim, nowSrv).state;
-        nextSim = tickIntlTradeContracts(nextSim, nowSrv).state;
         nextSim = tickLocalMegaProjects(nextSim, nowSrv).state;
         nextSim = tickResourceStockpiles(nextSim, 1);
         if (tickCountRef.current % 15 === 0) {
@@ -2368,19 +2380,6 @@ export default function App() {
         addToast(`Research completed: ${researchCompleted}!`);
         playSfx('win', !!curSnap.set.sfx);
         scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
-      }
-
-      if (tradeSettled.length > 0) {
-        const expTotal = tradeSettled
-          .filter((c) => c.direction === 'export')
-          .reduce((acc, c) => acc + c.totalValue, 0);
-        addToast(
-          expTotal > 0
-            ? `Trade shipment settled (+₨ ${formatNumber(expTotal)})!`
-            : `Import shipment arrived (+3m market supply boost)!`,
-        );
-        playSfx('coin', !!curSnap.set.sfx);
-        scheduleCloudSync(SYNC_COALESCE_DEBOUNCE_MS);
       }
 
       if (megaCompleted.length > 0) {
@@ -3126,53 +3125,6 @@ export default function App() {
       });
       scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
       addToast(`Stage ${res.stage} milestone claimed! +₨ ${formatNumber(res.coinsAdded)} & +${res.gemsAdded} Diamonds`);
-    },
-    [isGameplayBlocked, addToast, saveLocal, scheduleCloudSync],
-  );
-
-  const handleStartTradeContract = useCallback(
-    (goodId: TradeGoodId, partner: string, direction: 'export' | 'import', units: number) => {
-      if (isGameplayBlocked()) return;
-      const nowSrv = Date.now() + serverOffsetMsRef.current;
-      const res = applyStartTradeContract(stateRef.current, goodId, partner, direction, units, nowSrv);
-      if (!res.ok || !res.contract) {
-        if (res.reason) addToast(res.reason);
-        return;
-      }
-      stateRef.current = res.state;
-      saveLocal(res.state);
-      playSfx('buy', !!res.state.set.sfx);
-      triggerBuzz(14, !!res.state.set.vib);
-      setState((prev) => {
-        const recheck = applyStartTradeContract(prev, goodId, partner, direction, units, nowSrv);
-        return recheck.ok ? recheck.state : prev;
-      });
-      scheduleCloudSync(SYNC_COALESCE_DEBOUNCE_MS);
-      const goodName = TRADE_GOODS.find((g) => g.id === goodId)?.name || goodId;
-      addToast(`${direction === 'export' ? 'Export' : 'Import'} dispatched: ${units}× ${goodName} (${res.contract.durSec}s)`);
-    },
-    [isGameplayBlocked, addToast, saveLocal, scheduleCloudSync],
-  );
-
-  const handleClaimTradeMilestone = useCallback(
-    (milestoneId: string) => {
-      if (isGameplayBlocked()) return;
-      const res = claimTradeMilestone(stateRef.current, milestoneId);
-      if (!res.ok) {
-        if (res.reason) addToast(res.reason);
-        return;
-      }
-      stateRef.current = res.state;
-      saveLocal(res.state);
-      playSfx('win', !!res.state.set.sfx);
-      triggerBuzz(18, !!res.state.set.vib);
-      setState((prev) => {
-        const recheck = claimTradeMilestone(prev, milestoneId);
-        return recheck.ok ? recheck.state : prev;
-      });
-      scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
-      const label = TRADE_MILESTONES.find((m) => m.id === milestoneId)?.label || 'Trade Milestone';
-      addToast(`${label} claimed! +₨ ${formatNumber(res.rewardCoins)} & +${res.rewardGems} Diamonds`);
     },
     [isGameplayBlocked, addToast, saveLocal, scheduleCloudSync],
   );
@@ -5088,6 +5040,7 @@ export default function App() {
   );
   const handleOpenErrorLog = useCallback(() => setErrorLogOpen(true), []);
   const handleCloseErrorLog = useCallback(() => setErrorLogOpen(false), []);
+  const handleCloseUnlockModal = useCallback(() => setUnlockModal(null), []);
   const handleOpenAuthFromSettings = useCallback(() => {
     setSettingsOpen(false);
     if (uidRef.current) openOwnProfile();
@@ -5494,138 +5447,150 @@ export default function App() {
               />
             )}
             {tab === 'gov' && (
-              <GovtTab
-                state={state}
-                subTab={govtSubTab}
-                uid={uid}
-                projects={projects}
-                liveProjectProgress={liveProjectProgress}
-                serverOffsetMs={serverOffsetMs}
-                isUserActive={state.t - lastActivityRef.current < 120_000}
-                onChangeSubTab={setGovtSubTab}
-                onFixInfra={handleFixInfra}
-                onUpgradeBuilding={handleUpgradeBuilding}
-                onStartProject={handleStartProjectCb}
-                onPayProjectStage={handlePayProjectStageCb}
-                onUnlockTech={handleUnlockTech}
-                onStartResearch={handleStartResearch}
-                onStartLocalMegaProject={handleStartLocalMegaProject}
-                onAdvanceLocalMegaProjectStage={handleAdvanceLocalMegaProjectStage}
-                onClaimLocalMegaProjectStageMilestone={handleClaimLocalMegaProjectStageMilestone}
-                onClaimLocalMegaProject={handleClaimLocalMegaProject}
-                onStartTradeContract={handleStartTradeContract}
-                onClaimTradeMilestone={handleClaimTradeMilestone}
-                onEnactDecision={handleEnactDecision}
-                onBorrowBond={handleBorrowBond}
-                onRepayBond={handleRepayBond}
-                onSendEnvoy={handleSendEnvoy}
-                onSignTreaty={handleSignTreaty}
-                onResolveDynamicEvent={handleResolveDynamicEvent}
-              />
+              <Suspense fallback={<div className="tab-loading">Loading Governance…</div>}>
+                <GovtTab
+                  state={state}
+                  subTab={govtSubTab}
+                  uid={uid}
+                  projects={projects}
+                  liveProjectProgress={liveProjectProgress}
+                  serverOffsetMs={serverOffsetMs}
+                  isUserActive={state.t - lastActivityRef.current < 120_000}
+                  onChangeSubTab={setGovtSubTab}
+                  onFixInfra={handleFixInfra}
+                  onUpgradeBuilding={handleUpgradeBuilding}
+                  onStartProject={handleStartProjectCb}
+                  onPayProjectStage={handlePayProjectStageCb}
+                  onUnlockTech={handleUnlockTech}
+                  onStartResearch={handleStartResearch}
+                  onStartLocalMegaProject={handleStartLocalMegaProject}
+                  onAdvanceLocalMegaProjectStage={handleAdvanceLocalMegaProjectStage}
+                  onClaimLocalMegaProjectStageMilestone={handleClaimLocalMegaProjectStageMilestone}
+                  onClaimLocalMegaProject={handleClaimLocalMegaProject}
+                  onEnactDecision={handleEnactDecision}
+                  onBorrowBond={handleBorrowBond}
+                  onRepayBond={handleRepayBond}
+                  onSendEnvoy={handleSendEnvoy}
+                  onSignTreaty={handleSignTreaty}
+                  onResolveDynamicEvent={handleResolveDynamicEvent}
+                />
+              </Suspense>
             )}
             {tab === 'policy' && (
-              <PolicyTab
-                state={state}
-                uid={uid}
-                serverOffsetMs={serverOffsetMs}
-                onCommitFiscalReform={handleCommitFiscalReform}
-                onChangePolicyStance={handleChangePolicyStance}
-                onSetBuildingPolicy={handleSetBuildingPolicy}
-                onChangeGov={handleChangeGov}
-                onResetGame={handleResetGame}
-                onSaveCloudNow={handleSaveCloudNow}
-              />
+              <Suspense fallback={<div className="tab-loading">Loading Policies…</div>}>
+                <PolicyTab
+                  state={state}
+                  uid={uid}
+                  serverOffsetMs={serverOffsetMs}
+                  onCommitFiscalReform={handleCommitFiscalReform}
+                  onChangePolicyStance={handleChangePolicyStance}
+                  onSetBuildingPolicy={handleSetBuildingPolicy}
+                  onChangeGov={handleChangeGov}
+                  onResetGame={handleResetGame}
+                  onSaveCloudNow={handleSaveCloudNow}
+                />
+              </Suspense>
             )}
             {tab === 'rivals' && (
-              <PlayersTab
-                state={state}
-                uid={uid}
-                ready={cloudReady}
-                subTab={playersSubTab}
-                leaderboard={leaderboard}
-                lbLoaded={lbLoaded}
-                serverOffsetMs={serverOffsetMs}
-                globalChat={globalChat}
-                dmMessages={dmMessages}
-                dmRecipient={dmRecipient}
-                recentDms={recentDms}
-                onChangeSubTab={setPlayersSubTab}
-                onOpenLogin={handleOpenLoginGate}
-                onOpenProfile={handleOpenPlayerProfileCb}
-                onStartGift={handleStartGiftCb}
-                onOpenDm={handleOpenDm}
-                onBackDm={handleBackDm}
-                onSendGlobalChat={handleSendGlobalChat}
-                onSendDm={handleSendDm}
-              />
+              <Suspense fallback={<div className="tab-loading">Loading Players…</div>}>
+                <PlayersTab
+                  state={state}
+                  uid={uid}
+                  ready={cloudReady}
+                  subTab={playersSubTab}
+                  leaderboard={leaderboard}
+                  lbLoaded={lbLoaded}
+                  serverOffsetMs={serverOffsetMs}
+                  globalChat={globalChat}
+                  dmMessages={dmMessages}
+                  dmRecipient={dmRecipient}
+                  recentDms={recentDms}
+                  onChangeSubTab={setPlayersSubTab}
+                  onOpenLogin={handleOpenLoginGate}
+                  onOpenProfile={handleOpenPlayerProfileCb}
+                  onStartGift={handleStartGiftCb}
+                  onOpenDm={handleOpenDm}
+                  onBackDm={handleBackDm}
+                  onSendGlobalChat={handleSendGlobalChat}
+                  onSendDm={handleSendDm}
+                />
+              </Suspense>
             )}
             {tab === 'stickers' && (
-              <StickersTab
-                state={state}
-                serverOffsetMs={serverOffsetMs}
-                onFuseSticker={handleFuseSticker}
-                onBuyCrate={handleBuyStickerCrate}
-                onBuyStickerWithDiamonds={handleBuyStickerWithDiamonds}
-                onEquipSticker={handleEquipSticker}
-              />
+              <Suspense fallback={<div className="tab-loading">Loading Stickers…</div>}>
+                <StickersTab
+                  state={state}
+                  serverOffsetMs={serverOffsetMs}
+                  onFuseSticker={handleFuseSticker}
+                  onBuyCrate={handleBuyStickerCrate}
+                  onBuyStickerWithDiamonds={handleBuyStickerWithDiamonds}
+                  onEquipSticker={handleEquipSticker}
+                />
+              </Suspense>
             )}
             {tab === 'trade' && (
-              <GiftsTab
-                uid={uid}
-                ready={cloudReady}
-                subTab={giftsSubTab}
-                trades={trades}
-                leaderboard={leaderboard}
-                sentToday={sentToday}
-                nowSrvMs={giftsNowSrvMs}
-                onChangeSubTab={setGiftsSubTab}
-                onOpenLogin={handleOpenLoginGate}
-                onOpenGiftCompose={handleOpenGiftCompose}
-                onOpenGiftReview={handleOpenGiftReview}
-                onAcceptTrade={handleAcceptTrade}
-                onRejectTrade={handleRejectTrade}
-                onCancelTrade={handleCancelTrade}
-                onSearchPlayers={handleSearchPlayers}
-              />
+              <Suspense fallback={<div className="tab-loading">Loading Gifting…</div>}>
+                <GiftsTab
+                  uid={uid}
+                  ready={cloudReady}
+                  subTab={giftsSubTab}
+                  trades={trades}
+                  leaderboard={leaderboard}
+                  sentToday={sentToday}
+                  nowSrvMs={giftsNowSrvMs}
+                  onChangeSubTab={setGiftsSubTab}
+                  onOpenLogin={handleOpenLoginGate}
+                  onOpenGiftCompose={handleOpenGiftCompose}
+                  onOpenGiftReview={handleOpenGiftReview}
+                  onAcceptTrade={handleAcceptTrade}
+                  onRejectTrade={handleRejectTrade}
+                  onCancelTrade={handleCancelTrade}
+                  onSearchPlayers={handleSearchPlayers}
+                />
+              </Suspense>
             )}
             {tab === 'quest' && (
-              <QuestsTab
-                state={state}
-                dayKey={dayKey}
-                weekKey={weekKey}
-                rankPosition={rankPosition}
-                serverOffsetMs={serverOffsetMs}
-                onClaimDailySlot={handleClaimDailySlot}
-                onClaimDailyQuest={handleClaimDailyQuest}
-                onClaimWeekly={handleClaimWeeklyMission}
-                onClaimAchievement={handleClaimAchievement}
-                onClaimChallenge={handleClaimChallenge}
-                onClaimMilestone={handleClaimMilestone}
-              />
+              <Suspense fallback={<div className="tab-loading">Loading Rewards…</div>}>
+                <QuestsTab
+                  state={state}
+                  dayKey={dayKey}
+                  weekKey={weekKey}
+                  rankPosition={rankPosition}
+                  serverOffsetMs={serverOffsetMs}
+                  onClaimDailySlot={handleClaimDailySlot}
+                  onClaimDailyQuest={handleClaimDailyQuest}
+                  onClaimWeekly={handleClaimWeeklyMission}
+                  onClaimAchievement={handleClaimAchievement}
+                  onClaimChallenge={handleClaimChallenge}
+                  onClaimMilestone={handleClaimMilestone}
+                />
+              </Suspense>
             )}
             {tab === 'shop' && (
-              <ShopTab
-                state={state}
-                subTab={shopSubTab}
-                dayKey={dayKey}
-                serverOffsetMs={serverOffsetMs}
-                username={pubProfile?.username || state.country[1] || 'Leader'}
-                countryCode={state.country[0]}
-                previewLoadout={previewLoadout}
-                onChangeSubTab={setShopSubTab}
-                onBuyRank={handleBuyRank}
-                onBuySubscription={handleBuySubscription}
-                onClaimSubDaily={handleClaimSubDaily}
-                onBuyBooster={handleBuyBooster}
-                onTogglePreviewCosmetic={handleTogglePreviewCosmetic}
-                onCancelCosmeticPreview={handleCancelCosmeticPreview}
-                onResetCosmeticPreview={handleResetCosmeticPreview}
-                onPreviewLandmarkInCity={handlePreviewLandmarkInCity}
-                onBuyCosmeticItem={handleBuyCosmeticItem}
-                onBuyCosmeticBundle={handleBuyCosmeticBundle}
-                onEquipCosmetic={handleEquipCosmetic}
-                onSelectTheme={handleSelectTheme}
-              />
+              <Suspense fallback={<div className="tab-loading">Loading Shop…</div>}>
+                <ShopTab
+                  state={state}
+                  subTab={shopSubTab}
+                  dayKey={dayKey}
+                  serverOffsetMs={serverOffsetMs}
+                  username={pubProfile?.username || state.country[1] || 'Leader'}
+                  countryCode={state.country[0]}
+                  previewLoadout={previewLoadout}
+                  onChangeSubTab={setShopSubTab}
+                  onBuyRank={handleBuyRank}
+                  onBuySubscription={handleBuySubscription}
+                  onClaimSubDaily={handleClaimSubDaily}
+                  onBuyBooster={handleBuyBooster}
+                  onTogglePreviewCosmetic={handleTogglePreviewCosmetic}
+                  onCancelCosmeticPreview={handleCancelCosmeticPreview}
+                  onResetCosmeticPreview={handleResetCosmeticPreview}
+                  onPreviewLandmarkInCity={handlePreviewLandmarkInCity}
+                  onBuyCosmeticItem={handleBuyCosmeticItem}
+                  onBuyCosmeticBundle={handleBuyCosmeticBundle}
+                  onEquipCosmetic={handleEquipCosmetic}
+                  onSelectTheme={handleSelectTheme}
+                />
+              </Suspense>
             )}
           </div>
         </div>
@@ -5794,70 +5759,83 @@ export default function App() {
       />
 
       {giftModal && uid && (
-        <GiftTableModal
-          mode={giftModal.mode}
-          state={state}
-          uid={uid}
-          myName={pubProfile?.username || 'You'}
-          myCountryCode={state.country[0]}
-          target={giftModal.target}
-          trade={giftModal.trade}
-          serverOffsetMs={serverOffsetMs}
-          onClose={handleCloseGiftModal}
-          onSendGift={async (payload) => {
-            const currentUid = uidRef.current;
-            const capturedSeq = authSeqRef.current;
-            if (!currentUid) return false;
-            try {
-              if (!serverTimeVerifiedRef.current && db) {
-                const sesRef = doc(db, 'players', currentUid, 'private', 'session');
-                await setDoc(sesRef, { sid: sidRef.current, t: serverTimestamp() });
-                const sesSnap = await getDocFromServer(sesRef).catch(() => null);
+        <Suspense fallback={null}>
+          <GiftTableModal
+            mode={giftModal.mode}
+            state={state}
+            uid={uid}
+            myName={pubProfile?.username || 'You'}
+            myCountryCode={state.country[0]}
+            target={giftModal.target}
+            trade={giftModal.trade}
+            serverOffsetMs={serverOffsetMs}
+            onClose={handleCloseGiftModal}
+            onSendGift={async (payload) => {
+              const currentUid = uidRef.current;
+              const capturedSeq = authSeqRef.current;
+              if (!currentUid) return false;
+              try {
+                if (!serverTimeVerifiedRef.current && db) {
+                  const sesRef = doc(db, 'players', currentUid, 'private', 'session');
+                  await setDoc(sesRef, { sid: sidRef.current, t: serverTimestamp() });
+                  const sesSnap = await getDocFromServer(sesRef).catch(() => null);
+                  if (!isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
+                    return false;
+                  }
+                  if (sesSnap && sesSnap.exists()) {
+                    const srvMs = timestampToMs(sesSnap.data()?.t);
+                    if (srvMs > 0) updateServerOffset(srvMs);
+                  }
+                }
+                if (pendingDirtyRef.current || cloudSyncBusyRef.current) {
+                  await performCloudSync(true);
+                }
                 if (!isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
                   return false;
                 }
-                if (sesSnap && sesSnap.exists()) {
-                  const srvMs = timestampToMs(sesSnap.data()?.t);
-                  if (srvMs > 0) updateServerOffset(srvMs);
+                await getWriteQueue(currentUid, capturedSeq).enqueue(() =>
+                  createGiftOffer({
+                    ...payload,
+                    sid: sidRef.current,
+                    serverOffsetMs: serverOffsetMsRef.current,
+                    onKicked: handleKicked,
+                  }),
+                );
+                if (isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
+                  addToast('Gift sent!');
                 }
-              }
-              if (pendingDirtyRef.current || cloudSyncBusyRef.current) {
-                await performCloudSync(true);
-              }
-              if (!isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
+                return true;
+              } catch (err) {
+                if (isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
+                  recordFirestoreError(err, OperationType.CREATE, 'trades');
+                  addToast(formatFirebaseError(err));
+                }
                 return false;
               }
-              await getWriteQueue(currentUid, capturedSeq).enqueue(() =>
-                createGiftOffer({
-                  ...payload,
-                  sid: sidRef.current,
-                  serverOffsetMs: serverOffsetMsRef.current,
-                  onKicked: handleKicked,
-                }),
-              );
-              if (isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
-                addToast('Gift sent!');
-              }
-              return true;
-            } catch (err) {
-              if (isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
-                recordFirestoreError(err, OperationType.CREATE, 'trades');
-                addToast(formatFirebaseError(err));
-              }
-              return false;
-            }
-          }}
-          onAcceptTrade={handleAcceptTrade}
-          onRejectTrade={handleRejectTrade}
-          onCancelTrade={handleCancelTrade}
-        />
+            }}
+            onAcceptTrade={handleAcceptTrade}
+            onRejectTrade={handleRejectTrade}
+            onCancelTrade={handleCancelTrade}
+          />
+        </Suspense>
+      )}
+
+      {!gateOpen && !needsOnboarding && (
+        <Suspense fallback={null}>
+          <AssistantChat
+            uid={uid}
+            countryName={state.country?.[1] || state.country?.[0] || 'Republic'}
+            rank={state.rank}
+            onOpenAuth={handleOpenAuth}
+          />
+        </Suspense>
       )}
 
       <DialogModal dialog={dialog} onClose={handleCloseDialog} />
       <UnlockCelebrationModal
         info={unlockModal}
         hasFanfare={equippedCosmetics.anim === 'anim_celebration'}
-        onClose={() => setUnlockModal(null)}
+        onClose={handleCloseUnlockModal}
       />
     </>
   );

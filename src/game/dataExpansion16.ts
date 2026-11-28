@@ -7,7 +7,6 @@ import type {
   ResourceId,
   TechCategory,
   TechDef,
-  TradeGoodDef,
 } from './types';
 
 export type Part16ProjectType =
@@ -3220,21 +3219,6 @@ export const NEW_TECHS_16: TechDef[] = [
   { id: 'entangled_quantum_internet', n: 'Sovereign Quantum Internet', cat: 'quantum', cost: 260_000_000, reqBuildings: 230, reqLabBuilding: 'cryogenic_quantum_foundry', maxLevel: 3, durSec: 225, prereq: ['quantum_materials_sim'], incomeBonusPct: 6, tradeBonusPct: 10, d: 'Physics-secured entanglement network linking global clearinghouses.', effectLabel: '+6% income · +10% trade/lvl' },
 ];
 
-// ==================== 16.4: +10 INTERNATIONAL COMMODITIES (-> 18 TOTAL) ====================
-// Note: importPrice strictly >= Math.ceil(exportPrice * 1.55) to prevent arbitrage exploits!
-export const EXTRA_TRADE_GOODS_16: TradeGoodDef[] = [
-  { id: 'oil', name: 'Crude Oil', icon: '🛢️', baseExportPrice: 4_800, baseImportPrice: 7_600, unitLabel: 'bbl', sectorHint: 'industry', minRank: 3, effectLabel: 'Powers refineries & freight · import eases fuel deficit' },
-  { id: 'natural_gas', name: 'Natural Gas', icon: '🔥', baseExportPrice: 3_600, baseImportPrice: 5_750, unitLabel: 'mcf', sectorHint: 'energy', minRank: 3, effectLabel: 'Baseload thermal & chemical feedstock' },
-  { id: 'cement', name: 'Portland Cement', icon: '🧱', baseExportPrice: 3_100, baseImportPrice: 4_950, unitLabel: 'tons', sectorHint: 'industry', minRank: 2, effectLabel: 'Heavy urban & highway construction supply' },
-  { id: 'food', name: 'Processed Food', icon: '🍞', baseExportPrice: 2_850, baseImportPrice: 4_550, unitLabel: 'tons', sectorHint: 'agriculture', minRank: 2, effectLabel: 'Value-added nutrition exports · stabilizes living costs' },
-  { id: 'vehicles', name: 'Vehicles & EVs', icon: '🚗', baseExportPrice: 28_500, baseImportPrice: 45_600, unitLabel: 'units', sectorHint: 'industry', minRank: 9, effectLabel: 'High-ticket automotive & EV fleet trade' },
-  { id: 'chemicals', name: 'Industrial Chemicals', icon: '⚗️', baseExportPrice: 6_200, baseImportPrice: 9_900, unitLabel: 'drums', sectorHint: 'industry', minRank: 6, effectLabel: 'Critical inputs for pharma, fabs & batteries' },
-  { id: 'fertilizers', name: 'Agro Fertilizers', icon: '🧪', baseExportPrice: 4_200, baseImportPrice: 6_700, unitLabel: 'tons', sectorHint: 'agriculture', minRank: 4, effectLabel: 'Multiplies farm harvest surpluses worldwide' },
-  { id: 'construction_materials', name: 'Construction Materials', icon: '🏗️', baseExportPrice: 5_400, baseImportPrice: 8_600, unitLabel: 'tons', sectorHint: 'infrastructure', minRank: 4, effectLabel: 'Pre-fab trusses, glass & mega-project inputs' },
-  { id: 'agri_products', name: 'Specialty Agri Exports', icon: '🥗', baseExportPrice: 3_900, baseImportPrice: 6_250, unitLabel: 'crates', sectorHint: 'agriculture', minRank: 3, effectLabel: 'Orchard, dairy & cold-chain export revenue' },
-  { id: 'luxury_goods', name: 'Luxury Atelier Goods', icon: '💎', baseExportPrice: 54_000, baseImportPrice: 86_400, unitLabel: 'cases', sectorHint: 'commercial', minRank: 12, effectLabel: 'Premier prestige exports for affluent global hubs' },
-];
-
 // ==================== 16.8: DIPLOMACY PARTNERS & BILATERAL TREATIES ====================
 export interface DiplomacyPartnerDef16 {
   code: string;
@@ -3438,7 +3422,6 @@ export const NEW_ACHIEVEMENTS_16: AchievementDef[] = [
   { id: 'ach_treaties_6', n: 'Global Treaty Network', tier: 'Diamond', cat: 'diplomacy', desc: 'Ratify all 6 Bilateral Partner Treaties.', f: (s) => (s.diplomacy?.treaties || []).length, goal: 6, rewardGems: 15, rewardCash: 75_000_000 },
   { id: 'ach_res_5000', n: 'Strategic Reserve Vault', tier: 'Silver', cat: 'economy', desc: 'Accumulate 5,000 combined commodity units in national storage.', f: (s) => Math.floor(Object.values(s.resources?.stock || {}).reduce((a, v) => a + (Number(v) || 0), 0)), goal: 5000, rewardGems: 6, rewardCash: 5_000_000 },
   { id: 'ach_bond_repaid', n: 'Sovereign Credit AAA', tier: 'Gold', cat: 'economy', desc: 'Issue and cleanly manage national sovereign bonds (₨ 1M+ borrowed, 0 debt).', f: (s) => ((s.finance?.borrowedTotal || 0) >= 1_000_000 && (s.finance?.debt || 0) <= 1 ? 1 : 0), goal: 1, rewardGems: 8, rewardCash: 10_000_000 },
-  { id: 'ach_trade_100', n: 'Intercontinental Hegemon', tier: 'Diamond', cat: 'diplomacy', desc: 'Complete 100 International Trade contracts.', f: (s) => Math.floor(s.intlTrade?.completedCount || 0), goal: 100, rewardGems: 18, rewardCash: 150_000_000 },
 ];
 
 export const CHALLENGES_16: ChallengeDef[] = [
@@ -3447,5 +3430,4 @@ export const CHALLENGES_16: ChallengeDef[] = [
   { id: 'chal_mega_12', name: '12 Wonders of the Republic', desc: 'Complete 12 National Mega Projects.', tier: 'Grand', f: (s) => (s.megaProjects || []).filter((p) => p.claimed).length, goal: 12, rewardCoins: 140_000_000, rewardGems: 18 },
   { id: 'chal_treaty_4', name: 'Global Alliance Broker', desc: 'Maintain 4 active International Bilateral Treaties.', tier: 'Standard', f: (s) => (s.diplomacy?.treaties || []).length, goal: 4, rewardCoins: 12_000_000, rewardGems: 7 },
   { id: 'chal_pop_500', name: '500M Demographic Anchor', desc: 'Grow your citizen population to 500M.', tier: 'Elite', f: (s) => Math.floor(s.pop || 0), goal: 500, rewardCoins: 42_000_000, rewardGems: 11 },
-  { id: 'chal_trade_75', name: 'Seventy-Five Voyages', desc: 'Fulfill 75 International Trade contracts.', tier: 'Grand', f: (s) => Math.floor(s.intlTrade?.completedCount || 0), goal: 75, rewardCoins: 110_000_000, rewardGems: 15 },
 ];

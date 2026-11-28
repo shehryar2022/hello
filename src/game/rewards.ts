@@ -205,11 +205,11 @@ export function computeReadyAchievementCount(s: GameState): number {
   return count;
 }
 
-// ==================== 20-QUEST DAILY ROTATION POOL ====================
+// ==================== 18-QUEST DAILY ROTATION POOL ====================
 export interface DailyQuestDef {
   id: string;
   t: string;
-  cat: 'build' | 'economy' | 'civic' | 'research' | 'trade';
+  cat: 'build' | 'economy' | 'civic' | 'research';
   f: (s: GameState, ctx?: { rank: number }) => number;
   g: number;
   r: number; // Diamonds
@@ -244,8 +244,6 @@ export const DAILY_QUEST_POOL: readonly DailyQuestDef[] = [
   { id: 'dq_appr_72', t: 'Public Mandate: Maintain 72% Approval', cat: 'civic', f: (s) => Math.floor(s.appr || 0), g: 72, r: 1, coins: 7_500 },
   { id: 'dq_pol_3', t: 'Cabinet Agenda: Enact 3+ National Policies', cat: 'civic', f: totalPoliciesActive, g: 3, r: 1, coins: 8_500 },
   { id: 'dq_pol_8', t: 'Policy Suite: Enact 8+ National Policies', cat: 'civic', f: totalPoliciesActive, g: 8, r: 2, coins: 30_000 },
-  { id: 'dq_trd_1', t: 'Port Clearance: Complete 1+ Trade Contract', cat: 'trade', f: (s) => Math.floor(s.intlTrade?.completedCount || 0), g: 1, r: 1, coins: 9_000 },
-  { id: 'dq_trd_5', t: 'Maritime Envoy: Complete 5+ Trade Contracts', cat: 'trade', f: (s) => Math.floor(s.intlTrade?.completedCount || 0), g: 5, r: 2, coins: 32_000 },
   { id: 'dq_stk_8', t: 'Sticker Collector: Own 8+ Stickers', cat: 'economy', f: totalStickersOwned, g: 8, r: 1, coins: 4_500 },
   { id: 'dq_fuse_2', t: 'Sticker Synthesis: Fuse 2+ Stickers', cat: 'economy', f: (s) => Math.floor(s.fused || 0), g: 2, r: 2, coins: 15_000 },
   { id: 'dq_pop_65', t: 'Growing Nation: Reach 65M Population', cat: 'civic', f: (s) => Math.floor(s.pop || 0), g: 65, r: 1, coins: 10_000 },

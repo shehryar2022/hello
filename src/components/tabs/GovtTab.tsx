@@ -15,9 +15,6 @@ import {
   RESOURCE_CATALOG_16,
   TECH_CATEGORY_META,
   TECH_TREE,
-  TRADE_GOODS,
-  TRADE_MILESTONES,
-  TRADE_PARTNERS,
 } from '../../game/constants';
 import {
   canAdvanceLocalMegaProjectStage,
@@ -26,7 +23,6 @@ import {
   canStartBuildingUpgrade,
   canStartLocalMegaProject,
   canStartResearch,
-  canStartTradeContract,
   computeEconomySnapshot,
   computeNationalDevelopmentIndex,
   computeNationalStability,
@@ -39,13 +35,11 @@ import {
   getDevelopmentDiscount,
   getDiplomacyBonuses,
   getDiplomacyState,
-  getIntlTradeCapacity,
   getLocalMegaProjectStageQuote,
   getProjectSpeedMult,
   getRecommendedTech,
   getResearchCostMult,
   getTechLevel,
-  getTradeGoodQuote,
   getUpgradeQueue,
   gxAverageCondition,
   gxRepairCost,
@@ -62,7 +56,6 @@ import type {
   GovProject,
   ProjectType,
   TechCategory,
-  TradeGoodId,
 } from '../../game/types';
 import { GdpChart } from '../GdpChart';
 import {
@@ -121,13 +114,6 @@ interface GovtTabProps {
   onAdvanceLocalMegaProjectStage?: (projectId: string) => void;
   onClaimLocalMegaProjectStageMilestone?: (projectId: string) => void;
   onClaimLocalMegaProject?: (projectId: string) => void;
-  onStartTradeContract?: (
-    goodId: TradeGoodId,
-    partner: string,
-    direction: 'export' | 'import',
-    units: number,
-  ) => void;
-  onClaimTradeMilestone?: (milestoneId: string) => void;
   onEnactDecision?: (decisionId: string, e: React.MouseEvent<HTMLButtonElement>) => void;
   onBorrowBond?: (amount: number) => void;
   onRepayBond?: (amount: number) => void;
@@ -155,8 +141,6 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
   onAdvanceLocalMegaProjectStage,
   onClaimLocalMegaProjectStageMilestone,
   onClaimLocalMegaProject,
-  onStartTradeContract,
-  onClaimTradeMilestone,
   onEnactDecision,
   onBorrowBond,
   onRepayBond,
@@ -188,10 +172,6 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
     () => NATIONAL_DECISIONS.filter((d) => canEnactNationalDecision(state, d, nowSrv).ok).length,
     [state, nowSrv],
   );
-  const activeTradeContracts = useMemo(
-    () => (state.intlTrade?.contracts || []).filter((c) => !c.completed),
-    [state.intlTrade?.contracts],
-  );
   const upgQueue = useMemo(() => getUpgradeQueue(state), [state]);
   const techRec = useMemo(() => getRecommendedTech(state), [state]);
   const ownedBuildings = useMemo(() => totalBuildings(state), [state]);
@@ -204,9 +184,6 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
   const [techCat, setTechCat] = useState<'all' | TechCategory>('all');
   const [techSearch, setTechSearch] = useState<string>('');
   const [techStatus, setTechStatus] = useState<'all' | 'ready' | 'unlocked'>('all');
-  const [tradePartner, setTradePartner] = useState<string>(TRADE_PARTNERS[0]?.code || 'AE');
-  const [tradeUnits, setTradeUnits] = useState<number>(5);
-  const [tradeSearch, setTradeSearch] = useState<string>('');
   const [upgSearch, setUpgSearch] = useState<string>('');
 
   const dismissStorageKey = `cet_cleared_proj_${uid || 'offline'}`;
@@ -265,11 +242,6 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
           <FlaskConical size={14} />
           <span>Research Lab</span>
           {readyTechCount > 0 && <em>{readyTechCount}</em>}
-        </button>
-        <button type="button" className={subTab === 'intl_trade' ? 'on' : ''} onClick={() => onChangeSubTab('intl_trade')}>
-          <Globe size={14} />
-          <span>Intl Trade</span>
-          {activeTradeContracts.length > 0 && <em>{activeTradeContracts.length}</em>}
         </button>
         <button type="button" className={subTab === 'ecosystem' ? 'on' : ''} onClick={() => onChangeSubTab('ecosystem')}>
           <Coins size={14} />
@@ -1032,215 +1004,6 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
         </div>
       )}
 
-      {subTab === 'intl_trade' && (() => {
-        const cap = getIntlTradeCapacity(state);
-        const intl = state.intlTrade || {
-          contracts: [],
-          completedCount: 0,
-          exportRevenue: 0,
-          importSpend: 0,
-          milestonesClaimed: {},
-        };
-        const partnerObj = TRADE_PARTNERS.find((p) => p.code === tradePartner) || TRADE_PARTNERS[0];
-        const clampedUnits = Math.max(1, Math.min(cap.maxUnitsPerOrder, tradeUnits));
-        const importBuffLeft = intl.importBuffUntil && intl.importBuffUntil > nowSrv
-          ? Math.ceil((intl.importBuffUntil - nowSrv) / 1000)
-          : 0;
-        const dipBonus = getDiplomacyBonuses(state);
-        const stockMap = state.resources?.stock || {};
-        const tq = tradeSearch.trim().toLowerCase();
-        const visibleGoods = TRADE_GOODS.filter(
-          (g) => !tq || g.name.toLowerCase().includes(tq) || g.effectLabel.toLowerCase().includes(tq),
-        );
-        return (
-          <div data-testid="intl-trade-view">
-            <div className="tradelim">
-              <span>
-                <Globe size={14} color="#5ccbff" />
-                International Trade Corridor ({TRADE_GOODS.length} Commodities)
-              </span>
-              <b>
-                Slots {activeTradeContracts.length}/{cap.maxConcurrent} · Freight {cap.dailyVolumeUsed}/{cap.dailyVolumeCap}
-                {dipBonus.tradeBonusPct > 0 ? ` · +${dipBonus.tradeBonusPct}% Treaties` : ''}
-              </b>
-            </div>
-
-            <div className="econ-stats" style={{ marginBottom: 10 }}>
-              <div className="econ-tile">
-                <small>Completed Contracts</small>
-                <b style={{ color: 'var(--gold)' }}>{intl.completedCount || 0}</b>
-                <span>Max {cap.maxUnitsPerOrder} units / order</span>
-              </div>
-              <div className="econ-tile">
-                <small>Export Revenue</small>
-                <b style={{ color: 'var(--mint)' }}>₨ {formatNumber(intl.exportRevenue || 0)}</b>
-                <span>Dispatch fee 22% upfront</span>
-              </div>
-              <div className="econ-tile">
-                <small>Import Spend</small>
-                <b style={{ color: 'var(--cy)' }}>₨ {formatNumber(intl.importSpend || 0)}</b>
-                <span>{importBuffLeft > 0 ? `Supply Buff ${importBuffLeft}s` : 'Imports grant morale & supply buff'}</span>
-              </div>
-            </div>
-
-            <div className="gxc" style={{ marginBottom: 10 }}>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-                <b>Trade Partner ({partnerObj.name} · ×{partnerObj.tariffBias.toFixed(2)} export)</b>
-                <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-                  {[1, 5, 10, 20].map((u) => (
-                    <button
-                      key={u}
-                      type="button"
-                      className={`fchip ${clampedUnits === Math.min(cap.maxUnitsPerOrder, u) ? 'on' : ''}`}
-                      onClick={() => setTradeUnits(Math.min(cap.maxUnitsPerOrder, u))}
-                    >
-                      {Math.min(cap.maxUnitsPerOrder, u)} units
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div className="fchips" style={{ marginBottom: 8 }}>
-                {TRADE_PARTNERS.map((p) => (
-                  <button
-                    key={p.code}
-                    type="button"
-                    className={`fchip ${tradePartner === p.code ? 'on' : ''}`}
-                    onClick={() => setTradePartner(p.code)}
-                  >
-                    <span>{p.code} · {p.name}</span>
-                  </button>
-                ))}
-              </div>
-              <input
-                type="search"
-                className="inp"
-                placeholder={`Filter all ${TRADE_GOODS.length} commodities…`}
-                aria-label="Filter trade commodities"
-                value={tradeSearch}
-                onChange={(e) => setTradeSearch(e.target.value)}
-                style={{ marginBottom: 0, padding: '7px 10px', fontSize: 12.5 }}
-              />
-            </div>
-
-            {activeTradeContracts.length > 0 && (
-              <div className="gxc" style={{ marginBottom: 10 }} data-testid="active-trade-contracts">
-                <p style={{ marginBottom: 6 }}><b>Active Freight Shipments</b></p>
-                {activeTradeContracts.map((c) => {
-                  const good = TRADE_GOODS.find((g) => g.id === c.goodId);
-                  const leftMs = Math.max(0, c.finishAt - nowSrv);
-                  const pct = Math.max(5, Math.min(100, Math.round(100 - (leftMs / Math.max(1000, c.durSec * 1000)) * 100)));
-                  return (
-                    <div key={c.id} style={{ marginBottom: 8 }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5 }}>
-                        <span>
-                          {good?.icon} <b>{c.direction.toUpperCase()}</b> {c.units} {good?.unitLabel || 'units'} ({c.partner})
-                        </span>
-                        <span style={{ color: c.direction === 'export' ? '#3fe0b0' : '#5ccbff' }}>
-                          {Math.ceil(leftMs / 1000)}s · {c.direction === 'export' ? `+₨ ${formatNumber(c.totalValue)}` : 'Supply Buff'}
-                        </span>
-                      </div>
-                      <div className="gxm">
-                        <b style={{ width: `${pct}%`, background: c.direction === 'export' ? '#3fe0b0' : '#5ccbff' }} />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-
-            <div className="list g2" data-testid="trade-goods-grid">
-              {visibleGoods.map((g) => {
-                const quote = getTradeGoodQuote(g.id, state, nowSrv);
-                const expCheck = canStartTradeContract(state, g.id, tradePartner, 'export', clampedUnits, nowSrv);
-                const impCheck = canStartTradeContract(state, g.id, tradePartner, 'import', clampedUnits, nowSrv);
-                const heldQty = Math.round((Number(stockMap[g.id]) || 0) * 10) / 10;
-                return (
-                  <div key={g.id} className="row" style={{ '--c': quote.unlocked ? '#3fe0b0' : '#a58cff' } as React.CSSProperties}>
-                    <div className="em" style={{ fontSize: 22 }}>{g.icon}</div>
-                    <div style={{ minWidth: 0 }}>
-                      <h2>
-                        <span>{g.name}</span>
-                        <span className="lv" style={{ color: quote.demandTrendPct >= 0 ? 'var(--mint)' : 'var(--pink)' }}>
-                          {quote.demandTrendPct >= 0 ? `+${quote.demandTrendPct}%` : `${quote.demandTrendPct}%`} Market
-                        </span>
-                      </h2>
-                      <p>{g.effectLabel}</p>
-                      <div className="bmeta">
-                        <span style={{ color: 'var(--mint)' }}>Export ₨ {formatNumber(expCheck.unitPrice || quote.exportPrice)}/{g.unitLabel}</span>
-                        <span style={{ color: 'var(--cy)' }}>Import ₨ {formatNumber(quote.importPrice)}/{g.unitLabel}</span>
-                        <span>Stock: {heldQty} {g.unitLabel}</span>
-                        {!quote.unlocked && <span style={{ color: 'var(--pink)' }}>Rank {g.minRank}+</span>}
-                      </div>
-                    </div>
-                    <div style={{ display: 'grid', gap: 4 }}>
-                      <button
-                        type="button"
-                        className={`btn sm ${expCheck.ok ? 'mint' : 'no'}`}
-                        disabled={!expCheck.ok || !onStartTradeContract}
-                        title={expCheck.reason || `Fee ₨ ${formatNumber(expCheck.upfrontCost)} → Return ₨ ${formatNumber(expCheck.expectedPayout)}`}
-                        onClick={() => onStartTradeContract?.(g.id, tradePartner, 'export', clampedUnits)}
-                      >
-                        {expCheck.ok ? `Export (${clampedUnits})` : expCheck.reason || 'Locked'}
-                      </button>
-                      <button
-                        type="button"
-                        className={`btn sm ${impCheck.ok ? 'gold' : 'no'}`}
-                        disabled={!impCheck.ok || !onStartTradeContract}
-                        title={impCheck.reason || `Import cost ₨ ${formatNumber(impCheck.upfrontCost)}`}
-                        onClick={() => onStartTradeContract?.(g.id, tradePartner, 'import', clampedUnits)}
-                      >
-                        {impCheck.ok ? `Import (${clampedUnits})` : 'Import'}
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="gxh" style={{ marginTop: 14 }}>
-              <Sparkles size={15} color="#ffc23d" />
-              <span>International Trade Milestones</span>
-            </div>
-            <div className="list g2">
-              {TRADE_MILESTONES.map((tm) => {
-                const claimed = Boolean(intl.milestonesClaimed?.[tm.id]);
-                const ready = !claimed && (intl.completedCount || 0) >= tm.count;
-                return (
-                  <div key={tm.id} className="row" style={{ '--c': claimed ? '#3fe0b0' : '#ffc23d' } as React.CSSProperties}>
-                    <div className="em">
-                      {claimed ? <CheckCircle2 size={20} color="#3fe0b0" /> : <Globe size={20} color="#ffc23d" />}
-                    </div>
-                    <div style={{ minWidth: 0 }}>
-                      <h2>{tm.label}</h2>
-                      <div className="bmeta">
-                        <span style={{ color: 'var(--gold)' }}>
-                          +₨ {formatNumber(tm.rewardCoins)} <CashCoinIcon size={11} />
-                        </span>
-                        <span style={{ color: 'var(--cy)' }}>
-                          +{tm.rewardGems} <GemDiamondIcon size={11} />
-                        </span>
-                      </div>
-                    </div>
-                    {claimed ? (
-                      <span className="lv" style={{ borderColor: 'var(--mint)', color: 'var(--mint)' }}>Claimed</span>
-                    ) : (
-                      <button
-                        type="button"
-                        className={`btn sm ${ready ? 'gold' : 'no'}`}
-                        disabled={!ready || !onClaimTradeMilestone}
-                        onClick={() => onClaimTradeMilestone?.(tm.id)}
-                      >
-                        {ready ? 'Claim' : `${intl.completedCount || 0}/${tm.count}`}
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        );
-      })()}
-
       {subTab === 'decisions' && (
         <div data-testid="cabinet-decisions-view">
           <div className="tradelim">
@@ -1724,8 +1487,6 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
     prev.onAdvanceLocalMegaProjectStage !== next.onAdvanceLocalMegaProjectStage ||
     prev.onClaimLocalMegaProjectStageMilestone !== next.onClaimLocalMegaProjectStageMilestone ||
     prev.onClaimLocalMegaProject !== next.onClaimLocalMegaProject ||
-    prev.onStartTradeContract !== next.onStartTradeContract ||
-    prev.onClaimTradeMilestone !== next.onClaimTradeMilestone ||
     prev.onEnactDecision !== next.onEnactDecision ||
     prev.onBorrowBond !== next.onBorrowBond ||
     prev.onRepayBond !== next.onRepayBond ||
@@ -1750,7 +1511,6 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
     p.upgQueue !== n.upgQueue ||
     p.upgHist !== n.upgHist ||
     p.resQueue !== n.resQueue ||
-    p.intlTrade !== n.intlTrade ||
     p.megaProjects !== n.megaProjects ||
     p.resources !== n.resources ||
     p.finance !== n.finance ||
@@ -1781,12 +1541,6 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
   }
   if (prev.subTab === 'research') {
     if (n.resQueue || p.resQueue) {
-      return Math.floor(pNow / 1000) === Math.floor(nNow / 1000);
-    }
-    return true;
-  }
-  if (prev.subTab === 'intl_trade') {
-    if ((n.intlTrade?.contracts?.length || 0) > 0 || (p.intlTrade?.contracts?.length || 0) > 0 || (n.intlTrade?.importBuffUntil || 0) > nNow) {
       return Math.floor(pNow / 1000) === Math.floor(nNow / 1000);
     }
     return true;

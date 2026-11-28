@@ -67,7 +67,6 @@ const LB_MODES: Array<{ id: LeaderboardMode; label: string; unit: string }> = [
   { id: 'population', label: 'Population', unit: 'Pop' },
   { id: 'researchProg', label: 'Research', unit: 'Techs' },
   { id: 'megaProjects', label: 'Mega Projects', unit: 'Megas' },
-  { id: 'tradePerf', label: 'Intl Trade', unit: 'Trade Vol' },
   { id: 'stability', label: 'Stability', unit: 'Stab' },
   { id: 'weekly', label: 'Weekly', unit: 'Wk Score' },
   { id: 'monthly', label: 'Monthly', unit: 'Mo Score' },
@@ -620,7 +619,6 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
     p.megaProjects !== n.megaProjects ||
     p.diplomacy !== n.diplomacy ||
     p.finance !== n.finance ||
-    p.intlTrade !== n.intlTrade ||
     Math.round(p.pop) !== Math.round(n.pop) ||
     Math.round(p.hap) !== Math.round(n.hap) ||
     p.gx?.lvl !== n.gx?.lvl ||

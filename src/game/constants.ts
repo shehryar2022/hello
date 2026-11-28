@@ -29,9 +29,6 @@ import {
   NEW_STICKERS_2_0,
   NEW_TECHS_2_0,
   STICKER_COLLECTIONS,
-  TRADE_GOODS as TRADE_GOODS_2_0,
-  TRADE_MILESTONES,
-  TRADE_PARTNERS,
 } from './dataUpdate2';
 import {
   BUILDING_META_OVERRIDES_16,
@@ -40,7 +37,6 @@ import {
   DIPLOMACY_TREATIES_16,
   DYNAMIC_EVENTS_16,
   EXTRA_MEGA_PROJECTS_16,
-  EXTRA_TRADE_GOODS_16,
   NEW_ACHIEVEMENTS_16,
   NEW_BUILDINGS_16,
   NEW_TECHS_16,
@@ -51,15 +47,6 @@ import {
 
 export const TECH_CATEGORY_META = TECH_CATEGORY_META_16;
 
-// Enforce anti-arbitrage spread (import >= 1.55x export) across all 18 tradeable commodities
-export const TRADE_GOODS = [
-  ...TRADE_GOODS_2_0.map((g) => ({
-    ...g,
-    baseImportPrice: Math.max(g.baseImportPrice, Math.ceil(g.baseExportPrice * 1.55)),
-  })),
-  ...EXTRA_TRADE_GOODS_16,
-];
-
 export const CHALLENGES_ALL = [...CHALLENGES_2_0, ...CHALLENGES_16];
 
 export {
@@ -69,7 +56,6 @@ export {
   DIPLOMACY_PARTNERS_16,
   DIPLOMACY_TREATIES_16,
   DYNAMIC_EVENTS_16,
-  EXTRA_TRADE_GOODS_16,
   NEW_ACHIEVEMENTS_16,
   NEW_BUILDINGS_16,
   NEW_BUILDINGS_2_0,
@@ -81,8 +67,6 @@ export {
   RESOURCE_CATALOG_16,
   STICKER_COLLECTIONS,
   TECH_CATEGORY_META_16,
-  TRADE_MILESTONES,
-  TRADE_PARTNERS,
 };
 
 export const SAVE_KEY = 'cet_save_v1';
@@ -1714,13 +1698,6 @@ export const WEEKLY_MISSIONS: QuestDef[] = [
     f: (s) => Object.values(s.tech || {}).filter((v) => Number(v) > 0).length,
     g: 4,
     r: 6,
-  },
-  {
-    id: 'wk_trade_3',
-    t: 'Export Dispatch (Complete 3 Intl Trade Contracts)',
-    f: (s) => Math.floor(s.intlTrade?.completedCount || 0),
-    g: 3,
-    r: 4,
   },
   {
     id: 'wk_upg_10',

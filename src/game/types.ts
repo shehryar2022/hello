@@ -12,7 +12,7 @@ export type PlayersSubTab = 'lb' | 'chat' | 'dm';
 export type GiftsSubTab = 'in' | 'out' | 'hist' | 'find';
 export type ShopSubTab = 'rank' | 'sub' | 'boost' | 'diamond';
 export type ShopWing = 'regular' | 'exclusives';
-export type GovtSubTab = 'infra' | 'projects' | 'decisions' | 'research' | 'intl_trade' | 'ecosystem' | 'stats';
+export type GovtSubTab = 'infra' | 'projects' | 'decisions' | 'research' | 'ecosystem' | 'stats';
 
 export type CosmeticCategory =
   | 'profile_effect'
@@ -597,62 +597,6 @@ export interface RuntimePerfStats {
   triangles: number;
 }
 
-export type TradeGoodId =
-  | 'grain'
-  | 'steel'
-  | 'electronics'
-  | 'pharmaceuticals'
-  | 'clean_energy'
-  | 'ai_chips'
-  | 'machinery'
-  | 'textiles'
-  | 'oil'
-  | 'natural_gas'
-  | 'cement'
-  | 'food'
-  | 'vehicles'
-  | 'chemicals'
-  | 'fertilizers'
-  | 'construction_materials'
-  | 'agri_products'
-  | 'luxury_goods';
-
-export interface TradeGoodDef {
-  id: TradeGoodId;
-  name: string;
-  icon: string;
-  baseExportPrice: number;
-  baseImportPrice: number;
-  unitLabel: string;
-  sectorHint: ExcludeAllBuildingCategory;
-  minRank: number;
-  effectLabel: string;
-}
-
-export interface ActiveTradeContract {
-  id: string;
-  partner: string;
-  goodId: TradeGoodId;
-  direction: 'export' | 'import';
-  units: number;
-  unitPrice: number;
-  totalValue: number;
-  finishAt: number;
-  durSec: number;
-  completed?: boolean;
-}
-
-export interface IntlTradeState {
-  contracts: ActiveTradeContract[];
-  completedCount: number;
-  exportRevenue: number;
-  importSpend: number;
-  importBuffUntil?: number;
-  milestonesClaimed: Record<string, number>;
-  lastDayKey?: string;
-  dailyVolumeUsed?: number;
-}
-
 export interface ChallengeDef {
   id: string;
   name: string;
@@ -754,7 +698,6 @@ export interface GameState {
   upgQueue?: UpgradeQueueSlot[];
   upgHist?: UpgradeHistoryEntry[];
   resQueue?: ResearchQueueSlot | null;
-  intlTrade?: IntlTradeState;
   challenges?: Record<string, number>;
   megaProjects?: LocalMegaProjectSlot[];
   mig?: Record<string, number>;
@@ -806,7 +749,6 @@ export interface PlayerProfile {
   pop?: number;
   techCount?: number;
   megaCount?: number;
-  tradeScore?: number;
   stability?: number;
   stats: PlayerStats;
   createdAt?: unknown;
@@ -824,7 +766,6 @@ export type LeaderboardMode =
   | 'population'
   | 'researchProg'
   | 'megaProjects'
-  | 'tradePerf'
   | 'stability';
 
 export interface WalletData {
