@@ -1,5 +1,4 @@
 import crypto from 'node:crypto';
-import { FieldValue, type Firestore } from 'firebase-admin/firestore';
 import {
   AI_CHAT_LIMITS,
   AI_UPGRADE_LEVELS,
@@ -26,10 +25,15 @@ import {
 } from './aiPrompt';
 import { computeAuthoritativeCountryGdp, extractWalletDiamonds } from './economyGdp';
 import {
-  getAdminDb,
   isFirebaseAdminCredentialError,
-  verifyBearerUid,
+  verifyBearerAuth,
+  type VerifiedBearerAuth,
 } from './firebaseAdmin';
+import {
+  getServerFirestoreAdapter,
+  isFirestorePermissionDenied,
+  type DbAdapter,
+} from './firestoreClient';
 import {
   applyCorsHeaders,
   getQueryParam,
@@ -80,6 +84,14 @@ export interface PersistedAiTransaction {
   balanceBefore: number;
   balanceAfter: number;
   createdAtMs: number;
+}
+
+export interface AiHandlerDeps {
+  verifyAuth?: (authHeader: string | undefined) => Promise<VerifiedBearerAuth | null>;
+  getDb?: (idToken: string) => DbAdapter;
+  generateReply?: typeof generateGeminiReply;
+  getGeminiApiKey?: () => string;
+  getNowMs?: () => number;
 }
 
 const VALID_ID_RE = /^[a-zA-Z0-9_-]{4,96}$/;
@@ -140,38 +152,22 @@ function isValidSafeId(raw: unknown): raw is string {
   return typeof raw === 'string' && VALID_ID_RE.test(raw.trim());
 }
 
-async function deleteSubcollectionDocs(
-  db: Firestore,
-  collectionPath: string,
-): Promise<void> {
-  const colRef = db.collection(collectionPath);
-  while (true) {
-    const snap = await colRef.limit(100).get();
-    if (snap.empty) break;
-    const batch = db.batch();
-    for (const docSnap of snap.docs) {
-      batch.delete(docSnap.ref);
-    }
-    await batch.commit();
-  }
-}
-
 async function loadConversationMessages(
-  db: Firestore,
+  db: DbAdapter,
   uid: string,
   conversationId: string,
   limitCount = AI_CHAT_LIMITS.messagesPageSize,
 ): Promise<{ messages: PersistedChatMessage[]; hasMore: boolean }> {
-  const colRef = db.collection(`players/${uid}/aiConversations/${conversationId}/messages`);
-  const snap = await colRef
-    .orderBy('createdAtMs', 'desc')
-    .limit(limitCount + 1)
-    .get();
+  const rows = await db.queryCollection(`players/${uid}/aiConversations/${conversationId}/messages`, {
+    orderByField: 'createdAtMs',
+    direction: 'DESC',
+    limit: limitCount + 1,
+  });
 
-  const hasMore = snap.docs.length > limitCount;
-  const sliceDocs = snap.docs.slice(0, limitCount).reverse();
-  const messages: PersistedChatMessage[] = sliceDocs.map((d) => {
-    const data = d.data();
+  const hasMore = rows.length > limitCount;
+  const sliceRows = rows.slice(0, limitCount).reverse();
+  const messages: PersistedChatMessage[] = sliceRows.map((d) => {
+    const data = d.data;
     return {
       id: d.id,
       role: data.role === 'model' ? 'model' : 'user',
@@ -184,13 +180,21 @@ async function loadConversationMessages(
   return { messages, hasMore };
 }
 
-function handleAdminError(res: ApiResponse, err: unknown, fallbackCode: string, fallbackMsg: string): void {
+function handleStorageError(res: ApiResponse, err: unknown, fallbackCode: string, fallbackMsg: string): void {
+  if (isFirestorePermissionDenied(err)) {
+    sendJson(res, 403, {
+      ok: false,
+      code: 'FIRESTORE_RULES_UPDATE_REQUIRED',
+      error:
+        'Publish the updated firestore.rules in Firebase Console so AI usage, chat history, and Diamond upgrades can sync to Firestore.',
+    });
+    return;
+  }
   if (isFirebaseAdminCredentialError(err)) {
     sendJson(res, 503, {
       ok: false,
-      code: 'FIREBASE_ADMIN_NOT_CONFIGURED',
-      error:
-        'Server Firebase Admin credentials are required for Firestore verification. Configure FIREBASE_SERVICE_ACCOUNT_JSON (or FIREBASE_CLIENT_EMAIL and FIREBASE_PRIVATE_KEY) on the server.',
+      code: 'FIREBASE_CONFIG_ERROR',
+      error: 'Unable to authenticate with Firestore for your player session.',
     });
     return;
   }
@@ -203,7 +207,11 @@ function handleAdminError(res: ApiResponse, err: unknown, fallbackCode: string, 
  * Diamond balance, recent upgrade transactions, conversation list, and active conversation messages.
  * POST /api/ai/status — creates, clears, deletes, or loads a specific conversation.
  */
-export async function handleAiStatus(req: ApiRequest, res: ApiResponse): Promise<void> {
+export async function handleAiStatus(
+  req: ApiRequest,
+  res: ApiResponse,
+  deps: AiHandlerDeps = {},
+): Promise<void> {
   const corsAllowed = applyCorsHeaders(req, res);
   if (req.method === 'OPTIONS') {
     sendEmpty(res, corsAllowed ? 204 : 403);
@@ -218,8 +226,9 @@ export async function handleAiStatus(req: ApiRequest, res: ApiResponse): Promise
     return;
   }
 
-  const uid = await verifyBearerUid(req.headers.authorization);
-  if (!uid) {
+  const verifyAuth = deps.verifyAuth || verifyBearerAuth;
+  const authRes = await verifyAuth(req.headers.authorization);
+  if (!authRes) {
     sendJson(res, 401, {
       ok: false,
       code: 'UNAUTHORIZED',
@@ -227,36 +236,31 @@ export async function handleAiStatus(req: ApiRequest, res: ApiResponse): Promise
     });
     return;
   }
-
-  let db: Firestore;
-  try {
-    db = getAdminDb();
-  } catch (err) {
-    handleAdminError(res, err, 'FIREBASE_ADMIN_ERROR', 'Unable to initialize Firebase Admin.');
-    return;
-  }
+  const { uid, idToken } = authRes;
+  const db = (deps.getDb || getServerFirestoreAdapter)(idToken);
+  const nowMs = (deps.getNowMs || Date.now)();
 
   if (req.method === 'POST') {
     try {
       const body = await readJsonBody(req);
       const action = String(body.action || '').trim();
-      const nowMs = Date.now();
 
       if (action === 'new_conversation') {
         const convId = `conv_${nowMs}_${crypto.randomBytes(4).toString('hex')}`;
-        const convRef = db.doc(`players/${uid}/aiConversations/${convId}`);
-        const payload = {
-          id: convId,
-          uid,
-          title: 'New Chat',
-          lastMessagePreview: '',
-          messageCount: 0,
-          createdAt: FieldValue.serverTimestamp(),
-          createdAtMs: nowMs,
-          updatedAt: FieldValue.serverTimestamp(),
-          updatedAtMs: nowMs,
-        };
-        await convRef.set(payload);
+        const convPath = `players/${uid}/aiConversations/${convId}`;
+        await db.setDoc(
+          convPath,
+          {
+            id: convId,
+            uid,
+            title: 'New Chat',
+            lastMessagePreview: '',
+            messageCount: 0,
+            createdAtMs: nowMs,
+            updatedAtMs: nowMs,
+          },
+          { serverTimestampFields: ['createdAt', 'updatedAt'] },
+        );
         sendJson(res, 200, {
           ok: true,
           conversation: {
@@ -278,20 +282,23 @@ export async function handleAiStatus(req: ApiRequest, res: ApiResponse): Promise
           sendJson(res, 400, { ok: false, code: 'INVALID_CONVERSATION_ID', error: 'Invalid conversation ID.' });
           return;
         }
-        const convRef = db.doc(`players/${uid}/aiConversations/${convId.trim()}`);
-        const convSnap = await convRef.get();
+        const convPath = `players/${uid}/aiConversations/${convId.trim()}`;
+        const convSnap = await db.getDoc(convPath);
         if (!convSnap.exists) {
           sendJson(res, 404, { ok: false, code: 'NOT_FOUND', error: 'Conversation not found.' });
           return;
         }
-        await deleteSubcollectionDocs(db, `players/${uid}/aiConversations/${convId.trim()}/messages`);
-        await convRef.update({
-          title: 'New Chat',
-          lastMessagePreview: '',
-          messageCount: 0,
-          updatedAt: FieldValue.serverTimestamp(),
-          updatedAtMs: nowMs,
-        });
+        await db.deleteCollectionDocs(`${convPath}/messages`);
+        await db.updateDoc(
+          convPath,
+          {
+            title: 'New Chat',
+            lastMessagePreview: '',
+            messageCount: 0,
+            updatedAtMs: nowMs,
+          },
+          { serverTimestampFields: ['updatedAt'] },
+        );
         sendJson(res, 200, { ok: true, conversationId: convId.trim(), messages: [] });
         return;
       }
@@ -302,8 +309,9 @@ export async function handleAiStatus(req: ApiRequest, res: ApiResponse): Promise
           sendJson(res, 400, { ok: false, code: 'INVALID_CONVERSATION_ID', error: 'Invalid conversation ID.' });
           return;
         }
-        await deleteSubcollectionDocs(db, `players/${uid}/aiConversations/${convId.trim()}/messages`);
-        await db.doc(`players/${uid}/aiConversations/${convId.trim()}`).delete();
+        const convPath = `players/${uid}/aiConversations/${convId.trim()}`;
+        await db.deleteCollectionDocs(`${convPath}/messages`);
+        await db.deleteDoc(convPath);
         sendJson(res, 200, { ok: true, deletedId: convId.trim() });
         return;
       }
@@ -327,37 +335,52 @@ export async function handleAiStatus(req: ApiRequest, res: ApiResponse): Promise
       sendJson(res, 400, { ok: false, code: 'INVALID_ACTION', error: 'Unknown action.' });
       return;
     } catch (err) {
-      handleAdminError(res, err, 'AI_STATUS_ACTION_FAILED', 'Unable to update conversation.');
+      handleStorageError(res, err, 'AI_STATUS_ACTION_FAILED', 'Unable to update conversation.');
       return;
     }
   }
 
   // GET /api/ai/status
   try {
-    const nowMs = Date.now();
     const requestedConvId = getQueryParam(req, 'conversationId').trim();
+    let rulesUpdateRequired = false;
 
-    const [saveSnap, walletSnap, playerSnap, aiSnap, convsSnap, txsSnap] = await Promise.all([
-      db.doc(`saves/${uid}`).get(),
-      db.doc(`players/${uid}/private/wallet`).get(),
-      db.doc(`players/${uid}`).get(),
-      db.doc(`players/${uid}/private/aiAssistant`).get(),
-      db
-        .collection(`players/${uid}/aiConversations`)
-        .orderBy('updatedAtMs', 'desc')
-        .limit(AI_CHAT_LIMITS.maxConversationsList)
-        .get(),
-      db
-        .collection(`players/${uid}/aiTransactions`)
-        .orderBy('createdAtMs', 'desc')
-        .limit(15)
-        .get(),
+    const catchAiPerm = <T>(promise: Promise<T>, fallback: T): Promise<T> =>
+      promise.catch((err) => {
+        if (isFirestorePermissionDenied(err)) {
+          rulesUpdateRequired = true;
+          return fallback;
+        }
+        throw err;
+      });
+
+    const [saveSnap, walletSnap, playerSnap, aiSnap, convRows, txRows] = await Promise.all([
+      db.getDoc(`saves/${uid}`),
+      db.getDoc(`players/${uid}/private/wallet`),
+      db.getDoc(`players/${uid}`),
+      catchAiPerm(db.getDoc(`players/${uid}/private/aiAssistant`), { exists: false }),
+      catchAiPerm(
+        db.queryCollection(`players/${uid}/aiConversations`, {
+          orderByField: 'updatedAtMs',
+          direction: 'DESC',
+          limit: AI_CHAT_LIMITS.maxConversationsList,
+        }),
+        [],
+      ),
+      catchAiPerm(
+        db.queryCollection(`players/${uid}/aiTransactions`, {
+          orderByField: 'createdAtMs',
+          direction: 'DESC',
+          limit: 15,
+        }),
+        [],
+      ),
     ]);
 
-    const saveData = (saveSnap.exists ? saveSnap.data()?.save : null) as Record<string, unknown> | null;
-    const walletData = (walletSnap.exists ? walletSnap.data() : null) as Record<string, unknown> | null;
-    const playerData = (playerSnap.exists ? playerSnap.data() : null) as Record<string, unknown> | null;
-    const aiData = (aiSnap.exists ? aiSnap.data() : null) as AiQuotaDocState | null;
+    const saveData = (saveSnap.exists ? saveSnap.data?.save : null) as Record<string, unknown> | null;
+    const walletData = (walletSnap.exists ? walletSnap.data : null) as Record<string, unknown> | null;
+    const playerData = (playerSnap.exists ? playerSnap.data : null) as Record<string, unknown> | null;
+    const aiData = (aiSnap.exists ? aiSnap.data : null) as AiQuotaDocState | null;
 
     const gdp = computeAuthoritativeCountryGdp({ saveData, walletData, playerData, nowMs });
     const gems = extractWalletDiamonds(walletData, saveData, playerData);
@@ -365,17 +388,14 @@ export async function handleAiStatus(req: ApiRequest, res: ApiResponse): Promise
     const upgradeCatalog = buildUpgradeCatalog(gdp);
     const nextUpgrade = buildNextUpgradeSummary(quota.upgradeLevel, gdp, gems);
 
-    const conversations: PersistedConversationSummary[] = convsSnap.docs.map((d) => {
-      const data = d.data();
-      return {
-        id: d.id,
-        title: String(data.title || 'New Chat'),
-        lastMessagePreview: String(data.lastMessagePreview || ''),
-        messageCount: Math.max(0, Math.floor(Number(data.messageCount) || 0)),
-        createdAtMs: Number(data.createdAtMs || 0),
-        updatedAtMs: Number(data.updatedAtMs || 0),
-      };
-    });
+    const conversations: PersistedConversationSummary[] = convRows.map((d) => ({
+      id: d.id,
+      title: String(d.data.title || 'New Chat'),
+      lastMessagePreview: String(d.data.lastMessagePreview || ''),
+      messageCount: Math.max(0, Math.floor(Number(d.data.messageCount) || 0)),
+      createdAtMs: Number(d.data.createdAtMs || 0),
+      updatedAtMs: Number(d.data.updatedAtMs || 0),
+    }));
 
     const activeConversationId =
       (isValidSafeId(requestedConvId) && conversations.some((c) => c.id === requestedConvId)
@@ -384,35 +404,38 @@ export async function handleAiStatus(req: ApiRequest, res: ApiResponse): Promise
 
     let messages: PersistedChatMessage[] = [];
     let hasMoreMessages = false;
-    if (activeConversationId) {
-      const loaded = await loadConversationMessages(db, uid, activeConversationId);
+    if (activeConversationId && !rulesUpdateRequired) {
+      const loaded = await catchAiPerm(loadConversationMessages(db, uid, activeConversationId), {
+        messages: [],
+        hasMore: false,
+      });
       messages = loaded.messages;
       hasMoreMessages = loaded.hasMore;
     }
 
-    const transactions: PersistedAiTransaction[] = txsSnap.docs.map((d) => {
-      const data = d.data();
-      return {
-        txId: d.id,
-        fromLevel: Number(data.fromLevel || 0),
-        toLevel: Number(data.toLevel || 0),
-        previousDailyLimit: Number(data.previousDailyLimit || 0),
-        newDailyLimit: Number(data.newDailyLimit || 0),
-        baseDiamondsCost: Number(data.baseDiamondsCost || 0),
-        gdpAtPurchase: Number(data.gdpAtPurchase || 0),
-        gdpMultiplier: Number(data.gdpMultiplier || 1),
-        diamondsPaid: Number(data.diamondsPaid || 0),
-        balanceBefore: Number(data.balanceBefore || 0),
-        balanceAfter: Number(data.balanceAfter || 0),
-        createdAtMs: Number(data.createdAtMs || 0),
-      };
-    });
+    const transactions: PersistedAiTransaction[] = txRows.map((d) => ({
+      txId: d.id,
+      fromLevel: Number(d.data.fromLevel || 0),
+      toLevel: Number(d.data.toLevel || 0),
+      previousDailyLimit: Number(d.data.previousDailyLimit || 0),
+      newDailyLimit: Number(d.data.newDailyLimit || 0),
+      baseDiamondsCost: Number(d.data.baseDiamondsCost || 0),
+      gdpAtPurchase: Number(d.data.gdpAtPurchase || 0),
+      gdpMultiplier: Number(d.data.gdpMultiplier || 1),
+      diamondsPaid: Number(d.data.diamondsPaid || 0),
+      balanceBefore: Number(d.data.balanceBefore || 0),
+      balanceAfter: Number(d.data.balanceAfter || 0),
+      createdAtMs: Number(d.data.createdAtMs || 0),
+    }));
+
+    const geminiKey = deps.getGeminiApiKey ? deps.getGeminiApiKey() : (process.env.GEMINI_API_KEY || '').trim();
 
     sendJson(res, 200, {
       ok: true,
       uid,
       playerReady: Boolean(saveSnap.exists && walletSnap.exists && playerSnap.exists),
-      geminiConfigured: Boolean((process.env.GEMINI_API_KEY || '').trim()),
+      geminiConfigured: Boolean(geminiKey),
+      rulesUpdateRequired,
       gdp,
       gems,
       quota,
@@ -425,16 +448,18 @@ export async function handleAiStatus(req: ApiRequest, res: ApiResponse): Promise
       transactions,
     });
   } catch (err) {
-    handleAdminError(res, err, 'AI_STATUS_FAILED', 'Unable to load AI Assistant status.');
+    handleStorageError(res, err, 'AI_STATUS_FAILED', 'Unable to load AI Assistant status.');
   }
 }
 
 /**
  * POST /api/ai/upgrade — server-authoritative, transactional Diamond upgrade for AI daily message limits.
- * Computes legitimate GDP-scaled price server-side, prevents duplicate/concurrent exploits,
- * deducts Diamonds atomically across wallet/player/save, and records an immutable receipt.
  */
-export async function handleAiUpgrade(req: ApiRequest, res: ApiResponse): Promise<void> {
+export async function handleAiUpgrade(
+  req: ApiRequest,
+  res: ApiResponse,
+  deps: AiHandlerDeps = {},
+): Promise<void> {
   const corsAllowed = applyCorsHeaders(req, res);
   if (req.method === 'OPTIONS') {
     sendEmpty(res, corsAllowed ? 204 : 403);
@@ -449,8 +474,9 @@ export async function handleAiUpgrade(req: ApiRequest, res: ApiResponse): Promis
     return;
   }
 
-  const uid = await verifyBearerUid(req.headers.authorization);
-  if (!uid) {
+  const verifyAuth = deps.verifyAuth || verifyBearerAuth;
+  const authRes = await verifyAuth(req.headers.authorization);
+  if (!authRes) {
     sendJson(res, 401, {
       ok: false,
       code: 'UNAUTHORIZED',
@@ -458,6 +484,7 @@ export async function handleAiUpgrade(req: ApiRequest, res: ApiResponse): Promis
     });
     return;
   }
+  const { uid, idToken } = authRes;
 
   let body: Record<string, unknown>;
   try {
@@ -479,42 +506,36 @@ export async function handleAiUpgrade(req: ApiRequest, res: ApiResponse): Promis
     .replace(/[^a-zA-Z0-9_-]/g, '')
     .slice(0, 128);
 
-  let db: Firestore;
-  try {
-    db = getAdminDb();
-  } catch (err) {
-    handleAdminError(res, err, 'FIREBASE_ADMIN_ERROR', 'Unable to initialize Firebase Admin.');
-    return;
-  }
+  const db = (deps.getDb || getServerFirestoreAdapter)(idToken);
+  const nowMs = (deps.getNowMs || Date.now)();
 
   try {
-    const nowMs = Date.now();
     const out = await db.runTransaction(async (tx) => {
-      const saveRef = db.doc(`saves/${uid}`);
-      const walletRef = db.doc(`players/${uid}/private/wallet`);
-      const playerRef = db.doc(`players/${uid}`);
-      const aiRef = db.doc(`players/${uid}/private/aiAssistant`);
-      const txRef = db.doc(`players/${uid}/aiTransactions/${requestId}`);
+      const savePath = `saves/${uid}`;
+      const walletPath = `players/${uid}/private/wallet`;
+      const playerPath = `players/${uid}`;
+      const aiPath = `players/${uid}/private/aiAssistant`;
+      const txPath = `players/${uid}/aiTransactions/${requestId}`;
 
       const [saveSnap, walletSnap, playerSnap, aiSnap, existingTxSnap] = await Promise.all([
-        tx.get(saveRef),
-        tx.get(walletRef),
-        tx.get(playerRef),
-        tx.get(aiRef),
-        tx.get(txRef),
+        tx.get(savePath),
+        tx.get(walletPath),
+        tx.get(playerPath),
+        tx.get(aiPath),
+        tx.get(txPath),
       ]);
 
       if (!saveSnap.exists || !walletSnap.exists || !playerSnap.exists) {
         throw new Error('PLAYER_NOT_READY');
       }
 
-      const saveData = (saveSnap.data()?.save || {}) as Record<string, unknown>;
-      const walletData = (walletSnap.data() || {}) as Record<string, unknown>;
-      const playerData = (playerSnap.data() || {}) as Record<string, unknown>;
-      const aiData = (aiSnap.exists ? aiSnap.data() : null) as AiQuotaDocState | null;
+      const saveData = (saveSnap.data?.save || {}) as Record<string, unknown>;
+      const walletData = (walletSnap.data || {}) as Record<string, unknown>;
+      const playerData = (playerSnap.data || {}) as Record<string, unknown>;
+      const aiData = (aiSnap.exists ? aiSnap.data : null) as AiQuotaDocState | null;
 
       if (existingTxSnap.exists) {
-        const prevTx = existingTxSnap.data()!;
+        const prevTx = existingTxSnap.data || {};
         const gdpNow = computeAuthoritativeCountryGdp({ saveData, walletData, playerData, nowMs });
         const gemsNow = extractWalletDiamonds(walletData, saveData, playerData);
         const quotaNow = computeAiQuotaStatus(aiData, nowMs);
@@ -530,7 +551,7 @@ export async function handleAiUpgrade(req: ApiRequest, res: ApiResponse): Promis
           nextUpgrade: buildNextUpgradeSummary(quotaNow.upgradeLevel, gdpNow, gemsNow),
           upgradeCatalog: buildUpgradeCatalog(gdpNow),
           transaction: {
-            txId: existingTxSnap.id,
+            txId: requestId,
             fromLevel: Number(prevTx.fromLevel || 0),
             toLevel: Number(prevTx.toLevel || 0),
             previousDailyLimit: Number(prevTx.previousDailyLimit || 0),
@@ -589,7 +610,7 @@ export async function handleAiUpgrade(req: ApiRequest, res: ApiResponse): Promis
       const prevRev = Math.max(1, Math.floor(Number(walletData.rev) || 1));
       const nextRev = Math.min(1_000_000_000, prevRev + 1);
 
-      const txRecord = {
+      const txRecord: Record<string, unknown> = {
         txId: requestId,
         uid,
         fromLevel: currentLevel,
@@ -602,7 +623,6 @@ export async function handleAiUpgrade(req: ApiRequest, res: ApiResponse): Promis
         diamondsPaid: quote.finalDiamonds,
         balanceBefore: wGems,
         balanceAfter: nextGems,
-        createdAt: FieldValue.serverTimestamp(),
         createdAtMs: nowMs,
       };
 
@@ -610,33 +630,38 @@ export async function handleAiUpgrade(req: ApiRequest, res: ApiResponse): Promis
         upgradeLevel: nextDef.level,
         dayKey: currentQuota.dayKey,
         usedToday: currentQuota.usedToday,
-        reservations: Array.isArray(aiData?.reservations) ? aiData!.reservations : [],
+        reservations: Array.isArray(aiData?.reservations) ? aiData.reservations : [],
         lastRequestMs: Number(aiData?.lastRequestMs || 0),
         totalMessagesAllTime: currentQuota.totalMessagesAllTime,
       };
 
-      tx.set(txRef, txRecord);
+      tx.set(txPath, txRecord, { serverTimestampFields: ['createdAt'], requireMissing: true });
       tx.set(
-        aiRef,
+        aiPath,
         {
           ...nextAiState,
           dailyLimit: nextDef.dailyMessages,
-          updatedAt: FieldValue.serverTimestamp(),
         },
-        { merge: true },
+        { merge: true, serverTimestampFields: ['updatedAt'] },
       );
-      tx.update(walletRef, {
-        gems: nextGems,
-        rev: nextRev,
-        sid: sid || (typeof walletData.sid === 'string' && walletData.sid) || 'ai_upg',
-        t: FieldValue.serverTimestamp(),
-      });
-      tx.update(playerRef, {
-        gems: nextGems,
-        gdp: authoritativeGdp,
-        lastSeen: FieldValue.serverTimestamp(),
-      });
-      tx.update(saveRef, {
+      tx.update(
+        walletPath,
+        {
+          gems: nextGems,
+          rev: nextRev,
+          sid: sid || (typeof walletData.sid === 'string' && walletData.sid) || 'ai_upg',
+        },
+        { serverTimestampFields: ['t'] },
+      );
+      tx.update(
+        playerPath,
+        {
+          gems: nextGems,
+          gdp: authoritativeGdp,
+        },
+        { serverTimestampFields: ['lastSeen'] },
+      );
+      tx.update(savePath, {
         'save.gems': nextGems,
         'save.t': nowMs,
       });
@@ -672,8 +697,8 @@ export async function handleAiUpgrade(req: ApiRequest, res: ApiResponse): Promis
 
     sendJson(res, 200, { ok: true, ...out });
   } catch (err) {
-    if (isFirebaseAdminCredentialError(err)) {
-      handleAdminError(res, err, 'FIREBASE_ADMIN_ERROR', 'Firebase Admin credentials missing.');
+    if (isFirestorePermissionDenied(err) || isFirebaseAdminCredentialError(err)) {
+      handleStorageError(res, err, 'FIRESTORE_RULES_UPDATE_REQUIRED', 'Unable to verify upgrade permissions.');
       return;
     }
     const typed = err as Error & { required?: number; balance?: number };
@@ -725,7 +750,11 @@ function writeSseEvent(res: ApiResponse, event: string, data: unknown): void {
  * atomic UTC daily quota reservation (refunded on Gemini failure), persistent Firestore
  * conversations/messages, and optional SSE streaming.
  */
-export async function handleAiChat(req: ApiRequest, res: ApiResponse): Promise<void> {
+export async function handleAiChat(
+  req: ApiRequest,
+  res: ApiResponse,
+  deps: AiHandlerDeps = {},
+): Promise<void> {
   const corsAllowed = applyCorsHeaders(req, res);
   if (req.method === 'OPTIONS') {
     sendEmpty(res, corsAllowed ? 204 : 403);
@@ -740,8 +769,9 @@ export async function handleAiChat(req: ApiRequest, res: ApiResponse): Promise<v
     return;
   }
 
-  const uid = await verifyBearerUid(req.headers.authorization);
-  if (!uid) {
+  const verifyAuth = deps.verifyAuth || verifyBearerAuth;
+  const authRes = await verifyAuth(req.headers.authorization);
+  if (!authRes) {
     sendJson(res, 401, {
       ok: false,
       code: 'UNAUTHORIZED',
@@ -749,6 +779,7 @@ export async function handleAiChat(req: ApiRequest, res: ApiResponse): Promise<v
     });
     return;
   }
+  const { uid, idToken } = authRes;
 
   let body: Record<string, unknown>;
   try {
@@ -770,21 +801,13 @@ export async function handleAiChat(req: ApiRequest, res: ApiResponse): Promise<v
       .toLowerCase()
       .includes('text/event-stream');
 
-  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+  const apiKey = deps.getGeminiApiKey ? deps.getGeminiApiKey() : (process.env.GEMINI_API_KEY || '').trim();
   if (!apiKey) {
     sendJson(res, 503, {
       ok: false,
       code: 'GEMINI_NOT_CONFIGURED',
       error: 'Gemini API key is not configured on the server yet.',
     });
-    return;
-  }
-
-  let db: Firestore;
-  try {
-    db = getAdminDb();
-  } catch (err) {
-    handleAdminError(res, err, 'FIREBASE_ADMIN_ERROR', 'Unable to initialize Firebase Admin.');
     return;
   }
 
@@ -798,17 +821,18 @@ export async function handleAiChat(req: ApiRequest, res: ApiResponse): Promise<v
     return;
   }
 
-  const nowMs = Date.now();
+  const db = (deps.getDb || getServerFirestoreAdapter)(idToken);
+  const nowMs = (deps.getNowMs || Date.now)();
   const reserveDayKey = getUtcDayKey(nowMs);
   const reservationId = `slot_${nowMs}_${crypto.randomBytes(5).toString('hex')}`;
-  const aiRef = db.doc(`players/${uid}/private/aiAssistant`);
+  const aiPath = `players/${uid}/private/aiAssistant`;
 
   // Phase 1: Atomically check cooldown & UTC daily limit and reserve 1 slot.
   let reserveOutcome: ReturnType<typeof reserveAiUsageSlot>;
   try {
     reserveOutcome = await db.runTransaction(async (tx) => {
-      const snap = await tx.get(aiRef);
-      const prev = (snap.exists ? snap.data() : null) as AiQuotaDocState | null;
+      const snap = await tx.get(aiPath);
+      const prev = (snap.exists ? snap.data : null) as AiQuotaDocState | null;
       const decision = reserveAiUsageSlot({
         prev,
         reservationId,
@@ -818,18 +842,17 @@ export async function handleAiChat(req: ApiRequest, res: ApiResponse): Promise<v
         return decision;
       }
       tx.set(
-        aiRef,
+        aiPath,
         {
           ...decision.nextDoc,
           dailyLimit: decision.statusAfterReserve.dailyLimit,
-          updatedAt: FieldValue.serverTimestamp(),
         },
-        { merge: true },
+        { merge: true, serverTimestampFields: ['updatedAt'] },
       );
       return decision;
     });
   } catch (err) {
-    handleAdminError(res, err, 'QUOTA_CHECK_FAILED', 'Unable to verify AI message allowance.');
+    handleStorageError(res, err, 'QUOTA_CHECK_FAILED', 'Unable to verify AI message allowance.');
     return;
   }
 
@@ -847,21 +870,20 @@ export async function handleAiChat(req: ApiRequest, res: ApiResponse): Promise<v
   const releaseSlotOnFailure = async () => {
     try {
       await db.runTransaction(async (tx) => {
-        const snap = await tx.get(aiRef);
-        const prev = (snap.exists ? snap.data() : null) as AiQuotaDocState | null;
+        const snap = await tx.get(aiPath);
+        const prev = (snap.exists ? snap.data : null) as AiQuotaDocState | null;
         const released = releaseAiUsageSlot({
           prev,
           reservationId,
           nowMs: Date.now(),
         });
         tx.set(
-          aiRef,
+          aiPath,
           {
             ...released.nextDoc,
             dailyLimit: released.status.dailyLimit,
-            updatedAt: FieldValue.serverTimestamp(),
           },
-          { merge: true },
+          { merge: true, serverTimestampFields: ['updatedAt'] },
         );
       });
     } catch {
@@ -874,36 +896,36 @@ export async function handleAiChat(req: ApiRequest, res: ApiResponse): Promise<v
     const convId = isValidSafeId(requestedConvId)
       ? requestedConvId
       : `conv_${nowMs}_${crypto.randomBytes(4).toString('hex')}`;
-    const convRef = db.doc(`players/${uid}/aiConversations/${convId}`);
+    const convPath = `players/${uid}/aiConversations/${convId}`;
 
     const [saveSnap, playerSnap, walletSnap, convSnap] = await Promise.all([
-      db.doc(`saves/${uid}`).get(),
-      db.doc(`players/${uid}`).get(),
-      db.doc(`players/${uid}/private/wallet`).get(),
-      convRef.get(),
+      db.getDoc(`saves/${uid}`),
+      db.getDoc(`players/${uid}`),
+      db.getDoc(`players/${uid}/private/wallet`),
+      db.getDoc(convPath),
     ]);
 
     let history: AssistantTurn[] = [];
     if (convSnap.exists) {
-      const msgSnap = await db
-        .collection(`players/${uid}/aiConversations/${convId}/messages`)
-        .orderBy('createdAtMs', 'desc')
-        .limit(AI_CHAT_LIMITS.maxHistoryTurnsForContext)
-        .get();
-      history = msgSnap.docs
+      const msgRows = await db.queryCollection(`${convPath}/messages`, {
+        orderByField: 'createdAtMs',
+        direction: 'DESC',
+        limit: AI_CHAT_LIMITS.maxHistoryTurnsForContext,
+      });
+      history = msgRows
         .reverse()
         .map((d) => ({
-          role: d.data().role === 'model' ? ('model' as const) : ('user' as const),
-          text: String(d.data().text || ''),
+          role: d.data.role === 'model' ? ('model' as const) : ('user' as const),
+          text: String(d.data.text || ''),
         }))
         .filter((m) => m.text.trim().length > 0);
     } else if (Array.isArray(body.history)) {
       history = sanitizeAssistantHistory(body.history);
     }
 
-    const saveData = ((saveSnap.exists ? saveSnap.data()?.save : null) || {}) as Record<string, unknown>;
-    const playerData = (playerSnap.exists ? playerSnap.data() : null) || {};
-    const walletData = (walletSnap.exists ? walletSnap.data() : null) || {};
+    const saveData = ((saveSnap.exists ? saveSnap.data?.save : null) || {}) as Record<string, unknown>;
+    const playerData = (playerSnap.exists ? playerSnap.data : null) || {};
+    const walletData = (walletSnap.exists ? walletSnap.data : null) || {};
 
     const economyCtx = buildVerifiedEconomyContext(
       saveData,
@@ -913,6 +935,7 @@ export async function handleAiChat(req: ApiRequest, res: ApiResponse): Promise<v
     );
     const systemInstruction = buildAssistantSystemPrompt(economyCtx);
     const model = resolveGeminiModel(process.env.GEMINI_MODEL);
+    const runGemini = deps.generateReply || generateGeminiReply;
 
     let streamStarted = false;
     if (wantStream) {
@@ -925,7 +948,7 @@ export async function handleAiChat(req: ApiRequest, res: ApiResponse): Promise<v
       writeSseEvent(res, 'meta', { conversationId: convId, model });
     }
 
-    const answer = await generateGeminiReply({
+    const answer = await runGemini({
       apiKey,
       model,
       systemInstruction,
@@ -957,15 +980,15 @@ export async function handleAiChat(req: ApiRequest, res: ApiResponse): Promise<v
     }
 
     // Phase 2: Gemini succeeded — atomically commit usedToday += 1 & persist conversation messages.
-    const commitMs = Date.now();
+    const commitMs = Math.max(nowMs + 1, (deps.getNowMs || Date.now)());
     const userMsgId = `m_${nowMs}_u_${crypto.randomBytes(3).toString('hex')}`;
     const aiMsgId = `m_${commitMs}_a_${crypto.randomBytes(3).toString('hex')}`;
-    const userMsgRef = db.doc(`players/${uid}/aiConversations/${convId}/messages/${userMsgId}`);
-    const aiMsgRef = db.doc(`players/${uid}/aiConversations/${convId}/messages/${aiMsgId}`);
+    const userMsgPath = `${convPath}/messages/${userMsgId}`;
+    const aiMsgPath = `${convPath}/messages/${aiMsgId}`;
 
     const commitOut = await db.runTransaction(async (tx) => {
-      const [latestAiSnap, latestConvSnap] = await Promise.all([tx.get(aiRef), tx.get(convRef)]);
-      const latestAiData = (latestAiSnap.exists ? latestAiSnap.data() : null) as AiQuotaDocState | null;
+      const [latestAiSnap, latestConvSnap] = await Promise.all([tx.get(aiPath), tx.get(convPath)]);
+      const latestAiData = (latestAiSnap.exists ? latestAiSnap.data : null) as AiQuotaDocState | null;
       const committed = commitAiUsageSlot({
         prev: latestAiData,
         reservationId,
@@ -974,63 +997,68 @@ export async function handleAiChat(req: ApiRequest, res: ApiResponse): Promise<v
       });
 
       const prevCount = latestConvSnap.exists
-        ? Math.max(0, Math.floor(Number(latestConvSnap.data()?.messageCount) || 0))
+        ? Math.max(0, Math.floor(Number(latestConvSnap.data?.messageCount) || 0))
         : 0;
-      const existingTitle = latestConvSnap.exists ? String(latestConvSnap.data()?.title || '') : '';
+      const existingTitle = latestConvSnap.exists ? String(latestConvSnap.data?.title || '') : '';
       const nextTitle =
         !existingTitle || existingTitle === 'New Chat'
           ? sanitizeConversationTitle(qRes.text)
           : existingTitle;
+      const convCreatedAtMs = latestConvSnap.exists
+        ? Number(latestConvSnap.data?.createdAtMs || nowMs)
+        : nowMs;
 
       tx.set(
-        aiRef,
+        aiPath,
         {
           ...committed.nextDoc,
           dailyLimit: committed.status.dailyLimit,
           lastUsageDate: committed.status.dayKey,
-          updatedAt: FieldValue.serverTimestamp(),
         },
-        { merge: true },
+        { merge: true, serverTimestampFields: ['updatedAt'] },
       );
 
       tx.set(
-        convRef,
+        convPath,
         {
           id: convId,
           uid,
           title: nextTitle,
           lastMessagePreview: answer.replace(/\s+/g, ' ').trim().slice(0, 140),
           messageCount: prevCount + 2,
-          createdAt: latestConvSnap.exists
-            ? latestConvSnap.data()?.createdAt || FieldValue.serverTimestamp()
-            : FieldValue.serverTimestamp(),
-          createdAtMs: latestConvSnap.exists
-            ? Number(latestConvSnap.data()?.createdAtMs || nowMs)
-            : nowMs,
-          updatedAt: FieldValue.serverTimestamp(),
+          createdAtMs: convCreatedAtMs,
           updatedAtMs: commitMs,
         },
-        { merge: true },
+        {
+          merge: true,
+          serverTimestampFields: latestConvSnap.exists ? ['updatedAt'] : ['createdAt', 'updatedAt'],
+        },
       );
 
-      tx.set(userMsgRef, {
-        id: userMsgId,
-        uid,
-        role: 'user',
-        text: qRes.text,
-        createdAt: FieldValue.serverTimestamp(),
-        createdAtMs: nowMs,
-      });
+      tx.set(
+        userMsgPath,
+        {
+          id: userMsgId,
+          uid,
+          role: 'user',
+          text: qRes.text,
+          createdAtMs: nowMs,
+        },
+        { serverTimestampFields: ['createdAt'] },
+      );
 
-      tx.set(aiMsgRef, {
-        id: aiMsgId,
-        uid,
-        role: 'model',
-        text: answer,
-        model,
-        createdAt: FieldValue.serverTimestamp(),
-        createdAtMs: commitMs,
-      });
+      tx.set(
+        aiMsgPath,
+        {
+          id: aiMsgId,
+          uid,
+          role: 'model',
+          text: answer,
+          model,
+          createdAtMs: commitMs,
+        },
+        { serverTimestampFields: ['createdAt'] },
+      );
 
       return {
         quota: committed.status,
@@ -1039,9 +1067,7 @@ export async function handleAiChat(req: ApiRequest, res: ApiResponse): Promise<v
           title: nextTitle,
           lastMessagePreview: answer.replace(/\s+/g, ' ').trim().slice(0, 140),
           messageCount: prevCount + 2,
-          createdAtMs: latestConvSnap.exists
-            ? Number(latestConvSnap.data()?.createdAtMs || nowMs)
-            : nowMs,
+          createdAtMs: convCreatedAtMs,
           updatedAtMs: commitMs,
         } satisfies PersistedConversationSummary,
       };
@@ -1085,7 +1111,12 @@ export async function handleAiChat(req: ApiRequest, res: ApiResponse): Promise<v
     let code = 'GEMINI_REQUEST_FAILED';
     let userMessage = 'Unable to reach Gemini AI right now. Your daily message was not deducted.';
 
-    if (msg === 'GEMINI_TIMEOUT') {
+    if (isFirestorePermissionDenied(err)) {
+      statusCode = 403;
+      code = 'FIRESTORE_RULES_UPDATE_REQUIRED';
+      userMessage =
+        'Publish the updated firestore.rules in Firebase Console so your daily AI messages and conversations can be saved.';
+    } else if (msg === 'GEMINI_TIMEOUT') {
       statusCode = 504;
       code = 'GEMINI_TIMEOUT';
       userMessage = 'Gemini AI timed out. Your daily message was not deducted—please try again.';
@@ -1096,11 +1127,7 @@ export async function handleAiChat(req: ApiRequest, res: ApiResponse): Promise<v
     } else if (/401|403|API_KEY_INVALID|PERMISSION_DENIED/i.test(msg)) {
       statusCode = 503;
       code = 'GEMINI_NOT_CONFIGURED';
-      userMessage = 'Server Gemini API configuration could not be authenticated.';
-    } else if (isFirebaseAdminCredentialError(err)) {
-      statusCode = 503;
-      code = 'FIREBASE_ADMIN_NOT_CONFIGURED';
-      userMessage = 'Server Firebase Admin credentials are not configured yet.';
+      userMessage = 'Server Gemini API key could not be verified.';
     }
 
     if (res.headersSent) {

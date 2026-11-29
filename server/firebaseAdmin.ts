@@ -4,24 +4,48 @@ import { cert, getApp, getApps, initializeApp, type App } from 'firebase-admin/a
 import { getAuth, type Auth } from 'firebase-admin/auth';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 
-function loadFallbackProjectId(): string {
-  const fromEnv = (
-    process.env.FIREBASE_PROJECT_ID ||
-    process.env.VITE_FIREBASE_PROJECT_ID ||
-    ''
-  ).trim();
-  if (fromEnv) return fromEnv;
+export interface FirebasePublicConfig {
+  projectId: string;
+  apiKey: string;
+}
+
+export function loadFirebasePublicConfig(): FirebasePublicConfig {
+  let fileProjectId = '';
+  let fileApiKey = '';
 
   try {
     const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
     if (fs.existsSync(cfgPath)) {
-      const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as { projectId?: string };
-      if (parsed?.projectId) return String(parsed.projectId).trim();
+      const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as {
+        projectId?: string;
+        apiKey?: string;
+      };
+      if (parsed?.projectId) fileProjectId = String(parsed.projectId).trim();
+      if (parsed?.apiKey) fileApiKey = String(parsed.apiKey).trim();
     }
   } catch {
     // Ignore file read errors in restricted serverless bundles
   }
-  return 'pakora-tab';
+
+  const projectId = (
+    process.env.FIREBASE_PROJECT_ID ||
+    process.env.VITE_FIREBASE_PROJECT_ID ||
+    fileProjectId ||
+    'pakora-tab'
+  ).trim();
+
+  const apiKey = (
+    process.env.FIREBASE_WEB_API_KEY ||
+    process.env.VITE_FIREBASE_API_KEY ||
+    fileApiKey ||
+    ''
+  ).trim();
+
+  return { projectId, apiKey };
+}
+
+function loadFallbackProjectId(): string {
+  return loadFirebasePublicConfig().projectId;
 }
 
 function parseServiceAccountFromEnv(): {
@@ -108,21 +132,59 @@ export function isServiceAccountConfigured(): boolean {
   return hasExplicitServiceAccount;
 }
 
-export async function verifyBearerUid(authHeader: string | undefined): Promise<string | null> {
+export interface VerifiedBearerAuth {
+  uid: string;
+  idToken: string;
+}
+
+export async function verifyBearerAuth(authHeader: string | undefined): Promise<VerifiedBearerAuth | null> {
   if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
   const token = authHeader.slice(7).trim();
   if (!token) return null;
+
+  // Prefer Identity Toolkit lookup when Firebase Web API key is available (works with zero service account)
+  const { apiKey } = loadFirebasePublicConfig();
+  if (!isServiceAccountConfigured() && apiKey) {
+    try {
+      const resp = await fetch(
+        `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ idToken: token }),
+        },
+      );
+      if (resp.ok) {
+        const data = (await resp.json()) as {
+          users?: Array<{ localId?: string; disabled?: boolean }>;
+        };
+        const user = data.users?.[0];
+        if (user?.localId && !user.disabled) {
+          return { uid: user.localId, idToken: token };
+        }
+        return null;
+      }
+    } catch {
+      // Fallback to Admin SDK public cert verification below
+    }
+  }
+
   try {
     const decoded = await getAdminAuth().verifyIdToken(token);
-    return decoded.uid || null;
+    return decoded.uid ? { uid: decoded.uid, idToken: token } : null;
   } catch {
     return null;
   }
 }
 
+export async function verifyBearerUid(authHeader: string | undefined): Promise<string | null> {
+  const res = await verifyBearerAuth(authHeader);
+  return res ? res.idToken && res.uid : null;
+}
+
 export function isFirebaseAdminCredentialError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err || '');
-  return /Could not load the default credentials|default credentials|service account|UNAUTHENTICATED|PERMISSION_DENIED|invalid_grant|ENOTFOUND metadata/i.test(
+  return /Could not load the default credentials|default credentials|service account|invalid_grant|ENOTFOUND metadata/i.test(
     msg,
   );
 }

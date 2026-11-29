@@ -1593,6 +1593,7 @@ export interface AiAssistantStatusResponse {
   uid?: string;
   playerReady?: boolean;
   geminiConfigured?: boolean;
+  rulesUpdateRequired?: boolean;
   gdp?: number;
   gems?: number;
   quota?: AiQuotaStatusClient;

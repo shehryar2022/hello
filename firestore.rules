@@ -433,6 +433,93 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidAiDailyLimit(level, limitVal) {
+      return (level == 0 && limitVal == 10)
+        || (level == 1 && limitVal == 20)
+        || (level == 2 && limitVal == 35)
+        || (level == 3 && limitVal == 50)
+        || (level == 4 && limitVal == 75)
+        || (level == 5 && limitVal == 100)
+        || (level == 6 && limitVal == 150)
+        || (level == 7 && limitVal == 200)
+        || (level == 8 && limitVal == 300)
+        || (level == 9 && limitVal == 400)
+        || (level == 10 && limitVal == 500);
+    }
+
+    function isValidAiAssistantDoc(data) {
+      return data.keys().hasAll(['upgradeLevel', 'dayKey', 'usedToday', 'dailyLimit', 'updatedAt'])
+        && data.keys().hasOnly([
+          'upgradeLevel', 'dayKey', 'usedToday', 'dailyLimit', 'reservations',
+          'lastRequestMs', 'totalMessagesAllTime', 'lastUsageDate', 'updatedAt'
+        ])
+        && data.upgradeLevel is number && data.upgradeLevel >= 0 && data.upgradeLevel <= 10
+        && data.dailyLimit is number && isValidAiDailyLimit(data.upgradeLevel, data.dailyLimit)
+        && data.dayKey is string && data.dayKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.usedToday is number && data.usedToday >= 0 && data.usedToday <= data.dailyLimit
+        && (!('reservations' in data) || (data.reservations is list && data.reservations.size() <= 10))
+        && (!('lastRequestMs' in data) || (data.lastRequestMs is number && data.lastRequestMs >= 0 && data.lastRequestMs <= 10000000000000))
+        && (!('totalMessagesAllTime' in data) || (data.totalMessagesAllTime is number && data.totalMessagesAllTime >= 0 && data.totalMessagesAllTime <= 10000000))
+        && (!('lastUsageDate' in data) || (data.lastUsageDate is string && data.lastUsageDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAiTransactionDoc(data) {
+      return data.keys().hasAll([
+          'txId', 'uid', 'fromLevel', 'toLevel', 'previousDailyLimit', 'newDailyLimit',
+          'baseDiamondsCost', 'gdpAtPurchase', 'gdpMultiplier', 'diamondsPaid',
+          'balanceBefore', 'balanceAfter', 'createdAt', 'createdAtMs'
+        ])
+        && data.keys().hasOnly([
+          'txId', 'uid', 'fromLevel', 'toLevel', 'previousDailyLimit', 'newDailyLimit',
+          'baseDiamondsCost', 'gdpAtPurchase', 'gdpMultiplier', 'diamondsPaid',
+          'balanceBefore', 'balanceAfter', 'createdAt', 'createdAtMs'
+        ])
+        && isValidId(data.txId)
+        && isValidId(data.uid)
+        && data.fromLevel is number && data.fromLevel >= 0 && data.fromLevel <= 9
+        && data.toLevel is number && data.toLevel == data.fromLevel + 1 && data.toLevel <= 10
+        && data.previousDailyLimit is number && isValidAiDailyLimit(data.fromLevel, data.previousDailyLimit)
+        && data.newDailyLimit is number && isValidAiDailyLimit(data.toLevel, data.newDailyLimit)
+        && data.baseDiamondsCost is number && data.baseDiamondsCost >= 1 && data.baseDiamondsCost <= 1000000
+        && data.gdpAtPurchase is number && data.gdpAtPurchase >= 0 && data.gdpAtPurchase <= 100000000000000
+        && data.gdpMultiplier is number && data.gdpMultiplier >= 1 && data.gdpMultiplier <= 50
+        && data.diamondsPaid is number && data.diamondsPaid >= 1 && data.diamondsPaid <= 100000000
+        && data.balanceBefore is number && data.balanceBefore >= data.diamondsPaid && data.balanceBefore <= 1000000000
+        && data.balanceAfter is number && data.balanceAfter == data.balanceBefore - data.diamondsPaid && data.balanceAfter >= 0
+        && data.createdAtMs is number && data.createdAtMs >= 0 && data.createdAtMs <= 10000000000000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAiConversationDoc(data) {
+      return data.keys().hasAll(['id', 'uid', 'title', 'messageCount', 'createdAtMs', 'updatedAtMs', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'uid', 'title', 'lastMessagePreview', 'messageCount',
+          'createdAt', 'createdAtMs', 'updatedAt', 'updatedAtMs'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.uid)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && (!('lastMessagePreview' in data) || (data.lastMessagePreview is string && data.lastMessagePreview.size() <= 200))
+        && data.messageCount is number && data.messageCount >= 0 && data.messageCount <= 100000
+        && (!('createdAt' in data) || data.createdAt is timestamp)
+        && data.createdAtMs is number && data.createdAtMs >= 0 && data.createdAtMs <= 10000000000000
+        && data.updatedAtMs is number && data.updatedAtMs >= 0 && data.updatedAtMs <= 10000000000000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAiMessageDoc(data) {
+      return data.keys().hasAll(['id', 'uid', 'role', 'text', 'createdAt', 'createdAtMs'])
+        && data.keys().hasOnly(['id', 'uid', 'role', 'text', 'model', 'createdAt', 'createdAtMs'])
+        && isValidId(data.id)
+        && isValidId(data.uid)
+        && data.role in ['user', 'model']
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 20000
+        && (!('model' in data) || (data.model is string && data.model.size() <= 80))
+        && data.createdAtMs is number && data.createdAtMs >= 0 && data.createdAtMs <= 10000000000000
+        && data.createdAt is timestamp;
+    }
+
     // ==================== COLLECTION RULES ====================
     match /usernames/{usernameLower} {
       allow get: if isSignedIn() && isValidId(usernameLower);
@@ -605,24 +692,81 @@ service cloud.firestore {
 
       match /private/aiAssistant {
         allow get: if isOwner(uid) && isValidId(uid);
-        allow list, create, update, delete: if false;
+        allow list, delete: if false;
+        allow create: if isOwner(uid)
+          && isValidId(uid)
+          && isValidAiAssistantDoc(incoming())
+          && incoming().updatedAt == request.time
+          && (
+            (incoming().upgradeLevel == 0 && incoming().usedToday >= 0 && incoming().usedToday <= 1)
+            || (
+              incoming().upgradeLevel == 1
+              && incoming().usedToday == 0
+              && getAfter(/databases/$(database)/documents/players/$(uid)/private/wallet).data.gems
+                 < get(/databases/$(database)/documents/players/$(uid)/private/wallet).data.gems
+            )
+          );
+        allow update: if isOwner(uid)
+          && isValidId(uid)
+          && isValidAiAssistantDoc(incoming())
+          && incoming().updatedAt == request.time
+          && incoming().upgradeLevel >= existing().upgradeLevel
+          && incoming().upgradeLevel <= existing().upgradeLevel + 1
+          && (incoming().dayKey != existing().dayKey || incoming().usedToday >= existing().usedToday)
+          && (!('totalMessagesAllTime' in existing()) || incoming().totalMessagesAllTime >= existing().totalMessagesAllTime)
+          && (
+            incoming().upgradeLevel == existing().upgradeLevel
+            || getAfter(/databases/$(database)/documents/players/$(uid)/private/wallet).data.gems
+               < get(/databases/$(database)/documents/players/$(uid)/private/wallet).data.gems
+          );
       }
 
       match /aiTransactions/{txId} {
         allow get: if isOwner(uid) && isValidId(uid) && isValidId(txId);
         allow list: if isOwner(uid) && request.query.limit <= 50;
-        allow create, update, delete: if false;
+        allow create: if isOwner(uid)
+          && isValidId(uid)
+          && isValidId(txId)
+          && isValidAiTransactionDoc(incoming())
+          && incoming().uid == uid
+          && incoming().txId == txId
+          && incoming().createdAt == request.time;
+        allow update, delete: if false;
       }
 
       match /aiConversations/{convId} {
         allow get: if isOwner(uid) && isValidId(uid) && isValidId(convId);
         allow list: if isOwner(uid) && request.query.limit <= 50;
-        allow create, update, delete: if false;
+        allow create: if isOwner(uid)
+          && isValidId(uid)
+          && isValidId(convId)
+          && isValidAiConversationDoc(incoming())
+          && incoming().uid == uid
+          && incoming().id == convId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(uid)
+          && isValidId(uid)
+          && isValidId(convId)
+          && isValidAiConversationDoc(incoming())
+          && incoming().uid == existing().uid
+          && incoming().id == existing().id
+          && incoming().updatedAt == request.time;
+        allow delete: if isOwner(uid) && isValidId(uid) && isValidId(convId);
 
         match /messages/{msgId} {
           allow get: if isOwner(uid) && isValidId(uid) && isValidId(convId) && isValidId(msgId);
           allow list: if isOwner(uid) && request.query.limit <= 100;
-          allow create, update, delete: if false;
+          allow create: if isOwner(uid)
+            && isValidId(uid)
+            && isValidId(convId)
+            && isValidId(msgId)
+            && isValidAiMessageDoc(incoming())
+            && incoming().uid == uid
+            && incoming().id == msgId
+            && incoming().createdAt == request.time;
+          allow update: if false;
+          allow delete: if isOwner(uid) && isValidId(uid) && isValidId(convId) && isValidId(msgId);
         }
       }
     }

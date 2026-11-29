@@ -107,6 +107,7 @@ export const AiAssistantTab: React.FC<AiAssistantTabProps> = ({
   const [statusError, setStatusError] = useState<{ code?: string; message: string } | null>(null);
   const [geminiConfigured, setGeminiConfigured] = useState<boolean>(true);
   const [playerReady, setPlayerReady] = useState<boolean>(true);
+  const [rulesUpdateRequired, setRulesUpdateRequired] = useState<boolean>(false);
 
   const [serverGdp, setServerGdp] = useState<number | null>(null);
   const [serverGems, setServerGems] = useState<number | null>(null);
@@ -228,6 +229,7 @@ export const AiAssistantTab: React.FC<AiAssistantTabProps> = ({
         setStatusError(null);
         setGeminiConfigured(res.geminiConfigured !== false);
         setPlayerReady(res.playerReady !== false);
+        setRulesUpdateRequired(Boolean(res.rulesUpdateRequired));
         if (typeof res.gdp === 'number') setServerGdp(res.gdp);
         if (typeof res.gems === 'number') setServerGems(res.gems);
         if (res.quota) setQuota(res.quota);
@@ -671,6 +673,22 @@ export const AiAssistantTab: React.FC<AiAssistantTabProps> = ({
             <b>Gemini API Key Needed</b>
             <span>Configure GEMINI_API_KEY in server environment variables to enable live AI replies.</span>
           </div>
+        </div>
+      )}
+
+      {!statusError && uid && rulesUpdateRequired && (
+        <div className="ai-alert-banner" role="status" data-testid="ai-rules-notice">
+          <AlertTriangle size={16} />
+          <div className="ai-alert-copy">
+            <b>Publish Updated Firestore Rules</b>
+            <span>
+              Deploy the updated firestore.rules in Firebase Console so AI chat history, daily usage, and Diamond upgrades can persist.
+            </span>
+          </div>
+          <button type="button" onClick={() => void loadStatus(activeConvId)} disabled={loadingStatus}>
+            <RefreshCw size={13} />
+            <span>Retry</span>
+          </button>
         </div>
       )}
 
