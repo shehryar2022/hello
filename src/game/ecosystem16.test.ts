@@ -378,3 +378,24 @@ test('computeEconomySnapshot memoization matches active/expired booster windows'
   assert.equal(activeA.net, activeB.net);
   assert.ok(activeA.net > expired.net);
 });
+
+test('Sovereign bond cash clamps at 1e13 and paid dynamic crisis choices cannot be resolved for 0 Coins', () => {
+  const now = 1_750_000_000_000;
+  let nearCap = freshState();
+  nearCap.rank = 10;
+  nearCap.cash = 1e13 - 10_000;
+  nearCap.b.farms = 20;
+  nearCap.b.factories = 10;
+  const borrowed = applyBorrowBond(nearCap, 5_000_000, 50_000_000, 80);
+  assert.equal(borrowed.ok, true);
+  assert.equal(borrowed.state.cash, 1e13);
+
+  let broke = freshState();
+  broke.cash = 0;
+  broke.b.farms = 10;
+  broke = rollDynamicEventIfDue(broke, now, 0);
+  assert.ok(broke.dynEvent);
+  const res = applyResolveDynamicEvent(broke, 0, now);
+  assert.equal(res.ok, false);
+  assert.match(res.msg, /1,000|Insufficient/);
+});

@@ -1105,7 +1105,8 @@ export function tickUpgradeQueue(
 
   for (const slot of queue) {
     const def = BUILDINGS_BY_ID.get(slot.buildingId);
-    if (!def) {
+    const ownedCount = Math.max(0, Math.floor(Number(s.b?.[slot.buildingId]) || 0));
+    if (!def || ownedCount <= 0) {
       changed = true;
       continue;
     }
@@ -1176,8 +1177,10 @@ export function applyDemolishBuilding(
   const newCount = Math.max(0, cur - clamped);
   const nextB = { ...(s.b || {}), [id]: newCount };
   const nextPolicies = { ...(s.bPolicies || {}) };
+  let nextUpgQueue = getUpgradeQueue(s);
   if (newCount === 0) {
     delete nextPolicies[id];
+    nextUpgQueue = nextUpgQueue.filter((slot) => slot.buildingId !== id);
   }
   const safeCash = Number.isFinite(s.cash) ? Math.max(0, s.cash) : 0;
   return {
@@ -1189,6 +1192,7 @@ export function applyDemolishBuilding(
       cash: Math.min(1e13, safeCash + check.refund),
       b: nextB,
       bPolicies: nextPolicies,
+      upgQueue: nextUpgQueue,
     },
   };
 }

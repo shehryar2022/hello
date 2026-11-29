@@ -303,11 +303,11 @@ const City3DInner: React.FC<City3DProps> = ({
       aria-hidden={!visible}
     >
       <div className="sky city3d-viewport">
-        {webglError || webglLost ? (
+        {webglError ? (
           <div className="city3d-fallback" data-testid="city3d-fallback">
             <BuildingIcon id="business_districts" size={32} color="#ffc23d" />
             <div>
-              <b>{webglLost ? '3D Viewport Paused (WebGL Context Restoring)' : '3D National City Overview'}</b>
+              <b>3D National City Overview</b>
               <p>
                 {builtTotal} active buildings across {BUILDINGS.length} national urban sectors. Use the Build tab or
                 click Retry to restore WebGL rendering.
@@ -315,7 +315,21 @@ const City3DInner: React.FC<City3DProps> = ({
             </div>
           </div>
         ) : (
-          <div ref={mountRef} className="city3d-canvas-host" />
+          <>
+            <div ref={mountRef} className="city3d-canvas-host" />
+            {webglLost && (
+              <div className="city3d-fallback" data-testid="city3d-fallback">
+                <BuildingIcon id="business_districts" size={32} color="#ffc23d" />
+                <div>
+                  <b>3D Viewport Paused (WebGL Context Restoring)</b>
+                  <p>
+                    {builtTotal} active buildings across {BUILDINGS.length} national urban sectors. Waiting for WebGL
+                    context restoration.
+                  </p>
+                </div>
+              </div>
+            )}
+          </>
         )}
 
         {/* Top camera + atmosphere toolbar (solid/rgba surface — zero backdrop-filter!) */}

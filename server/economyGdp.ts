@@ -1,5 +1,10 @@
-import { sanitizeCountryGdp } from '../src/game/aiAssistantConfig';
 import { calculateGdp, migrateState } from '../src/game/rules';
+
+export function sanitizeCountryGdp(rawGdp: unknown): number {
+  const num = Number(rawGdp);
+  if (!Number.isFinite(num) || num <= 0) return 1_000;
+  return Math.max(1_000, Math.min(100_000_000_000_000, Math.round(num)));
+}
 
 export interface AuthoritativeEconomyInput {
   saveData: Record<string, unknown> | null | undefined;

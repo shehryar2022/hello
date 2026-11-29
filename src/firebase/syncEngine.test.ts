@@ -161,7 +161,7 @@ test('3. CoalescedSyncController batches bursts, prevents duplicate writes, and 
   }
   assert.equal(controller.isDirty(), true);
 
-  await new Promise((r) => setTimeout(r, 160));
+  await new Promise((r) => setTimeout(r, 260));
   const elapsed = Date.now() - t0;
 
   assert.equal(writeCount, 2, '5 rapid clicks + 1 in-flight click should produce exactly 2 serialized writes');

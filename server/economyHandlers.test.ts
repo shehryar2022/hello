@@ -1,0 +1,406 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { cleanSavePayload, freshState, selectWeeklyMissionIds, weekKeyFor } from '../src/game/rules';
+import { ACHIEVEMENTS, BOOSTERS, RANKS, STICKERS, SUBSCRIPTIONS, TECH_TREE, WEEKLY_MISSIONS } from '../src/game/constants';
+import { COSMETIC_BUNDLES } from '../src/game/cosmetics';
+import { DAILY_QUEST_POOL, rewardsDayKey } from '../src/game/rewards';
+import {
+  handleClaimReward,
+  handlePromoteRank,
+  handlePurchaseBooster,
+  handlePurchaseBundle,
+  handlePurchaseCosmetic,
+  handlePurchaseSticker,
+  handlePurchaseSubscription,
+  type EconomyHandlerDeps,
+} from './economyHandlers';
+import type { DbAdapter, DbDocSnapshot, DbTx } from './firestoreClient';
+import type { ApiRequest, ApiResponse } from './httpHelpers';
+
+interface MockStore {
+  docs: Map<string, Record<string, unknown>>;
+}
+
+function makeMockDb(store: MockStore): DbAdapter {
+  const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
+  const wrapSnap = (path: string): DbDocSnapshot => {
+    const val = store.docs.get(path);
+    return val ? { exists: true, data: clone(val) } : { exists: false };
+  };
+
+  return {
+    async getDoc(docPath) {
+      return wrapSnap(docPath);
+    },
+    async setDoc(docPath, data, opts) {
+      if (opts?.requireMissing && store.docs.has(docPath)) {
+        throw Object.assign(new Error('ALREADY_EXISTS'), { code: 'ALREADY_EXISTS' });
+      }
+      if (opts?.requireExists && !store.docs.has(docPath)) {
+        throw Object.assign(new Error('NOT_FOUND'), { code: 'NOT_FOUND' });
+      }
+      store.docs.set(docPath, clone(data));
+    },
+    async updateDoc(docPath, fields) {
+      const prev = store.docs.get(docPath);
+      if (!prev) throw Object.assign(new Error('NOT_FOUND'), { code: 'NOT_FOUND' });
+      store.docs.set(docPath, { ...prev, ...clone(fields) });
+    },
+    async deleteDoc(docPath) {
+      store.docs.delete(docPath);
+    },
+    async queryCollection() {
+      return [];
+    },
+    async deleteCollectionDocs() {},
+    async runTransaction<T>(fn: (tx: DbTx) => Promise<T>): Promise<T> {
+      const staged = new Map(store.docs);
+      const pendingOps: Array<() => void> = [];
+      const tx: DbTx = {
+        async get(docPath) {
+          const val = staged.get(docPath);
+          return val ? { exists: true, data: clone(val) } : { exists: false };
+        },
+        set(docPath, data, opts) {
+          pendingOps.push(() => {
+            if (opts?.requireMissing && store.docs.has(docPath)) {
+              throw Object.assign(new Error('ALREADY_EXISTS'), { code: 'ALREADY_EXISTS' });
+            }
+            if (opts?.requireExists && !store.docs.has(docPath)) {
+              throw Object.assign(new Error('NOT_FOUND'), { code: 'NOT_FOUND' });
+            }
+            store.docs.set(docPath, clone(data));
+          });
+        },
+        update(docPath, fields) {
+          pendingOps.push(() => {
+            const prev = store.docs.get(docPath);
+            if (!prev) throw Object.assign(new Error('NOT_FOUND'), { code: 'NOT_FOUND' });
+            store.docs.set(docPath, { ...prev, ...clone(fields) });
+          });
+        },
+        delete(docPath) {
+          pendingOps.push(() => {
+            store.docs.delete(docPath);
+          });
+        },
+      };
+      const result = await fn(tx);
+      for (const op of pendingOps) op();
+      return result;
+    },
+  };
+}
+
+function seedPlayerStore(
+  uid: string,
+  opts?: { cash?: number; gems?: number; gdp?: number; buildings?: number; hap?: number; rank?: number },
+): MockStore {
+  const s = freshState();
+  s.cash = opts?.cash ?? 5_000_000;
+  s.gems = opts?.gems ?? 1_500;
+  s.rank = opts?.rank ?? 1;
+  s.hap = opts?.hap ?? 80;
+  s.b.farms = opts?.buildings ?? 25;
+  s.tech = { ...(s.tech || {}) };
+  for (const t of TECH_TREE.slice(0, 6)) {
+    s.tech[t.id] = 1;
+  }
+
+  const cleanedSave = cleanSavePayload(s);
+  const docs = new Map<string, Record<string, unknown>>();
+  docs.set(`saves/${uid}`, { save: cleanedSave });
+  docs.set(`players/${uid}/private/wallet`, {
+    cash: s.cash,
+    gems: s.gems,
+    stk: {},
+    rev: 1,
+    sid: 'test_sid',
+    t: new Date().toISOString(),
+  });
+  docs.set(`players/${uid}`, {
+    username: 'TestNation',
+    usernameLower: 'testnation',
+    countryCode: 'PK',
+    countryName: 'Pakistan',
+    gdp: opts?.gdp ?? 2_000_000,
+    cash: s.cash,
+    gems: s.gems,
+    level: 1,
+    rank: s.rank,
+    lastSeen: new Date().toISOString(),
+    stats: { buildings: s.b.farms, completedTrades: 0, tradesSent: 0, tradesReceived: 0, cashTraded: 0, gemsTraded: 0 },
+  });
+  return { docs };
+}
+
+function makeMockReqRes(params: {
+  method?: string;
+  origin?: string;
+  authHeader?: string;
+  body?: unknown;
+}): {
+  req: ApiRequest;
+  res: ApiResponse;
+  result: () => { status: number; json: Record<string, unknown> | null };
+} {
+  let statusCode = 200;
+  let bodyText = '';
+  const headers: Record<string, string> = {};
+  if (params.origin) headers.origin = params.origin;
+  if (params.authHeader) headers.authorization = params.authHeader;
+
+  const req = {
+    method: params.method || 'POST',
+    headers,
+    body: params.body ?? {},
+  } as unknown as ApiRequest & IncomingMessage;
+
+  const res = {
+    statusCode: 200,
+    setHeader() {},
+    status(code: number) {
+      statusCode = code;
+      return this;
+    },
+    json(payload: unknown) {
+      bodyText = JSON.stringify(payload);
+    },
+    send(txt: string | Buffer) {
+      bodyText = String(txt);
+    },
+    end(txt?: string) {
+      if (txt) bodyText = String(txt);
+    },
+  } as unknown as ApiResponse & ServerResponse;
+
+  return {
+    req,
+    res,
+    result: () => ({
+      status: statusCode,
+      json: bodyText ? (JSON.parse(bodyText) as Record<string, unknown>) : null,
+    }),
+  };
+}
+
+function makeDeps(uid: string, store: MockStore, nowMs = 1_780_000_000_000): EconomyHandlerDeps {
+  return {
+    verifyAuth: async (hdr) => (hdr === 'Bearer valid-token' ? { uid, idToken: 'valid-token' } : null),
+    createDb: () => makeMockDb(store),
+    nowFn: () => nowMs,
+    rng: () => 0.25,
+  };
+}
+
+test('economy routes reject unauthenticated and disallowed-origin requests', async () => {
+  const store = seedPlayerStore('u1');
+  const deps = makeDeps('u1', store);
+
+  const unauth = makeMockReqRes({ body: { targetRank: 2 } });
+  await handlePromoteRank(unauth.req, unauth.res, deps);
+  assert.equal(unauth.result().status, 401);
+
+  const badOrigin = makeMockReqRes({
+    origin: 'https://evil-attacker.example',
+    authHeader: 'Bearer valid-token',
+    body: { targetRank: 2 },
+  });
+  await handlePromoteRank(badOrigin.req, badOrigin.res, deps);
+  assert.equal(badOrigin.result().status, 403);
+});
+
+test('promoteRank atomically deducts cost, awards rank gems/coins, bumps rev, and supports idempotent replay', async () => {
+  const uid = 'u_rank';
+  const store = seedPlayerStore(uid, { cash: 500_000, gems: 10, buildings: 25, hap: 85 });
+  const deps = makeDeps(uid, store);
+
+  // Rank 2 check
+  const req1 = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { targetRank: 2, txId: 'rank_tx_000001', sid: 's1' },
+  });
+  await handlePromoteRank(req1.req, req1.res, deps);
+  const r1 = req1.result();
+  assert.equal(r1.status, 200);
+  assert.equal(r1.json?.ok, true);
+  assert.equal(r1.json?.targetRank, 2);
+  assert.equal(r1.json?.walletRev, 2);
+
+  const rank2 = RANKS[2];
+  assert.ok(rank2);
+  const expectedCash = 500_000 - rank2.cost + (rank2.rewardCoins ?? 0);
+  const expectedGems = 10 + (rank2.rewardGems ?? 0);
+  assert.equal(r1.json?.nextCash, expectedCash);
+  assert.equal(r1.json?.nextGems, expectedGems);
+
+  // Exact same txId replays idempotently without re-applying delta
+  const replay = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { targetRank: 2, txId: 'rank_tx_000001', sid: 's1' },
+  });
+  await handlePromoteRank(replay.req, replay.res, deps);
+  assert.equal(replay.result().status, 200);
+  assert.equal(replay.result().json?.idempotentReplay, true);
+  assert.equal(replay.result().json?.walletRev, 2);
+
+  // Promoting rank 2 again with a NEW txId is rejected
+  const duplicate = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { targetRank: 2, txId: 'rank_tx_000002', sid: 's1' },
+  });
+  await handlePromoteRank(duplicate.req, duplicate.res, deps);
+  assert.equal(duplicate.result().status, 400);
+});
+
+test('purchaseCosmetic and purchaseBundle verify Diamonds, create receipts, and block duplicate purchases', async () => {
+  const uid = 'u_cos';
+  const store = seedPlayerStore(uid, { cash: 5_000_000, gems: 2_000, rank: 10 });
+  const deps = makeDeps(uid, store);
+
+  const cosReq = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { itemId: 'frame_neon', txId: 'cos_tx_0001', sid: 's1' },
+  });
+  await handlePurchaseCosmetic(cosReq.req, cosReq.res, deps);
+  const cRes = cosReq.result();
+  assert.equal(cRes.status, 200);
+  assert.equal(cRes.json?.ok, true);
+  assert.ok(store.docs.has(`players/${uid}/cosmeticReceipts/frame_neon`));
+
+  // New txId buying same item again is blocked
+  const cosDup = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { itemId: 'frame_neon', txId: 'cos_tx_0002', sid: 's1' },
+  });
+  await handlePurchaseCosmetic(cosDup.req, cosDup.res, deps);
+  assert.equal(cosDup.result().status, 400);
+
+  // Bundle purchase with high cost fails when gems insufficient
+  const brokeStore = seedPlayerStore(uid, { cash: 0, gems: 1, rank: 10 });
+  const bundleFail = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { bundleId: COSMETIC_BUNDLES[0].id, txId: 'bnd_fail_01' },
+  });
+  await handlePurchaseBundle(bundleFail.req, bundleFail.res, makeDeps(uid, brokeStore));
+  assert.equal(bundleFail.result().status, 400);
+});
+
+test('claimReward enforces server clock period keys and immutable claim ledger across all 7 reward types', async () => {
+  const uid = 'u_rew';
+  const nowMs = 1_780_000_000_000;
+  const store = seedPlayerStore(uid, { cash: 5_000_000, gems: 20, rank: 5, buildings: 100 });
+  const deps = makeDeps(uid, store, nowMs);
+
+  // 1. Daily slot succeeds once, blocks second attempt today even with different txId
+  const d1 = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { kind: 'daily_slot', rewardId: 'day_1', txId: 'rew_daily_01' },
+  });
+  await handleClaimReward(d1.req, d1.res, deps);
+  assert.equal(d1.result().status, 200);
+  assert.ok(store.docs.has(`players/${uid}/rewardClaims/daily_${rewardsDayKey(nowMs)}`));
+
+  const d2 = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { kind: 'daily_slot', rewardId: 'day_1', txId: 'rew_daily_02' },
+  });
+  await handleClaimReward(d2.req, d2.res, deps);
+  assert.equal(d2.result().status, 400);
+
+  // 2. Achievement claim
+  const ach = ACHIEVEMENTS[0];
+  const a1 = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { kind: 'achievement', rewardId: ach.id, txId: 'rew_ach_0001' },
+  });
+  await handleClaimReward(a1.req, a1.res, deps);
+  assert.equal(a1.result().status, 200);
+
+  const a2 = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { kind: 'achievement', rewardId: ach.id, txId: 'rew_ach_0002' },
+  });
+  await handleClaimReward(a2.req, a2.res, deps);
+  assert.equal(a2.result().status, 400);
+
+  // 3. Weekly mission check (find deterministic week where wk_build_60 is active)
+  const wkIdx = WEEKLY_MISSIONS.findIndex((m) => m.id === 'wk_build_60');
+  assert.ok(wkIdx >= 0);
+  let wkNowMs = nowMs;
+  for (let w = 0; w < 24; w += 1) {
+    if (selectWeeklyMissionIds(weekKeyFor(wkNowMs)).includes(wkIdx)) break;
+    wkNowMs += 7 * 86_400_000;
+  }
+  assert.ok(selectWeeklyMissionIds(weekKeyFor(wkNowMs)).includes(wkIdx));
+  const w1 = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { kind: 'weekly_mission', rewardId: 'wk_build_60', periodKey: '1999-W01', txId: 'rew_wk_00001' },
+  });
+  await handleClaimReward(w1.req, w1.res, makeDeps(uid, store, wkNowMs));
+  assert.equal(w1.result().status, 200);
+  // Stored under authoritative server weekKey, NOT spoofed 1999-W01
+  assert.ok(store.docs.has(`players/${uid}/rewardClaims/weekly_${weekKeyFor(wkNowMs)}_wk_build_60`));
+
+  // 4. Daily quest unknown quest rejected
+  assert.ok(DAILY_QUEST_POOL.length > 0);
+  const dqBad = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { kind: 'daily_quest', rewardId: 'nonexistent_quest', txId: 'rew_dq_bad01' },
+  });
+  await handleClaimReward(dqBad.req, dqBad.res, deps);
+  assert.equal(dqBad.result().status, 400);
+});
+
+test('subscription, booster, and sticker crate/unlock routes deduct server wallet atomically', async () => {
+  const uid = 'u_eco';
+  const nowMs = 1_780_000_000_000;
+  const store = seedPlayerStore(uid, { cash: 50_000_000, gems: 500, rank: 6, buildings: 50 });
+  const deps = makeDeps(uid, store, nowMs);
+
+  // Subscription
+  const subReq = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { tierId: SUBSCRIPTIONS[0].id, txId: 'sub_tx_00001' },
+  });
+  await handlePurchaseSubscription(subReq.req, subReq.res, deps);
+  assert.equal(subReq.result().status, 200);
+  assert.equal(subReq.result().json?.tierId, SUBSCRIPTIONS[0].id);
+
+  // Charter stipend claim immediately after subscribing
+  const stipendReq = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { kind: 'sub_daily', rewardId: SUBSCRIPTIONS[0].id, txId: 'sub_stipend01' },
+  });
+  await handleClaimReward(stipendReq.req, stipendReq.res, deps);
+  assert.equal(stipendReq.result().status, 200);
+
+  // Booster
+  const boostReq = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { boosterId: BOOSTERS[0].id, txId: 'bst_tx_00001' },
+  });
+  await handlePurchaseBooster(boostReq.req, boostReq.res, deps);
+  assert.equal(boostReq.result().status, 200);
+
+  // Sticker Crate (Gems) & Diamond Sticker Unlock
+  const crateReq = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { mode: 'crate_gems', txId: 'crt_tx_00001' },
+  });
+  await handlePurchaseSticker(crateReq.req, crateReq.res, deps);
+  assert.equal(crateReq.result().status, 200);
+  assert.equal((crateReq.result().json?.grantedIds as string[]).length, 2);
+
+  // Pick a sticker not yet granted for direct diamond unlock
+  const walletAfterCrate = store.docs.get(`players/${uid}/private/wallet`) as { stk: Record<string, number> };
+  const unownedSticker = STICKERS.find((st) => !(walletAfterCrate.stk?.[st.id] > 0))!;
+  const unlockReq = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { mode: 'diamond_unlock', stickerId: unownedSticker.id, txId: 'stk_tx_00001' },
+  });
+  await handlePurchaseSticker(unlockReq.req, unlockReq.res, deps);
+  assert.equal(unlockReq.result().status, 200);
+  assert.deepEqual(unlockReq.result().json?.grantedIds, [unownedSticker.id]);
+});

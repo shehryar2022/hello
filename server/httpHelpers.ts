@@ -45,7 +45,12 @@ export function isOriginAllowed(req: ApiRequest): { allowed: boolean; origin: st
     if (reqHost && parsed.hostname === reqHost) {
       return { allowed: true, origin: rawOrigin };
     }
-    if (parsed.protocol === 'https:' && parsed.hostname.endsWith('.vercel.app')) {
+    if (
+      parsed.protocol === 'https:' &&
+      (parsed.hostname.endsWith('.vercel.app') ||
+        parsed.hostname.endsWith('.run.app') ||
+        parsed.hostname.endsWith('.scf.usercontent.goog'))
+    ) {
       return { allowed: true, origin: rawOrigin };
     }
   } catch {

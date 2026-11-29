@@ -177,76 +177,92 @@
       },
       "required": ["from", "text", "createdAt"]
     },
-    "AiAssistantQuota": {
-      "title": "AiAssistantQuota",
-      "description": "Server-managed UTC daily AI Assistant quota, upgrade level, and atomic slot reservations.",
+    "ProvinceTransaction": {
+      "title": "ProvinceTransaction",
+      "description": "Immutable owner-only province unlock or budget allocation receipt.",
       "type": "object",
       "properties": {
-        "upgradeLevel": { "type": "integer", "minimum": 0, "maximum": 10 },
-        "dailyLimit": { "type": "integer", "minimum": 10, "maximum": 500 },
-        "dayKey": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
-        "usedToday": { "type": "integer", "minimum": 0 },
-        "reservations": { "type": "array" },
-        "lastRequestMs": { "type": "number" },
-        "totalMessagesAllTime": { "type": "integer", "minimum": 0 },
-        "lastUsageDate": { "type": "string" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "txId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "kind": { "type": "string", "enum": ["unlock", "alloc"] },
+        "provId": { "type": "string", "pattern": "^prov_([1-9]|10)$" },
+        "slot": { "type": "integer", "minimum": 1, "maximum": 10 },
+        "finalPrice": { "type": "number", "minimum": 0 },
+        "discountPct": { "type": "number", "minimum": 0, "maximum": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "txId", "kind", "provId", "slot", "finalPrice", "discountPct", "createdAt"]
+    },
+    "ProvinceLeaderboardEntry": {
+      "title": "ProvinceLeaderboardEntry",
+      "description": "Public province ranking entry owned by a player.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerName": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "countryCode": { "type": "string", "maxLength": 3 },
+        "provId": { "type": "string", "pattern": "^prov_([1-9]|10)$" },
+        "slot": { "type": "integer", "minimum": 1, "maximum": 10 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "flagId": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "color": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "gdp": { "type": "number", "minimum": 0 },
+        "pop": { "type": "number", "minimum": 0.5 },
+        "hap": { "type": "number", "minimum": 0, "maximum": 100 },
+        "dev": { "type": "number", "minimum": 1, "maximum": 100 },
+        "emp": { "type": "number", "minimum": 0, "maximum": 100 },
+        "overallScore": { "type": "number", "minimum": 0, "maximum": 1000 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["upgradeLevel", "dayKey", "usedToday"]
+      "required": ["ownerUid", "ownerName", "countryCode", "provId", "slot", "name", "flagId", "color", "gdp", "pop", "hap", "dev", "emp", "overallScore", "updatedAt"]
     },
-    "AiUpgradeTransaction": {
-      "title": "AiUpgradeTransaction",
-      "description": "Immutable server-recorded Diamond purchase receipt for an AI Assistant daily limit upgrade.",
+    "RewardClaim": {
+      "title": "RewardClaim",
+      "description": "Immutable claim ledger entry preventing duplicate reward claims.",
       "type": "object",
       "properties": {
-        "txId": { "type": "string", "minLength": 4, "maxLength": 96 },
         "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "fromLevel": { "type": "integer", "minimum": 0, "maximum": 9 },
-        "toLevel": { "type": "integer", "minimum": 1, "maximum": 10 },
-        "previousDailyLimit": { "type": "integer" },
-        "newDailyLimit": { "type": "integer" },
-        "baseDiamondsCost": { "type": "integer" },
-        "gdpAtPurchase": { "type": "number" },
-        "gdpMultiplier": { "type": "number" },
-        "diamondsPaid": { "type": "integer" },
-        "balanceBefore": { "type": "integer" },
-        "balanceAfter": { "type": "integer" },
-        "createdAt": { "type": "string", "format": "date-time" },
-        "createdAtMs": { "type": "number" }
+        "claimId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "kind": { "type": "string", "enum": ["daily_slot", "weekly_mission", "achievement", "milestone", "daily_quest", "challenge", "sub_daily"] },
+        "rewardId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "periodKey": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "gemsAdded": { "type": "number", "minimum": 0 },
+        "cashAdded": { "type": "number", "minimum": 0 },
+        "claimedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["txId", "uid", "fromLevel", "toLevel", "diamondsPaid", "createdAtMs"]
+      "required": ["kind", "rewardId", "gemsAdded", "cashAdded", "claimedAt"]
     },
-    "AiConversation": {
-      "title": "AiConversation",
-      "description": "Persisted AI Assistant chat thread metadata.",
+    "CosmeticReceipt": {
+      "title": "CosmeticReceipt",
+      "description": "Immutable cosmetic purchase receipt preventing duplicate purchases.",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
-        "uid": { "type": "string" },
-        "title": { "type": "string", "maxLength": 64 },
-        "lastMessagePreview": { "type": "string", "maxLength": 140 },
-        "messageCount": { "type": "integer", "minimum": 0 },
-        "createdAt": { "type": "string", "format": "date-time" },
-        "createdAtMs": { "type": "number" },
-        "updatedAt": { "type": "string", "format": "date-time" },
-        "updatedAtMs": { "type": "number" }
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "itemId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "diamondsPaid": { "type": "number", "minimum": 0 },
+        "coinsPaid": { "type": "number", "minimum": 0 },
+        "purchasedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "uid", "title", "messageCount", "updatedAtMs"]
+      "required": ["itemId", "diamondsPaid", "coinsPaid", "purchasedAt"]
     },
-    "AiChatMessage": {
-      "title": "AiChatMessage",
-      "description": "Single persisted user or AI message in an AI Assistant conversation.",
+    "EconomyReceipt": {
+      "title": "EconomyReceipt",
+      "description": "Immutable idempotent economy verification receipt.",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
-        "uid": { "type": "string" },
-        "role": { "type": "string", "enum": ["user", "model"] },
-        "text": { "type": "string" },
-        "model": { "type": "string" },
-        "createdAt": { "type": "string", "format": "date-time" },
-        "createdAtMs": { "type": "number" }
+        "txId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "kind": { "type": "string", "enum": ["promote_rank", "cosmetic_item", "cosmetic_bundle", "reward_claim", "subscription", "booster", "sticker_crate", "sticker_unlock"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 96 },
+        "cashDelta": { "type": "number" },
+        "gemsDelta": { "type": "number" },
+        "nextCash": { "type": "number", "minimum": 0 },
+        "nextGems": { "type": "number", "minimum": 0 },
+        "walletRev": { "type": "integer", "minimum": 1 },
+        "meta": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "uid", "role", "text", "createdAtMs"]
+      "required": ["txId", "uid", "kind", "targetId", "cashDelta", "gemsDelta", "nextCash", "nextGems", "walletRev", "createdAt"]
     }
   },
   "firestore": {
@@ -266,22 +282,6 @@
       "schema": { "$ref": "#/entities/PlayerSession" },
       "description": "Single active session lock (owner-only)."
     },
-    "/players/{uid}/private/aiAssistant": {
-      "schema": { "$ref": "#/entities/AiAssistantQuota" },
-      "description": "Server-authoritative AI Assistant daily quota and upgrade level (server-write only)."
-    },
-    "/players/{uid}/aiTransactions/{txId}": {
-      "schema": { "$ref": "#/entities/AiUpgradeTransaction" },
-      "description": "Immutable AI Assistant Diamond upgrade receipts (server-write only)."
-    },
-    "/players/{uid}/aiConversations/{convId}": {
-      "schema": { "$ref": "#/entities/AiConversation" },
-      "description": "Persisted AI Assistant conversations (server-write only)."
-    },
-    "/players/{uid}/aiConversations/{convId}/messages/{msgId}": {
-      "schema": { "$ref": "#/entities/AiChatMessage" },
-      "description": "Persisted AI Assistant messages (server-write only)."
-    },
     "/players/{uid}/notifications/{notificationId}": {
       "schema": { "$ref": "#/entities/Notification" },
       "description": "Player inbox notifications."
@@ -289,6 +289,22 @@
     "/players/{uid}/projects/{projectId}": {
       "schema": { "$ref": "#/entities/GovProject" },
       "description": "Player government construction projects."
+    },
+    "/players/{uid}/provinceTxs/{txId}": {
+      "schema": { "$ref": "#/entities/ProvinceTransaction" },
+      "description": "Immutable province transaction receipts."
+    },
+    "/players/{uid}/rewardClaims/{claimId}": {
+      "schema": { "$ref": "#/entities/RewardClaim" },
+      "description": "Immutable reward claim receipts."
+    },
+    "/players/{uid}/cosmeticReceipts/{itemId}": {
+      "schema": { "$ref": "#/entities/CosmeticReceipt" },
+      "description": "Immutable cosmetic purchase receipts."
+    },
+    "/players/{uid}/economyReceipts/{txId}": {
+      "schema": { "$ref": "#/entities/EconomyReceipt" },
+      "description": "Immutable economy action receipts."
     },
     "/saves/{uid}": {
       "schema": { "$ref": "#/entities/PlayerSave" },
@@ -309,6 +325,10 @@
     "/dms/{pairId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/DirectMessage" },
       "description": "Direct messages between two players."
+    },
+    "/provinceLeaderboard/{entryId}": {
+      "schema": { "$ref": "#/entities/ProvinceLeaderboardEntry" },
+      "description": "Public province leaderboard entries."
     }
   }
 }

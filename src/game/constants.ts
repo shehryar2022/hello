@@ -2318,5 +2318,4 @@ export const TAB_META: Record<
   trade: { emoji: '💱', label: 'Gifts', subtitle: 'Send and receive gifts' },
   quest: { emoji: '🎁', label: 'Rewards', subtitle: 'Daily rewards, weekly missions & achievements' },
   shop: { emoji: '💎', label: 'Shop', subtitle: 'Regular Coin wing & Diamond Exclusives' },
-  assistant: { emoji: '🤖', label: 'AI Assistant', subtitle: 'Gemini Economic Strategist & Daily Allowance' },
 };

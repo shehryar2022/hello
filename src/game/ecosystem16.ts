@@ -321,7 +321,7 @@ export function applyBorrowBond(
     ok: true,
     state: {
       ...s,
-      cash: Math.round((Number(s.cash) || 0) + req),
+      cash: Math.min(1e13, Math.round((Number(s.cash) || 0) + req)),
       finance: {
         debt: Math.round(prevFin.debt + req),
         interestPaid: prevFin.interestPaid || 0,
@@ -507,6 +507,13 @@ export function rollDynamicEventIfDue(
   };
 }
 
+export function getDynamicEventChoiceCost(cash: number, costPctCash: number): number {
+  const safeCash = Math.max(0, Number(cash) || 0);
+  const pct = Math.max(0, Number(costPctCash) || 0);
+  if (pct <= 0) return 0;
+  return Math.max(1_000, Math.min(Math.floor(safeCash * 0.5), Math.round(safeCash * pct)));
+}
+
 export function applyResolveDynamicEvent(
   s: GameState,
   choiceIdx: 0 | 1,
@@ -517,10 +524,7 @@ export function applyResolveDynamicEvent(
   if (current.active.resolved) return { ok: false, state: s, msg: 'Current national event has already been addressed.' };
 
   const choice = current.def.choices[choiceIdx];
-  const spend = Math.min(
-    Math.floor((Number(s.cash) || 0) * 0.5),
-    Math.max(1_000, Math.round((Number(s.cash) || 0) * choice.costPctCash)),
-  );
+  const spend = getDynamicEventChoiceCost(Number(s.cash) || 0, choice.costPctCash);
   if ((Number(s.cash) || 0) < spend) {
     return { ok: false, state: s, msg: `Insufficient treasury Coins (needs ₨ ${spend.toLocaleString()}).` };
   }

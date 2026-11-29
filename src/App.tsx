@@ -60,9 +60,6 @@ const ShopTab = lazy(() =>
 const StickersTab = lazy(() =>
   import('./components/tabs/StickersTab').then((m) => ({ default: m.StickersTab })),
 );
-const AiAssistantTab = lazy(() =>
-  import('./components/tabs/AiAssistantTab').then((m) => ({ default: m.AiAssistantTab })),
-);
 import {
   buildInitialCloudState,
   buildOnboardingSeedState,
@@ -89,7 +86,11 @@ import {
   normalizeProject,
   payGovProjectStage,
   promoteRankOnline,
+  purchaseBoosterOnline,
+  purchaseBundleOnline,
   purchaseCosmeticOnline,
+  purchaseStickerOnline,
+  purchaseSubscriptionOnline,
   rejectGiftOffer,
   searchPlayersByUsername,
   sendDirectMessage,
@@ -2699,8 +2700,8 @@ export default function App() {
                         hap: Math.min(100, s.hap + 3),
                         gx: {
                           ...s.gx,
-                          pb: Math.min(0.25, (s.gx.pb || 0) + p.t.pb),
-                          ph: Math.min(10, (s.gx.ph || 0) + p.t.ph),
+                          pb: Math.min(0.4, (s.gx.pb || 0) + p.t.pb),
+                          ph: Math.min(16, (s.gx.ph || 0) + p.t.ph),
                           log: [
                             `${p.t.n} completed${early ? ' EARLY' : ''}! +₨ ${formatNumber(cashReward)}`,
                             ...s.gx.log,
@@ -3230,12 +3231,14 @@ export default function App() {
 
   const handleBuyStickerWithDiamonds = useCallback(
     (stickerId: string) => {
-      if (isGameplayBlocked()) return;
+      const lockKey = `stk_unlock_${stickerId}`;
+      if (isGameplayBlocked() || rewardClaimBusyRef.current.has(lockKey)) return;
       const res = applyBuyStickerWithDiamonds(stateRef.current, stickerId);
       if (!res.ok || !res.sticker) {
         if (res.reason) addToast(res.reason);
         return;
       }
+      rewardClaimBusyRef.current.add(lockKey);
       stateRef.current = res.state;
       saveLocal(res.state);
       playSfx('win', !!res.state.set.sfx);
@@ -3244,10 +3247,96 @@ export default function App() {
         const recheck = applyBuyStickerWithDiamonds(prev, stickerId);
         return recheck.ok ? recheck.state : prev;
       });
-      scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
       addToast(`Unlocked ${res.sticker.n} Sticker (−${res.cost} Diamonds)!`);
+      const currentUid = uidRef.current;
+      const capturedSeq = authSeqRef.current;
+      if (currentUid && cloudReadyRef.current && isOnlineRef.current) {
+        mutationSeqRef.current += 1;
+        pendingDirtyRef.current = true;
+        refreshCloudStatus();
+        void getWriteQueue(currentUid, capturedSeq)
+          .enqueue(async () => {
+            if (!isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
+              return 'aborted' as const;
+            }
+            const srv = await purchaseStickerOnline({
+              mode: 'diamond_unlock',
+              stickerId,
+              sid: sidRef.current,
+            });
+            if (!isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
+              return 'aborted' as const;
+            }
+            if (srv.usedServer && !srv.rejected) {
+              if (typeof srv.walletRev === 'number') {
+                walletRevRef.current = Math.max(walletRevRef.current, srv.walletRev);
+              }
+              const patched: GameState = {
+                ...stateRef.current,
+                ...(typeof srv.nextCash === 'number' ? { cash: capValue(srv.nextCash, 1e13) } : {}),
+                ...(typeof srv.nextGems === 'number' ? { gems: capValue(srv.nextGems, 1e9) } : {}),
+                ...(srv.nextStk ? { stk: srv.nextStk } : {}),
+              };
+              stateRef.current = patched;
+              saveLocal(patched, currentUid);
+              setState((prev) => ({
+                ...prev,
+                ...(typeof srv.nextCash === 'number' ? { cash: capValue(srv.nextCash, 1e13) } : {}),
+                ...(typeof srv.nextGems === 'number' ? { gems: capValue(srv.nextGems, 1e9) } : {}),
+                ...(srv.nextStk ? { stk: srv.nextStk } : {}),
+              }));
+              const nowAfter = Date.now() + serverOffsetMsRef.current;
+              lastSyncedAtRef.current = Date.now();
+              lastSavedSaveHashRef.current = buildMeaningfulSaveFingerprint(stateRef.current, nowAfter);
+              lastPubMetricsHashRef.current = buildPublicMetricsFingerprint(
+                stateRef.current,
+                pubProfileRef.current?.stats,
+                completedTradesRef.current,
+                nowAfter,
+              );
+              pendingDirtyRef.current = false;
+              refreshCloudStatus();
+              return 'server-ok' as const;
+            }
+            if (srv.usedServer && srv.rejected) {
+              addToast(srv.error || 'Sticker unlock rejected by server.');
+              if (userRef.current) {
+                void loadCloudSession(userRef.current, authSeqRef.current);
+              }
+              return 'rejected' as const;
+            }
+            return 'fallback' as const;
+          })
+          .then((outcome) => {
+            if (
+              outcome === 'fallback' &&
+              isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)
+            ) {
+              scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
+            }
+          })
+          .catch(() => {
+            if (isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
+              scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
+            }
+          })
+          .finally(() => {
+            rewardClaimBusyRef.current.delete(lockKey);
+          });
+      } else {
+        scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
+        queueMicrotask(() => rewardClaimBusyRef.current.delete(lockKey));
+      }
     },
-    [isGameplayBlocked, addToast, saveLocal, scheduleCloudSync],
+    [
+      isGameplayBlocked,
+      addToast,
+      saveLocal,
+      scheduleCloudSync,
+      getWriteQueue,
+      loadCloudSession,
+      refreshCloudStatus,
+    ],
   );
 
   const handleStartProject = useCallback(
@@ -3434,7 +3523,8 @@ export default function App() {
 
   const handleBuyStickerCrate = useCallback(
     (kind: 'cash' | 'gems', e: React.MouseEvent<HTMLButtonElement>) => {
-      if (isGameplayBlocked()) return;
+      const lockKey = `stk_crate_${kind}`;
+      if (isGameplayBlocked() || rewardClaimBusyRef.current.has(lockKey)) return;
       const nowSrv = Date.now() + serverOffsetMsRef.current;
       const rolls = [Math.random(), Math.random(), Math.random(), Math.random()];
       const makeRng = () => {
@@ -3446,6 +3536,7 @@ export default function App() {
         if (res.reason) addToast(res.reason);
         return;
       }
+      rewardClaimBusyRef.current.add(lockKey);
       stateRef.current = res.state;
       saveLocal(res.state);
       playSfx('win', !!res.state.set.sfx);
@@ -3456,7 +3547,6 @@ export default function App() {
         const recheck = buyStickerCrate(prev, kind, nowSrv, makeRng());
         return recheck.ok ? recheck.state : prev;
       });
-      scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
       setDialog({
         title: kind === 'gems' ? 'Royal Crate Opened!' : 'Standard Crate Opened!',
         body: (
@@ -3474,8 +3564,97 @@ export default function App() {
         ),
         actions: [{ label: 'Collect', variant: 'gold', onClick: () => setDialog(null) }],
       });
+      const currentUid = uidRef.current;
+      const capturedSeq = authSeqRef.current;
+      if (currentUid && cloudReadyRef.current && isOnlineRef.current) {
+        mutationSeqRef.current += 1;
+        pendingDirtyRef.current = true;
+        refreshCloudStatus();
+        void getWriteQueue(currentUid, capturedSeq)
+          .enqueue(async () => {
+            if (!isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
+              return 'aborted' as const;
+            }
+            const srv = await purchaseStickerOnline({
+              mode: kind === 'gems' ? 'crate_gems' : 'crate_cash',
+              sid: sidRef.current,
+            });
+            if (!isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
+              return 'aborted' as const;
+            }
+            if (srv.usedServer && !srv.rejected) {
+              if (typeof srv.walletRev === 'number') {
+                walletRevRef.current = Math.max(walletRevRef.current, srv.walletRev);
+              }
+              const patched: GameState = {
+                ...stateRef.current,
+                ...(typeof srv.nextCash === 'number' ? { cash: capValue(srv.nextCash, 1e13) } : {}),
+                ...(typeof srv.nextGems === 'number' ? { gems: capValue(srv.nextGems, 1e9) } : {}),
+                ...(typeof srv.crateCd === 'number' ? { crateCd: srv.crateCd } : {}),
+                ...(srv.nextStk ? { stk: srv.nextStk } : {}),
+              };
+              stateRef.current = patched;
+              saveLocal(patched, currentUid);
+              setState((prev) => ({
+                ...prev,
+                ...(typeof srv.nextCash === 'number' ? { cash: capValue(srv.nextCash, 1e13) } : {}),
+                ...(typeof srv.nextGems === 'number' ? { gems: capValue(srv.nextGems, 1e9) } : {}),
+                ...(typeof srv.crateCd === 'number' ? { crateCd: srv.crateCd } : {}),
+                ...(srv.nextStk ? { stk: srv.nextStk } : {}),
+              }));
+              const nowAfter = Date.now() + serverOffsetMsRef.current;
+              lastSyncedAtRef.current = Date.now();
+              lastSavedSaveHashRef.current = buildMeaningfulSaveFingerprint(stateRef.current, nowAfter);
+              lastPubMetricsHashRef.current = buildPublicMetricsFingerprint(
+                stateRef.current,
+                pubProfileRef.current?.stats,
+                completedTradesRef.current,
+                nowAfter,
+              );
+              pendingDirtyRef.current = false;
+              refreshCloudStatus();
+              return 'server-ok' as const;
+            }
+            if (srv.usedServer && srv.rejected) {
+              addToast(srv.error || 'Sticker crate purchase rejected by server.');
+              if (userRef.current) {
+                void loadCloudSession(userRef.current, authSeqRef.current);
+              }
+              return 'rejected' as const;
+            }
+            return 'fallback' as const;
+          })
+          .then((outcome) => {
+            if (
+              outcome === 'fallback' &&
+              isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)
+            ) {
+              scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
+            }
+          })
+          .catch(() => {
+            if (isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
+              scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
+            }
+          })
+          .finally(() => {
+            rewardClaimBusyRef.current.delete(lockKey);
+          });
+      } else {
+        scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
+        queueMicrotask(() => rewardClaimBusyRef.current.delete(lockKey));
+      }
     },
-    [addToast, isGameplayBlocked, spawnFloat, saveLocal, scheduleCloudSync],
+    [
+      addToast,
+      isGameplayBlocked,
+      spawnFloat,
+      saveLocal,
+      scheduleCloudSync,
+      getWriteQueue,
+      loadCloudSession,
+      refreshCloudStatus,
+    ],
   );
 
   const handleClaimDailySlot = useCallback(
@@ -3534,11 +3713,12 @@ export default function App() {
               if (typeof srv.walletRev === 'number') {
                 walletRevRef.current = Math.max(walletRevRef.current, srv.walletRev);
               }
-              if (typeof srv.nextCash === 'number' || typeof srv.nextGems === 'number') {
+              if (typeof srv.nextCash === 'number' || typeof srv.nextGems === 'number' || srv.nextStk) {
                 const patched: GameState = {
                   ...stateRef.current,
                   ...(typeof srv.nextCash === 'number' ? { cash: capValue(srv.nextCash, 1e13) } : {}),
                   ...(typeof srv.nextGems === 'number' ? { gems: capValue(srv.nextGems, 1e9) } : {}),
+                  ...(srv.nextStk ? { stk: srv.nextStk } : {}),
                 };
                 stateRef.current = patched;
                 saveLocal(patched, currentUid);
@@ -3546,8 +3726,18 @@ export default function App() {
                   ...prev,
                   ...(typeof srv.nextCash === 'number' ? { cash: capValue(srv.nextCash, 1e13) } : {}),
                   ...(typeof srv.nextGems === 'number' ? { gems: capValue(srv.nextGems, 1e9) } : {}),
+                  ...(srv.nextStk ? { stk: srv.nextStk } : {}),
                 }));
               }
+              const nowAfter = Date.now() + serverOffsetMsRef.current;
+              lastSyncedAtRef.current = Date.now();
+              lastSavedSaveHashRef.current = buildMeaningfulSaveFingerprint(stateRef.current, nowAfter);
+              lastPubMetricsHashRef.current = buildPublicMetricsFingerprint(
+                stateRef.current,
+                pubProfileRef.current?.stats,
+                completedTradesRef.current,
+                nowAfter,
+              );
               pendingDirtyRef.current = false;
               refreshCloudStatus();
               return 'server-ok' as const;
@@ -3706,20 +3896,42 @@ export default function App() {
               if (typeof srv.walletRev === 'number') {
                 walletRevRef.current = Math.max(walletRevRef.current, srv.walletRev);
               }
-              if (typeof srv.nextCash === 'number' || typeof srv.nextGems === 'number') {
+              if (
+                typeof srv.nextCash === 'number' ||
+                typeof srv.nextGems === 'number' ||
+                srv.nextCos ||
+                srv.nextCosEq ||
+                srv.nextTheme
+              ) {
                 const patched: GameState = {
                   ...stateRef.current,
                   ...(typeof srv.nextCash === 'number' ? { cash: capValue(srv.nextCash, 1e13) } : {}),
                   ...(typeof srv.nextGems === 'number' ? { gems: capValue(srv.nextGems, 1e9) } : {}),
+                  ...(srv.nextCos ? { cos: srv.nextCos } : {}),
+                  ...(srv.nextCosEq ? { cosEq: srv.nextCosEq } : {}),
+                  ...(srv.nextTheme ? { theme: srv.nextTheme } : {}),
                 };
                 stateRef.current = patched;
                 saveLocal(patched, currentUid);
+                syncLocalPubCosmetics(patched);
                 setState((prev) => ({
                   ...prev,
                   ...(typeof srv.nextCash === 'number' ? { cash: capValue(srv.nextCash, 1e13) } : {}),
                   ...(typeof srv.nextGems === 'number' ? { gems: capValue(srv.nextGems, 1e9) } : {}),
+                  ...(srv.nextCos ? { cos: srv.nextCos } : {}),
+                  ...(srv.nextCosEq ? { cosEq: srv.nextCosEq } : {}),
+                  ...(srv.nextTheme ? { theme: srv.nextTheme } : {}),
                 }));
               }
+              const nowAfter = Date.now() + serverOffsetMsRef.current;
+              lastSyncedAtRef.current = Date.now();
+              lastSavedSaveHashRef.current = buildMeaningfulSaveFingerprint(stateRef.current, nowAfter);
+              lastPubMetricsHashRef.current = buildPublicMetricsFingerprint(
+                stateRef.current,
+                pubProfileRef.current?.stats,
+                completedTradesRef.current,
+                nowAfter,
+              );
               pendingDirtyRef.current = false;
               refreshCloudStatus();
               return 'server-ok' as const;
@@ -3795,12 +4007,102 @@ export default function App() {
         rewardSummary: `${res.bundle.badgeText} · ${res.bundle.desc}`,
         accentColor: res.bundle.accentColor,
       });
-      scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
-      queueMicrotask(() => {
-        cosmeticBuyBusyRef.current = false;
-      });
+      const currentUid = uidRef.current;
+      const capturedSeq = authSeqRef.current;
+      if (currentUid && cloudReadyRef.current && isOnlineRef.current) {
+        mutationSeqRef.current += 1;
+        pendingDirtyRef.current = true;
+        refreshCloudStatus();
+        void getWriteQueue(currentUid, capturedSeq)
+          .enqueue(async () => {
+            if (!isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
+              return 'aborted' as const;
+            }
+            const srv = await purchaseBundleOnline({
+              bundleId,
+              sid: sidRef.current,
+            });
+            if (!isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
+              return 'aborted' as const;
+            }
+            if (srv.usedServer && !srv.rejected) {
+              if (typeof srv.walletRev === 'number') {
+                walletRevRef.current = Math.max(walletRevRef.current, srv.walletRev);
+              }
+              const patched: GameState = {
+                ...stateRef.current,
+                ...(typeof srv.nextCash === 'number' ? { cash: capValue(srv.nextCash, 1e13) } : {}),
+                ...(typeof srv.nextGems === 'number' ? { gems: capValue(srv.nextGems, 1e9) } : {}),
+                ...(srv.nextCos ? { cos: srv.nextCos } : {}),
+                ...(srv.nextCosEq ? { cosEq: srv.nextCosEq } : {}),
+                ...(srv.nextTheme ? { theme: srv.nextTheme } : {}),
+              };
+              stateRef.current = patched;
+              saveLocal(patched, currentUid);
+              syncLocalPubCosmetics(patched);
+              setState((prev) => ({
+                ...prev,
+                ...(typeof srv.nextCash === 'number' ? { cash: capValue(srv.nextCash, 1e13) } : {}),
+                ...(typeof srv.nextGems === 'number' ? { gems: capValue(srv.nextGems, 1e9) } : {}),
+                ...(srv.nextCos ? { cos: srv.nextCos } : {}),
+                ...(srv.nextCosEq ? { cosEq: srv.nextCosEq } : {}),
+                ...(srv.nextTheme ? { theme: srv.nextTheme } : {}),
+              }));
+              const nowAfter = Date.now() + serverOffsetMsRef.current;
+              lastSyncedAtRef.current = Date.now();
+              lastSavedSaveHashRef.current = buildMeaningfulSaveFingerprint(stateRef.current, nowAfter);
+              lastPubMetricsHashRef.current = buildPublicMetricsFingerprint(
+                stateRef.current,
+                pubProfileRef.current?.stats,
+                completedTradesRef.current,
+                nowAfter,
+              );
+              pendingDirtyRef.current = false;
+              refreshCloudStatus();
+              return 'server-ok' as const;
+            }
+            if (srv.usedServer && srv.rejected) {
+              addToast(srv.error || 'Bundle purchase rejected by server.');
+              if (userRef.current) {
+                void loadCloudSession(userRef.current, authSeqRef.current);
+              }
+              return 'rejected' as const;
+            }
+            return 'fallback' as const;
+          })
+          .then((outcome) => {
+            if (
+              outcome === 'fallback' &&
+              isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)
+            ) {
+              scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
+            }
+          })
+          .catch(() => {
+            if (isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
+              scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
+            }
+          })
+          .finally(() => {
+            cosmeticBuyBusyRef.current = false;
+          });
+      } else {
+        scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
+        queueMicrotask(() => {
+          cosmeticBuyBusyRef.current = false;
+        });
+      }
     },
-    [addToast, isGameplayBlocked, saveLocal, scheduleCloudSync, syncLocalPubCosmetics],
+    [
+      addToast,
+      getWriteQueue,
+      isGameplayBlocked,
+      loadCloudSession,
+      refreshCloudStatus,
+      saveLocal,
+      scheduleCloudSync,
+      syncLocalPubCosmetics,
+    ],
   );
 
   const handleEquipCosmetic = useCallback(
@@ -4212,11 +4514,98 @@ export default function App() {
         const recheck = applyClaimDailyQuest(prev, questId, activeDay, rankPos);
         return recheck.ok ? recheck.state : prev;
       });
-      scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
       addToast(`Daily Quest claimed! +₨ ${formatNumber(res.coinsAdded)} & +${res.diamondsAdded} Diamonds`);
-      queueMicrotask(() => rewardClaimBusyRef.current.delete(lockKey));
+      const currentUid = uidRef.current;
+      const capturedSeq = authSeqRef.current;
+      if (currentUid && cloudReadyRef.current && isOnlineRef.current) {
+        mutationSeqRef.current += 1;
+        pendingDirtyRef.current = true;
+        refreshCloudStatus();
+        void getWriteQueue(currentUid, capturedSeq)
+          .enqueue(async () => {
+            if (!isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
+              return 'aborted' as const;
+            }
+            const srv = await claimRewardOnline({
+              kind: 'daily_quest',
+              rewardId: questId,
+              periodKey: activeDay,
+              sid: sidRef.current,
+            });
+            if (!isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
+              return 'aborted' as const;
+            }
+            if (srv.usedServer && !srv.rejected) {
+              if (typeof srv.walletRev === 'number') {
+                walletRevRef.current = Math.max(walletRevRef.current, srv.walletRev);
+              }
+              if (typeof srv.nextCash === 'number' || typeof srv.nextGems === 'number') {
+                const patched: GameState = {
+                  ...stateRef.current,
+                  ...(typeof srv.nextCash === 'number' ? { cash: capValue(srv.nextCash, 1e13) } : {}),
+                  ...(typeof srv.nextGems === 'number' ? { gems: capValue(srv.nextGems, 1e9) } : {}),
+                };
+                stateRef.current = patched;
+                saveLocal(patched, currentUid);
+                setState((prev) => ({
+                  ...prev,
+                  ...(typeof srv.nextCash === 'number' ? { cash: capValue(srv.nextCash, 1e13) } : {}),
+                  ...(typeof srv.nextGems === 'number' ? { gems: capValue(srv.nextGems, 1e9) } : {}),
+                }));
+              }
+              const nowAfter = Date.now() + serverOffsetMsRef.current;
+              lastSyncedAtRef.current = Date.now();
+              lastSavedSaveHashRef.current = buildMeaningfulSaveFingerprint(stateRef.current, nowAfter);
+              lastPubMetricsHashRef.current = buildPublicMetricsFingerprint(
+                stateRef.current,
+                pubProfileRef.current?.stats,
+                completedTradesRef.current,
+                nowAfter,
+              );
+              pendingDirtyRef.current = false;
+              refreshCloudStatus();
+              return 'server-ok' as const;
+            }
+            if (srv.usedServer && srv.rejected) {
+              addToast(srv.error || 'Daily quest claim rejected by server.');
+              if (userRef.current) {
+                void loadCloudSession(userRef.current, authSeqRef.current);
+              }
+              return 'rejected' as const;
+            }
+            return 'fallback' as const;
+          })
+          .then((outcome) => {
+            if (
+              outcome === 'fallback' &&
+              isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)
+            ) {
+              scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
+            }
+          })
+          .catch(() => {
+            if (isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
+              scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
+            }
+          })
+          .finally(() => {
+            rewardClaimBusyRef.current.delete(lockKey);
+          });
+      } else {
+        scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
+        queueMicrotask(() => rewardClaimBusyRef.current.delete(lockKey));
+      }
     },
-    [addToast, isGameplayBlocked, saveLocal, scheduleCloudSync, spawnFloat],
+    [
+      addToast,
+      getWriteQueue,
+      isGameplayBlocked,
+      loadCloudSession,
+      refreshCloudStatus,
+      saveLocal,
+      scheduleCloudSync,
+      spawnFloat,
+    ],
   );
 
   const handleClaimChallenge = useCallback(
@@ -4239,12 +4628,98 @@ export default function App() {
         const recheck = claimChallenge(prev, challengeId);
         return recheck.ok ? recheck.state : prev;
       });
-      scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
       const chName = CHALLENGES_ALL.find((c) => c.id === challengeId)?.name || 'Challenge';
       addToast(`${chName} claimed! +₨ ${formatNumber(res.coinsAdded)} & +${res.gemsAdded} Diamonds`);
-      queueMicrotask(() => rewardClaimBusyRef.current.delete(lockKey));
+      const currentUid = uidRef.current;
+      const capturedSeq = authSeqRef.current;
+      if (currentUid && cloudReadyRef.current && isOnlineRef.current) {
+        mutationSeqRef.current += 1;
+        pendingDirtyRef.current = true;
+        refreshCloudStatus();
+        void getWriteQueue(currentUid, capturedSeq)
+          .enqueue(async () => {
+            if (!isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
+              return 'aborted' as const;
+            }
+            const srv = await claimRewardOnline({
+              kind: 'challenge',
+              rewardId: challengeId,
+              sid: sidRef.current,
+            });
+            if (!isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
+              return 'aborted' as const;
+            }
+            if (srv.usedServer && !srv.rejected) {
+              if (typeof srv.walletRev === 'number') {
+                walletRevRef.current = Math.max(walletRevRef.current, srv.walletRev);
+              }
+              if (typeof srv.nextCash === 'number' || typeof srv.nextGems === 'number') {
+                const patched: GameState = {
+                  ...stateRef.current,
+                  ...(typeof srv.nextCash === 'number' ? { cash: capValue(srv.nextCash, 1e13) } : {}),
+                  ...(typeof srv.nextGems === 'number' ? { gems: capValue(srv.nextGems, 1e9) } : {}),
+                };
+                stateRef.current = patched;
+                saveLocal(patched, currentUid);
+                setState((prev) => ({
+                  ...prev,
+                  ...(typeof srv.nextCash === 'number' ? { cash: capValue(srv.nextCash, 1e13) } : {}),
+                  ...(typeof srv.nextGems === 'number' ? { gems: capValue(srv.nextGems, 1e9) } : {}),
+                }));
+              }
+              const nowAfter = Date.now() + serverOffsetMsRef.current;
+              lastSyncedAtRef.current = Date.now();
+              lastSavedSaveHashRef.current = buildMeaningfulSaveFingerprint(stateRef.current, nowAfter);
+              lastPubMetricsHashRef.current = buildPublicMetricsFingerprint(
+                stateRef.current,
+                pubProfileRef.current?.stats,
+                completedTradesRef.current,
+                nowAfter,
+              );
+              pendingDirtyRef.current = false;
+              refreshCloudStatus();
+              return 'server-ok' as const;
+            }
+            if (srv.usedServer && srv.rejected) {
+              addToast(srv.error || 'Challenge claim rejected by server.');
+              if (userRef.current) {
+                void loadCloudSession(userRef.current, authSeqRef.current);
+              }
+              return 'rejected' as const;
+            }
+            return 'fallback' as const;
+          })
+          .then((outcome) => {
+            if (
+              outcome === 'fallback' &&
+              isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)
+            ) {
+              scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
+            }
+          })
+          .catch(() => {
+            if (isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
+              scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
+            }
+          })
+          .finally(() => {
+            rewardClaimBusyRef.current.delete(lockKey);
+          });
+      } else {
+        scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
+        queueMicrotask(() => rewardClaimBusyRef.current.delete(lockKey));
+      }
     },
-    [addToast, isGameplayBlocked, saveLocal, scheduleCloudSync, spawnFloat],
+    [
+      addToast,
+      getWriteQueue,
+      isGameplayBlocked,
+      loadCloudSession,
+      refreshCloudStatus,
+      saveLocal,
+      scheduleCloudSync,
+      spawnFloat,
+    ],
   );
 
   const handleEnactDecision = useCallback(
@@ -4426,44 +4901,114 @@ export default function App() {
           {
             label: `Confirm (${formatCoinsCompact(price.finalCost)} Coins)`,
             variant: 'gold',
-            onClick: () => {
+              onClick: () => {
               if (confirmed || subBuyBusyRef.current) return;
               confirmed = true;
               subBuyBusyRef.current = true;
-              try {
-                setDialog(null);
-                const execNow = Date.now() + serverOffsetMsRef.current;
-                const res = applyBuySubscription(stateRef.current, subDef, execNow);
-                if (!res.ok) {
-                  if (res.reason) addToast(res.reason);
-                  return;
-                }
-                stateRef.current = res.state;
-                saveLocal(res.state);
-                playSfx('win', !!res.state.set.sfx);
-                triggerBuzz(20, !!res.state.set.vib);
-                const paidCost = res.paidCost ?? price.finalCost;
-                spawnFloat(
-                  `−${formatCoinsCompact(paidCost)} Coins`,
-                  anchorRect.left + anchorRect.width / 2,
-                  anchorRect.top,
-                  '#ffc23d',
-                );
-                setState((prev) => {
-                  const recheck = applyBuySubscription(prev, subDef, execNow);
-                  return recheck.ok ? recheck.state : prev;
-                });
+              setDialog(null);
+              const execNow = Date.now() + serverOffsetMsRef.current;
+              const res = applyBuySubscription(stateRef.current, subDef, execNow);
+              if (!res.ok) {
+                if (res.reason) addToast(res.reason);
+                subBuyBusyRef.current = false;
+                return;
+              }
+              stateRef.current = res.state;
+              saveLocal(res.state);
+              playSfx('win', !!res.state.set.sfx);
+              triggerBuzz(20, !!res.state.set.vib);
+              const paidCost = res.paidCost ?? price.finalCost;
+              spawnFloat(
+                `−${formatCoinsCompact(paidCost)} Coins`,
+                anchorRect.left + anchorRect.width / 2,
+                anchorRect.top,
+                '#ffc23d',
+              );
+              setState((prev) => {
+                const recheck = applyBuySubscription(prev, subDef, execNow);
+                return recheck.ok ? recheck.state : prev;
+              });
+              addToast(
+                `${subDef.n} (${subDef.durationLabel}) activated for ${formatCoinsCompact(paidCost)} Coins!`,
+              );
+              const currentUid = uidRef.current;
+              const capturedSeq = authSeqRef.current;
+              if (currentUid && cloudReadyRef.current && isOnlineRef.current) {
                 mutationSeqRef.current += 1;
                 pendingDirtyRef.current = true;
-                if (uidRef.current && cloudReadyRef.current) {
-                  void performCloudSync(true);
-                } else {
-                  scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
-                }
-                addToast(
-                  `${subDef.n} (${subDef.durationLabel}) activated for ${formatCoinsCompact(paidCost)} Coins!`,
-                );
-              } finally {
+                refreshCloudStatus();
+                void getWriteQueue(currentUid, capturedSeq)
+                  .enqueue(async () => {
+                    if (!isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
+                      return 'aborted' as const;
+                    }
+                    const srv = await purchaseSubscriptionOnline({
+                      tierId: subDef.id,
+                      sid: sidRef.current,
+                    });
+                    if (!isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
+                      return 'aborted' as const;
+                    }
+                    if (srv.usedServer && !srv.rejected) {
+                      if (typeof srv.walletRev === 'number') {
+                        walletRevRef.current = Math.max(walletRevRef.current, srv.walletRev);
+                      }
+                      const patched: GameState = {
+                        ...stateRef.current,
+                        ...(typeof srv.nextCash === 'number' ? { cash: capValue(srv.nextCash, 1e13) } : {}),
+                        ...(typeof srv.nextGems === 'number' ? { gems: capValue(srv.nextGems, 1e9) } : {}),
+                        ...(srv.nextSub ? { sub: srv.nextSub } : {}),
+                      };
+                      stateRef.current = patched;
+                      saveLocal(patched, currentUid);
+                      setState((prev) => ({
+                        ...prev,
+                        ...(typeof srv.nextCash === 'number' ? { cash: capValue(srv.nextCash, 1e13) } : {}),
+                        ...(typeof srv.nextGems === 'number' ? { gems: capValue(srv.nextGems, 1e9) } : {}),
+                        ...(srv.nextSub ? { sub: srv.nextSub } : {}),
+                      }));
+                      const nowAfter = Date.now() + serverOffsetMsRef.current;
+                      lastSyncedAtRef.current = Date.now();
+                      lastSavedSaveHashRef.current = buildMeaningfulSaveFingerprint(stateRef.current, nowAfter);
+                      lastPubMetricsHashRef.current = buildPublicMetricsFingerprint(
+                        stateRef.current,
+                        pubProfileRef.current?.stats,
+                        completedTradesRef.current,
+                        nowAfter,
+                      );
+                      pendingDirtyRef.current = false;
+                      refreshCloudStatus();
+                      return 'server-ok' as const;
+                    }
+                    if (srv.usedServer && srv.rejected) {
+                      addToast(srv.error || 'Subscription purchase rejected by server.');
+                      if (userRef.current) {
+                        void loadCloudSession(userRef.current, authSeqRef.current);
+                      }
+                      return 'rejected' as const;
+                    }
+                    return 'fallback' as const;
+                  })
+                  .then((outcome) => {
+                    if (
+                      outcome === 'fallback' &&
+                      isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)
+                    ) {
+                      void performCloudSync(true);
+                    }
+                  })
+                  .catch(() => {
+                    if (isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
+                      void performCloudSync(true);
+                    }
+                  })
+                  .finally(() => {
+                    subBuyBusyRef.current = false;
+                  });
+              } else {
+                mutationSeqRef.current += 1;
+                pendingDirtyRef.current = true;
+                scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
                 subBuyBusyRef.current = false;
               }
             },
@@ -4475,12 +5020,23 @@ export default function App() {
         ],
       });
     },
-    [addToast, isGameplayBlocked, spawnFloat, saveLocal, performCloudSync, scheduleCloudSync],
+    [
+      addToast,
+      getWriteQueue,
+      isGameplayBlocked,
+      loadCloudSession,
+      performCloudSync,
+      refreshCloudStatus,
+      saveLocal,
+      scheduleCloudSync,
+      spawnFloat,
+    ],
   );
 
   const handleClaimSubDaily = useCallback(
     (e: React.MouseEvent<HTMLButtonElement>) => {
-      if (isGameplayBlocked()) return;
+      const lockKey = 'sub_daily';
+      if (isGameplayBlocked() || rewardClaimBusyRef.current.has(lockKey)) return;
       const nowSrv = Date.now() + serverOffsetMsRef.current;
       const today = dayKeyFor(nowSrv);
       const res = claimSubscriptionDaily(stateRef.current, today, nowSrv);
@@ -4488,6 +5044,8 @@ export default function App() {
         if (res.reason) addToast(res.reason);
         return;
       }
+      rewardClaimBusyRef.current.add(lockKey);
+      const activeTierRewardId = stateRef.current.sub?.tier || 'sub_daily';
       stateRef.current = res.state;
       saveLocal(res.state);
       playSfx('coin', !!res.state.set.sfx);
@@ -4503,17 +5061,106 @@ export default function App() {
         const recheck = claimSubscriptionDaily(prev, today, nowSrv);
         return recheck.ok ? recheck.state : prev;
       });
-      scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
       addToast(
         `Charter stipend: +${formatCoinsCompact(res.cashAdded)} Coins${res.gemsAdded > 0 ? ` + ${res.gemsAdded} Diamonds` : ''}`,
       );
+      const currentUid = uidRef.current;
+      const capturedSeq = authSeqRef.current;
+      if (currentUid && cloudReadyRef.current && isOnlineRef.current) {
+        mutationSeqRef.current += 1;
+        pendingDirtyRef.current = true;
+        refreshCloudStatus();
+        void getWriteQueue(currentUid, capturedSeq)
+          .enqueue(async () => {
+            if (!isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
+              return 'aborted' as const;
+            }
+            const srv = await claimRewardOnline({
+              kind: 'sub_daily',
+              rewardId: activeTierRewardId,
+              periodKey: today,
+              sid: sidRef.current,
+            });
+            if (!isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
+              return 'aborted' as const;
+            }
+            if (srv.usedServer && !srv.rejected) {
+              if (typeof srv.walletRev === 'number') {
+                walletRevRef.current = Math.max(walletRevRef.current, srv.walletRev);
+              }
+              if (typeof srv.nextCash === 'number' || typeof srv.nextGems === 'number') {
+                const patched: GameState = {
+                  ...stateRef.current,
+                  ...(typeof srv.nextCash === 'number' ? { cash: capValue(srv.nextCash, 1e13) } : {}),
+                  ...(typeof srv.nextGems === 'number' ? { gems: capValue(srv.nextGems, 1e9) } : {}),
+                };
+                stateRef.current = patched;
+                saveLocal(patched, currentUid);
+                setState((prev) => ({
+                  ...prev,
+                  ...(typeof srv.nextCash === 'number' ? { cash: capValue(srv.nextCash, 1e13) } : {}),
+                  ...(typeof srv.nextGems === 'number' ? { gems: capValue(srv.nextGems, 1e9) } : {}),
+                }));
+              }
+              const nowAfter = Date.now() + serverOffsetMsRef.current;
+              lastSyncedAtRef.current = Date.now();
+              lastSavedSaveHashRef.current = buildMeaningfulSaveFingerprint(stateRef.current, nowAfter);
+              lastPubMetricsHashRef.current = buildPublicMetricsFingerprint(
+                stateRef.current,
+                pubProfileRef.current?.stats,
+                completedTradesRef.current,
+                nowAfter,
+              );
+              pendingDirtyRef.current = false;
+              refreshCloudStatus();
+              return 'server-ok' as const;
+            }
+            if (srv.usedServer && srv.rejected) {
+              addToast(srv.error || 'Charter stipend rejected by server.');
+              if (userRef.current) {
+                void loadCloudSession(userRef.current, authSeqRef.current);
+              }
+              return 'rejected' as const;
+            }
+            return 'fallback' as const;
+          })
+          .then((outcome) => {
+            if (
+              outcome === 'fallback' &&
+              isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)
+            ) {
+              scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
+            }
+          })
+          .catch(() => {
+            if (isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
+              scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
+            }
+          })
+          .finally(() => {
+            rewardClaimBusyRef.current.delete(lockKey);
+          });
+      } else {
+        scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
+        queueMicrotask(() => rewardClaimBusyRef.current.delete(lockKey));
+      }
     },
-    [addToast, isGameplayBlocked, spawnFloat, saveLocal, scheduleCloudSync],
+    [
+      addToast,
+      getWriteQueue,
+      isGameplayBlocked,
+      loadCloudSession,
+      refreshCloudStatus,
+      saveLocal,
+      scheduleCloudSync,
+      spawnFloat,
+    ],
   );
 
   const handleBuyBooster = useCallback(
     (boosterId: string, e: React.MouseEvent<HTMLButtonElement>) => {
-      if (isGameplayBlocked()) return;
+      const lockKey = `boost_${boosterId}`;
+      if (isGameplayBlocked() || rewardClaimBusyRef.current.has(lockKey)) return;
       const b = BOOSTERS.find((x) => x.id === boosterId);
       if (!b) return;
       const nowSrv = Date.now() + serverOffsetMsRef.current;
@@ -4522,6 +5169,7 @@ export default function App() {
         if (res.reason) addToast(res.reason);
         return;
       }
+      rewardClaimBusyRef.current.add(lockKey);
       stateRef.current = res.state;
       saveLocal(res.state);
       playSfx('buy', !!res.state.set.sfx);
@@ -4532,10 +5180,98 @@ export default function App() {
         const recheck = applyBuyBooster(prev, b, nowSrv);
         return recheck.ok ? recheck.state : prev;
       });
-      scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
       addToast(`${b.n} activated!`);
+      const currentUid = uidRef.current;
+      const capturedSeq = authSeqRef.current;
+      if (currentUid && cloudReadyRef.current && isOnlineRef.current) {
+        mutationSeqRef.current += 1;
+        pendingDirtyRef.current = true;
+        refreshCloudStatus();
+        void getWriteQueue(currentUid, capturedSeq)
+          .enqueue(async () => {
+            if (!isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
+              return 'aborted' as const;
+            }
+            const srv = await purchaseBoosterOnline({
+              boosterId: b.id,
+              sid: sidRef.current,
+            });
+            if (!isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
+              return 'aborted' as const;
+            }
+            if (srv.usedServer && !srv.rejected) {
+              if (typeof srv.walletRev === 'number') {
+                walletRevRef.current = Math.max(walletRevRef.current, srv.walletRev);
+              }
+              const patched: GameState = {
+                ...stateRef.current,
+                ...(typeof srv.nextCash === 'number' ? { cash: capValue(srv.nextCash, 1e13) } : {}),
+                ...(typeof srv.nextGems === 'number' ? { gems: capValue(srv.nextGems, 1e9) } : {}),
+                ...(srv.nextActiveFx ? { activeFx: srv.nextActiveFx } : {}),
+                ...(srv.nextBoosterCd ? { boosterCd: srv.nextBoosterCd } : {}),
+              };
+              stateRef.current = patched;
+              saveLocal(patched, currentUid);
+              setState((prev) => ({
+                ...prev,
+                ...(typeof srv.nextCash === 'number' ? { cash: capValue(srv.nextCash, 1e13) } : {}),
+                ...(typeof srv.nextGems === 'number' ? { gems: capValue(srv.nextGems, 1e9) } : {}),
+                ...(srv.nextActiveFx ? { activeFx: srv.nextActiveFx } : {}),
+                ...(srv.nextBoosterCd ? { boosterCd: srv.nextBoosterCd } : {}),
+              }));
+              const nowAfter = Date.now() + serverOffsetMsRef.current;
+              lastSyncedAtRef.current = Date.now();
+              lastSavedSaveHashRef.current = buildMeaningfulSaveFingerprint(stateRef.current, nowAfter);
+              lastPubMetricsHashRef.current = buildPublicMetricsFingerprint(
+                stateRef.current,
+                pubProfileRef.current?.stats,
+                completedTradesRef.current,
+                nowAfter,
+              );
+              pendingDirtyRef.current = false;
+              refreshCloudStatus();
+              return 'server-ok' as const;
+            }
+            if (srv.usedServer && srv.rejected) {
+              addToast(srv.error || 'Booster purchase rejected by server.');
+              if (userRef.current) {
+                void loadCloudSession(userRef.current, authSeqRef.current);
+              }
+              return 'rejected' as const;
+            }
+            return 'fallback' as const;
+          })
+          .then((outcome) => {
+            if (
+              outcome === 'fallback' &&
+              isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)
+            ) {
+              scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
+            }
+          })
+          .catch(() => {
+            if (isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
+              scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
+            }
+          })
+          .finally(() => {
+            rewardClaimBusyRef.current.delete(lockKey);
+          });
+      } else {
+        scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
+        queueMicrotask(() => rewardClaimBusyRef.current.delete(lockKey));
+      }
     },
-    [addToast, isGameplayBlocked, spawnFloat, saveLocal, scheduleCloudSync],
+    [
+      addToast,
+      getWriteQueue,
+      isGameplayBlocked,
+      loadCloudSession,
+      refreshCloudStatus,
+      saveLocal,
+      scheduleCloudSync,
+      spawnFloat,
+    ],
   );
 
   // Auth handlers (guarded against double submission)
@@ -4657,12 +5393,11 @@ export default function App() {
   }, [addToast, saveLocal]);
 
   const rankPosition = useMemo(() => {
-    const rankSlice = { cash: state.cash, country: state.country };
     if (uid && lbLoaded && leaderboard.length > 0) {
-      return calculateOnlineRank(rankSlice as GameState, uid, leaderboard);
+      return calculateOnlineRank(state, uid, leaderboard);
     }
-    return calculateOfflineRank(rankSlice as GameState);
-  }, [uid, lbLoaded, leaderboard, state.cash, state.country]);
+    return calculateOfflineRank(state);
+  }, [uid, lbLoaded, leaderboard, state]);
   rankPositionRef.current = rankPosition;
 
   const currentSecond = Math.floor(state.t / 1000);
@@ -5589,27 +6324,6 @@ export default function App() {
                   onBuyCosmeticBundle={handleBuyCosmeticBundle}
                   onEquipCosmetic={handleEquipCosmetic}
                   onSelectTheme={handleSelectTheme}
-                />
-              </Suspense>
-            )}
-            {tab === 'assistant' && (
-              <Suspense fallback={<div className="tab-loading">Loading AI Assistant…</div>}>
-                <AiAssistantTab
-                  state={state}
-                  uid={uid}
-                  sid={sidRef.current}
-                  countryName={state.country?.[1] || state.country?.[0] || 'Republic'}
-                  onOpenAuth={handleOpenAuth}
-                  onToast={addToast}
-                  onAiUpgradeSuccess={({ nextGems, walletRev }) => {
-                    walletRevRef.current = Math.max(walletRevRef.current, walletRev);
-                    const safeGems = capValue(nextGems, 1e9);
-                    const patched = { ...stateRef.current, gems: safeGems };
-                    stateRef.current = patched;
-                    saveLocal(patched, uidRef.current || undefined);
-                    setState((prev) => ({ ...prev, gems: safeGems }));
-                    refreshCloudStatus();
-                  }}
                 />
               </Suspense>
             )}

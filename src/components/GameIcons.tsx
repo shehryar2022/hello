@@ -185,8 +185,6 @@ export const TabIcon: React.FC<{ tab: TabId; size?: number }> = ({ tab, size = 1
       return <Trophy size={size} strokeWidth={2.1} />;
     case 'shop':
       return <ShoppingBag size={size} strokeWidth={2.1} />;
-    case 'assistant':
-      return <Bot size={size} strokeWidth={2.1} />;
   }
 };
 

@@ -1337,9 +1337,77 @@ export function buildQueryHelpers() {
   };
 }
 
+async function getBearerAuthHeaders(extra?: Record<string, string>): Promise<Record<string, string> | null> {
+  if (!auth?.currentUser) return null;
+  const token = await auth.currentUser.getIdToken();
+  return {
+    Authorization: `Bearer ${token}`,
+    ...extra,
+  };
+}
+
+function createClientTxId(prefix: string): string {
+  const safePrefix = prefix.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 20) || 'tx';
+  const rand = Math.random().toString(36).slice(2, 10);
+  return `${safePrefix}_${Date.now()}_${rand}`;
+}
+
+async function postEconomyEndpoint<T extends Record<string, unknown>>(
+  localPath: string,
+  cloudFunctionName: string | null,
+  payload: Record<string, unknown>,
+  defaultError: string,
+): Promise<
+  | ({ usedServer: true; rejected?: false } & T)
+  | { usedServer: true; rejected: true; error: string }
+  | { usedServer: false; rejected?: false }
+> {
+  const fnBase =
+    typeof import.meta !== 'undefined' && import.meta.env
+      ? (import.meta.env.VITE_FUNCTIONS_BASE_URL as string | undefined)
+      : undefined;
+  const headers = await getBearerAuthHeaders({ 'Content-Type': 'application/json' });
+  if (!headers) {
+    return { usedServer: false };
+  }
+  const targetUrl =
+    cloudFunctionName && fnBase ? `${fnBase.replace(/\/$/, '')}/${cloudFunctionName}` : localPath;
+  const txId =
+    typeof payload.txId === 'string' && payload.txId
+      ? payload.txId
+      : createClientTxId(localPath.split('/').pop() || 'eco');
+  try {
+    const res = await fetch(targetUrl, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ ...payload, txId }),
+    });
+    const data = (await res.json().catch(() => null)) as
+      | (T & { ok?: boolean; error?: string })
+      | null;
+    if (res.status === 400 || res.status === 403) {
+      return {
+        usedServer: true,
+        rejected: true,
+        error: data?.error || defaultError,
+      };
+    }
+    if (!res.ok || !data?.ok) {
+      return { usedServer: false };
+    }
+    return {
+      usedServer: true,
+      ...data,
+    };
+  } catch {
+    return { usedServer: false };
+  }
+}
+
 export async function promoteRankOnline(params: {
   targetRank: number;
   sid: string;
+  txId?: string;
 }): Promise<{
   usedServer: boolean;
   rejected?: boolean;
@@ -1351,60 +1419,28 @@ export async function promoteRankOnline(params: {
   walletRev?: number;
   gdp?: number;
 }> {
-  const fnBase =
-    typeof import.meta !== 'undefined' && import.meta.env
-      ? (import.meta.env.VITE_FUNCTIONS_BASE_URL as string | undefined)
-      : undefined;
-  if (!fnBase || !auth?.currentUser || params.targetRank > CLOUD_MAX_RANK) {
+  if (params.targetRank > CLOUD_MAX_RANK) {
     return { usedServer: false };
   }
-  try {
-    const token = await auth.currentUser.getIdToken();
-    const res = await fetch(`${fnBase.replace(/\/$/, '')}/verifyNationalRankPromotion`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({ targetRank: params.targetRank, sid: params.sid }),
-    });
-    const data = (await res.json().catch(() => null)) as {
-      ok?: boolean;
-      error?: string;
-      nextCash?: number;
-      nextGems?: number;
-      coinsAdded?: number;
-      gemsAdded?: number;
-      walletRev?: number;
-      gdp?: number;
-    } | null;
-    if (res.status === 400) {
-      return {
-        usedServer: true,
-        rejected: true,
-        error: data?.error || 'RANK_PROMOTION_REJECTED',
-      };
-    }
-    if (!res.ok || !data?.ok) {
-      return { usedServer: false };
-    }
-    return {
-      usedServer: true,
-      nextCash: data.nextCash,
-      nextGems: data.nextGems,
-      coinsAdded: data.coinsAdded,
-      gemsAdded: data.gemsAdded,
-      walletRev: data.walletRev,
-      gdp: data.gdp,
-    };
-  } catch {
-    return { usedServer: false };
-  }
+  return postEconomyEndpoint<{
+    nextCash?: number;
+    nextGems?: number;
+    coinsAdded?: number;
+    gemsAdded?: number;
+    walletRev?: number;
+    gdp?: number;
+  }>(
+    '/api/economy/promote-rank',
+    'verifyNationalRankPromotion',
+    { targetRank: params.targetRank, sid: params.sid, txId: params.txId },
+    'RANK_PROMOTION_REJECTED',
+  );
 }
 
 export async function purchaseCosmeticOnline(params: {
   itemId: string;
   sid: string;
+  txId?: string;
 }): Promise<{
   usedServer: boolean;
   rejected?: boolean;
@@ -1412,511 +1448,185 @@ export async function purchaseCosmeticOnline(params: {
   nextCash?: number;
   nextGems?: number;
   walletRev?: number;
+  nextCos?: string[];
+  nextCosEq?: GameState['cosEq'];
+  nextTheme?: GameState['theme'];
 }> {
-  const fnBase =
-    typeof import.meta !== 'undefined' && import.meta.env
-      ? (import.meta.env.VITE_FUNCTIONS_BASE_URL as string | undefined)
-      : undefined;
-  if (!fnBase || !auth?.currentUser) {
-    return { usedServer: false };
-  }
-  try {
-    const token = await auth.currentUser.getIdToken();
-    const res = await fetch(`${fnBase.replace(/\/$/, '')}/verifyCosmeticPurchase`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({ itemId: params.itemId, sid: params.sid }),
-    });
-    const data = (await res.json().catch(() => null)) as {
-      ok?: boolean;
-      error?: string;
-      nextCash?: number;
-      nextGems?: number;
-      walletRev?: number;
-    } | null;
-    if (res.status === 400) {
-      return {
-        usedServer: true,
-        rejected: true,
-        error: data?.error || 'COSMETIC_PURCHASE_REJECTED',
-      };
-    }
-    if (!res.ok || !data?.ok) {
-      return { usedServer: false };
-    }
-    return {
-      usedServer: true,
-      nextCash: data.nextCash,
-      nextGems: data.nextGems,
-      walletRev: data.walletRev,
-    };
-  } catch {
-    return { usedServer: false };
-  }
+  return postEconomyEndpoint<{
+    nextCash?: number;
+    nextGems?: number;
+    walletRev?: number;
+    nextCos?: string[];
+    nextCosEq?: GameState['cosEq'];
+    nextTheme?: GameState['theme'];
+  }>(
+    '/api/economy/purchase-cosmetic',
+    'verifyCosmeticPurchase',
+    { itemId: params.itemId, sid: params.sid, txId: params.txId },
+    'COSMETIC_PURCHASE_REJECTED',
+  );
+}
+
+export async function purchaseBundleOnline(params: {
+  bundleId: string;
+  sid: string;
+  txId?: string;
+}): Promise<{
+  usedServer: boolean;
+  rejected?: boolean;
+  error?: string;
+  unlockedIds?: string[];
+  nextCash?: number;
+  nextGems?: number;
+  walletRev?: number;
+  nextCos?: string[];
+  nextCosEq?: GameState['cosEq'];
+  nextTheme?: GameState['theme'];
+}> {
+  return postEconomyEndpoint<{
+    unlockedIds?: string[];
+    nextCash?: number;
+    nextGems?: number;
+    walletRev?: number;
+    nextCos?: string[];
+    nextCosEq?: GameState['cosEq'];
+    nextTheme?: GameState['theme'];
+  }>(
+    '/api/economy/purchase-bundle',
+    null,
+    { bundleId: params.bundleId, sid: params.sid, txId: params.txId },
+    'BUNDLE_PURCHASE_REJECTED',
+  );
 }
 
 export async function claimRewardOnline(params: {
-  kind: 'daily_slot' | 'weekly_mission' | 'achievement' | 'milestone';
+  kind:
+    | 'daily_slot'
+    | 'weekly_mission'
+    | 'achievement'
+    | 'milestone'
+    | 'daily_quest'
+    | 'challenge'
+    | 'sub_daily';
   rewardId: string;
   periodKey?: string;
   sid: string;
+  txId?: string;
 }): Promise<{
   usedServer: boolean;
   rejected?: boolean;
   error?: string;
   gemsAdded?: number;
   cashAdded?: number;
+  grantedStickerId?: string;
+  nextCash?: number;
+  nextGems?: number;
+  nextStk?: Record<string, number>;
+  walletRev?: number;
+}> {
+  const cloudFn =
+    params.kind === 'daily_quest' || params.kind === 'challenge' || params.kind === 'sub_daily'
+      ? null
+      : 'verifyRewardClaim';
+  return postEconomyEndpoint<{
+    gemsAdded?: number;
+    cashAdded?: number;
+    grantedStickerId?: string;
+    nextCash?: number;
+    nextGems?: number;
+    nextStk?: Record<string, number>;
+    walletRev?: number;
+  }>('/api/economy/claim-reward', cloudFn, params, 'REWARD_CLAIM_REJECTED');
+}
+
+export async function purchaseSubscriptionOnline(params: {
+  tierId: 'daily' | 'weekly' | 'monthly';
+  sid: string;
+  txId?: string;
+}): Promise<{
+  usedServer: boolean;
+  rejected?: boolean;
+  error?: string;
+  paidCost?: number;
+  startAt?: number;
+  exp?: number;
+  nextSub?: GameState['sub'];
   nextCash?: number;
   nextGems?: number;
   walletRev?: number;
 }> {
-  const fnBase =
-    typeof import.meta !== 'undefined' && import.meta.env
-      ? (import.meta.env.VITE_FUNCTIONS_BASE_URL as string | undefined)
-      : undefined;
-  if (!fnBase || !auth?.currentUser) {
-    return { usedServer: false };
-  }
-  try {
-    const token = await auth.currentUser.getIdToken();
-    const res = await fetch(`${fnBase.replace(/\/$/, '')}/verifyRewardClaim`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify(params),
-    });
-    const data = (await res.json().catch(() => null)) as {
-      ok?: boolean;
-      error?: string;
-      gemsAdded?: number;
-      cashAdded?: number;
-      nextCash?: number;
-      nextGems?: number;
-      walletRev?: number;
-    } | null;
-    if (res.status === 400) {
-      return {
-        usedServer: true,
-        rejected: true,
-        error: data?.error || 'REWARD_CLAIM_REJECTED',
-      };
-    }
-    if (!res.ok || !data?.ok) {
-      return { usedServer: false };
-    }
-    return {
-      usedServer: true,
-      gemsAdded: data.gemsAdded,
-      cashAdded: data.cashAdded,
-      nextCash: data.nextCash,
-      nextGems: data.nextGems,
-      walletRev: data.walletRev,
-    };
-  } catch {
-    return { usedServer: false };
-  }
+  return postEconomyEndpoint<{
+    paidCost?: number;
+    startAt?: number;
+    exp?: number;
+    nextSub?: GameState['sub'];
+    nextCash?: number;
+    nextGems?: number;
+    walletRev?: number;
+  }>(
+    '/api/economy/purchase-subscription',
+    null,
+    { tierId: params.tierId, sid: params.sid, txId: params.txId },
+    'SUBSCRIPTION_REJECTED',
+  );
 }
 
-export interface AssistantTurnInput {
-  role: 'user' | 'model';
-  text: string;
-}
-
-export interface AiQuotaStatusClient {
-  upgradeLevel: number;
-  levelName: string;
-  dailyLimit: number;
-  usedToday: number;
-  activeReserved: number;
-  remainingToday: number;
-  dayKey: string;
-  resetAtMs: number;
-  totalMessagesAllTime: number;
-  canSend: boolean;
-}
-
-export interface AiUpgradeCatalogItem {
-  level: number;
-  name: string;
-  dailyMessages: number;
-  baseDiamondsCost: number;
-  description: string;
-  scaledDiamondsCost: number;
-  multiplier: number;
-}
-
-export interface AiNextUpgradeInfo extends AiUpgradeCatalogItem {
-  canAfford: boolean;
-}
-
-export interface AiConversationItem {
-  id: string;
-  title: string;
-  lastMessagePreview: string;
-  messageCount: number;
-  createdAtMs: number;
-  updatedAtMs: number;
-}
-
-export interface AiChatMessageItem {
-  id: string;
-  role: 'user' | 'model';
-  text: string;
-  createdAtMs: number;
-  model?: string;
-  isError?: boolean;
-  isStreaming?: boolean;
-}
-
-export interface AiTransactionItem {
-  txId: string;
-  fromLevel: number;
-  toLevel: number;
-  previousDailyLimit: number;
-  newDailyLimit: number;
-  baseDiamondsCost: number;
-  gdpAtPurchase: number;
-  gdpMultiplier: number;
-  diamondsPaid: number;
-  balanceBefore: number;
-  balanceAfter: number;
-  createdAtMs: number;
-}
-
-export interface AiAssistantStatusResponse {
-  ok: boolean;
-  uid?: string;
-  playerReady?: boolean;
-  geminiConfigured?: boolean;
-  rulesUpdateRequired?: boolean;
-  gdp?: number;
-  gems?: number;
-  quota?: AiQuotaStatusClient;
-  nextUpgrade?: AiNextUpgradeInfo | null;
-  upgradeCatalog?: AiUpgradeCatalogItem[];
-  conversations?: AiConversationItem[];
-  activeConversationId?: string | null;
-  messages?: AiChatMessageItem[];
-  hasMoreMessages?: boolean;
-  transactions?: AiTransactionItem[];
-  code?: string;
+export async function purchaseBoosterOnline(params: {
+  boosterId: string;
+  sid: string;
+  txId?: string;
+}): Promise<{
+  usedServer: boolean;
+  rejected?: boolean;
   error?: string;
-}
-
-export interface AiUpgradePurchaseResponse {
-  ok: boolean;
-  idempotentReplay?: boolean;
-  upgradeLevel?: number;
-  dailyLimit?: number;
+  nextActiveFx?: GameState['activeFx'];
+  nextBoosterCd?: GameState['boosterCd'];
+  nextCash?: number;
   nextGems?: number;
   walletRev?: number;
-  diamondPricePaid?: number;
-  gdp?: number;
-  quota?: AiQuotaStatusClient;
-  nextUpgrade?: AiNextUpgradeInfo | null;
-  upgradeCatalog?: AiUpgradeCatalogItem[];
-  transaction?: AiTransactionItem;
-  required?: number;
-  balance?: number;
-  code?: string;
-  error?: string;
-}
-
-export interface AiChatStreamResponse {
-  ok: boolean;
-  answer?: string;
-  refused?: boolean;
-  model?: string;
-  conversationId?: string;
-  conversation?: AiConversationItem;
-  userMessage?: AiChatMessageItem;
-  assistantMessage?: AiChatMessageItem;
-  quota?: AiQuotaStatusClient;
-  retryAfterSec?: number;
-  code?: string;
-  error?: string;
-}
-
-async function getBearerAuthHeaders(extra?: Record<string, string>): Promise<Record<string, string> | null> {
-  if (!auth?.currentUser) return null;
-  const token = await auth.currentUser.getIdToken();
-  return {
-    Authorization: `Bearer ${token}`,
-    ...extra,
-  };
-}
-
-export async function fetchAiAssistantStatus(params?: {
-  conversationId?: string | null;
-}): Promise<AiAssistantStatusResponse> {
-  const headers = await getBearerAuthHeaders();
-  if (!headers) {
-    return {
-      ok: false,
-      code: 'UNAUTHENTICATED',
-      error: 'Please sign in to access your AI Assistant.',
-    };
-  }
-
-  try {
-    const qs = params?.conversationId
-      ? `?conversationId=${encodeURIComponent(params.conversationId)}`
-      : '';
-    const res = await fetch(`/api/ai/status${qs}`, {
-      method: 'GET',
-      headers,
-    });
-    const data = (await res.json().catch(() => null)) as AiAssistantStatusResponse | null;
-    if (!res.ok || !data?.ok) {
-      return {
-        ok: false,
-        code: data?.code || `HTTP_${res.status}`,
-        error: data?.error || 'Unable to load AI Assistant status.',
-      };
-    }
-    return data;
-  } catch {
-    return {
-      ok: false,
-      code: 'NETWORK_ERROR',
-      error: 'Network error connecting to AI Assistant service.',
-    };
-  }
-}
-
-export async function manageAiConversation(params: {
-  action: 'new_conversation' | 'clear_conversation' | 'delete_conversation' | 'load_messages';
-  conversationId?: string | null;
-}): Promise<{
-  ok: boolean;
-  conversation?: AiConversationItem;
-  conversationId?: string;
-  deletedId?: string;
-  messages?: AiChatMessageItem[];
-  hasMore?: boolean;
-  code?: string;
-  error?: string;
 }> {
-  const headers = await getBearerAuthHeaders({ 'Content-Type': 'application/json' });
-  if (!headers) {
-    return { ok: false, code: 'UNAUTHENTICATED', error: 'Sign in required.' };
-  }
-
-  try {
-    const res = await fetch('/api/ai/status', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(params),
-    });
-    const data = (await res.json().catch(() => null)) as {
-      ok?: boolean;
-      conversation?: AiConversationItem;
-      conversationId?: string;
-      deletedId?: string;
-      messages?: AiChatMessageItem[];
-      hasMore?: boolean;
-      code?: string;
-      error?: string;
-    } | null;
-
-    if (!res.ok || !data?.ok) {
-      return {
-        ok: false,
-        code: data?.code || `HTTP_${res.status}`,
-        error: data?.error || 'Unable to update conversation.',
-      };
-    }
-    return { ok: true, ...data };
-  } catch {
-    return { ok: false, code: 'NETWORK_ERROR', error: 'Network error updating conversation.' };
-  }
+  return postEconomyEndpoint<{
+    nextActiveFx?: GameState['activeFx'];
+    nextBoosterCd?: GameState['boosterCd'];
+    nextCash?: number;
+    nextGems?: number;
+    walletRev?: number;
+  }>(
+    '/api/economy/purchase-booster',
+    null,
+    { boosterId: params.boosterId, sid: params.sid, txId: params.txId },
+    'BOOSTER_REJECTED',
+  );
 }
 
-export async function purchaseAiUpgrade(params: {
-  requestId: string;
-  expectedLevel?: number;
-  sid?: string;
-}): Promise<AiUpgradePurchaseResponse> {
-  const headers = await getBearerAuthHeaders({ 'Content-Type': 'application/json' });
-  if (!headers) {
-    return {
-      ok: false,
-      code: 'UNAUTHENTICATED',
-      error: 'Please sign in to purchase AI upgrades.',
-    };
-  }
-
-  try {
-    const res = await fetch('/api/ai/upgrade', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(params),
-    });
-    const data = (await res.json().catch(() => null)) as AiUpgradePurchaseResponse | null;
-    if (!res.ok || !data?.ok) {
-      return {
-        ok: false,
-        code: data?.code || `HTTP_${res.status}`,
-        required: data?.required,
-        balance: data?.balance,
-        error: data?.error || 'Unable to complete upgrade purchase.',
-      };
-    }
-    return data;
-  } catch {
-    return {
-      ok: false,
-      code: 'NETWORK_ERROR',
-      error: 'Network error reaching upgrade service.',
-    };
-  }
-}
-
-export async function sendAiChatMessage(params: {
-  question: string;
-  conversationId?: string | null;
-  history?: AssistantTurnInput[];
-  onMeta?: (meta: { conversationId?: string; model?: string }) => void;
-  onChunk?: (chunkText: string) => void;
-  signal?: AbortSignal;
-}): Promise<AiChatStreamResponse> {
-  const cleanQuestion = params.question.trim().slice(0, 1000);
-  if (!cleanQuestion) {
-    return { ok: false, code: 'INVALID_QUESTION', error: 'Please enter a message first.' };
-  }
-
-  const headers = await getBearerAuthHeaders({
-    'Content-Type': 'application/json',
-    Accept: 'text/event-stream, application/json',
-  });
-  if (!headers) {
-    return {
-      ok: false,
-      code: 'UNAUTHENTICATED',
-      error: 'Please sign in to use the AI Assistant.',
-    };
-  }
-
-  try {
-    const res = await fetch('/api/chat', {
-      method: 'POST',
-      headers,
-      signal: params.signal,
-      body: JSON.stringify({
-        question: cleanQuestion,
-        conversationId: params.conversationId || undefined,
-        history: (params.history || []).slice(-16),
-        stream: true,
-      }),
-    });
-
-    const contentType = (res.headers.get('content-type') || '').toLowerCase();
-    if (!contentType.includes('text/event-stream')) {
-      const data = (await res.json().catch(() => null)) as AiChatStreamResponse | null;
-      if (!res.ok || !data?.ok) {
-        return {
-          ok: false,
-          code: data?.code || `HTTP_${res.status}`,
-          quota: data?.quota,
-          retryAfterSec: data?.retryAfterSec,
-          error: data?.error || 'Unable to reach the AI Assistant right now.',
-        };
-      }
-      return data;
-    }
-
-    if (!res.body) {
-      return { ok: false, code: 'EMPTY_STREAM', error: 'Streaming response interrupted.' };
-    }
-
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-    let finalDone: AiChatStreamResponse | null = null;
-    let streamError: AiChatStreamResponse | null = null;
-    let accumulated = '';
-
-    const processEventBlock = (block: string) => {
-      const lines = block.split('\n');
-      let eventName = 'message';
-      const dataLines: string[] = [];
-      for (const line of lines) {
-        if (line.startsWith('event:')) {
-          eventName = line.slice(6).trim();
-        } else if (line.startsWith('data:')) {
-          dataLines.push(line.slice(5).trim());
-        }
-      }
-      if (dataLines.length === 0) return;
-      const rawJson = dataLines.join('\n');
-      let parsed: Record<string, unknown> | null = null;
-      try {
-        parsed = JSON.parse(rawJson) as Record<string, unknown>;
-      } catch {
-        return;
-      }
-
-      if (eventName === 'meta') {
-        params.onMeta?.({
-          conversationId: typeof parsed.conversationId === 'string' ? parsed.conversationId : undefined,
-          model: typeof parsed.model === 'string' ? parsed.model : undefined,
-        });
-      } else if (eventName === 'chunk') {
-        const piece = typeof parsed.text === 'string' ? parsed.text : '';
-        if (piece) {
-          accumulated += piece;
-          params.onChunk?.(piece);
-        }
-      } else if (eventName === 'done') {
-        finalDone = parsed as unknown as AiChatStreamResponse;
-      } else if (eventName === 'error') {
-        streamError = {
-          ok: false,
-          code: typeof parsed.code === 'string' ? parsed.code : 'STREAM_ERROR',
-          error: typeof parsed.error === 'string' ? parsed.error : 'AI response interrupted.',
-        };
-      }
-    };
-
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
-      let idx = buffer.indexOf('\n\n');
-      while (idx !== -1) {
-        const block = buffer.slice(0, idx);
-        buffer = buffer.slice(idx + 2);
-        if (block.trim()) {
-          processEventBlock(block);
-        }
-        idx = buffer.indexOf('\n\n');
-      }
-    }
-
-    if (buffer.trim()) {
-      processEventBlock(buffer);
-    }
-
-    if (streamError) return streamError;
-    if (finalDone) return finalDone;
-    if (accumulated.trim()) {
-      return { ok: true, answer: accumulated.trim() };
-    }
-    return { ok: false, code: 'EMPTY_RESPONSE', error: 'No response received from AI Assistant.' };
-  } catch (err) {
-    if ((err as { name?: string })?.name === 'AbortError') {
-      return { ok: false, code: 'ABORTED', error: 'Request cancelled.' };
-    }
-    return {
-      ok: false,
-      code: 'NETWORK_ERROR',
-      error: 'Network error reaching the AI Assistant. Please try again.',
-    };
-  }
+export async function purchaseStickerOnline(params: {
+  mode: 'crate_cash' | 'crate_gems' | 'diamond_unlock';
+  stickerId?: string;
+  sid: string;
+  txId?: string;
+}): Promise<{
+  usedServer: boolean;
+  rejected?: boolean;
+  error?: string;
+  grantedIds?: string[];
+  crateCd?: number;
+  nextCash?: number;
+  nextGems?: number;
+  nextStk?: Record<string, number>;
+  walletRev?: number;
+}> {
+  return postEconomyEndpoint<{
+    grantedIds?: string[];
+    crateCd?: number;
+    nextCash?: number;
+    nextGems?: number;
+    nextStk?: Record<string, number>;
+    walletRev?: number;
+  }>(
+    '/api/economy/purchase-sticker',
+    null,
+    { mode: params.mode, stickerId: params.stickerId, sid: params.sid, txId: params.txId },
+    'STICKER_PURCHASE_REJECTED',
+  );
 }
 

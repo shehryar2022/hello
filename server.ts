@@ -1,7 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
-import { handleAiChat, handleAiStatus, handleAiUpgrade } from './server/aiHandlers';
+import {
+  handleClaimReward,
+  handlePromoteRank,
+  handlePurchaseBooster,
+  handlePurchaseBundle,
+  handlePurchaseCosmetic,
+  handlePurchaseSticker,
+  handlePurchaseSubscription,
+} from './server/economyHandlers';
 import type { ApiRequest, ApiResponse } from './server/httpHelpers';
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -13,16 +21,32 @@ async function startServer(): Promise<void> {
   app.disable('x-powered-by');
   app.use(express.json({ limit: '256kb' }));
 
-  app.all('/api/chat', (req, res) => {
-    void handleAiChat(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  app.all('/api/economy/promote-rank', (req, res) => {
+    void handlePromoteRank(req as unknown as ApiRequest, res as unknown as ApiResponse);
   });
 
-  app.all('/api/ai/status', (req, res) => {
-    void handleAiStatus(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  app.all('/api/economy/purchase-cosmetic', (req, res) => {
+    void handlePurchaseCosmetic(req as unknown as ApiRequest, res as unknown as ApiResponse);
   });
 
-  app.all('/api/ai/upgrade', (req, res) => {
-    void handleAiUpgrade(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  app.all('/api/economy/purchase-bundle', (req, res) => {
+    void handlePurchaseBundle(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/economy/claim-reward', (req, res) => {
+    void handleClaimReward(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/economy/purchase-subscription', (req, res) => {
+    void handlePurchaseSubscription(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/economy/purchase-booster', (req, res) => {
+    void handlePurchaseBooster(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/economy/purchase-sticker', (req, res) => {
+    void handlePurchaseSticker(req as unknown as ApiRequest, res as unknown as ApiResponse);
   });
 
   if (!IS_PROD) {
@@ -35,7 +59,11 @@ async function startServer(): Promise<void> {
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
     app.use(express.static(distDir, { index: false }));
-    app.get('*', (req, res) => {
+    app.use((req, res, next) => {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        next();
+        return;
+      }
       const indexPath = path.join(distDir, 'index.html');
       if (fs.existsSync(indexPath)) {
         res.sendFile(indexPath);

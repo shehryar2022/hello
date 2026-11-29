@@ -23,11 +23,16 @@ test('firestore.rules covers every collection declared in firebase-blueprint.jso
     'match /private/session',
     'match /notifications/{notificationId}',
     'match /projects/{projectId}',
+    'match /provinceTxs/{txId}',
+    'match /rewardClaims/{claimId}',
+    'match /cosmeticReceipts/{itemId}',
+    'match /economyReceipts/{txId}',
     'match /saves/{uid}',
     'match /trades/{tradeId}',
     'match /dailyLimits/{limitId}',
     'match /globalChat/{messageId}',
     'match /dms/{pairId}/messages/{messageId}',
+    'match /provinceLeaderboard/{entryId}',
   ];
   assert.equal(Object.keys(blueprint.firestore).length, expectedMatchers.length);
   for (const m of expectedMatchers) {
@@ -51,6 +56,9 @@ test('Dirty Dozen security invariants are enforced in firestore.rules', () => {
     'isValidDmMessage',
     'isValidProvinceTx',
     'isValidProvinceLeaderboardEntry',
+    'isValidRewardClaim',
+    'isValidCosmeticReceipt',
+    'isValidEconomyReceipt',
   ]) {
     assert.ok(rules.includes(`function ${helper}(`), `Missing helper ${helper}`);
     assert.ok(rules.includes(`${helper}(incoming())`), `Helper ${helper} must validate incoming()`);
@@ -1065,7 +1073,31 @@ test('Part 16 security & legacy-profile regression suite passes (>= 12 rule chec
 
 void SERVER_TIME;
 
+test('AI chatbot rules removed and receipt/notification/project/chat/leaderboard hardening enforced', () => {
+  // Zero AI assistant/chatbot rules or schema entries remain
+  assert.equal(/(aiAssistant|aiTransactions|aiConversations|isValidAi)/i.test(rules), false);
+  const blueprintStr = JSON.stringify(blueprint);
+  assert.equal(/(aiAssistant|aiTransactions|aiConversations|AiMessage)/i.test(blueprintStr), false);
 
+  // Immutable economy/reward/cosmetic receipts forbid client updates & deletes
+  for (const coll of ['rewardClaims', 'cosmeticReceipts', 'economyReceipts']) {
+    assert.match(rules, new RegExp(`match /${coll}/[\\s\\S]*allow update, delete: if false;`));
+  }
 
+  // Hardened globalChat author binding
+  assert.match(rules, /incoming\(\)\.name == get\(\/databases\/\$\(database\)\/documents\/players\/\$\(request\.auth\.uid\)\)\.data\.username/);
+  assert.match(rules, /incoming\(\)\.cc == get\(\/databases\/\$\(database\)\/documents\/players\/\$\(request\.auth\.uid\)\)\.data\.countryCode/);
 
+  // Hardened notification DM fromName & trade participant checks
+  assert.match(rules, /incoming\(\)\.type == 'dm'[\s\S]*incoming\(\)\.fromName == get\(/);
+  assert.match(rules, /request\.auth\.uid in getAfter\(\/databases\/\$\(database\)\/documents\/trades\/\$\(incoming\(\)\.tradeId\)\)\.data\.participants/);
+  assert.match(rules, /uid in getAfter\(\/databases\/\$\(database\)\/documents\/trades\/\$\(incoming\(\)\.tradeId\)\)\.data\.participants/);
 
+  // Hardened project progress delta cap and minimum completion elapsed time
+  assert.match(rules, /incoming\(\)\.progressMs - existing\(\)\.progressMs <= 300000/);
+  assert.match(rules, /request\.time >= existing\(\)\.startedAt \+ duration\.value\(30, 's'\)/);
+
+  // Hardened provinceLeaderboard ownerName/countryCode/provId immutability
+  assert.match(rules, /match \/provinceLeaderboard\/\{entryId\}[\s\S]*incoming\(\)\.provId == existing\(\)\.provId/);
+  assert.match(rules, /match \/provinceLeaderboard\/\{entryId\}[\s\S]*incoming\(\)\.ownerName == get\(/);
+});

@@ -99,6 +99,7 @@ export class CityEngine {
 
   private plotGroups = new Map<string, THREE.Group>();
   private plotSignatures = new Map<string, string>();
+  private staticGroup = new THREE.Group();
   private diamondLandmarkGroups = new Map<string, THREE.Group>();
   private diamondAssetSig = '';
   private megaProjectGroups = new Map<string, THREE.Group>();
@@ -253,6 +254,7 @@ export class CityEngine {
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     this.lib = createCityMaterialLibrary(maxAniso);
 
+    this.scene.add(this.staticGroup);
     this.buildStaticTerrainAndInfrastructure();
 
     // Hover & Selection ring markers
@@ -409,7 +411,7 @@ export class CityEngine {
     const ground = new THREE.Mesh(groundGeo, groundMat);
     ground.position.y = -0.02;
     ground.receiveShadow = true;
-    this.scene.add(ground);
+    this.staticGroup.add(ground);
 
     // Urban concrete district slab under main 227-plot metropolis grid (y=0.01)
     const citySlabGeo = new THREE.PlaneGeometry(348, 212);
@@ -426,7 +428,7 @@ export class CityEngine {
     const citySlab = new THREE.Mesh(citySlabGeo, citySlabMat);
     citySlab.position.set(0, 0.01, -58);
     citySlab.receiveShadow = true;
-    this.scene.add(citySlab);
+    this.staticGroup.add(citySlab);
 
     // Waterfront sea bay (South z = 47..280)
     const seaGeo = new THREE.PlaneGeometry(760, 260);
@@ -434,25 +436,25 @@ export class CityEngine {
     const sea = new THREE.Mesh(seaGeo, this.lib.waterMat);
     sea.position.set(0, -0.08, 177);
     sea.receiveShadow = true;
-    this.scene.add(sea);
+    this.staticGroup.add(sea);
 
     // Concrete harbor seawall promenade
     const wall = new THREE.Mesh(new THREE.BoxGeometry(348, 0.9, 2.0), this.lib.concreteBase);
     wall.position.set(0, 0.35, 47.2);
     wall.receiveShadow = true;
-    this.scene.add(wall);
+    this.staticGroup.add(wall);
 
     // Coastal Suspension Bridge spanning southern bay at x = 23
     const bridgeDeck = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.55, 58), this.lib.tarmacMat);
     bridgeDeck.position.set(23, 2.8, 72);
     bridgeDeck.castShadow = true;
-    this.scene.add(bridgeDeck);
+    this.staticGroup.add(bridgeDeck);
     for (const bz of [56, 86]) {
       const pylonL = new THREE.Mesh(new THREE.BoxGeometry(0.65, 11, 0.65), this.lib.goldAccent);
       pylonL.position.set(21.1, 5.5, bz);
       const pylonR = new THREE.Mesh(new THREE.BoxGeometry(0.65, 11, 0.65), this.lib.goldAccent);
       pylonR.position.set(24.9, 5.5, bz);
-      this.scene.add(pylonL, pylonR);
+      this.staticGroup.add(pylonL, pylonR);
     }
 
     // Road segments at y = 0.035 (disjoint Y offset eliminates Z-fighting)
@@ -465,28 +467,28 @@ export class CityEngine {
         roadMesh.geometry = new THREE.BoxGeometry(r.d, 0.05, r.w);
       }
       roadMesh.receiveShadow = true;
-      this.scene.add(roadMesh);
+      this.staticGroup.add(roadMesh);
     }
 
     // Elevated Railway Viaduct along North corridor (z = -30)
     const viaduct = new THREE.Mesh(new THREE.BoxGeometry(330, 0.45, 1.8), this.lib.darkSteel);
     viaduct.position.set(0, 2.35, -30);
     viaduct.castShadow = true;
-    this.scene.add(viaduct);
+    this.staticGroup.add(viaduct);
     for (let px = -160; px <= 160; px += 16) {
       const pier = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.42, 2.35, 6), this.lib.concreteBase);
       pier.position.set(px, 1.17, -30);
-      this.scene.add(pier);
+      this.staticGroup.add(pier);
     }
 
     // Central National Emerald Park (x = 30, z = 25)
     const park = new THREE.Mesh(new THREE.BoxGeometry(12, 0.14, 10), this.lib.foliageGreen);
     park.position.set(30, 0.07, 25);
     park.receiveShadow = true;
-    this.scene.add(park);
+    this.staticGroup.add(park);
     const pond = new THREE.Mesh(new THREE.CylinderGeometry(2.3, 2.3, 0.12, 18), this.lib.waterMat);
     pond.position.set(30, 0.12, 25);
-    this.scene.add(pond);
+    this.staticGroup.add(pond);
 
     // Instanced foliage trees around parks, suburbs, and perimeter ridges (110 trees)
     const treePositions: [number, number, number][] = [];
@@ -538,7 +540,7 @@ export class CityEngine {
     trunkMesh.computeBoundingSphere();
     canopyMesh.computeBoundingSphere();
     canopyMesh.castShadow = true;
-    this.scene.add(trunkMesh, canopyMesh);
+    this.staticGroup.add(trunkMesh, canopyMesh);
 
     // Horizon Perimeter Hills (North, West, East)
     const hillMat = new THREE.MeshStandardMaterial({ color: 0x2a4b3c, roughness: 0.96, metalness: 0 });
@@ -549,7 +551,7 @@ export class CityEngine {
       const rad = 28 + (h % 4) * 9;
       const mound = new THREE.Mesh(new THREE.ConeGeometry(rad, 16 + (h % 3) * 8, 10), hillMat);
       mound.position.set(Math.cos(a) * dist, 6.0, Math.sin(a) * dist * 0.86 - 52);
-      this.scene.add(mound);
+      this.staticGroup.add(mound);
     }
   }
 
@@ -700,17 +702,17 @@ export class CityEngine {
   private disposeObjectChildren(group: THREE.Group, disposeOwnedMaterials = false): void {
     const sharedMats = new Set<THREE.Material>(this.lib.materials);
     group.traverse((obj) => {
-      if ((obj as THREE.Mesh).isMesh) {
-        const mesh = obj as THREE.Mesh;
-        mesh.geometry?.dispose();
-        if (Array.isArray(mesh.material)) {
+      const renderable = obj as THREE.Mesh & { geometry?: THREE.BufferGeometry; material?: THREE.Material | THREE.Material[] };
+      if ((obj as THREE.Mesh).isMesh || (obj as THREE.Line).isLine || (obj as THREE.Points).isPoints) {
+        renderable.geometry?.dispose();
+        if (Array.isArray(renderable.material)) {
           if (disposeOwnedMaterials) {
-            for (const mat of mesh.material) {
+            for (const mat of renderable.material) {
               if (!sharedMats.has(mat)) mat.dispose();
             }
           }
-        } else if (mesh.userData?.plotId || (disposeOwnedMaterials && !sharedMats.has(mesh.material))) {
-          mesh.material?.dispose();
+        } else if (renderable.material && (obj.userData?.plotId || (disposeOwnedMaterials && !sharedMats.has(renderable.material)))) {
+          renderable.material.dispose();
         }
       }
     });
@@ -1277,6 +1279,8 @@ export class CityEngine {
     window.removeEventListener('resize', this.onResizeBound);
 
     this.controls.dispose();
+    this.disposeObjectChildren(this.staticGroup, true);
+    this.scene.remove(this.staticGroup);
     for (const grp of this.plotGroups.values()) {
       this.disposeObjectChildren(grp);
     }

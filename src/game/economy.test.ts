@@ -592,4 +592,28 @@ test('12. 3-stage Mega Projects enforce milestone payouts once per stage and ded
   assert.equal(claimLocalMegaProject(fin.state, projId, s3DoneAt + 100).ok, false);
 });
 
+test('13. Demolishing last unit of a building prunes its orphaned upgrade queue slot', () => {
+  const now = 1_750_000_000_000;
+  let state = freshState();
+  state.cash = 10_000_000;
+  state.b.farms = 1;
 
+  const upg = applyStartBuildingUpgrade(state, 'farms', now);
+  assert.equal(upg.ok, true);
+  assert.equal(getUpgradeQueue(upg.state).length, 1);
+
+  const demolished = applyDemolishBuilding(upg.state, 'farms', 1);
+  assert.equal(demolished.ok, true);
+  assert.equal(demolished.newCount, 0);
+  assert.equal(getUpgradeQueue(demolished.state).length, 0);
+
+  // Even if an orphaned slot exists in loaded save state, tickUpgradeQueue prunes it without upgrading unowned building
+  const poisoned = {
+    ...demolished.state,
+    upgQueue: [{ buildingId: 'farms', fromLevel: 1, toLevel: 2, finishAt: now + 1000, totalSec: 1, costPaid: 100 }],
+  };
+  const ticked = tickUpgradeQueue(poisoned, now + 5000);
+  assert.equal(ticked.completed.length, 0);
+  assert.equal(ticked.state.gx.lvl.farms, 1);
+  assert.equal(getUpgradeQueue(ticked.state).length, 0);
+});

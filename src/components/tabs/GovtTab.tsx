@@ -35,6 +35,7 @@ import {
   getDevelopmentDiscount,
   getDiplomacyBonuses,
   getDiplomacyState,
+  getDynamicEventChoiceCost,
   getLocalMegaProjectStageQuote,
   getProjectSpeedMult,
   getRecommendedTech,
@@ -1118,7 +1119,7 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
                 {!activeDynEv.active.resolved && (
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                     {activeDynEv.def.choices.map((ch, idx) => {
-                      const estCost = Math.min(Math.floor((state.cash || 0) * 0.5), Math.max(1_000, Math.round((state.cash || 0) * ch.costPctCash)));
+                      const estCost = getDynamicEventChoiceCost(state.cash || 0, ch.costPctCash);
                       const canAfford = (state.cash || 0) >= estCost;
                       return (
                         <button
