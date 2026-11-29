@@ -6,7 +6,8 @@ export type TabId =
   | 'stickers'
   | 'trade'
   | 'quest'
-  | 'shop';
+  | 'shop'
+  | 'assistant';
 
 export type PlayersSubTab = 'lb' | 'chat' | 'dm';
 export type GiftsSubTab = 'in' | 'out' | 'hist' | 'find';

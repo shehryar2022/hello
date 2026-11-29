@@ -60,8 +60,8 @@ const ShopTab = lazy(() =>
 const StickersTab = lazy(() =>
   import('./components/tabs/StickersTab').then((m) => ({ default: m.StickersTab })),
 );
-const AssistantChat = lazy(() =>
-  import('./components/AssistantChat').then((m) => ({ default: m.AssistantChat })),
+const AiAssistantTab = lazy(() =>
+  import('./components/tabs/AiAssistantTab').then((m) => ({ default: m.AiAssistantTab })),
 );
 import {
   buildInitialCloudState,
@@ -5592,6 +5592,27 @@ export default function App() {
                 />
               </Suspense>
             )}
+            {tab === 'assistant' && (
+              <Suspense fallback={<div className="tab-loading">Loading AI Assistant…</div>}>
+                <AiAssistantTab
+                  state={state}
+                  uid={uid}
+                  sid={sidRef.current}
+                  countryName={state.country?.[1] || state.country?.[0] || 'Republic'}
+                  onOpenAuth={handleOpenAuth}
+                  onToast={addToast}
+                  onAiUpgradeSuccess={({ nextGems, walletRev }) => {
+                    walletRevRef.current = Math.max(walletRevRef.current, walletRev);
+                    const safeGems = capValue(nextGems, 1e9);
+                    const patched = { ...stateRef.current, gems: safeGems };
+                    stateRef.current = patched;
+                    saveLocal(patched, uidRef.current || undefined);
+                    setState((prev) => ({ ...prev, gems: safeGems }));
+                    refreshCloudStatus();
+                  }}
+                />
+              </Suspense>
+            )}
           </div>
         </div>
       </div>
@@ -5816,17 +5837,6 @@ export default function App() {
             onAcceptTrade={handleAcceptTrade}
             onRejectTrade={handleRejectTrade}
             onCancelTrade={handleCancelTrade}
-          />
-        </Suspense>
-      )}
-
-      {!gateOpen && !needsOnboarding && (
-        <Suspense fallback={null}>
-          <AssistantChat
-            uid={uid}
-            countryName={state.country?.[1] || state.country?.[0] || 'Republic'}
-            rank={state.rank}
-            onOpenAuth={handleOpenAuth}
           />
         </Suspense>
       )}

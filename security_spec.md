@@ -14,6 +14,7 @@
 8. **Projects State Machine**: `/players/{uid}/projects/{projectId}` is strictly owner-only; `uid`, `type` (21 national mega-project types), `startedAt` are immutable; `paid` is `1..3` (never decreases); `progressMs` is bounded `0..3600000`; `status` cannot leave `done` or `failed`; `claimed` can only transition `false -> true` when `status in ['done', 'failed']`.
 9. **Chat & DM Scoping**: `/globalChat/{messageId}` requires `uid == request.auth.uid`, `rank in 0..25`, `text.size() in 1..200`, optional validated cosmetic IDs (`cosFrame`, `cosNameFx`, `cosBadge`, `cosAnim`, `eqStk` matching `^[a-z0-9_]{0,36}$`), `createdAt == request.time`, and is immutable once sent. `/dms/{pairId}/messages/{messageId}` is strictly readable and creatable only if `request.auth.uid` is one of the two distinct UIDs encoded in `pairId` (`uidA_uidB`), with `from == request.auth.uid`, `text.size() in 1..300`, and `createdAt == request.time`.
 10. **Legacy Province Bounds**: `/saves/{uid}` preserves legacy `provinces` (`1..10`) validation, `provBudgetLog` (`<= 50`), and `provTxs` (`<= 30`). True server-authoritative checks for rank promotions, cosmetics, and rewards live in Firebase Cloud Functions (`functions/src/index.ts`).
+11. **AI Assistant Server-Authoritative Isolation**: `/players/{uid}/private/aiAssistant`, `/players/{uid}/aiTransactions/{txId}`, `/players/{uid}/aiConversations/{convId}`, and `/players/{uid}/aiConversations/{convId}/messages/{msgId}` forbid all client writes (`allow create, update, delete: if false`) and limit reads to `isOwner(uid)`. All AI usage tracking, UTC resets, Diamond balance checks, GDP-scaled upgrade deductions, and conversation persistence are executed server-side via Firebase Admin transactions in `/api/chat`, `/api/ai/status`, and `/api/ai/upgrade`.
 
 ## 2. The "Dirty Dozen" Attack Payloads (All Must Return PERMISSION_DENIED)
 1. **Shadow Field Injection on Profile**: Creating `/players/{uid}` with extra field `isAdmin: true`.
@@ -29,4 +30,4 @@
 11. **Mutating Immutable Profile Username**: Updating `/players/{uid}` to change `username` or `createdAt`.
 12. **Infinite Cash Poisoning in Wallet**: Updating `/players/{uid}/private/wallet` with `cash: -100` or `cash: 999999999999999` (`> 1e13`) or `rev` decreasing.
 13. **Exceeding 10-Province Limit or Tampering Province Leaderboard**: Writing `provinces.size() == 11` in `/saves/{uid}`, replaying/updating `/players/{uid}/provinceTxs/{txId}`, or writing `/provinceLeaderboard/victimUid_prov_1` as `"attackerUid"`.
-
+14. **Tampering AI Assistant Quota or Forging Upgrade Receipt**: Writing `/players/{uid}/private/aiAssistant` (`usedToday: 0` or `upgradeLevel: 10`) or `/players/{uid}/aiTransactions/{txId}` from any client SDK.

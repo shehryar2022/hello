@@ -169,9 +169,20 @@ export const NavBar = React.memo<NavBarProps>(({
   unclaimedRewardsCount = 0,
   onSelectTab,
 }) => {
+  const navRef = React.useRef<HTMLElement | null>(null);
+
+  React.useEffect(() => {
+    const navEl = navRef.current;
+    if (!navEl || typeof window === 'undefined' || window.innerWidth >= 1024) return;
+    const activeBtn = navEl.querySelector<HTMLButtonElement>(`button[data-t="${activeTab}"]`);
+    if (activeBtn && typeof activeBtn.scrollIntoView === 'function') {
+      activeBtn.scrollIntoView({ behavior: 'auto', inline: 'nearest', block: 'nearest' });
+    }
+  }, [activeTab]);
+
   const entries = Object.entries(TAB_META) as Array<[TabId, (typeof TAB_META)[TabId]]>;
   return (
-    <nav id="nav" aria-label="Main navigation">
+    <nav id="nav" ref={navRef} aria-label="Main navigation">
       {entries.map(([key, meta]) => (
         <button
           key={key}

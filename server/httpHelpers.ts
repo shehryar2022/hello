@@ -1,0 +1,144 @@
+import type { IncomingMessage, ServerResponse } from 'node:http';
+
+export interface ApiRequest extends IncomingMessage {
+  body?: unknown;
+  query?: Record<string, string | string[] | undefined>;
+  method?: string;
+}
+
+export interface ApiResponse extends ServerResponse {
+  status?: (code: number) => ApiResponse;
+  json?: (payload: unknown) => void;
+  send?: (body: string | Buffer) => void;
+}
+
+const STATIC_ALLOWED_ORIGINS = new Set([
+  'https://pakora-tab.web.app',
+  'https://pakora-tab.firebaseapp.com',
+  'http://localhost:3000',
+  'http://127.0.0.1:3000',
+  'http://localhost:5173',
+]);
+
+export function isOriginAllowed(req: ApiRequest): { allowed: boolean; origin: string } {
+  const rawOrigin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+  if (!rawOrigin) {
+    return { allowed: true, origin: '' };
+  }
+
+  if (STATIC_ALLOWED_ORIGINS.has(rawOrigin)) {
+    return { allowed: true, origin: rawOrigin };
+  }
+
+  const extra = (process.env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (extra.includes(rawOrigin)) {
+    return { allowed: true, origin: rawOrigin };
+  }
+
+  // Allow same-host origins and Vercel preview/production deployments
+  try {
+    const parsed = new URL(rawOrigin);
+    const reqHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(':')[0];
+    if (reqHost && parsed.hostname === reqHost) {
+      return { allowed: true, origin: rawOrigin };
+    }
+    if (parsed.protocol === 'https:' && parsed.hostname.endsWith('.vercel.app')) {
+      return { allowed: true, origin: rawOrigin };
+    }
+  } catch {
+    return { allowed: false, origin: rawOrigin };
+  }
+
+  return { allowed: false, origin: rawOrigin };
+}
+
+export function applyCorsHeaders(req: ApiRequest, res: ApiResponse): boolean {
+  const { allowed, origin } = isOriginAllowed(req);
+  res.setHeader('Vary', 'Origin');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+  if (allowed && origin) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+  }
+  return allowed;
+}
+
+export function sendJson(res: ApiResponse, statusCode: number, payload: unknown): void {
+  const statusFn = res.status;
+  const jsonFn = res.json;
+  if (typeof statusFn === 'function' && typeof jsonFn === 'function') {
+    const chained = statusFn.call(res, statusCode);
+    if (typeof chained?.json === 'function') {
+      chained.json(payload);
+      return;
+    }
+  }
+  res.statusCode = statusCode;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.end(JSON.stringify(payload));
+}
+
+export function sendEmpty(res: ApiResponse, statusCode: number): void {
+  const statusFn = res.status;
+  const sendFn = res.send;
+  if (typeof statusFn === 'function' && typeof sendFn === 'function') {
+    const chained = statusFn.call(res, statusCode);
+    if (typeof chained?.send === 'function') {
+      chained.send('');
+      return;
+    }
+  }
+  res.statusCode = statusCode;
+  res.end('');
+}
+
+export async function readJsonBody(req: ApiRequest): Promise<Record<string, unknown>> {
+  if (req.body && typeof req.body === 'object' && !Buffer.isBuffer(req.body)) {
+    return req.body as Record<string, unknown>;
+  }
+  if (typeof req.body === 'string' && req.body.trim()) {
+    try {
+      const parsed = JSON.parse(req.body);
+      return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
+    } catch {
+      return {};
+    }
+  }
+
+  const chunks: Buffer[] = [];
+  let totalBytes = 0;
+  const maxBytes = 256 * 1024;
+
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    totalBytes += buf.length;
+    if (totalBytes > maxBytes) {
+      throw new Error('PAYLOAD_TOO_LARGE');
+    }
+    chunks.push(buf);
+  }
+
+  if (chunks.length === 0) return {};
+  try {
+    const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function getQueryParam(req: ApiRequest, key: string): string {
+  if (req.query && key in req.query) {
+    const val = req.query[key];
+    return Array.isArray(val) ? String(val[0] || '') : String(val || '');
+  }
+  const rawUrl = req.url || '';
+  const qIdx = rawUrl.indexOf('?');
+  if (qIdx === -1) return '';
+  const params = new URLSearchParams(rawUrl.slice(qIdx + 1));
+  return params.get(key) || '';
+}

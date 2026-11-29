@@ -602,6 +602,29 @@ service cloud.firestore {
           && incoming().createdAt == request.time;
         allow update, delete: if false;
       }
+
+      match /private/aiAssistant {
+        allow get: if isOwner(uid) && isValidId(uid);
+        allow list, create, update, delete: if false;
+      }
+
+      match /aiTransactions/{txId} {
+        allow get: if isOwner(uid) && isValidId(uid) && isValidId(txId);
+        allow list: if isOwner(uid) && request.query.limit <= 50;
+        allow create, update, delete: if false;
+      }
+
+      match /aiConversations/{convId} {
+        allow get: if isOwner(uid) && isValidId(uid) && isValidId(convId);
+        allow list: if isOwner(uid) && request.query.limit <= 50;
+        allow create, update, delete: if false;
+
+        match /messages/{msgId} {
+          allow get: if isOwner(uid) && isValidId(uid) && isValidId(convId) && isValidId(msgId);
+          allow list: if isOwner(uid) && request.query.limit <= 100;
+          allow create, update, delete: if false;
+        }
+      }
     }
 
     match /saves/{uid} {

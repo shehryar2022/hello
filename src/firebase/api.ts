@@ -1527,81 +1527,395 @@ export interface AssistantTurnInput {
   text: string;
 }
 
-export interface AssistantChatResponse {
+export interface AiQuotaStatusClient {
+  upgradeLevel: number;
+  levelName: string;
+  dailyLimit: number;
+  usedToday: number;
+  activeReserved: number;
+  remainingToday: number;
+  dayKey: string;
+  resetAtMs: number;
+  totalMessagesAllTime: number;
+  canSend: boolean;
+}
+
+export interface AiUpgradeCatalogItem {
+  level: number;
+  name: string;
+  dailyMessages: number;
+  baseDiamondsCost: number;
+  description: string;
+  scaledDiamondsCost: number;
+  multiplier: number;
+}
+
+export interface AiNextUpgradeInfo extends AiUpgradeCatalogItem {
+  canAfford: boolean;
+}
+
+export interface AiConversationItem {
+  id: string;
+  title: string;
+  lastMessagePreview: string;
+  messageCount: number;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface AiChatMessageItem {
+  id: string;
+  role: 'user' | 'model';
+  text: string;
+  createdAtMs: number;
+  model?: string;
+  isError?: boolean;
+  isStreaming?: boolean;
+}
+
+export interface AiTransactionItem {
+  txId: string;
+  fromLevel: number;
+  toLevel: number;
+  previousDailyLimit: number;
+  newDailyLimit: number;
+  baseDiamondsCost: number;
+  gdpAtPurchase: number;
+  gdpMultiplier: number;
+  diamondsPaid: number;
+  balanceBefore: number;
+  balanceAfter: number;
+  createdAtMs: number;
+}
+
+export interface AiAssistantStatusResponse {
+  ok: boolean;
+  uid?: string;
+  playerReady?: boolean;
+  geminiConfigured?: boolean;
+  gdp?: number;
+  gems?: number;
+  quota?: AiQuotaStatusClient;
+  nextUpgrade?: AiNextUpgradeInfo | null;
+  upgradeCatalog?: AiUpgradeCatalogItem[];
+  conversations?: AiConversationItem[];
+  activeConversationId?: string | null;
+  messages?: AiChatMessageItem[];
+  hasMoreMessages?: boolean;
+  transactions?: AiTransactionItem[];
+  code?: string;
+  error?: string;
+}
+
+export interface AiUpgradePurchaseResponse {
+  ok: boolean;
+  idempotentReplay?: boolean;
+  upgradeLevel?: number;
+  dailyLimit?: number;
+  nextGems?: number;
+  walletRev?: number;
+  diamondPricePaid?: number;
+  gdp?: number;
+  quota?: AiQuotaStatusClient;
+  nextUpgrade?: AiNextUpgradeInfo | null;
+  upgradeCatalog?: AiUpgradeCatalogItem[];
+  transaction?: AiTransactionItem;
+  required?: number;
+  balance?: number;
+  code?: string;
+  error?: string;
+}
+
+export interface AiChatStreamResponse {
   ok: boolean;
   answer?: string;
   refused?: boolean;
-  remainingDaily?: number;
+  model?: string;
+  conversationId?: string;
+  conversation?: AiConversationItem;
+  userMessage?: AiChatMessageItem;
+  assistantMessage?: AiChatMessageItem;
+  quota?: AiQuotaStatusClient;
+  retryAfterSec?: number;
   code?: string;
   error?: string;
-  retryAfterSec?: number;
 }
 
-export async function askEconomyAssistant(params: {
-  question: string;
-  history?: AssistantTurnInput[];
-}): Promise<AssistantChatResponse> {
-  const cleanQuestion = params.question.trim().slice(0, 500);
-  if (!cleanQuestion) {
-    return { ok: false, code: 'INVALID_QUESTION', error: 'Please enter a question first.' };
-  }
+async function getBearerAuthHeaders(extra?: Record<string, string>): Promise<Record<string, string> | null> {
+  if (!auth?.currentUser) return null;
+  const token = await auth.currentUser.getIdToken();
+  return {
+    Authorization: `Bearer ${token}`,
+    ...extra,
+  };
+}
 
-  const fnBase =
-    typeof import.meta !== 'undefined' && import.meta.env
-      ? (import.meta.env.VITE_FUNCTIONS_BASE_URL as string | undefined)
-      : undefined;
-
-  if (!auth?.currentUser) {
+export async function fetchAiAssistantStatus(params?: {
+  conversationId?: string | null;
+}): Promise<AiAssistantStatusResponse> {
+  const headers = await getBearerAuthHeaders();
+  if (!headers) {
     return {
       ok: false,
       code: 'UNAUTHENTICATED',
-      error: 'Sign in with a cloud account to ask the AI Economic Advisor.',
-    };
-  }
-  if (!fnBase || !fnBase.trim()) {
-    return {
-      ok: false,
-      code: 'FUNCTIONS_URL_NOT_CONFIGURED',
-      error: 'Cloud Functions endpoint is not configured for this build (VITE_FUNCTIONS_BASE_URL missing).',
+      error: 'Please sign in to access your AI Assistant.',
     };
   }
 
   try {
-    const token = await auth.currentUser.getIdToken();
-    const res = await fetch(`${fnBase.replace(/\/$/, '')}/geminiEconomyAssistant`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({
-        question: cleanQuestion,
-        history: (params.history || []).slice(-6),
-      }),
+    const qs = params?.conversationId
+      ? `?conversationId=${encodeURIComponent(params.conversationId)}`
+      : '';
+    const res = await fetch(`/api/ai/status${qs}`, {
+      method: 'GET',
+      headers,
     });
-
-    const data = (await res.json().catch(() => null)) as AssistantChatResponse | null;
+    const data = (await res.json().catch(() => null)) as AiAssistantStatusResponse | null;
     if (!res.ok || !data?.ok) {
       return {
         ok: false,
         code: data?.code || `HTTP_${res.status}`,
-        retryAfterSec: data?.retryAfterSec,
-        error:
-          data?.error ||
-          (res.status === 503
-            ? 'Gemini AI Economic Advisor is not configured on the server yet.'
-            : 'Unable to reach the AI Economic Advisor right now.'),
+        error: data?.error || 'Unable to load AI Assistant status.',
       };
     }
-
     return data;
   } catch {
     return {
       ok: false,
       code: 'NETWORK_ERROR',
-      error: 'Network error reaching the AI Economic Advisor. Please try again.',
+      error: 'Network error connecting to AI Assistant service.',
     };
   }
 }
 
+export async function manageAiConversation(params: {
+  action: 'new_conversation' | 'clear_conversation' | 'delete_conversation' | 'load_messages';
+  conversationId?: string | null;
+}): Promise<{
+  ok: boolean;
+  conversation?: AiConversationItem;
+  conversationId?: string;
+  deletedId?: string;
+  messages?: AiChatMessageItem[];
+  hasMore?: boolean;
+  code?: string;
+  error?: string;
+}> {
+  const headers = await getBearerAuthHeaders({ 'Content-Type': 'application/json' });
+  if (!headers) {
+    return { ok: false, code: 'UNAUTHENTICATED', error: 'Sign in required.' };
+  }
+
+  try {
+    const res = await fetch('/api/ai/status', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(params),
+    });
+    const data = (await res.json().catch(() => null)) as {
+      ok?: boolean;
+      conversation?: AiConversationItem;
+      conversationId?: string;
+      deletedId?: string;
+      messages?: AiChatMessageItem[];
+      hasMore?: boolean;
+      code?: string;
+      error?: string;
+    } | null;
+
+    if (!res.ok || !data?.ok) {
+      return {
+        ok: false,
+        code: data?.code || `HTTP_${res.status}`,
+        error: data?.error || 'Unable to update conversation.',
+      };
+    }
+    return { ok: true, ...data };
+  } catch {
+    return { ok: false, code: 'NETWORK_ERROR', error: 'Network error updating conversation.' };
+  }
+}
+
+export async function purchaseAiUpgrade(params: {
+  requestId: string;
+  expectedLevel?: number;
+  sid?: string;
+}): Promise<AiUpgradePurchaseResponse> {
+  const headers = await getBearerAuthHeaders({ 'Content-Type': 'application/json' });
+  if (!headers) {
+    return {
+      ok: false,
+      code: 'UNAUTHENTICATED',
+      error: 'Please sign in to purchase AI upgrades.',
+    };
+  }
+
+  try {
+    const res = await fetch('/api/ai/upgrade', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(params),
+    });
+    const data = (await res.json().catch(() => null)) as AiUpgradePurchaseResponse | null;
+    if (!res.ok || !data?.ok) {
+      return {
+        ok: false,
+        code: data?.code || `HTTP_${res.status}`,
+        required: data?.required,
+        balance: data?.balance,
+        error: data?.error || 'Unable to complete upgrade purchase.',
+      };
+    }
+    return data;
+  } catch {
+    return {
+      ok: false,
+      code: 'NETWORK_ERROR',
+      error: 'Network error reaching upgrade service.',
+    };
+  }
+}
+
+export async function sendAiChatMessage(params: {
+  question: string;
+  conversationId?: string | null;
+  history?: AssistantTurnInput[];
+  onMeta?: (meta: { conversationId?: string; model?: string }) => void;
+  onChunk?: (chunkText: string) => void;
+  signal?: AbortSignal;
+}): Promise<AiChatStreamResponse> {
+  const cleanQuestion = params.question.trim().slice(0, 1000);
+  if (!cleanQuestion) {
+    return { ok: false, code: 'INVALID_QUESTION', error: 'Please enter a message first.' };
+  }
+
+  const headers = await getBearerAuthHeaders({
+    'Content-Type': 'application/json',
+    Accept: 'text/event-stream, application/json',
+  });
+  if (!headers) {
+    return {
+      ok: false,
+      code: 'UNAUTHENTICATED',
+      error: 'Please sign in to use the AI Assistant.',
+    };
+  }
+
+  try {
+    const res = await fetch('/api/chat', {
+      method: 'POST',
+      headers,
+      signal: params.signal,
+      body: JSON.stringify({
+        question: cleanQuestion,
+        conversationId: params.conversationId || undefined,
+        history: (params.history || []).slice(-16),
+        stream: true,
+      }),
+    });
+
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    if (!contentType.includes('text/event-stream')) {
+      const data = (await res.json().catch(() => null)) as AiChatStreamResponse | null;
+      if (!res.ok || !data?.ok) {
+        return {
+          ok: false,
+          code: data?.code || `HTTP_${res.status}`,
+          quota: data?.quota,
+          retryAfterSec: data?.retryAfterSec,
+          error: data?.error || 'Unable to reach the AI Assistant right now.',
+        };
+      }
+      return data;
+    }
+
+    if (!res.body) {
+      return { ok: false, code: 'EMPTY_STREAM', error: 'Streaming response interrupted.' };
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let finalDone: AiChatStreamResponse | null = null;
+    let streamError: AiChatStreamResponse | null = null;
+    let accumulated = '';
+
+    const processEventBlock = (block: string) => {
+      const lines = block.split('\n');
+      let eventName = 'message';
+      const dataLines: string[] = [];
+      for (const line of lines) {
+        if (line.startsWith('event:')) {
+          eventName = line.slice(6).trim();
+        } else if (line.startsWith('data:')) {
+          dataLines.push(line.slice(5).trim());
+        }
+      }
+      if (dataLines.length === 0) return;
+      const rawJson = dataLines.join('\n');
+      let parsed: Record<string, unknown> | null = null;
+      try {
+        parsed = JSON.parse(rawJson) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+
+      if (eventName === 'meta') {
+        params.onMeta?.({
+          conversationId: typeof parsed.conversationId === 'string' ? parsed.conversationId : undefined,
+          model: typeof parsed.model === 'string' ? parsed.model : undefined,
+        });
+      } else if (eventName === 'chunk') {
+        const piece = typeof parsed.text === 'string' ? parsed.text : '';
+        if (piece) {
+          accumulated += piece;
+          params.onChunk?.(piece);
+        }
+      } else if (eventName === 'done') {
+        finalDone = parsed as unknown as AiChatStreamResponse;
+      } else if (eventName === 'error') {
+        streamError = {
+          ok: false,
+          code: typeof parsed.code === 'string' ? parsed.code : 'STREAM_ERROR',
+          error: typeof parsed.error === 'string' ? parsed.error : 'AI response interrupted.',
+        };
+      }
+    };
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+      let idx = buffer.indexOf('\n\n');
+      while (idx !== -1) {
+        const block = buffer.slice(0, idx);
+        buffer = buffer.slice(idx + 2);
+        if (block.trim()) {
+          processEventBlock(block);
+        }
+        idx = buffer.indexOf('\n\n');
+      }
+    }
+
+    if (buffer.trim()) {
+      processEventBlock(buffer);
+    }
+
+    if (streamError) return streamError;
+    if (finalDone) return finalDone;
+    if (accumulated.trim()) {
+      return { ok: true, answer: accumulated.trim() };
+    }
+    return { ok: false, code: 'EMPTY_RESPONSE', error: 'No response received from AI Assistant.' };
+  } catch (err) {
+    if ((err as { name?: string })?.name === 'AbortError') {
+      return { ok: false, code: 'ABORTED', error: 'Request cancelled.' };
+    }
+    return {
+      ok: false,
+      code: 'NETWORK_ERROR',
+      error: 'Network error reaching the AI Assistant. Please try again.',
+    };
+  }
+}
 

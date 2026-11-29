@@ -176,6 +176,77 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["from", "text", "createdAt"]
+    },
+    "AiAssistantQuota": {
+      "title": "AiAssistantQuota",
+      "description": "Server-managed UTC daily AI Assistant quota, upgrade level, and atomic slot reservations.",
+      "type": "object",
+      "properties": {
+        "upgradeLevel": { "type": "integer", "minimum": 0, "maximum": 10 },
+        "dailyLimit": { "type": "integer", "minimum": 10, "maximum": 500 },
+        "dayKey": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "usedToday": { "type": "integer", "minimum": 0 },
+        "reservations": { "type": "array" },
+        "lastRequestMs": { "type": "number" },
+        "totalMessagesAllTime": { "type": "integer", "minimum": 0 },
+        "lastUsageDate": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["upgradeLevel", "dayKey", "usedToday"]
+    },
+    "AiUpgradeTransaction": {
+      "title": "AiUpgradeTransaction",
+      "description": "Immutable server-recorded Diamond purchase receipt for an AI Assistant daily limit upgrade.",
+      "type": "object",
+      "properties": {
+        "txId": { "type": "string", "minLength": 4, "maxLength": 96 },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "fromLevel": { "type": "integer", "minimum": 0, "maximum": 9 },
+        "toLevel": { "type": "integer", "minimum": 1, "maximum": 10 },
+        "previousDailyLimit": { "type": "integer" },
+        "newDailyLimit": { "type": "integer" },
+        "baseDiamondsCost": { "type": "integer" },
+        "gdpAtPurchase": { "type": "number" },
+        "gdpMultiplier": { "type": "number" },
+        "diamondsPaid": { "type": "integer" },
+        "balanceBefore": { "type": "integer" },
+        "balanceAfter": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdAtMs": { "type": "number" }
+      },
+      "required": ["txId", "uid", "fromLevel", "toLevel", "diamondsPaid", "createdAtMs"]
+    },
+    "AiConversation": {
+      "title": "AiConversation",
+      "description": "Persisted AI Assistant chat thread metadata.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "uid": { "type": "string" },
+        "title": { "type": "string", "maxLength": 64 },
+        "lastMessagePreview": { "type": "string", "maxLength": 140 },
+        "messageCount": { "type": "integer", "minimum": 0 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdAtMs": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedAtMs": { "type": "number" }
+      },
+      "required": ["id", "uid", "title", "messageCount", "updatedAtMs"]
+    },
+    "AiChatMessage": {
+      "title": "AiChatMessage",
+      "description": "Single persisted user or AI message in an AI Assistant conversation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "uid": { "type": "string" },
+        "role": { "type": "string", "enum": ["user", "model"] },
+        "text": { "type": "string" },
+        "model": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdAtMs": { "type": "number" }
+      },
+      "required": ["id", "uid", "role", "text", "createdAtMs"]
     }
   },
   "firestore": {
@@ -194,6 +265,22 @@
     "/players/{uid}/private/session": {
       "schema": { "$ref": "#/entities/PlayerSession" },
       "description": "Single active session lock (owner-only)."
+    },
+    "/players/{uid}/private/aiAssistant": {
+      "schema": { "$ref": "#/entities/AiAssistantQuota" },
+      "description": "Server-authoritative AI Assistant daily quota and upgrade level (server-write only)."
+    },
+    "/players/{uid}/aiTransactions/{txId}": {
+      "schema": { "$ref": "#/entities/AiUpgradeTransaction" },
+      "description": "Immutable AI Assistant Diamond upgrade receipts (server-write only)."
+    },
+    "/players/{uid}/aiConversations/{convId}": {
+      "schema": { "$ref": "#/entities/AiConversation" },
+      "description": "Persisted AI Assistant conversations (server-write only)."
+    },
+    "/players/{uid}/aiConversations/{convId}/messages/{msgId}": {
+      "schema": { "$ref": "#/entities/AiChatMessage" },
+      "description": "Persisted AI Assistant messages (server-write only)."
     },
     "/players/{uid}/notifications/{notificationId}": {
       "schema": { "$ref": "#/entities/Notification" },

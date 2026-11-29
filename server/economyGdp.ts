@@ -1,0 +1,49 @@
+import { sanitizeCountryGdp } from '../src/game/aiAssistantConfig';
+import { calculateGdp, migrateState } from '../src/game/rules';
+
+export interface AuthoritativeEconomyInput {
+  saveData: Record<string, unknown> | null | undefined;
+  walletData: Record<string, unknown> | null | undefined;
+  playerData: Record<string, unknown> | null | undefined;
+  nowMs?: number;
+}
+
+/**
+ * Computes the nation's real GDP directly from the authoritative Firestore save + wallet
+ * using the game's canonical calculateGdp() + migrateState() economy engine.
+ */
+export function computeAuthoritativeCountryGdp(input: AuthoritativeEconomyInput): number {
+  const nowMs = input.nowMs ?? Date.now();
+  const saveRaw = input.saveData && typeof input.saveData === 'object' ? input.saveData : null;
+  const walletRaw = input.walletData && typeof input.walletData === 'object' ? input.walletData : null;
+  const playerRaw = input.playerData && typeof input.playerData === 'object' ? input.playerData : null;
+
+  if (saveRaw && Object.keys(saveRaw).length > 0) {
+    try {
+      const cash = walletRaw?.cash !== undefined ? Number(walletRaw.cash) : Number(saveRaw.cash);
+      const gems = walletRaw?.gems !== undefined ? Number(walletRaw.gems) : Number(saveRaw.gems);
+      const mergedInput: Record<string, unknown> = {
+        ...saveRaw,
+        ...(Number.isFinite(cash) ? { cash: Math.max(0, cash) } : {}),
+        ...(Number.isFinite(gems) ? { gems: Math.max(0, gems) } : {}),
+      };
+      const migrated = migrateState(mergedInput, nowMs);
+      const computed = calculateGdp(migrated);
+      return sanitizeCountryGdp(computed);
+    } catch {
+      // Fallback to player profile GDP if save migration hits unexpected malformed fields
+    }
+  }
+
+  return sanitizeCountryGdp(playerRaw?.gdp);
+}
+
+export function extractWalletDiamonds(
+  walletData: Record<string, unknown> | null | undefined,
+  saveData: Record<string, unknown> | null | undefined,
+  playerData: Record<string, unknown> | null | undefined,
+): number {
+  const raw = walletData?.gems ?? saveData?.gems ?? playerData?.gems ?? 0;
+  const n = Math.floor(Number(raw) || 0);
+  return Math.max(0, Math.min(1_000_000_000, n));
+}
