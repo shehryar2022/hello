@@ -40,7 +40,7 @@ export const UpdateRequiredModal: React.FC<UpdateRequiredModalProps> = ({
     >
       <div className="update-lock-card card" onClick={(e) => e.stopPropagation()}>
         <div className="update-lock-icon" aria-hidden="true">
-          <Sparkles size={30} color="#ffc23d" />
+          <Sparkles size={30} color="var(--gold)" />
         </div>
         <h2 id="updateLockTitle">NEW UPDATE AVAILABLE!</h2>
         <p id="updateLockDesc">

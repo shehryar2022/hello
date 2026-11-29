@@ -60,7 +60,7 @@ export const GraphicsSettingsPanel: React.FC<GraphicsSettingsPanelProps> = ({
       <div className="gfx-telemetry">
         <div className="gfx-tel-item">
           <span>FPS / Avg</span>
-          <b className="tabular-nums" style={{ color: perfStats.fps >= 28 ? '#3fe0b0' : '#ffc23d' }}>
+          <b className="tabular-nums" style={{ color: perfStats.fps >= 28 ? 'var(--mint)' : 'var(--gold)' }}>
             {perfStats.fps || '--'} / {perfStats.avgFps || '--'}
           </b>
         </div>
@@ -81,7 +81,7 @@ export const GraphicsSettingsPanel: React.FC<GraphicsSettingsPanelProps> = ({
           </b>
         </div>
         <div className="gfx-tel-gpu">
-          <Cpu size={12} color={perfStats.isSoftwareGl ? '#ffc23d' : '#5ccbff'} />
+          <Cpu size={12} color={perfStats.isSoftwareGl ? 'var(--gold)' : 'var(--cy)'} />
           <span>
             {perfStats.isSoftwareGl ? 'Software WebGL Guard Active' : 'Hardware GPU'} · {perfStats.rendererName}
           </span>
@@ -91,7 +91,7 @@ export const GraphicsSettingsPanel: React.FC<GraphicsSettingsPanelProps> = ({
       {/* Presets */}
       <div className="gfx-section">
         <div className="gfx-sec-head">
-          <Monitor size={14} color="#a58cff" />
+          <Monitor size={14} color="var(--vio)" />
           <b>Quality Preset</b>
           <small>{draft.preset === 'custom' ? 'Custom tuning' : `${draft.preset.toUpperCase()} preset`}</small>
         </div>

@@ -214,7 +214,7 @@ export const GiftTableModal: React.FC<GiftTableModalProps> = ({
       <div className="tt" onClick={(e) => e.stopPropagation()}>
         <div className="ttbar">
           <h2>
-            <Gift size={20} color="#ffc23d" />
+            <Gift size={20} color="var(--gold)" />
             <span>{mode === 'compose' ? 'Send a Gift' : 'Gift Details'}</span>
           </h2>
           {mode === 'review' && trade && (

@@ -775,6 +775,13 @@ export default function App() {
   const activeThemeId = previewLoadout.themeId || getActiveThemeId(state);
   useEffect(() => {
     document.documentElement.dataset.theme = activeThemeId;
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      const bgToken = activeThemeId === 'midnight_galaxy'
+        ? '#e7f0ff'
+        : getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() || '#141033';
+      metaTheme.setAttribute('content', bgToken);
+    }
   }, [activeThemeId]);
 
   useEffect(() => {
@@ -6171,162 +6178,164 @@ export default function App() {
               </div>
             </div>
 
-            {tab === 'build' && (
-              <BuildTab
-                state={state}
-                serverOffsetMs={serverOffsetMs}
-                onBuyBuilding={handleBuyBuilding}
-                onUpgradeBuilding={handleUpgradeBuilding}
-                onDemolishBuilding={handleDemolishBuilding}
-                onFocusBuilding={handleFocusBuilding}
-              />
-            )}
-            {tab === 'gov' && (
-              <Suspense fallback={<div className="tab-loading">Loading Governance…</div>}>
-                <GovtTab
+            <div key={tab} className="tab-panel-enter">
+              {tab === 'build' && (
+                <BuildTab
                   state={state}
-                  subTab={govtSubTab}
-                  uid={uid}
-                  projects={projects}
-                  liveProjectProgress={liveProjectProgress}
                   serverOffsetMs={serverOffsetMs}
-                  isUserActive={state.t - lastActivityRef.current < 120_000}
-                  onChangeSubTab={setGovtSubTab}
-                  onFixInfra={handleFixInfra}
+                  onBuyBuilding={handleBuyBuilding}
                   onUpgradeBuilding={handleUpgradeBuilding}
-                  onStartProject={handleStartProjectCb}
-                  onPayProjectStage={handlePayProjectStageCb}
-                  onUnlockTech={handleUnlockTech}
-                  onStartResearch={handleStartResearch}
-                  onStartLocalMegaProject={handleStartLocalMegaProject}
-                  onAdvanceLocalMegaProjectStage={handleAdvanceLocalMegaProjectStage}
-                  onClaimLocalMegaProjectStageMilestone={handleClaimLocalMegaProjectStageMilestone}
-                  onClaimLocalMegaProject={handleClaimLocalMegaProject}
-                  onEnactDecision={handleEnactDecision}
-                  onBorrowBond={handleBorrowBond}
-                  onRepayBond={handleRepayBond}
-                  onSendEnvoy={handleSendEnvoy}
-                  onSignTreaty={handleSignTreaty}
-                  onResolveDynamicEvent={handleResolveDynamicEvent}
+                  onDemolishBuilding={handleDemolishBuilding}
+                  onFocusBuilding={handleFocusBuilding}
                 />
-              </Suspense>
-            )}
-            {tab === 'policy' && (
-              <Suspense fallback={<div className="tab-loading">Loading Policies…</div>}>
-                <PolicyTab
-                  state={state}
-                  uid={uid}
-                  serverOffsetMs={serverOffsetMs}
-                  onCommitFiscalReform={handleCommitFiscalReform}
-                  onChangePolicyStance={handleChangePolicyStance}
-                  onSetBuildingPolicy={handleSetBuildingPolicy}
-                  onChangeGov={handleChangeGov}
-                  onResetGame={handleResetGame}
-                  onSaveCloudNow={handleSaveCloudNow}
-                />
-              </Suspense>
-            )}
-            {tab === 'rivals' && (
-              <Suspense fallback={<div className="tab-loading">Loading Players…</div>}>
-                <PlayersTab
-                  state={state}
-                  uid={uid}
-                  ready={cloudReady}
-                  subTab={playersSubTab}
-                  leaderboard={leaderboard}
-                  lbLoaded={lbLoaded}
-                  serverOffsetMs={serverOffsetMs}
-                  globalChat={globalChat}
-                  dmMessages={dmMessages}
-                  dmRecipient={dmRecipient}
-                  recentDms={recentDms}
-                  onChangeSubTab={setPlayersSubTab}
-                  onOpenLogin={handleOpenLoginGate}
-                  onOpenProfile={handleOpenPlayerProfileCb}
-                  onStartGift={handleStartGiftCb}
-                  onOpenDm={handleOpenDm}
-                  onBackDm={handleBackDm}
-                  onSendGlobalChat={handleSendGlobalChat}
-                  onSendDm={handleSendDm}
-                />
-              </Suspense>
-            )}
-            {tab === 'stickers' && (
-              <Suspense fallback={<div className="tab-loading">Loading Stickers…</div>}>
-                <StickersTab
-                  state={state}
-                  serverOffsetMs={serverOffsetMs}
-                  onFuseSticker={handleFuseSticker}
-                  onBuyCrate={handleBuyStickerCrate}
-                  onBuyStickerWithDiamonds={handleBuyStickerWithDiamonds}
-                  onEquipSticker={handleEquipSticker}
-                />
-              </Suspense>
-            )}
-            {tab === 'trade' && (
-              <Suspense fallback={<div className="tab-loading">Loading Gifting…</div>}>
-                <GiftsTab
-                  uid={uid}
-                  ready={cloudReady}
-                  subTab={giftsSubTab}
-                  trades={trades}
-                  leaderboard={leaderboard}
-                  sentToday={sentToday}
-                  nowSrvMs={giftsNowSrvMs}
-                  onChangeSubTab={setGiftsSubTab}
-                  onOpenLogin={handleOpenLoginGate}
-                  onOpenGiftCompose={handleOpenGiftCompose}
-                  onOpenGiftReview={handleOpenGiftReview}
-                  onAcceptTrade={handleAcceptTrade}
-                  onRejectTrade={handleRejectTrade}
-                  onCancelTrade={handleCancelTrade}
-                  onSearchPlayers={handleSearchPlayers}
-                />
-              </Suspense>
-            )}
-            {tab === 'quest' && (
-              <Suspense fallback={<div className="tab-loading">Loading Rewards…</div>}>
-                <QuestsTab
-                  state={state}
-                  dayKey={dayKey}
-                  weekKey={weekKey}
-                  rankPosition={rankPosition}
-                  serverOffsetMs={serverOffsetMs}
-                  onClaimDailySlot={handleClaimDailySlot}
-                  onClaimDailyQuest={handleClaimDailyQuest}
-                  onClaimWeekly={handleClaimWeeklyMission}
-                  onClaimAchievement={handleClaimAchievement}
-                  onClaimChallenge={handleClaimChallenge}
-                  onClaimMilestone={handleClaimMilestone}
-                />
-              </Suspense>
-            )}
-            {tab === 'shop' && (
-              <Suspense fallback={<div className="tab-loading">Loading Shop…</div>}>
-                <ShopTab
-                  state={state}
-                  subTab={shopSubTab}
-                  dayKey={dayKey}
-                  serverOffsetMs={serverOffsetMs}
-                  username={pubProfile?.username || state.country[1] || 'Leader'}
-                  countryCode={state.country[0]}
-                  previewLoadout={previewLoadout}
-                  onChangeSubTab={setShopSubTab}
-                  onBuyRank={handleBuyRank}
-                  onBuySubscription={handleBuySubscription}
-                  onClaimSubDaily={handleClaimSubDaily}
-                  onBuyBooster={handleBuyBooster}
-                  onTogglePreviewCosmetic={handleTogglePreviewCosmetic}
-                  onCancelCosmeticPreview={handleCancelCosmeticPreview}
-                  onResetCosmeticPreview={handleResetCosmeticPreview}
-                  onPreviewLandmarkInCity={handlePreviewLandmarkInCity}
-                  onBuyCosmeticItem={handleBuyCosmeticItem}
-                  onBuyCosmeticBundle={handleBuyCosmeticBundle}
-                  onEquipCosmetic={handleEquipCosmetic}
-                  onSelectTheme={handleSelectTheme}
-                />
-              </Suspense>
-            )}
+              )}
+              {tab === 'gov' && (
+                <Suspense fallback={<div className="tab-loading">Loading Governance…</div>}>
+                  <GovtTab
+                    state={state}
+                    subTab={govtSubTab}
+                    uid={uid}
+                    projects={projects}
+                    liveProjectProgress={liveProjectProgress}
+                    serverOffsetMs={serverOffsetMs}
+                    isUserActive={state.t - lastActivityRef.current < 120_000}
+                    onChangeSubTab={setGovtSubTab}
+                    onFixInfra={handleFixInfra}
+                    onUpgradeBuilding={handleUpgradeBuilding}
+                    onStartProject={handleStartProjectCb}
+                    onPayProjectStage={handlePayProjectStageCb}
+                    onUnlockTech={handleUnlockTech}
+                    onStartResearch={handleStartResearch}
+                    onStartLocalMegaProject={handleStartLocalMegaProject}
+                    onAdvanceLocalMegaProjectStage={handleAdvanceLocalMegaProjectStage}
+                    onClaimLocalMegaProjectStageMilestone={handleClaimLocalMegaProjectStageMilestone}
+                    onClaimLocalMegaProject={handleClaimLocalMegaProject}
+                    onEnactDecision={handleEnactDecision}
+                    onBorrowBond={handleBorrowBond}
+                    onRepayBond={handleRepayBond}
+                    onSendEnvoy={handleSendEnvoy}
+                    onSignTreaty={handleSignTreaty}
+                    onResolveDynamicEvent={handleResolveDynamicEvent}
+                  />
+                </Suspense>
+              )}
+              {tab === 'policy' && (
+                <Suspense fallback={<div className="tab-loading">Loading Policies…</div>}>
+                  <PolicyTab
+                    state={state}
+                    uid={uid}
+                    serverOffsetMs={serverOffsetMs}
+                    onCommitFiscalReform={handleCommitFiscalReform}
+                    onChangePolicyStance={handleChangePolicyStance}
+                    onSetBuildingPolicy={handleSetBuildingPolicy}
+                    onChangeGov={handleChangeGov}
+                    onResetGame={handleResetGame}
+                    onSaveCloudNow={handleSaveCloudNow}
+                  />
+                </Suspense>
+              )}
+              {tab === 'rivals' && (
+                <Suspense fallback={<div className="tab-loading">Loading Players…</div>}>
+                  <PlayersTab
+                    state={state}
+                    uid={uid}
+                    ready={cloudReady}
+                    subTab={playersSubTab}
+                    leaderboard={leaderboard}
+                    lbLoaded={lbLoaded}
+                    serverOffsetMs={serverOffsetMs}
+                    globalChat={globalChat}
+                    dmMessages={dmMessages}
+                    dmRecipient={dmRecipient}
+                    recentDms={recentDms}
+                    onChangeSubTab={setPlayersSubTab}
+                    onOpenLogin={handleOpenLoginGate}
+                    onOpenProfile={handleOpenPlayerProfileCb}
+                    onStartGift={handleStartGiftCb}
+                    onOpenDm={handleOpenDm}
+                    onBackDm={handleBackDm}
+                    onSendGlobalChat={handleSendGlobalChat}
+                    onSendDm={handleSendDm}
+                  />
+                </Suspense>
+              )}
+              {tab === 'stickers' && (
+                <Suspense fallback={<div className="tab-loading">Loading Stickers…</div>}>
+                  <StickersTab
+                    state={state}
+                    serverOffsetMs={serverOffsetMs}
+                    onFuseSticker={handleFuseSticker}
+                    onBuyCrate={handleBuyStickerCrate}
+                    onBuyStickerWithDiamonds={handleBuyStickerWithDiamonds}
+                    onEquipSticker={handleEquipSticker}
+                  />
+                </Suspense>
+              )}
+              {tab === 'trade' && (
+                <Suspense fallback={<div className="tab-loading">Loading Gifting…</div>}>
+                  <GiftsTab
+                    uid={uid}
+                    ready={cloudReady}
+                    subTab={giftsSubTab}
+                    trades={trades}
+                    leaderboard={leaderboard}
+                    sentToday={sentToday}
+                    nowSrvMs={giftsNowSrvMs}
+                    onChangeSubTab={setGiftsSubTab}
+                    onOpenLogin={handleOpenLoginGate}
+                    onOpenGiftCompose={handleOpenGiftCompose}
+                    onOpenGiftReview={handleOpenGiftReview}
+                    onAcceptTrade={handleAcceptTrade}
+                    onRejectTrade={handleRejectTrade}
+                    onCancelTrade={handleCancelTrade}
+                    onSearchPlayers={handleSearchPlayers}
+                  />
+                </Suspense>
+              )}
+              {tab === 'quest' && (
+                <Suspense fallback={<div className="tab-loading">Loading Rewards…</div>}>
+                  <QuestsTab
+                    state={state}
+                    dayKey={dayKey}
+                    weekKey={weekKey}
+                    rankPosition={rankPosition}
+                    serverOffsetMs={serverOffsetMs}
+                    onClaimDailySlot={handleClaimDailySlot}
+                    onClaimDailyQuest={handleClaimDailyQuest}
+                    onClaimWeekly={handleClaimWeeklyMission}
+                    onClaimAchievement={handleClaimAchievement}
+                    onClaimChallenge={handleClaimChallenge}
+                    onClaimMilestone={handleClaimMilestone}
+                  />
+                </Suspense>
+              )}
+              {tab === 'shop' && (
+                <Suspense fallback={<div className="tab-loading">Loading Shop…</div>}>
+                  <ShopTab
+                    state={state}
+                    subTab={shopSubTab}
+                    dayKey={dayKey}
+                    serverOffsetMs={serverOffsetMs}
+                    username={pubProfile?.username || state.country[1] || 'Leader'}
+                    countryCode={state.country[0]}
+                    previewLoadout={previewLoadout}
+                    onChangeSubTab={setShopSubTab}
+                    onBuyRank={handleBuyRank}
+                    onBuySubscription={handleBuySubscription}
+                    onClaimSubDaily={handleClaimSubDaily}
+                    onBuyBooster={handleBuyBooster}
+                    onTogglePreviewCosmetic={handleTogglePreviewCosmetic}
+                    onCancelCosmeticPreview={handleCancelCosmeticPreview}
+                    onResetCosmeticPreview={handleResetCosmeticPreview}
+                    onPreviewLandmarkInCity={handlePreviewLandmarkInCity}
+                    onBuyCosmeticItem={handleBuyCosmeticItem}
+                    onBuyCosmeticBundle={handleBuyCosmeticBundle}
+                    onEquipCosmetic={handleEquipCosmetic}
+                    onSelectTheme={handleSelectTheme}
+                  />
+                </Suspense>
+              )}
+            </div>
           </div>
         </div>
       </div>

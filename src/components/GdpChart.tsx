@@ -75,6 +75,11 @@ export const GdpChart: React.FC<GdpChartProps> = memo(({ history, currentGdp }) 
       ctx.lineTo(X(n - 1), Y(h[n - 1]));
     };
 
+    const cs = getComputedStyle(c);
+    const goldColor = cs.getPropertyValue('--gold').trim() || '#d97706';
+    const goldDeep = cs.getPropertyValue('--gold2').trim() || '#b45309';
+    const gridStroke = cs.getPropertyValue('--border-subtle').trim() || 'rgba(126, 154, 218, 0.35)';
+
     const s = hoverIdx != null ? Math.max(0, Math.min(n - 1, hoverIdx)) : n - 1;
     ctx.clearRect(0, 0, w, ht);
     const px = X(s);
@@ -82,8 +87,8 @@ export const GdpChart: React.FC<GdpChartProps> = memo(({ history, currentGdp }) 
     const bw = Math.max(22 * dpr, ((w - pl - pr) / (n - 1)) * 2);
 
     let g = ctx.createLinearGradient(0, py, 0, ht);
-    g.addColorStop(0, 'rgba(255,160,50,.30)');
-    g.addColorStop(1, 'rgba(255,160,50,.04)');
+    g.addColorStop(0, 'rgba(245, 158, 11, 0.26)');
+    g.addColorStop(1, 'rgba(245, 158, 11, 0.03)');
     ctx.fillStyle = g;
     ctx.fillRect(px - bw / 2, py, bw, ht - py);
 
@@ -92,13 +97,13 @@ export const GdpChart: React.FC<GdpChartProps> = memo(({ history, currentGdp }) 
     ctx.lineTo(X(0), ht);
     ctx.closePath();
     g = ctx.createLinearGradient(0, pt, 0, ht);
-    g.addColorStop(0, 'rgba(255,177,61,.32)');
-    g.addColorStop(1, 'rgba(255,177,61,0)');
+    g.addColorStop(0, 'rgba(245, 158, 11, 0.28)');
+    g.addColorStop(1, 'rgba(245, 158, 11, 0)');
     ctx.fillStyle = g;
     ctx.fill();
 
     ctx.setLineDash([5 * dpr, 5 * dpr]);
-    ctx.strokeStyle = 'rgba(255,255,255,.28)';
+    ctx.strokeStyle = gridStroke;
     ctx.lineWidth = dpr;
     ctx.beginPath();
     ctx.moveTo(0, py);
@@ -107,18 +112,18 @@ export const GdpChart: React.FC<GdpChartProps> = memo(({ history, currentGdp }) 
     ctx.setLineDash([]);
 
     drawPath();
-    ctx.strokeStyle = '#ffb13d';
-    ctx.lineWidth = 2.2 * dpr;
+    ctx.strokeStyle = goldColor;
+    ctx.lineWidth = 2.4 * dpr;
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
     ctx.stroke();
 
-    ctx.fillStyle = 'rgba(255,138,31,.3)';
+    ctx.fillStyle = 'rgba(245, 158, 11, 0.28)';
     ctx.beginPath();
     ctx.arc(px, py, 9 * dpr, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = '#ff8a1f';
+    ctx.fillStyle = goldDeep;
     ctx.strokeStyle = '#fff';
     ctx.lineWidth = 2 * dpr;
     ctx.beginPath();

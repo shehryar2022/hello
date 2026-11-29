@@ -18,6 +18,7 @@ import type {
 } from '../game/types';
 import { City3D } from './City3D';
 import { CosmeticCardWrap } from './CosmeticIdentity';
+import { AnimatedNumber } from './ui';
 import {
   Activity,
   Briefcase,
@@ -98,10 +99,10 @@ export const HeroPanel: React.FC<HeroPanelProps> = memo(({
   const speedInfo = useMemo(() => getBoosterActivationInfo(state, 'build_speed_boost', now), [state, now]);
 
   const statItems = [
-    { icon: <Smile size={15} color="#3fe0b0" />, label: 'Happiness', pct: state.hap, color: '#3fe0b0', text: `${Math.round(state.hap)}%` },
-    { icon: <Vote size={15} color="#5ccbff" />, label: 'Approval', pct: state.appr, color: '#5ccbff', text: `${Math.round(state.appr)}%` },
-    { icon: <Users size={15} color="#a58cff" />, label: 'Population', pct: Math.min(100, state.pop), color: '#a58cff', text: `${state.pop.toFixed(1)}M` },
-    { icon: <TrendingUp size={15} color="#ffc23d" />, label: 'Real GDP', pct: Math.min(100, (snap.realGdp / GDP_TARGET) * 100), color: '#ffc23d', text: `₨ ${formatNumber(snap.realGdp)}` },
+    { icon: <Smile size={15} color="var(--mint)" />, label: 'Happiness', pct: state.hap, color: 'var(--mint)', text: `${Math.round(state.hap)}%` },
+    { icon: <Vote size={15} color="var(--cy)" />, label: 'Approval', pct: state.appr, color: 'var(--cy)', text: `${Math.round(state.appr)}%` },
+    { icon: <Users size={15} color="var(--vio)" />, label: 'Population', pct: Math.min(100, state.pop), color: 'var(--vio)', text: `${state.pop.toFixed(1)}M` },
+    { icon: <TrendingUp size={15} color="var(--gold)" />, label: 'Real GDP', pct: Math.min(100, (snap.realGdp / GDP_TARGET) * 100), color: 'var(--gold)', text: `₨ ${formatNumber(snap.realGdp)}` },
   ];
 
   return (
@@ -117,11 +118,15 @@ export const HeroPanel: React.FC<HeroPanelProps> = memo(({
       >
         <div className="inc">
           <span className="lab">
-            <TrendingUp size={14} color="#3fe0b0" />
+            <TrendingUp size={14} color="var(--mint)" />
             National Income per minute
           </span>
           <div className="num">
-            <span data-testid="income-per-min">{perMin < 100 ? perMin.toFixed(1) : formatNumber(perMin)}</span>
+            <AnimatedNumber
+              value={perMin}
+              format={(val) => (val < 100 ? val.toFixed(1) : formatNumber(val))}
+              data-testid="income-per-min"
+            />
             <em>/min</em>
           </div>
           <small id="net">
@@ -189,7 +194,7 @@ export const HeroPanel: React.FC<HeroPanelProps> = memo(({
         <div className="hero-macro">
           <div className="hero-macro-cell">
             <small>
-              <Zap size={11} color={snap.energyRatio >= 1 ? '#3fe0b0' : '#ff6fa5'} />
+              <Zap size={11} color={snap.energyRatio >= 1 ? 'var(--mint)' : 'var(--pink)'} />
               Grid MW
             </small>
             <b style={{ color: snap.energyRatio >= 1 ? 'var(--mint)' : 'var(--pink)' }}>
@@ -198,7 +203,7 @@ export const HeroPanel: React.FC<HeroPanelProps> = memo(({
           </div>
           <div className="hero-macro-cell">
             <small>
-              <Home size={11} color={snap.housingRatio >= 1 ? '#3fe0b0' : '#ffc23d'} />
+              <Home size={11} color={snap.housingRatio >= 1 ? 'var(--mint)' : 'var(--gold)'} />
               Housing
             </small>
             <b style={{ color: snap.housingRatio >= 0.9 ? 'var(--mint)' : 'var(--gold)' }}>
@@ -207,7 +212,7 @@ export const HeroPanel: React.FC<HeroPanelProps> = memo(({
           </div>
           <div className="hero-macro-cell">
             <small>
-              <Shield size={11} color="#5ccbff" />
+              <Shield size={11} color="var(--cy)" />
               Safety
             </small>
             <b style={{ color: snap.publicSafetyScore >= 60 ? 'var(--mint)' : 'var(--gold)' }}>
@@ -216,7 +221,7 @@ export const HeroPanel: React.FC<HeroPanelProps> = memo(({
           </div>
           <div className="hero-macro-cell">
             <small>
-              <Briefcase size={11} color="#a58cff" />
+              <Briefcase size={11} color="var(--vio)" />
               Jobs
             </small>
             <b style={{ color: snap.employmentRate >= 0.65 ? 'var(--mint)' : 'var(--gold)' }}>
@@ -225,7 +230,7 @@ export const HeroPanel: React.FC<HeroPanelProps> = memo(({
           </div>
           <div className="hero-macro-cell">
             <small>
-              <Activity size={11} color={snap.pollutionLevel <= 35 ? '#3fe0b0' : '#ff6fa5'} />
+              <Activity size={11} color={snap.pollutionLevel <= 35 ? 'var(--mint)' : 'var(--pink)'} />
               Pollution
             </small>
             <b style={{ color: snap.pollutionLevel <= 30 ? 'var(--mint)' : snap.pollutionLevel <= 55 ? 'var(--gold)' : 'var(--pink)' }}>
@@ -234,7 +239,7 @@ export const HeroPanel: React.FC<HeroPanelProps> = memo(({
           </div>
           <div className="hero-macro-cell">
             <small>
-              <TrendingUp size={11} color={snap.inflationRate <= 3.5 ? '#3fe0b0' : '#ffc23d'} />
+              <TrendingUp size={11} color={snap.inflationRate <= 3.5 ? 'var(--mint)' : 'var(--gold)'} />
               Inflation
             </small>
             <b style={{ color: snap.inflationRate <= 3.2 ? 'var(--mint)' : snap.inflationRate <= 6 ? 'var(--gold)' : 'var(--pink)' }}>
@@ -255,7 +260,7 @@ export const HeroPanel: React.FC<HeroPanelProps> = memo(({
             disabled={state.gems < 5 || state.boost > 0}
             onClick={onActivateGemBoost}
           >
-            <Zap size={15} color="#ffc23d" />
+            <Zap size={15} color="var(--gold)" />
             {state.boost > 0 ? (
               <span>Boost active ({Math.ceil(state.boost)}s)</span>
             ) : (

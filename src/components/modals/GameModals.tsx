@@ -230,16 +230,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = memo(({
   if (!open) return null;
 
   const rows: Array<{ key: 'sfx' | 'vib' | 'anim'; icon: React.ReactNode; label: string }> = [
-    { key: 'sfx', icon: <Volume2 size={17} color="#5ccbff" />, label: 'Sound effects' },
-    { key: 'vib', icon: <Smartphone size={17} color="#3fe0b0" />, label: 'Haptic vibration' },
-    { key: 'anim', icon: <Sparkles size={17} color="#ffc23d" />, label: 'UI Animations' },
+    { key: 'sfx', icon: <Volume2 size={17} color="var(--cy)" />, label: 'Sound effects' },
+    { key: 'vib', icon: <Smartphone size={17} color="var(--mint)" />, label: 'Haptic vibration' },
+    { key: 'anim', icon: <Sparkles size={17} color="var(--gold)" />, label: 'UI Animations' },
   ];
 
   return (
     <div className="modal" role="dialog" aria-modal="true" aria-label="Settings" onClick={onClose}>
       <div className={`card${section === 'graphics' ? ' settings-wide' : ''}`} onClick={(e) => e.stopPropagation()}>
         <h2>
-          <SlidersHorizontal size={20} color="#5ccbff" />
+          <SlidersHorizontal size={20} color="var(--cy)" />
           <span>Settings</span>
         </h2>
         <p style={{ marginBottom: 10 }}>{uid ? `Cloud account: ${email || 'Signed in'}` : 'Playing in offline mode'}</p>
@@ -357,7 +357,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = memo(({
     <div className="modal" role="dialog" aria-modal="true" aria-label="Notifications" onClick={onClose}>
       <div className="card" onClick={(e) => e.stopPropagation()}>
         <h2>
-          <Bell size={20} color="#ffc23d" />
+          <Bell size={20} color="var(--gold)" />
           <span>Notifications</span>
         </h2>
         <div className="nlist" style={{ marginTop: 10 }}>
@@ -474,7 +474,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = memo(({
     <div className="modal" role="dialog" aria-modal="true" aria-label="Create Country">
       <div className="card">
         <h2>
-          <Landmark size={20} color="#ffc23d" />
+          <Landmark size={20} color="var(--gold)" />
           <span>Establish Your Country</span>
         </h2>
         <p>Pick a unique leader username and national flag.</p>
@@ -623,7 +623,7 @@ export const ErrorLogModal: React.FC<ErrorLogModalProps> = memo(({
     >
       <div className="card err-modal" onClick={(e) => e.stopPropagation()}>
         <h2>
-          <AlertTriangle size={20} color="#ff6fa5" />
+          <AlertTriangle size={20} color="var(--pink)" />
           <span>Live Error Log</span>
         </h2>
         <p style={{ margin: '6px 0 10px' }}>

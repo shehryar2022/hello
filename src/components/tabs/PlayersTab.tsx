@@ -275,9 +275,9 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
     return (
       <div>
         <h2 className="f sec">
-          <Globe size={18} color="#3fe0b0" />
+          <Globe size={18} color="var(--mint)" />
           <span>Real players</span>
-          <span className="lv" style={{ background: 'var(--mint)', color: '#04332a' }}>LIVE</span>
+          <span className="lv" style={{ background: 'var(--mint-soft)', color: 'var(--mint-ink)' }}>LIVE</span>
         </h2>
         <div className="empty">
           <div className="big">
@@ -331,9 +331,9 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
       ) : subTab === 'lb' ? (
         <>
           <h2 className="f sec">
-            <Globe size={18} color="#3fe0b0" />
+            <Globe size={18} color="var(--mint)" />
             <span>Global Rankings</span>
-            <span className="lv" style={{ background: 'var(--mint)', color: '#04332a' }}>LIVE</span>
+            <span className="lv" style={{ background: 'var(--mint-soft)', color: 'var(--mint-ink)' }}>LIVE</span>
           </h2>
 
           <div className="lb-modes" role="group" aria-label="Leaderboard ranking mode">
@@ -350,7 +350,7 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
           </div>
 
           <div className="build-search-wrap" style={{ marginBottom: 10 }}>
-            <Search size={14} color="#a79fd0" />
+            <Search size={14} color="var(--mu)" />
             <input
               type="search"
               className="inp build-search-inp"
@@ -422,7 +422,7 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
       ) : subTab === 'chat' ? (
         <div className="chbox">
           <div className="chhd">
-            <Globe size={16} color="#5ccbff" />
+            <Globe size={16} color="var(--cy)" />
             <span>Global chat</span>
             <small>be kind · max 200 chars</small>
           </div>

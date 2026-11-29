@@ -93,7 +93,7 @@ function formatDuration(ms: number): string {
 }
 
 function conditionColor(c: number): string {
-  return c >= 70 ? '#3fe0b0' : c >= 40 ? '#ffc23d' : '#ff6fa5';
+  return c >= 70 ? 'var(--mint)' : c >= 40 ? 'var(--gold)' : 'var(--pink)';
 }
 
 interface GovtTabProps {
@@ -258,7 +258,7 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
       {(disc > 0 || projSpeed > 1) && (
         <div className="tradelim">
           <span>
-            <Sparkles size={14} color="#3fe0b0" />
+            <Sparkles size={14} color="var(--mint)" />
             National Bonuses Active
           </span>
           <b className="ok">
@@ -271,7 +271,7 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
         <>
           <div className="gxc">
             <p style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-              <Coins size={15} color="#ffc23d" />
+              <Coins size={15} color="var(--gold)" />
               <b>Daily Government Expenses</b>{' '}
               <span className="dim">
                 · next in <b>{Math.max(0, GOV_DAY_SEC - Math.floor(gx.acc))}s</b> of active play
@@ -298,7 +298,7 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
           </div>
 
       <div className="gxh">
-        <Landmark size={15} color="#ffc23d" />
+        <Landmark size={15} color="var(--gold)" />
         <span>Government Buildings</span>
       </div>
       <p className="dim" style={{ marginBottom: 8 }}>
@@ -350,7 +350,7 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
       </div>
 
       <div className="gxh">
-        <Wrench size={15} color="#5ccbff" />
+        <Wrench size={15} color="var(--cy)" />
         <span>Roads &amp; Highways</span>
       </div>
       <div className="list g2">
@@ -399,12 +399,12 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
       </div>
 
       <div className="gxh">
-        <TrendingUp size={15} color="#3fe0b0" />
+        <TrendingUp size={15} color="var(--mint)" />
         <span>Building Upgrades (Level 1–{MAX_BUILDING_LEVEL})</span>
       </div>
       <div className="tradelim" style={{ marginBottom: 10 }}>
         <span>
-          <Clock size={14} color="#5ccbff" />
+          <Clock size={14} color="var(--cy)" />
           Active Upgrade Queue ({upgQueue.length}/{MAX_UPGRADE_QUEUE})
         </span>
         <b>5 Tiers · Diminishing Returns</b>
@@ -422,10 +422,10 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
                   <b>
                     {bDef?.n || slot.buildingId} · Lv {slot.fromLevel} → {slot.toLevel}
                   </b>
-                  <span style={{ color: '#5ccbff' }}>{Math.ceil(leftMs / 1000)}s left</span>
+                  <span style={{ color: 'var(--cy)' }}>{Math.ceil(leftMs / 1000)}s left</span>
                 </div>
                 <div className="gxm">
-                  <b style={{ width: `${pct}%`, background: '#5ccbff' }} />
+                  <b style={{ width: `${pct}%`, background: 'var(--cy)' }} />
                 </div>
               </div>
             );
@@ -528,7 +528,7 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
       {subTab === 'projects' && (
         <>
           <div className="gxh" style={{ marginTop: 4 }}>
-            <Hammer size={15} color="#a58cff" />
+            <Hammer size={15} color="var(--vio)" />
             <span>National Mega Projects ({Object.keys(GX_PROJECT_TYPES).length} Projects)</span>
           </div>
           <p className="dim" style={{ marginBottom: 10 }}>
@@ -566,7 +566,7 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
                             Stage {quote.currentStage}/{quote.totalStages}
                           </span>
                         </span>
-                        <span style={{ color: isFinalReady ? '#3fe0b0' : '#5ccbff', fontSize: 12 }}>
+                        <span style={{ color: isFinalReady ? 'var(--mint)' : 'var(--cy)', fontSize: 12 }}>
                           {isFinalReady
                             ? 'Ready to Claim!'
                             : quote.stageFinished
@@ -575,7 +575,7 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
                         </span>
                       </p>
                       <div className="gxm">
-                        <b style={{ width: `${pct}%`, background: quote.stageFinished ? '#3fe0b0' : '#7c5cff' }} />
+                        <b style={{ width: `${pct}%`, background: quote.stageFinished ? 'var(--mint)' : 'var(--vio)' }} />
                       </div>
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
                         {msCheck.ok && onClaimLocalMegaProjectStageMilestone && (
@@ -629,7 +629,7 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
               const check = canStartLocalMegaProject(state, k, nowSrv);
               const isCompletedCount = localMegaProjects.filter((p) => p.type === k && p.claimed).length;
               return (
-                <div key={k} className="row" style={{ '--c': '#a58cff' } as React.CSSProperties}>
+                <div key={k} className="row" style={{ '--c': 'var(--vio)' } as React.CSSProperties}>
                   <div className="em">
                     <InfraIcon id={k} size={22} />
                   </div>
@@ -646,7 +646,7 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
                       {def.minJobs && <span>{formatNumber(def.minJobs)} Jobs</span>}
                       {def.minEnergySupply && <span>{def.minEnergySupply} MW</span>}
                       {def.maintPerSec && <span>Maint −₨ {formatNumber(def.maintPerSec)}/s</span>}
-                      {def.sectors?.length && <span style={{ color: '#c4b8ff' }}>{def.sectors.join(' · ')}</span>}
+                      {def.sectors?.length && <span style={{ color: 'var(--vio)' }}>{def.sectors.join(' · ')}</span>}
                       <span style={{ color: 'var(--mint)' }}>+{Math.round(def.pb * 100)}% Inc · +{def.ph} Hap</span>
                       {def.rewardGems && <span style={{ color: 'var(--cy)' }}>+{def.rewardGems} Diamonds</span>}
                     </div>
@@ -666,7 +666,7 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
           </div>
 
           <div className="gxh" style={{ marginTop: 14 }}>
-            <Landmark size={15} color="#5ccbff" />
+            <Landmark size={15} color="var(--cy)" />
             <span>Online Sovereign Stage Contracts</span>
           </div>
       <p className="dim" style={{ marginBottom: 10 }}>
@@ -785,7 +785,7 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
                       <div key={p.id} className="gxc">
                         <p style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                           <InfraIcon id={p.type} size={15} />
-                          <b>{p.t.n}</b> · {p.status === 'done' ? <CheckCircle2 size={14} color="#3fe0b0" /> : 'Failed'}
+                          <b>{p.t.n}</b> · {p.status === 'done' ? <CheckCircle2 size={14} color="var(--mint)" /> : 'Failed'}
                         </p>
                         <p className="dim">
                           Progress {pct}% · Invested ₨ {formatNumber(invested)} / ₨ {formatNumber(p.t.cost)} · Stage{' '}
@@ -803,7 +803,7 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
       {gx.log.length > 0 && (
         <>
           <div className="gxh">
-            <Bell size={15} color="#ffc23d" />
+            <Bell size={15} color="var(--gold)" />
             <span>Recent notices</span>
           </div>
           <div className="gxc">
@@ -822,7 +822,7 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
         <div data-testid="research-lab-view">
           <div className="tradelim">
             <span>
-              <FlaskConical size={14} color="#5ccbff" />
+              <FlaskConical size={14} color="var(--cy)" />
               National Research Doctrines ({TECH_CATEGORY_META.length} Disciplines)
             </span>
             <b>
@@ -840,13 +840,13 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
               <div className="gxc" style={{ marginBottom: 10 }} data-testid="active-research-banner">
                 <p style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
                   <span>
-                    <FlaskConical size={14} color="#5ccbff" style={{ verticalAlign: 'middle', marginRight: 6 }} />
+                    <FlaskConical size={14} color="var(--cy)" style={{ verticalAlign: 'middle', marginRight: 6 }} />
                     <b>Researching: {qDef?.n || state.resQueue.techId}</b>
                   </span>
-                  <span style={{ color: '#5ccbff', fontWeight: 700 }}>{Math.ceil(leftMs / 1000)}s left</span>
+                  <span style={{ color: 'var(--cy)', fontWeight: 700 }}>{Math.ceil(leftMs / 1000)}s left</span>
                 </p>
                 <div className="gxm">
-                  <b style={{ width: `${pct}%`, background: '#5ccbff' }} />
+                  <b style={{ width: `${pct}%`, background: 'var(--cy)' }} />
                 </div>
               </div>
             );
@@ -923,7 +923,7 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
               const isResearching = state.resQueue?.techId === t.id;
               const check = canStartResearch(state, t.id, nowSrv);
               const meta = TECH_CATEGORY_META.find((m) => m.id === t.cat);
-              const catColor = meta?.color || '#5ccbff';
+              const catColor = meta?.color || 'var(--cy)';
               const metReq = ownedBuildings >= t.reqBuildings;
               const reqLabName = t.reqLabBuilding
                 ? BUILDINGS.find((b) => b.id === t.reqLabBuilding)?.n || t.reqLabBuilding
@@ -935,19 +935,19 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
                 <div
                   key={t.id}
                   className={`row${recReason ? ' rec-card' : ''}`}
-                  style={{ '--c': mastered ? '#3fe0b0' : catColor } as React.CSSProperties}
+                  style={{ '--c': mastered ? 'var(--mint)' : catColor } as React.CSSProperties}
                 >
                   <div className="em">
-                    {mastered ? <CheckCircle2 size={22} color="#3fe0b0" /> : <span style={{ fontSize: 20 }}>{meta?.icon || '🧪'}</span>}
+                    {mastered ? <CheckCircle2 size={22} color="var(--mint)" /> : <span style={{ fontSize: 20 }}>{meta?.icon || '🧪'}</span>}
                   </div>
                   <div style={{ minWidth: 0 }}>
                     <h2>
                       <span>{t.n}</span>
-                      <span className="lv" style={{ borderColor: mastered ? 'var(--mint)' : catColor, color: mastered ? 'var(--mint)' : catColor, background: 'rgba(255,255,255,0.06)' }}>
+                      <span className="lv" style={{ borderColor: mastered ? 'var(--mint)' : catColor, color: mastered ? 'var(--mint)' : catColor, background: 'var(--well-deep)' }}>
                         {meta?.label || t.cat.toUpperCase()}
                       </span>
                       {maxLvl > 1 && (
-                        <span className="lv" style={{ borderColor: unlocked ? 'var(--mint)' : 'rgba(255,255,255,0.2)', color: unlocked ? 'var(--mint)' : 'var(--mu)' }}>
+                        <span className="lv" style={{ borderColor: unlocked ? 'var(--mint)' : 'var(--border-subtle)', color: unlocked ? 'var(--mint)' : 'var(--mu)' }}>
                           Lv {curLvl}/{maxLvl}
                         </span>
                       )}
@@ -959,7 +959,7 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
                       )}
                     </h2>
                     <p>
-                      {t.d} <b style={{ color: '#e6dcff' }}>{t.effectLabel}</b>
+                      {t.d} <b style={{ color: 'var(--tx)' }}>{t.effectLabel}</b>
                     </p>
                     {!mastered && (
                       <div className="bmeta" style={{ marginTop: 2 }}>
@@ -1009,7 +1009,7 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
         <div data-testid="cabinet-decisions-view">
           <div className="tradelim">
             <span>
-              <Zap size={14} color="#ffc23d" />
+              <Zap size={14} color="var(--gold)" />
               National Cabinet Decisions
             </span>
             <b>{NATIONAL_DECISIONS.length} Executive Mandates</b>
@@ -1026,10 +1026,10 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
                 <div
                   key={dec.id}
                   className="row"
-                  style={{ '--c': check.ok ? '#3fe0b0' : '#a58cff' } as React.CSSProperties}
+                  style={{ '--c': check.ok ? 'var(--mint)' : 'var(--vio)' } as React.CSSProperties}
                 >
                   <div className="em">
-                    <Landmark size={22} color={check.ok ? '#3fe0b0' : '#a58cff'} />
+                    <Landmark size={22} color={check.ok ? 'var(--mint)' : 'var(--vio)'} />
                   </div>
                   <div style={{ minWidth: 0 }}>
                     <h2>
@@ -1091,7 +1091,7 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
           <div data-testid="ecosystem-finance-view">
             <div className="tradelim" style={{ marginBottom: 10 }}>
               <span>
-                <Coins size={14} color="#ffc23d" />
+                <Coins size={14} color="var(--gold)" />
                 National Economic Ecosystem &amp; Sovereign Finance
               </span>
               <b>
@@ -1105,11 +1105,11 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                     <span style={{ fontSize: 18 }}>{activeDynEv.def.e}</span>
                     <b>{activeDynEv.def.title}</b>
-                    <span className="lv" style={{ color: activeDynEv.active.resolved ? 'var(--mint)' : '#ffc23d' }}>
+                    <span className="lv" style={{ color: activeDynEv.active.resolved ? 'var(--mint)' : 'var(--gold)' }}>
                       {activeDynEv.active.resolved ? 'Mitigated' : 'Active Crisis / Opportunity'}
                     </span>
                   </span>
-                  <span style={{ color: '#5ccbff', fontSize: 12, fontWeight: 700 }}>
+                  <span style={{ color: 'var(--cy)', fontSize: 12, fontWeight: 700 }}>
                     {formatDuration(Math.max(0, activeDynEv.active.expiresAt - nowSrv))} left
                   </span>
                 </div>
@@ -1175,13 +1175,13 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
             </div>
 
             <div className="gxh">
-              <Coins size={15} color="#ffc23d" />
+              <Coins size={15} color="var(--gold)" />
               <span>Sovereign Bonds &amp; National Debt</span>
             </div>
             <div className="gxc" style={{ marginBottom: 12 }} data-testid="sovereign-bonds-panel">
               <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
                 <span>
-                  Active Debt: <b style={{ color: bondLimits.currentDebt > 0 ? '#ff8ea8' : 'var(--mint)' }}>₨ {formatNumber(bondLimits.currentDebt)}</b> / Ceiling ₨ {formatNumber(bondLimits.maxDebt)}
+                  Active Debt: <b style={{ color: bondLimits.currentDebt > 0 ? 'var(--pink)' : 'var(--mint)' }}>₨ {formatNumber(bondLimits.currentDebt)}</b> / Ceiling ₨ {formatNumber(bondLimits.maxDebt)}
                 </span>
                 <span className="dim">
                   Coupon <b>{bondLimits.annualInterestPct}% APR</b> · Service −₨ {bondLimits.interestPerSec < 100 ? bondLimits.interestPerSec.toFixed(2) : formatNumber(bondLimits.interestPerSec)}/s · Headroom <b>₨ {formatNumber(bondLimits.availableHeadroom)}</b>
@@ -1223,7 +1223,7 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
             </div>
 
             <div className="gxh">
-              <Zap size={15} color="#3fe0b0" />
+              <Zap size={15} color="var(--mint)" />
               <span>Industrial Production Chains ({ecoRes.activeChains}/5 Active)</span>
             </div>
             <div className="list g2" style={{ marginBottom: 12 }}>
@@ -1240,8 +1240,8 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
                           ? (pr.silicon || 0) > 0.3 && (pr.semiconductors || 0) > 0.3
                           : (pr.chemicals || 0) > 0.5 && ((pr.fertilizers || 0) > 0.4 || (pr.pharmaceuticals || 0) > 0.4);
                 return (
-                  <div key={ch.id} className="row" style={{ '--c': isRunning ? '#3fe0b0' : '#6c688a' } as React.CSSProperties}>
-                    <div className="em">{isRunning ? <CheckCircle2 size={20} color="#3fe0b0" /> : <Clock size={20} color="#9e96c7" />}</div>
+                  <div key={ch.id} className="row" style={{ '--c': isRunning ? 'var(--mint)' : 'var(--mu)' } as React.CSSProperties}>
+                    <div className="em">{isRunning ? <CheckCircle2 size={20} color="var(--mint)" /> : <Clock size={20} color="var(--mu)" />}</div>
                     <div style={{ minWidth: 0 }}>
                       <h2>
                         <span>{ch.name}</span>
@@ -1260,7 +1260,7 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
             </div>
 
             <div className="gxh">
-              <BarChart3 size={15} color="#5ccbff" />
+              <BarChart3 size={15} color="var(--cy)" />
               <span>National Resource Ledger ({RESOURCE_CATALOG_16.length} Resources)</span>
             </div>
             <div className="econ-stats" style={{ marginBottom: 12 }}>
@@ -1271,7 +1271,7 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
                 return (
                   <div key={rm.id} className="econ-tile">
                     <small>{rm.icon} {rm.name}</small>
-                    <b style={{ color: isShort ? '#ff7bb0' : netVal >= 0 ? 'var(--mint)' : '#ffc23d' }}>
+                    <b style={{ color: isShort ? 'var(--pink)' : netVal >= 0 ? 'var(--mint)' : 'var(--gold)' }}>
                       {netVal >= 0 ? `+${netVal.toFixed(1)}` : netVal.toFixed(1)}/s
                     </b>
                     <span>
@@ -1283,7 +1283,7 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
             </div>
 
             <div className="gxh">
-              <Globe size={15} color="#5ccbff" />
+              <Globe size={15} color="var(--cy)" />
               <span>International Diplomacy &amp; Bilateral Treaties</span>
             </div>
             <div className="list g2" style={{ marginBottom: 10 }} data-testid="diplomacy-partners-list">
@@ -1291,7 +1291,7 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
                 const rel = Math.round(dipState.relations[dp.code] ?? dp.baseRelation);
                 const canAfford = (state.cash || 0) >= envoyCost && rel < 100;
                 return (
-                  <div key={dp.code} className="row" style={{ '--c': '#5ccbff' } as React.CSSProperties}>
+                  <div key={dp.code} className="row" style={{ '--c': 'var(--cy)' } as React.CSSProperties}>
                     <div className="em" style={{ fontSize: 22 }}>{dp.flag}</div>
                     <div style={{ minWidth: 0 }}>
                       <h2>
@@ -1300,7 +1300,7 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
                       </h2>
                       <p>Focus: {dp.specialty} (×{dp.tariffBias.toFixed(2)} tariff bias)</p>
                       <div className="gxm">
-                        <b style={{ width: `${rel}%`, background: rel >= 70 ? '#3fe0b0' : '#5ccbff' }} />
+                        <b style={{ width: `${rel}%`, background: rel >= 70 ? 'var(--mint)' : 'var(--cy)' }} />
                       </div>
                     </div>
                     <button
@@ -1326,9 +1326,9 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
                   partnerRel >= tr.minRelation &&
                   (state.cash || 0) >= tr.signCost;
                 return (
-                  <div key={tr.id} className="row" style={{ '--c': signed ? '#3fe0b0' : '#a58cff' } as React.CSSProperties}>
+                  <div key={tr.id} className="row" style={{ '--c': signed ? 'var(--mint)' : 'var(--vio)' } as React.CSSProperties}>
                     <div className="em">
-                      {signed ? <CheckCircle2 size={20} color="#3fe0b0" /> : <Landmark size={20} color="#a58cff" />}
+                      {signed ? <CheckCircle2 size={20} color="var(--mint)" /> : <Landmark size={20} color="var(--vio)" />}
                     </div>
                     <div style={{ minWidth: 0 }}>
                       <h2>
@@ -1423,7 +1423,7 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
 
           <div className="gxc" style={{ marginTop: 12 }}>
             <p style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
-              <BarChart3 size={15} color="#5ccbff" />
+              <BarChart3 size={15} color="var(--cy)" />
               <b>Sector Output Breakdown (per min)</b>
             </p>
             <div className="sector-bars">
@@ -1433,16 +1433,16 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
                   label: string;
                 }>;
                 const colors: Record<Exclude<BuildingCategory, 'all'>, string> = {
-                  residential: '#60e6c8',
-                  commercial: '#f472b6',
-                  industry: '#ff9a1f',
-                  energy: '#ffe066',
-                  infrastructure: '#60a5fa',
-                  agriculture: '#37e6a0',
-                  technology: '#3fd2ff',
-                  healthcare_edu: '#a78bfa',
-                  public_services: '#93c5fd',
-                  special: '#fbbf24',
+                  residential: 'var(--mint)',
+                  commercial: 'var(--pink)',
+                  industry: 'var(--gold)',
+                  energy: 'var(--gold2)',
+                  infrastructure: 'var(--blue)',
+                  agriculture: 'var(--mint)',
+                  technology: 'var(--cy)',
+                  healthcare_edu: 'var(--vio)',
+                  public_services: 'var(--cy)',
+                  special: 'var(--gold)',
                 };
                 const maxVal = Math.max(
                   1,

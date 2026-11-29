@@ -71,12 +71,12 @@ function formatRate(val: number): string {
 }
 
 const TIER_FILTERS: Array<{ id: 'all' | BuildingTier; label: string; color: string }> = [
-  { id: 'all', label: 'All Tiers', color: '#9ee7ff' },
-  { id: 'basic', label: 'Basic', color: '#8fd4b6' },
-  { id: 'advanced', label: 'Advanced', color: '#5ccbff' },
-  { id: 'premium', label: 'Premium', color: '#a58cff' },
-  { id: 'elite', label: 'Elite', color: '#ffc23d' },
-  { id: 'national_wonder', label: 'National Wonder', color: '#ff7bb0' },
+  { id: 'all', label: 'All Tiers', color: 'var(--cy)' },
+  { id: 'basic', label: 'Basic', color: 'var(--mint)' },
+  { id: 'advanced', label: 'Advanced', color: 'var(--cy)' },
+  { id: 'premium', label: 'Premium', color: 'var(--vio)' },
+  { id: 'elite', label: 'Elite', color: 'var(--gold)' },
+  { id: 'national_wonder', label: 'National Wonder', color: 'var(--pink)' },
 ];
 
 const RES_NAME_MAP = Object.fromEntries(RESOURCE_CATALOG_16.map((r) => [r.id, `${r.icon} ${r.name}`]));
@@ -171,7 +171,7 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
       {(disc > 0 || speedMult !== 1) && (
         <div className="tradelim">
           <span>
-            <Sparkles size={14} color="#3fe0b0" />
+            <Sparkles size={14} color="var(--mint)" />
             National Construction Modifiers
           </span>
           <b className="ok">
@@ -186,7 +186,7 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
         <div className="cqueue" data-testid="construction-queue">
           <div className="cqueue-hdr">
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <Clock size={14} color="#5ccbff" />
+              <Clock size={14} color="var(--cy)" />
               Active Construction Queue
             </span>
             <span className="dim">
@@ -224,7 +224,7 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
         <div className="cqueue" data-testid="upgrade-queue" style={{ borderColor: 'rgba(63, 224, 176, 0.38)' }}>
           <div className="cqueue-hdr">
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <TrendingUp size={14} color="#3fe0b0" />
+              <TrendingUp size={14} color="var(--mint)" />
               Active Building Upgrades (Lv 1–{MAX_BUILDING_LEVEL})
             </span>
             <span className="dim">
@@ -268,7 +268,7 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
           style={{
             marginBottom: 14,
             border: `1.5px solid ${inspectedQuote.def.c}88`,
-            background: 'linear-gradient(155deg, rgba(28, 22, 62, 0.96), rgba(17, 13, 40, 0.98))',
+            background: 'var(--clay2)',
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 10 }}>
@@ -296,7 +296,7 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
                   </span>
                   <span
                     className="rec-badge"
-                    style={{ borderColor: 'rgba(92,203,255,0.45)', background: 'rgba(92,203,255,0.12)', color: '#9ee7ff' }}
+                    style={{ borderColor: 'var(--badge-border)', background: 'var(--badge-bg)', color: 'var(--badge-tx)' }}
                   >
                     Tier {getBuildingUpgradeTier(inspectedQuote.curLevel).tier} · {getBuildingUpgradeTier(inspectedQuote.curLevel).label}
                   </span>
@@ -327,9 +327,9 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
             <div className="cqueue-item">
               <div className="dim" style={{ fontSize: 11 }}>Production / sec</div>
               <div style={{ fontWeight: 700, fontSize: 13.5, marginTop: 2 }}>
-                <span style={{ color: '#3fe0b0' }}>+{formatRate(inspectedQuote.curStats.incPerSec)}/s</span>
+                <span style={{ color: 'var(--mint)' }}>+{formatRate(inspectedQuote.curStats.incPerSec)}/s</span>
                 {!inspectedQuote.isMax && (
-                  <span style={{ color: '#8ee8ff', marginLeft: 6, fontSize: 12 }}>
+                  <span style={{ color: 'var(--cy)', marginLeft: 6, fontSize: 12 }}>
                     → +{formatRate(inspectedQuote.nextStats.incPerSec)}/s
                   </span>
                 )}
@@ -338,9 +338,9 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
             <div className="cqueue-item">
               <div className="dim" style={{ fontSize: 11 }}>Maintenance / sec</div>
               <div style={{ fontWeight: 700, fontSize: 13.5, marginTop: 2 }}>
-                <span style={{ color: '#ff8ea8' }}>−₨ {formatRate(inspectedQuote.curStats.maintPerSec)}/s</span>
+                <span style={{ color: 'var(--pink)' }}>−₨ {formatRate(inspectedQuote.curStats.maintPerSec)}/s</span>
                 {!inspectedQuote.isMax && (
-                  <span style={{ color: '#ffb5c6', marginLeft: 6, fontSize: 12 }}>
+                  <span style={{ color: 'var(--pink)', opacity: 0.85, marginLeft: 6, fontSize: 12 }}>
                     → −₨ {formatRate(inspectedQuote.nextStats.maintPerSec)}/s
                   </span>
                 )}
@@ -351,7 +351,7 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
               <div style={{ fontWeight: 700, fontSize: 13.5, marginTop: 2 }}>
                 <span>{formatNumber(inspectedQuote.curStats.jobs)} jobs</span>
                 {!inspectedQuote.isMax && inspectedQuote.deltas.jobsDelta !== 0 && (
-                  <span style={{ color: '#3fe0b0', marginLeft: 6, fontSize: 12 }}>
+                  <span style={{ color: 'var(--mint)', marginLeft: 6, fontSize: 12 }}>
                     (+{formatNumber(inspectedQuote.deltas.jobsDelta)})
                   </span>
                 )}
@@ -362,7 +362,7 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
               <div style={{ fontWeight: 700, fontSize: 13.5, marginTop: 2 }}>
                 <span>{inspectedQuote.curStats.energy >= 0 ? `+${inspectedQuote.curStats.energy}` : inspectedQuote.curStats.energy} MW</span>
                 {!inspectedQuote.isMax && inspectedQuote.deltas.energyDelta !== 0 && (
-                  <span style={{ color: '#9ee7ff', marginLeft: 6, fontSize: 12 }}>
+                  <span style={{ color: 'var(--cy)', marginLeft: 6, fontSize: 12 }}>
                     → {inspectedQuote.nextStats.energy >= 0 ? `+${inspectedQuote.nextStats.energy}` : inspectedQuote.nextStats.energy} MW
                   </span>
                 )}
@@ -387,11 +387,11 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
                 {prodText && <span style={{ color: 'var(--mint)' }}>Produces: {prodText}/s</span>}
                 {consText && <span style={{ color: 'var(--cy)' }}>Consumes: {consText}/s</span>}
                 {deps.length > 0 && (
-                  <span style={{ color: deps.every((dp) => dp.met) ? 'var(--mint)' : '#ffc23d' }}>
+                  <span style={{ color: deps.every((dp) => dp.met) ? 'var(--mint)' : 'var(--gold)' }}>
                     Chain Dep: {deps.map((dp) => `${dp.name}${dp.met ? ' ✓' : ' (Missing)'}`).join(', ')}
                   </span>
                 )}
-                {ecoMeta.drawback && <span style={{ color: '#ff9cb8' }}>Drawback: {ecoMeta.drawback}</span>}
+                {ecoMeta.drawback && <span style={{ color: 'var(--pink)' }}>Drawback: {ecoMeta.drawback}</span>}
               </div>
             );
           })()}
@@ -433,7 +433,7 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
           </div>
 
           {inspectedHistory.length > 0 && (
-            <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid rgba(255,255,255,0.08)' }}>
+            <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--border-subtle)' }}>
               <div className="dim" style={{ fontSize: 11.5, marginBottom: 4 }}>Recent Upgrade History</div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                 {inspectedHistory.map((h, idx) => (
@@ -453,7 +453,7 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
 
       <div className="build-tools">
         <div className="build-search-wrap">
-          <Search size={14} color="#a79fd0" />
+          <Search size={14} color="var(--mu)" />
           <input
             type="search"
             className="inp build-search-inp"
@@ -554,7 +554,7 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
                 style={{ '--c': d.c } as React.CSSProperties}
               >
                 <div className="em">
-                  {isLocked ? <Lock size={20} color="#b4abd9" /> : <BuildingIcon id={d.id} size={23} />}
+                  {isLocked ? <Lock size={20} color="var(--mu)" /> : <BuildingIcon id={d.id} size={23} />}
                 </div>
                 <div style={{ minWidth: 0 }}>
                   <h2>
@@ -566,7 +566,7 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
                       {tierMeta.label === 'National Wonder' ? 'Wonder' : tierMeta.label}
                     </span>
                     {polId !== 'standard' && (
-                      <span className="rec-badge" style={{ borderColor: 'rgba(165, 140, 255, 0.45)', background: 'rgba(165, 140, 255, 0.16)', color: '#d7cbff' }}>
+                      <span className="rec-badge" style={{ borderColor: 'var(--badge-border)', background: 'var(--badge-bg)', color: 'var(--badge-tx)' }}>
                         {polDef.name}
                       </span>
                     )}
@@ -610,10 +610,10 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
                     {prodText && <span style={{ color: 'var(--mint)' }}>Out: {prodText}</span>}
                     {consText && <span style={{ color: 'var(--cy)' }}>In: {consText}</span>}
                     {missingDepName && (
-                      <span style={{ color: '#ffc23d' }}>Chain needs {missingDepName}</span>
+                      <span style={{ color: 'var(--gold)' }}>Chain needs {missingDepName}</span>
                     )}
                     {ecoMeta.drawback && (
-                      <span style={{ color: '#ff9cb8' }}>Note: {ecoMeta.drawback}</span>
+                      <span style={{ color: 'var(--pink)' }}>Note: {ecoMeta.drawback}</span>
                     )}
                     {isLocked && (
                       <span style={{ color: 'var(--pink)', fontWeight: 700 }}>
@@ -652,7 +652,7 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
                       style={{
                         width: 28,
                         height: 26,
-                        color: inspectId === d.id ? '#3fe0b0' : upgCheck?.ok ? '#7de8ff' : undefined,
+                        color: inspectId === d.id ? 'var(--mint)' : upgCheck?.ok ? 'var(--cy)' : undefined,
                       }}
                       title={`Details & Lv 1–${MAX_BUILDING_LEVEL} Upgrade (${d.n})`}
                       aria-label={`Inspect and upgrade ${d.n}`}
@@ -689,7 +689,7 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
                         <button
                           type="button"
                           className="city3d-icon-btn"
-                          style={{ width: 28, height: 26, color: '#ff8ea8' }}
+                          style={{ width: 28, height: 26, color: 'var(--pink)' }}
                           title={`Demolish 1 unit (+₨ ${formatNumber(refund1)} refund)`}
                           aria-label={`Demolish ${d.n}`}
                           onClick={() => setConfirmDemoId(d.id)}

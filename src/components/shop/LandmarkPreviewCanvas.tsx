@@ -116,17 +116,44 @@ export const LandmarkPreviewCanvas = memo(function LandmarkPreviewCanvas({
       const isSw = /swiftshader|llvmpipe|software/i.test(rName);
 
       let lastTs = performance.now();
+      const afterDrawSw = (cb: () => void) => {
+        const gl2 = gl as WebGL2RenderingContext;
+        if (typeof gl2.fenceSync === 'function') {
+          const sync = gl2.fenceSync(gl2.SYNC_GPU_COMMANDS_COMPLETE, 0);
+          gl2.flush();
+          const poll = () => {
+            if (disposed) {
+              if (sync) gl2.deleteSync(sync);
+              return;
+            }
+            const st = sync ? gl2.getSyncParameter(sync, gl2.SYNC_STATUS) : gl2.SIGNALED;
+            if (st === gl2.UNSIGNALED) {
+              rafId = window.setTimeout(poll, 8);
+            } else {
+              if (sync) gl2.deleteSync(sync);
+              rafId = window.setTimeout(cb, 180);
+            }
+          };
+          rafId = window.setTimeout(poll, 8);
+        } else {
+          gl2.finish();
+          rafId = window.setTimeout(cb, 180);
+        }
+      };
+
+      const canAnimate = () => !disposed && !document.hidden && !document.body.classList.contains('modal-open');
+
       const scheduleNextFrame = () => {
-        if (disposed || document.hidden) return;
+        if (!canAnimate()) return;
         if (isSw) {
-          rafId = window.setTimeout(() => renderLoop(performance.now()), 90);
+          afterDrawSw(() => renderLoop(performance.now()));
         } else {
           rafId = requestAnimationFrame(renderLoop);
         }
       };
 
       const renderLoop = (now: number) => {
-        if (disposed || !renderer || document.hidden) return;
+        if (!renderer || !canAnimate()) return;
         const dt = Math.min(0.08, Math.max(0.005, (now - lastTs) / 1000));
         lastTs = now;
         if (!dragActive) {
@@ -143,7 +170,7 @@ export const LandmarkPreviewCanvas = memo(function LandmarkPreviewCanvas({
 
       const onVisibilityChange = () => {
         if (disposed) return;
-        if (document.hidden) {
+        if (!canAnimate()) {
           cancelAnimationFrame(rafId);
           window.clearTimeout(rafId);
         } else {
@@ -152,14 +179,22 @@ export const LandmarkPreviewCanvas = memo(function LandmarkPreviewCanvas({
         }
       };
       document.addEventListener('visibilitychange', onVisibilityChange);
+      const modalObs =
+        typeof MutationObserver !== 'undefined'
+          ? new MutationObserver(() => {
+              if (canAnimate()) {
+                lastTs = performance.now();
+                cancelAnimationFrame(rafId);
+                window.clearTimeout(rafId);
+                scheduleNextFrame();
+              }
+            })
+          : null;
+      modalObs?.observe(document.body, { attributes: true, attributeFilter: ['class'] });
 
       renderer.render(scene, camera);
-      if (!document.hidden) {
-        if (isSw) {
-          rafId = window.setTimeout(() => renderLoop(performance.now()), 120);
-        } else {
-          rafId = requestAnimationFrame(renderLoop);
-        }
+      if (canAnimate()) {
+        scheduleNextFrame();
       }
 
       const ro = typeof ResizeObserver !== 'undefined'
@@ -180,6 +215,7 @@ export const LandmarkPreviewCanvas = memo(function LandmarkPreviewCanvas({
         cancelAnimationFrame(rafId);
         window.clearTimeout(rafId);
         document.removeEventListener('visibilitychange', onVisibilityChange);
+        modalObs?.disconnect();
         ro?.disconnect();
         dom.removeEventListener('pointerdown', onDown);
         window.removeEventListener('pointermove', onMove);

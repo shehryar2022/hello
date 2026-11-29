@@ -4,6 +4,7 @@ import { getEquippedCosmetics } from '../game/cosmetics';
 import { formatNumber } from '../game/rules';
 import type { GameState, PlayerProfile, TabId } from '../game/types';
 import { CosmeticAvatar, CosmeticName } from './CosmeticIdentity';
+import { AnimatedNumber } from './ui';
 import {
   Bell,
   CashCoinIcon,
@@ -75,7 +76,7 @@ export const TopBar = React.memo<TopBarProps>(({
           </button>
         ) : (
           <button type="button" className="flag" title="View profile" aria-label="View profile" onClick={onOpenProfile}>
-            <Landmark size={20} color="#ffd257" />
+            <Landmark size={20} color="var(--gold)" />
           </button>
         )}
         <div>
@@ -89,13 +90,13 @@ export const TopBar = React.memo<TopBarProps>(({
           <i>
             <CashCoinIcon size={20} />
           </i>
-          <span data-testid="hud-cash">{formatNumber(state.cash)}</span>
+          <AnimatedNumber value={state.cash} format={formatNumber} data-testid="hud-cash" />
         </b>
         <b className="g" title="Diamonds">
           <i>
             <GemDiamondIcon size={19} />
           </i>
-          <span data-testid="hud-gems">{Math.floor(state.gems)}</span>
+          <AnimatedNumber value={Math.floor(state.gems)} format={(n) => String(Math.round(n))} data-testid="hud-gems" />
         </b>
       </div>
 

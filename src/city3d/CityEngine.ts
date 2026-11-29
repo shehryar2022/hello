@@ -1099,16 +1099,16 @@ export class CityEngine {
         }
         const st = sync ? gl.getSyncParameter(sync, gl.SYNC_STATUS) : gl.SIGNALED;
         if (st === gl.UNSIGNALED) {
-          this.frameId = window.setTimeout(poll, 5);
+          this.frameId = window.setTimeout(poll, 8);
         } else {
           if (sync) gl.deleteSync(sync);
-          this.frameId = window.setTimeout(cb, 80);
+          this.frameId = window.setTimeout(cb, 180);
         }
       };
-      this.frameId = window.setTimeout(poll, 5);
+      this.frameId = window.setTimeout(poll, 8);
     } else {
       gl.finish();
-      this.frameId = window.setTimeout(cb, 80);
+      this.frameId = window.setTimeout(cb, 180);
     }
   }
 

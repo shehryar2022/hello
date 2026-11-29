@@ -364,10 +364,10 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
           <div className={`gxc ${activeSub ? `sub-card sub-card--${activeSub.def.id}` : ''}`} style={{ marginBottom: 10 }}>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', justifyContent: 'space-between' }}>
               <p style={{ display: 'flex', alignItems: 'center', gap: 6, margin: 0 }}>
-                <Calendar size={15} color="#5ccbff" />
+                <Calendar size={15} color="var(--cy)" />
                 <b>National Coin Charters</b>
               </p>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12.5, fontWeight: 700, color: '#ffe082' }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12.5, fontWeight: 700, color: 'var(--gold)' }}>
                 <CashCoinIcon size={14} />
                 <span>{formatNumber(safeCash)} Coins</span>
               </span>
@@ -468,7 +468,7 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
                       {price.promoActive && ` · Deal ends in ${formatSubRemaining(price.msLeft)}`}
                     </p>
                     {shortfall > 0 && (
-                      <p style={{ marginTop: 3, fontSize: 11.5, color: '#ff8da8' }}>
+                      <p style={{ marginTop: 3, fontSize: 11.5, color: 'var(--pink)' }}>
                         Need {formatNumber(shortfall)} more Coins
                       </p>
                     )}
@@ -529,7 +529,7 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
         <div>
           <div className="gxc" style={{ marginBottom: 10 }}>
             <p style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <Coins size={15} color="#ffc23d" />
+              <Coins size={15} color="var(--gold)" />
               <b>National Boosters (7 Categories)</b>
             </p>
             <p className="dim">
@@ -574,7 +574,7 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
                 <div
                   key={b.id}
                   className={`row${recReason ? ' rec-card' : ''}`}
-                  style={{ '--c': b.tier === 'rare' ? '#ffc23d' : '#5ccbff' } as React.CSSProperties}
+                  style={{ '--c': b.tier === 'rare' ? 'var(--gold)' : 'var(--cy)' } as React.CSSProperties}
                 >
                   <div className="em">
                     <BoosterIcon id={b.id} size={23} />

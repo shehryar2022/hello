@@ -172,7 +172,7 @@ export const PolicyTab: React.FC<PolicyTabProps> = memo(({
   return (
     <div>
       <div className="gxh" style={{ marginTop: 0 }}>
-        <Landmark size={15} color="#a58cff" />
+        <Landmark size={15} color="var(--vio)" />
         <span>National Policy Directives ({NATIONAL_POLICIES.length} Categories)</span>
       </div>
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 10 }}>
@@ -238,7 +238,7 @@ export const PolicyTab: React.FC<PolicyTabProps> = memo(({
                     >
                       <div className="pol-opt-top">
                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                          {isActive && <CheckCircle2 size={13} color="#3fe0b0" />}
+                          {isActive && <CheckCircle2 size={13} color="var(--mint)" />}
                           <span>{opt.label}</span>
                         </span>
                         <span style={{ color: isActive ? 'var(--mint)' : opt.cost > 0 ? 'var(--gold)' : 'var(--mu)', fontSize: 11.5 }}>
@@ -272,7 +272,7 @@ export const PolicyTab: React.FC<PolicyTabProps> = memo(({
         return (
           <div className="gxc" style={{ marginBottom: 14 }} data-testid="building-policies-card">
             <div className="gxh" style={{ marginTop: 0 }}>
-              <SlidersHorizontal size={15} color="#5ccbff" />
+              <SlidersHorizontal size={15} color="var(--cy)" />
               <span>Building Operational Policies ({Object.keys(state.bPolicies || {}).length} Active)</span>
             </div>
             <p className="dim" style={{ marginBottom: 8 }}>
@@ -318,7 +318,7 @@ export const PolicyTab: React.FC<PolicyTabProps> = memo(({
                       >
                         <div className="pol-opt-top">
                           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                            {isActive && <CheckCircle2 size={13} color="#3fe0b0" />}
+                            {isActive && <CheckCircle2 size={13} color="var(--mint)" />}
                             <span>{pol.name}</span>
                           </span>
                           <span style={{ color: isActive ? 'var(--mint)' : pol.applyCost > 0 ? 'var(--gold)' : 'var(--mu)', fontSize: 11.5 }}>
@@ -347,7 +347,7 @@ export const PolicyTab: React.FC<PolicyTabProps> = memo(({
       })()}
 
       <div className="gxh">
-        <Sparkles size={15} color="#ffc23d" />
+        <Sparkles size={15} color="var(--gold)" />
         <span>Draft &amp; Commit Fiscal Reform</span>
       </div>
       <div className="preset-grid">
@@ -377,7 +377,7 @@ export const PolicyTab: React.FC<PolicyTabProps> = memo(({
 
       <div className="gxc" style={{ marginBottom: 12 }}>
         <p style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <SlidersHorizontal size={15} color="#5ccbff" />
+          <SlidersHorizontal size={15} color="var(--cy)" />
           <b>{hasChanges ? 'Preview Fiscal Impact (Draft)' : 'Live Fiscal Breakdown'}</b>
         </p>
         <div className="fiscal-grid">
@@ -444,13 +444,13 @@ export const PolicyTab: React.FC<PolicyTabProps> = memo(({
       )}
 
       <div className="gxh">
-        <Coins size={15} color="#ffc23d" />
+        <Coins size={15} color="var(--gold)" />
         <span>Tax Rates</span>
       </div>
       {TAX_SLIDERS.map(renderSlider)}
 
       <div className="gxh">
-        <Landmark size={15} color="#3fe0b0" />
+        <Landmark size={15} color="var(--mint)" />
         <span>National Spending &amp; Subsidies</span>
       </div>
       {SPENDING_SLIDERS.map(renderSlider)}
@@ -463,7 +463,7 @@ export const PolicyTab: React.FC<PolicyTabProps> = memo(({
 
       <div className="gxc" style={{ marginBottom: 12 }}>
         <h2 style={{ marginBottom: 4, display: 'flex', alignItems: 'center', gap: 7 }}>
-          <Landmark size={18} color="#ffc23d" />
+          <Landmark size={18} color="var(--gold)" />
           <span>Government</span>
         </h2>
         <p className="dim" style={{ marginBottom: 10 }}>
@@ -497,7 +497,7 @@ export const PolicyTab: React.FC<PolicyTabProps> = memo(({
 
       <div className="gxc" style={{ marginBottom: 12 }}>
         <h2 style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-          <Globe size={18} color="#5ccbff" />
+          <Globe size={18} color="var(--cy)" />
           <span>World Events</span>
         </h2>
         <p className="dim" style={{ marginTop: 4 }}>

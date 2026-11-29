@@ -109,6 +109,7 @@ import type {
 
 export const CashCoinIcon: React.FC<{ size?: number; className?: string }> = memo(({ size = 18, className }) => {
   const gradId = useId();
+  const rimId = useId();
   return (
     <svg
       width={size}
@@ -118,19 +119,25 @@ export const CashCoinIcon: React.FC<{ size?: number; className?: string }> = mem
       className={className}
       aria-hidden="true"
     >
-      <circle cx="12" cy="12" r="10" fill={`url(#${gradId})`} stroke="#FFF3B0" strokeWidth="1.5" />
-      <circle cx="12" cy="12" r="7" stroke="#A66500" strokeOpacity="0.4" strokeWidth="1.2" />
+      <circle cx="12" cy="12.6" r="9.6" fill="#C97305" opacity="0.4" />
+      <circle cx="12" cy="11.6" r="9.8" fill={`url(#${gradId})`} stroke={`url(#${rimId})`} strokeWidth="1.5" />
+      <ellipse cx="9.6" cy="7.3" rx="4.2" ry="1.8" transform="rotate(-20 9.6 7.3)" fill="#FFFFFF" opacity="0.45" />
+      <circle cx="12" cy="11.6" r="6.7" stroke="#A65E00" strokeOpacity="0.34" strokeWidth="1.2" />
       <path
-        d="M12 7v10M9.5 9.5c0-1.1 1.1-1.8 2.5-1.8s2.5.7 2.5 1.8c0 1.2-1.2 1.7-2.5 2-1.3.3-2.5.8-2.5 2 0 1.1 1.1 1.8 2.5 1.8s2.5-.7 2.5-1.8"
-        stroke="#5C3600"
-        strokeWidth="1.8"
+        d="M12 6.8v9.6M9.6 9.3c0-1.05 1.05-1.7 2.4-1.7s2.4.65 2.4 1.7c0 1.15-1.15 1.65-2.4 1.92-1.25.28-2.4.78-2.4 1.93 0 1.05 1.05 1.7 2.4 1.7s2.4-.65 2.4-1.7"
+        stroke="#663900"
+        strokeWidth="1.9"
         strokeLinecap="round"
       />
       <defs>
-        <linearGradient id={gradId} x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse">
-          <stop stopColor="#FFE98A" />
-          <stop offset="0.55" stopColor="#FFC23D" />
-          <stop offset="1" stopColor="#D9820B" />
+        <linearGradient id={gradId} x1="3" y1="2" x2="21" y2="21" gradientUnits="userSpaceOnUse">
+          <stop stopColor="#FFF5B5" />
+          <stop offset="0.45" stopColor="#FFD24A" />
+          <stop offset="1" stopColor="#EA8C0D" />
+        </linearGradient>
+        <linearGradient id={rimId} x1="4" y1="2" x2="20" y2="21" gradientUnits="userSpaceOnUse">
+          <stop stopColor="#FFFBEB" />
+          <stop offset="1" stopColor="#F59E0B" />
         </linearGradient>
       </defs>
     </svg>
@@ -139,6 +146,7 @@ export const CashCoinIcon: React.FC<{ size?: number; className?: string }> = mem
 
 export const GemDiamondIcon: React.FC<{ size?: number; className?: string }> = memo(({ size = 18, className }) => {
   const gradId = useId();
+  const facetId = useId();
   return (
     <svg
       width={size}
@@ -149,18 +157,30 @@ export const GemDiamondIcon: React.FC<{ size?: number; className?: string }> = m
       aria-hidden="true"
     >
       <path
-        d="M6.5 4h11l4 5.5L12 20.5 2.5 9.5 6.5 4z"
+        d="M6.5 4h11l4 5.5L12 20.8 2.5 9.5 6.5 4z"
         fill={`url(#${gradId})`}
-        stroke="#E0F7FF"
-        strokeWidth="1.3"
+        stroke="#EAF9FF"
+        strokeWidth="1.35"
         strokeLinejoin="round"
       />
-      <path d="M2.5 9.5h19M6.5 4l2.5 5.5L12 20.5l3-11L17.5 4" stroke="#FFFFFF" strokeOpacity="0.45" strokeWidth="1.1" strokeLinejoin="round" />
+      <path d="M6.5 4h11l-2.5 5.5H9L6.5 4z" fill={`url(#${facetId})`} opacity="0.7" />
+      <path
+        d="M2.5 9.5h19M6.5 4l2.5 5.5L12 20.8l3-11.3L17.5 4"
+        stroke="#FFFFFF"
+        strokeOpacity="0.58"
+        strokeWidth="1.1"
+        strokeLinejoin="round"
+      />
+      <circle cx="8.2" cy="7.2" r="1.1" fill="#FFFFFF" opacity="0.82" />
       <defs>
-        <linearGradient id={gradId} x1="4" y1="4" x2="20" y2="20" gradientUnits="userSpaceOnUse">
-          <stop stopColor="#B8EFFF" />
-          <stop offset="0.5" stopColor="#5CCBFF" />
-          <stop offset="1" stopColor="#8B5CF6" />
+        <linearGradient id={gradId} x1="3" y1="3" x2="20" y2="21" gradientUnits="userSpaceOnUse">
+          <stop stopColor="#B8F3FF" />
+          <stop offset="0.45" stopColor="#56C8FF" />
+          <stop offset="1" stopColor="#7C5CFF" />
+        </linearGradient>
+        <linearGradient id={facetId} x1="6" y1="4" x2="18" y2="10" gradientUnits="userSpaceOnUse">
+          <stop stopColor="#FFFFFF" />
+          <stop offset="1" stopColor="#A5F3FC" />
         </linearGradient>
       </defs>
     </svg>
@@ -170,21 +190,21 @@ export const GemDiamondIcon: React.FC<{ size?: number; className?: string }> = m
 export const TabIcon: React.FC<{ tab: TabId; size?: number }> = ({ tab, size = 18 }) => {
   switch (tab) {
     case 'build':
-      return <Hammer size={size} strokeWidth={2.1} />;
+      return <Hammer size={size} strokeWidth={2.2} />;
     case 'gov':
-      return <Landmark size={size} strokeWidth={2.1} />;
+      return <Landmark size={size} strokeWidth={2.2} />;
     case 'policy':
-      return <SlidersHorizontal size={size} strokeWidth={2.1} />;
+      return <SlidersHorizontal size={size} strokeWidth={2.2} />;
     case 'rivals':
-      return <Users size={size} strokeWidth={2.1} />;
+      return <Users size={size} strokeWidth={2.2} />;
     case 'stickers':
-      return <Sparkles size={size} strokeWidth={2.1} />;
+      return <Sparkles size={size} strokeWidth={2.2} />;
     case 'trade':
-      return <Gift size={size} strokeWidth={2.1} />;
+      return <Gift size={size} strokeWidth={2.2} />;
     case 'quest':
-      return <Trophy size={size} strokeWidth={2.1} />;
+      return <Trophy size={size} strokeWidth={2.2} />;
     case 'shop':
-      return <ShoppingBag size={size} strokeWidth={2.1} />;
+      return <ShoppingBag size={size} strokeWidth={2.2} />;
   }
 };
 
@@ -762,9 +782,9 @@ export const StickerArt: React.FC<{ id: string; size?: number }> = ({ id, size =
         borderRadius: 16,
         display: 'inline-grid',
         placeItems: 'center',
-        background: `radial-gradient(circle at 30% 25%, ${color}44, ${color}14 70%, #171238)`,
+        background: `radial-gradient(circle at 30% 25%, ${color}44, ${color}18 70%, var(--well-deep))`,
         border: `1.5px solid ${color}88`,
-        boxShadow: rarity === 3 ? `0 0 14px ${color}44` : undefined,
+        boxShadow: rarity === 3 ? `0 6px 16px ${color}40, var(--in)` : 'var(--sm), var(--in)',
       }}
       aria-hidden="true"
     >
@@ -790,8 +810,8 @@ export const CountryFlag: React.FC<{
         style={{
           display: 'grid',
           placeItems: 'center',
-          background: 'linear-gradient(135deg, #3b3180, #231a54)',
-          color: '#d9d0ff',
+          background: 'linear-gradient(135deg, var(--clay3), var(--clay2))',
+          color: 'var(--tx)',
           fontSize: 10,
           fontWeight: 700,
           letterSpacing: '0.04em',

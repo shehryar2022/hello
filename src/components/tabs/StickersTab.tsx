@@ -83,8 +83,8 @@ export const StickersTab: React.FC<StickersTabProps> = memo(({
 
       <div className="crate-grid">
         <div className="crate-card">
-          <div className="em" style={{ '--c': '#3fe0b0' } as React.CSSProperties}>
-            <Package size={23} color="#3fe0b0" />
+          <div className="em" style={{ '--c': 'var(--mint)' } as React.CSSProperties}>
+            <Package size={23} color="var(--mint)" />
           </div>
           <div>
             <h2 style={{ fontSize: 14, margin: 0 }}>Standard Crate</h2>
@@ -110,8 +110,8 @@ export const StickersTab: React.FC<StickersTabProps> = memo(({
         </div>
 
         <div className="crate-card">
-          <div className="em" style={{ '--c': '#ffc23d' } as React.CSSProperties}>
-            <Sparkles size={23} color="#ffc23d" />
+          <div className="em" style={{ '--c': 'var(--gold)' } as React.CSSProperties}>
+            <Sparkles size={23} color="var(--gold)" />
           </div>
           <div>
             <h2 style={{ fontSize: 14, margin: 0 }}>Royal Crate</h2>
@@ -169,7 +169,7 @@ export const StickersTab: React.FC<StickersTabProps> = memo(({
       {/* Search & Rarity Controls */}
       <div className="build-tools" style={{ marginBottom: 12 }}>
         <div className="build-search-wrap">
-          <Search size={14} color="#a79fd0" />
+          <Search size={14} color="var(--mu)" />
           <input
             type="search"
             className="inp build-search-inp"
@@ -211,7 +211,7 @@ export const StickersTab: React.FC<StickersTabProps> = memo(({
       {fusable.length > 0 && (
         <div className="gxc" style={{ marginBottom: 12 }}>
           <p style={{ marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-            <Sparkles size={15} color="#a58cff" />
+            <Sparkles size={15} color="var(--vio)" />
             <b>Fuse Duplicates</b>{' '}
             <span className="dim">· Trade 3 identical stickers for 1 higher-rarity sticker</span>
           </p>

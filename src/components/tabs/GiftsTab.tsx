@@ -111,7 +111,7 @@ export const GiftsTab: React.FC<GiftsTabProps> = memo(({
     return (
       <div className="empty">
         <div className="big">
-          <Gift size={28} color="#ffc23d" />
+          <Gift size={28} color="var(--gold)" />
         </div>
         <p className="dim">Sign in to send and receive gifts with other players.</p>
         <button type="button" className="btn gold" onClick={onOpenLogin}>

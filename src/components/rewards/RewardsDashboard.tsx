@@ -1,4 +1,5 @@
 import React, { memo, useEffect, useMemo, useState } from 'react';
+import rewardsChestImg from '../../assets/images/rewards_treasure_3d_1795980595202.jpg';
 import { ACHIEVEMENTS, CHALLENGES_ALL, WEEKLY_MISSIONS } from '../../game/constants';
 import {
   DAILY_QUEST_POOL,
@@ -106,13 +107,34 @@ export const RewardsDashboard = memo(function RewardsDashboard({
     [state.challenges],
   );
 
+  const dailyAvailCount = dailyView.slots.filter((s) => s.status === 'available').length;
+  const dailyQuestsReady = dailyQuestsView.quests.filter((q) => q.ready && !q.claimed).length;
+
   return (
     <div className="rw-dash" data-testid="rewards-dashboard">
+      <div className="rw-hero-showcase">
+        <div className="rw-hero-thumb">
+          <img src={rewardsChestImg} alt="3D treasure vault" />
+        </div>
+        <div className="rw-hero-copy">
+          <h3>National Rewards Vault</h3>
+          <p>
+            {dailyQuestsView.claimedCount}/5 daily quests · {unlockedAchCount}/{ACHIEVEMENTS.length} achievements ·{' '}
+            {completedChalCount}/{CHALLENGES_ALL.length} challenges
+          </p>
+        </div>
+        <div className="rw-hero-badge">
+          {dailyAvailCount + dailyQuestsReady > 0
+            ? `${dailyAvailCount + dailyQuestsReady} Ready`
+            : `Day ${dailyView.slots.filter((s) => s.status === 'claimed').length}/5`}
+        </div>
+      </div>
+
       {/* SECTION 1: DAILY REWARDS (5-DAY CYCLE) */}
       <section className="rw-section" aria-label="Daily Rewards" data-testid="daily-rewards-section">
         <div className="rw-sec-hdr">
           <h3>
-            <Gift size={17} color="#3fe0b0" />
+            <Gift size={17} color="var(--mint)" />
             <span>Daily Rewards (5-Day Cycle)</span>
           </h3>
           <DailyResetCountdown serverOffsetMs={serverOffsetMs} />
@@ -186,7 +208,7 @@ export const RewardsDashboard = memo(function RewardsDashboard({
       <section className="rw-section" aria-label="Daily Quests" data-testid="daily-quests-section">
         <div className="tradelim" style={{ marginTop: 4 }}>
           <span>
-            <Compass size={14} color="#3fe0b0" /> Daily Quests (5 of {DAILY_QUEST_POOL.length} Daily Pool)
+            <Compass size={14} color="var(--mint)" /> Daily Quests (5 of {DAILY_QUEST_POOL.length} Daily Pool)
           </span>
           <b>
             {dailyQuestsView.claimedCount}/5 Claimed · {activeDayKey}
@@ -201,10 +223,10 @@ export const RewardsDashboard = memo(function RewardsDashboard({
                 key={def.id}
                 className="row"
                 data-testid={`daily-quest-${def.id}`}
-                style={{ '--c': claimed ? '#3fe0b0' : ready ? '#ffc23d' : '#5ccbff' } as React.CSSProperties}
+                style={{ '--c': claimed ? 'var(--mint)' : ready ? 'var(--gold)' : 'var(--cy)' } as React.CSSProperties}
               >
                 <div className="em">
-                  {claimed ? <CheckCircle2 size={22} color="#3fe0b0" /> : <Compass size={22} color="#5ccbff" />}
+                  {claimed ? <CheckCircle2 size={22} color="var(--mint)" /> : <Compass size={22} color="var(--cy)" />}
                 </div>
                 <div style={{ minWidth: 0 }}>
                   <h2>
@@ -225,11 +247,11 @@ export const RewardsDashboard = memo(function RewardsDashboard({
                     </span>
                   </div>
                   <div className="bar" style={{ marginTop: 5 }}>
-                    <i style={{ width: `${pct}%`, '--c': claimed ? '#3fe0b0' : '#5ccbff' } as React.CSSProperties} />
+                    <i style={{ width: `${pct}%`, '--c': claimed ? 'var(--mint)' : 'var(--cy)' } as React.CSSProperties} />
                   </div>
                 </div>
                 {claimed ? (
-                  <span className="lv" style={{ background: 'var(--mint)', color: '#04332a' }}>
+                  <span className="lv" style={{ background: 'var(--mint-soft)', color: 'var(--mint-ink)' }}>
                     Claimed
                   </span>
                 ) : (
@@ -252,7 +274,7 @@ export const RewardsDashboard = memo(function RewardsDashboard({
       <section className="rw-section" aria-label="Missions and Milestones">
         <div className="tradelim" style={{ marginTop: 4 }}>
           <span>
-            <Sparkles size={14} color="#5ccbff" /> Weekly Strategic Missions ({WEEKLY_MISSIONS.length} Pool)
+            <Sparkles size={14} color="var(--cy)" /> Weekly Strategic Missions ({WEEKLY_MISSIONS.length} Pool)
           </span>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <b>{weekKey}</b>
@@ -280,10 +302,10 @@ export const RewardsDashboard = memo(function RewardsDashboard({
               <div
                 key={`${w.id}-${listIdx}`}
                 className="row"
-                style={{ '--c': isClaimed ? '#3fe0b0' : isActiveThisWeek ? '#5ccbff' : '#6c688a' } as React.CSSProperties}
+                style={{ '--c': isClaimed ? 'var(--mint)' : isActiveThisWeek ? 'var(--cy)' : 'var(--mu)' } as React.CSSProperties}
               >
                 <div className="em">
-                  {isClaimed ? <CheckCircle2 size={22} color="#3fe0b0" /> : <Sparkles size={22} color="#5ccbff" />}
+                  {isClaimed ? <CheckCircle2 size={22} color="var(--mint)" /> : <Sparkles size={22} color="var(--cy)" />}
                 </div>
                 <div style={{ minWidth: 0 }}>
                   <h2>
@@ -292,7 +314,7 @@ export const RewardsDashboard = memo(function RewardsDashboard({
                       +{w.r} <GemDiamondIcon size={12} />
                     </span>
                     {showAllWeekly && !isActiveThisWeek && (
-                      <span className="lv" style={{ borderColor: 'rgba(255,255,255,0.2)', color: 'var(--mu)' }}>
+                      <span className="lv" style={{ borderColor: 'var(--border-subtle)', color: 'var(--mu)' }}>
                         Next Rotation
                       </span>
                     )}
@@ -301,11 +323,11 @@ export const RewardsDashboard = memo(function RewardsDashboard({
                     {Math.min(Math.floor(cur), w.g).toLocaleString('en-US')} / {w.g.toLocaleString('en-US')}
                   </p>
                   <div className="bar" style={{ marginTop: 6 }}>
-                    <i style={{ width: `${pct}%`, '--c': isClaimed ? '#3fe0b0' : '#5ccbff' } as React.CSSProperties} />
+                    <i style={{ width: `${pct}%`, '--c': isClaimed ? 'var(--mint)' : 'var(--cy)' } as React.CSSProperties} />
                   </div>
                 </div>
                 {isClaimed ? (
-                  <span className="lv" style={{ background: 'var(--mint)', color: '#04332a' }}>
+                  <span className="lv" style={{ background: 'var(--mint-soft)', color: 'var(--mint-ink)' }}>
                     Claimed
                   </span>
                 ) : !isActiveThisWeek ? (
@@ -336,7 +358,7 @@ export const RewardsDashboard = memo(function RewardsDashboard({
 
         <div className="gxh" style={{ marginTop: 6, justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-            <Award size={15} color="#ffc23d" />
+            <Award size={15} color="var(--gold)" />
             <span>National Achievements ({unlockedAchCount}/{ACHIEVEMENTS.length})</span>
           </span>
           <div className="chiprow" style={{ gap: 6 }}>
@@ -366,10 +388,10 @@ export const RewardsDashboard = memo(function RewardsDashboard({
               <div
                 key={a.id}
                 className="row"
-                style={{ '--c': isClaimed ? '#3fe0b0' : a.tier === 'Diamond' ? '#5ccbff' : a.tier === 'Gold' ? '#ffc23d' : '#a58cff' } as React.CSSProperties}
+                style={{ '--c': isClaimed ? 'var(--mint)' : a.tier === 'Diamond' ? 'var(--cy)' : a.tier === 'Gold' ? 'var(--gold)' : 'var(--vio)' } as React.CSSProperties}
               >
                 <div className="em">
-                  {isClaimed ? <CheckCircle2 size={22} color="#3fe0b0" /> : <Award size={22} color="#ffc23d" />}
+                  {isClaimed ? <CheckCircle2 size={22} color="var(--mint)" /> : <Award size={22} color="var(--gold)" />}
                 </div>
                 <div style={{ minWidth: 0 }}>
                   <h2>
@@ -388,11 +410,11 @@ export const RewardsDashboard = memo(function RewardsDashboard({
                     </span>
                   </div>
                   <div className="bar" style={{ marginTop: 5 }}>
-                    <i style={{ width: `${pct}%`, '--c': isClaimed ? '#3fe0b0' : '#ffc23d' } as React.CSSProperties} />
+                    <i style={{ width: `${pct}%`, '--c': isClaimed ? 'var(--mint)' : 'var(--gold)' } as React.CSSProperties} />
                   </div>
                 </div>
                 {isClaimed ? (
-                  <span className="lv" style={{ background: 'var(--mint)', color: '#04332a' }}>
+                  <span className="lv" style={{ background: 'var(--mint-soft)', color: 'var(--mint-ink)' }}>
                     Unlocked
                   </span>
                 ) : (
@@ -411,7 +433,7 @@ export const RewardsDashboard = memo(function RewardsDashboard({
         </div>
 
         <div className="gxh" style={{ marginTop: 6 }}>
-          <Trophy size={15} color="#5ccbff" />
+          <Trophy size={15} color="var(--cy)" />
           <span>Long-Term National Challenges ({completedChalCount}/{CHALLENGES_ALL.length})</span>
         </div>
 
@@ -421,17 +443,17 @@ export const RewardsDashboard = memo(function RewardsDashboard({
             const pct = Math.max(0, Math.min(100, (cur / Math.max(1, c.goal)) * 100));
             const isClaimed = !!state.challenges?.[c.id];
             const isReady = !isClaimed && cur >= c.goal;
-            const tierColor = c.tier === 'Grand' ? '#ffc23d' : c.tier === 'Elite' ? '#a58cff' : '#5ccbff';
+            const tierColor = c.tier === 'Grand' ? 'var(--gold)' : c.tier === 'Elite' ? 'var(--vio)' : 'var(--cy)';
 
             return (
               <div
                 key={c.id}
                 className="row"
                 data-testid={`challenge-${c.id}`}
-                style={{ '--c': isClaimed ? '#3fe0b0' : tierColor } as React.CSSProperties}
+                style={{ '--c': isClaimed ? 'var(--mint)' : tierColor } as React.CSSProperties}
               >
                 <div className="em">
-                  {isClaimed ? <CheckCircle2 size={22} color="#3fe0b0" /> : <Trophy size={22} color={tierColor} />}
+                  {isClaimed ? <CheckCircle2 size={22} color="var(--mint)" /> : <Trophy size={22} color={tierColor} />}
                 </div>
                 <div style={{ minWidth: 0 }}>
                   <h2>
@@ -450,11 +472,11 @@ export const RewardsDashboard = memo(function RewardsDashboard({
                     </span>
                   </div>
                   <div className="bar" style={{ marginTop: 5 }}>
-                    <i style={{ width: `${pct}%`, '--c': isClaimed ? '#3fe0b0' : tierColor } as React.CSSProperties} />
+                    <i style={{ width: `${pct}%`, '--c': isClaimed ? 'var(--mint)' : tierColor } as React.CSSProperties} />
                   </div>
                 </div>
                 {isClaimed ? (
-                  <span className="lv" style={{ background: 'var(--mint)', color: '#04332a' }}>
+                  <span className="lv" style={{ background: 'var(--mint-soft)', color: 'var(--mint-ink)' }}>
                     Claimed
                   </span>
                 ) : (
@@ -473,7 +495,7 @@ export const RewardsDashboard = memo(function RewardsDashboard({
         </div>
 
         <div className="gxh" style={{ marginTop: 6 }}>
-          <Trophy size={15} color="#ffc23d" />
+          <Trophy size={15} color="var(--gold)" />
           <span>National Milestones</span>
         </div>
 
@@ -485,9 +507,9 @@ export const RewardsDashboard = memo(function RewardsDashboard({
             const isReady = !isClaimed && cur >= m.g;
 
             return (
-              <div key={m.id} className="row" style={{ '--c': isClaimed ? '#3fe0b0' : '#a58cff' } as React.CSSProperties}>
+              <div key={m.id} className="row" style={{ '--c': isClaimed ? 'var(--mint)' : 'var(--vio)' } as React.CSSProperties}>
                 <div className="em">
-                  {isClaimed ? <CheckCircle2 size={22} color="#3fe0b0" /> : <Trophy size={22} color="#a58cff" />}
+                  {isClaimed ? <CheckCircle2 size={22} color="var(--mint)" /> : <Trophy size={22} color="var(--vio)" />}
                 </div>
                 <div style={{ minWidth: 0 }}>
                   <h2>
@@ -500,11 +522,11 @@ export const RewardsDashboard = memo(function RewardsDashboard({
                     {Math.min(Math.floor(cur), m.g).toLocaleString('en-US')} / {m.g.toLocaleString('en-US')}
                   </p>
                   <div className="bar" style={{ marginTop: 6 }}>
-                    <i style={{ width: `${pct}%`, '--c': isClaimed ? '#3fe0b0' : '#a58cff' } as React.CSSProperties} />
+                    <i style={{ width: `${pct}%`, '--c': isClaimed ? 'var(--mint)' : 'var(--vio)' } as React.CSSProperties} />
                   </div>
                 </div>
                 {isClaimed ? (
-                  <span className="lv" style={{ background: 'var(--mint)', color: '#04332a' }}>
+                  <span className="lv" style={{ background: 'var(--mint-soft)', color: 'var(--mint-ink)' }}>
                     Completed
                   </span>
                 ) : (

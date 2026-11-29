@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import loginCityHero from '../assets/images/login_city_island_1795980594480.jpg';
 import { COUNTRIES } from '../game/constants';
 import type { CountryTuple } from '../game/types';
 import { Cloud, CountryFlag, Gift, Landmark, TrendingUp, Zap } from './GameIcons';
@@ -56,29 +57,20 @@ export const LoginGate: React.FC<LoginGateProps> = React.memo(({
           <p>Build your nation&apos;s economy, govern policies, and climb the live GDP leaderboard.</p>
           <ul className="g-feat">
             <li>
-              <TrendingUp size={15} color="#3fe0b0" />
+              <TrendingUp size={15} color="var(--mint)" />
               <span>Live leaderboard</span>
             </li>
             <li>
-              <Gift size={15} color="#ffc23d" />
+              <Gift size={15} color="var(--gold)" />
               <span>Player gifting</span>
             </li>
             <li>
-              <Cloud size={15} color="#5ccbff" />
+              <Cloud size={15} color="var(--cy)" />
               <span>Cloud save</span>
             </li>
           </ul>
-          <div className="g-sky" aria-hidden="true">
-            <i style={{ height: '38%' }} />
-            <i style={{ height: '62%' }} />
-            <i style={{ height: '48%' }} />
-            <i style={{ height: '86%' }} />
-            <i style={{ height: '58%' }} />
-            <i style={{ height: '72%' }} />
-            <i style={{ height: '44%' }} />
-            <i style={{ height: '100%' }} />
-            <i style={{ height: '66%' }} />
-            <i style={{ height: '40%' }} />
+          <div className="g-hero-showcase">
+            <img src={loginCityHero} alt="Pastel 3D clay nation island skyline" />
           </div>
         </section>
 
@@ -144,7 +136,7 @@ export const LoginGate: React.FC<LoginGateProps> = React.memo(({
             </button>
           </div>
           <button type="button" className="lnk" data-start="true" onClick={onPlayOffline}>
-            <Zap size={14} color="#ffc23d" />
+            <Zap size={14} color="var(--gold)" />
             <span>Play offline (no leaderboard, no gifting)</span>
           </button>
           {authMsg && <small className={isBusyMsg ? 'dim' : 'bad'}>{authMsg}</small>}
