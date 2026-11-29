@@ -6147,6 +6147,7 @@ export default function App() {
             state={state}
             graphics={graphicsSettings}
             tradeTier={tradeTier}
+            rankPosition={rankPosition}
             serverOffsetMs={serverOffsetMs}
             showCity={tab === 'build'}
             hidden={tab !== 'build'}
@@ -6157,6 +6158,7 @@ export default function App() {
             landmarkFocusRequest={landmarkFocusRequest}
             onCollectTax={handleCollectTax}
             onActivateGemBoost={handleActivateGemBoost}
+            onNavigateTab={setTab}
             onSelectBuilding={handleSelectBuilding}
             onBuyBuilding={handleBuyBuilding}
             onUpgradeBuilding={handleUpgradeBuilding}
@@ -6190,7 +6192,18 @@ export default function App() {
                 />
               )}
               {tab === 'gov' && (
-                <Suspense fallback={<div className="tab-loading">Loading Governance…</div>}>
+                <Suspense
+                  fallback={
+                    <div className="tab-loading" role="status">
+                      <div className="tab-loading-skel" aria-hidden="true">
+                        <span />
+                        <span />
+                        <span />
+                      </div>
+                      <span>Loading Governance…</span>
+                    </div>
+                  }
+                >
                   <GovtTab
                     state={state}
                     subTab={govtSubTab}
@@ -6220,7 +6233,18 @@ export default function App() {
                 </Suspense>
               )}
               {tab === 'policy' && (
-                <Suspense fallback={<div className="tab-loading">Loading Policies…</div>}>
+                <Suspense
+                  fallback={
+                    <div className="tab-loading" role="status">
+                      <div className="tab-loading-skel" aria-hidden="true">
+                        <span />
+                        <span />
+                        <span />
+                      </div>
+                      <span>Loading Policies…</span>
+                    </div>
+                  }
+                >
                   <PolicyTab
                     state={state}
                     uid={uid}
@@ -6235,7 +6259,18 @@ export default function App() {
                 </Suspense>
               )}
               {tab === 'rivals' && (
-                <Suspense fallback={<div className="tab-loading">Loading Players…</div>}>
+                <Suspense
+                  fallback={
+                    <div className="tab-loading" role="status">
+                      <div className="tab-loading-skel" aria-hidden="true">
+                        <span />
+                        <span />
+                        <span />
+                      </div>
+                      <span>Loading Players…</span>
+                    </div>
+                  }
+                >
                   <PlayersTab
                     state={state}
                     uid={uid}
@@ -6260,7 +6295,18 @@ export default function App() {
                 </Suspense>
               )}
               {tab === 'stickers' && (
-                <Suspense fallback={<div className="tab-loading">Loading Stickers…</div>}>
+                <Suspense
+                  fallback={
+                    <div className="tab-loading" role="status">
+                      <div className="tab-loading-skel" aria-hidden="true">
+                        <span />
+                        <span />
+                        <span />
+                      </div>
+                      <span>Loading Stickers…</span>
+                    </div>
+                  }
+                >
                   <StickersTab
                     state={state}
                     serverOffsetMs={serverOffsetMs}
@@ -6272,7 +6318,18 @@ export default function App() {
                 </Suspense>
               )}
               {tab === 'trade' && (
-                <Suspense fallback={<div className="tab-loading">Loading Gifting…</div>}>
+                <Suspense
+                  fallback={
+                    <div className="tab-loading" role="status">
+                      <div className="tab-loading-skel" aria-hidden="true">
+                        <span />
+                        <span />
+                        <span />
+                      </div>
+                      <span>Loading Gifting…</span>
+                    </div>
+                  }
+                >
                   <GiftsTab
                     uid={uid}
                     ready={cloudReady}
@@ -6293,7 +6350,18 @@ export default function App() {
                 </Suspense>
               )}
               {tab === 'quest' && (
-                <Suspense fallback={<div className="tab-loading">Loading Rewards…</div>}>
+                <Suspense
+                  fallback={
+                    <div className="tab-loading" role="status">
+                      <div className="tab-loading-skel" aria-hidden="true">
+                        <span />
+                        <span />
+                        <span />
+                      </div>
+                      <span>Loading Rewards…</span>
+                    </div>
+                  }
+                >
                   <QuestsTab
                     state={state}
                     dayKey={dayKey}
@@ -6310,7 +6378,18 @@ export default function App() {
                 </Suspense>
               )}
               {tab === 'shop' && (
-                <Suspense fallback={<div className="tab-loading">Loading Shop…</div>}>
+                <Suspense
+                  fallback={
+                    <div className="tab-loading" role="status">
+                      <div className="tab-loading-skel" aria-hidden="true">
+                        <span />
+                        <span />
+                        <span />
+                      </div>
+                      <span>Loading Shop…</span>
+                    </div>
+                  }
+                >
                   <ShopTab
                     state={state}
                     subTab={shopSubTab}

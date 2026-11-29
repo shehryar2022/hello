@@ -171,7 +171,7 @@ export const RewardsDashboard = memo(function RewardsDashboard({
                 ) : isAvail ? (
                   <button
                     type="button"
-                    className="btn sm mint"
+                    className="btn sm mint btn-glow"
                     disabled={!onClaimDailySlot}
                     onClick={(e) => onClaimDailySlot?.(e)}
                   >
@@ -257,7 +257,7 @@ export const RewardsDashboard = memo(function RewardsDashboard({
                 ) : (
                   <button
                     type="button"
-                    className={`btn sm ${ready ? 'mint' : 'no'}`}
+                    className={`btn sm ${ready ? 'mint btn-glow' : 'no'}`}
                     disabled={!ready || !onClaimDailyQuest}
                     onClick={(e) => onClaimDailyQuest?.(def.id, e)}
                   >
@@ -337,7 +337,7 @@ export const RewardsDashboard = memo(function RewardsDashboard({
                 ) : (
                   <button
                     type="button"
-                    className={`btn sm ${isReady ? 'gold' : 'no'}`}
+                    className={`btn sm ${isReady ? 'gold btn-glow' : 'no'}`}
                     disabled={!isReady || !onClaimWeekly}
                     onClick={(e) => onClaimWeekly?.(w.id, e)}
                   >
@@ -420,7 +420,7 @@ export const RewardsDashboard = memo(function RewardsDashboard({
                 ) : (
                   <button
                     type="button"
-                    className={`btn sm ${isReady ? 'gold' : 'no'}`}
+                    className={`btn sm ${isReady ? 'gold btn-glow' : 'no'}`}
                     disabled={!isReady || !onClaimAchievement}
                     onClick={(e) => onClaimAchievement?.(a.id, e)}
                   >
@@ -482,7 +482,7 @@ export const RewardsDashboard = memo(function RewardsDashboard({
                 ) : (
                   <button
                     type="button"
-                    className={`btn sm ${isReady ? 'gold' : 'no'}`}
+                    className={`btn sm ${isReady ? 'gold btn-glow' : 'no'}`}
                     disabled={!isReady || !onClaimChallenge}
                     onClick={(e) => onClaimChallenge?.(c.id, e)}
                   >
@@ -532,7 +532,7 @@ export const RewardsDashboard = memo(function RewardsDashboard({
                 ) : (
                   <button
                     type="button"
-                    className={`btn sm ${isReady ? 'gold' : 'no'}`}
+                    className={`btn sm ${isReady ? 'gold btn-glow' : 'no'}`}
                     disabled={!isReady}
                     onClick={(e) => onClaimMilestone(m.id, e)}
                   >

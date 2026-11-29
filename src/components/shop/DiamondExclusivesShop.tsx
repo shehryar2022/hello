@@ -1014,7 +1014,7 @@ export const DiamondExclusivesShop = memo(function DiamondExclusivesShop({
               <div className="acts">
                 <button
                   type="button"
-                  className="btn gold"
+                  className={`btn gold btn-glow${isPurchasing ? ' is-loading' : ''}`}
                   disabled={isPurchasing}
                   data-testid="dx-confirm-buy-btn"
                   onClick={handleConfirmPurchase}

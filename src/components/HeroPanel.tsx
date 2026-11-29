@@ -1,6 +1,7 @@
 import React, { memo, useMemo } from 'react';
-import { GDP_TARGET } from '../game/constants';
+import { GDP_TARGET, MAX_RANK, RANKS } from '../game/constants';
 import {
+  MILESTONES,
   computeEconomySnapshot,
   formatNumber,
   getActiveShopIncomeBooster,
@@ -15,22 +16,27 @@ import type {
   GameState,
   GraphicsSettings,
   RuntimePerfStats,
+  TabId,
 } from '../game/types';
 import { City3D } from './City3D';
 import { CosmeticCardWrap } from './CosmeticIdentity';
-import { AnimatedNumber } from './ui';
+import { AnimatedNumber, ProgressIndicator } from './ui';
 import {
   Activity,
+  Award,
   Briefcase,
   CashCoinIcon,
+  ChevronRight,
   Coins,
   Flame,
   GemDiamondIcon,
   Home,
   Shield,
+  SlidersHorizontal,
   Smile,
   SubIcon,
   TrendingUp,
+  Trophy,
   Users,
   Vote,
   Zap,
@@ -40,6 +46,7 @@ interface HeroPanelProps {
   state: GameState;
   graphics: GraphicsSettings;
   tradeTier: number;
+  rankPosition?: number;
   serverOffsetMs?: number;
   showCity: boolean;
   hidden?: boolean;
@@ -51,6 +58,7 @@ interface HeroPanelProps {
   landmarkFocusRequest?: { id: string; seq: number } | null;
   onCollectTax: (e: React.MouseEvent<HTMLButtonElement>) => void;
   onActivateGemBoost: () => void;
+  onNavigateTab?: (tab: TabId) => void;
   onSelectBuilding: (id: string | null) => void;
   onBuyBuilding: (id: string, qty: 1 | 5) => void;
   onUpgradeBuilding: (id: string) => void;
@@ -65,6 +73,7 @@ export const HeroPanel: React.FC<HeroPanelProps> = memo(({
   state,
   graphics,
   tradeTier,
+  rankPosition = 1,
   serverOffsetMs = 0,
   showCity,
   hidden = false,
@@ -76,6 +85,7 @@ export const HeroPanel: React.FC<HeroPanelProps> = memo(({
   landmarkFocusRequest,
   onCollectTax,
   onActivateGemBoost,
+  onNavigateTab,
   onSelectBuilding,
   onBuyBuilding,
   onUpgradeBuilding,
@@ -98,11 +108,48 @@ export const HeroPanel: React.FC<HeroPanelProps> = memo(({
   const prodInfo = useMemo(() => getBoosterActivationInfo(state, 'prod_boost', now), [state, now]);
   const speedInfo = useMemo(() => getBoosterActivationInfo(state, 'build_speed_boost', now), [state, now]);
 
+  const nextGoal = useMemo(() => {
+    const nextMilestone = MILESTONES.find((m) => !state.milestones?.[m.id]);
+    if (nextMilestone) {
+      const cur = Math.max(0, nextMilestone.f(state, { rank: rankPosition }));
+      const pct = Math.max(0, Math.min(100, (cur / Math.max(1, nextMilestone.g)) * 100));
+      return {
+        label: 'Next Goal',
+        title: nextMilestone.t,
+        pct,
+        rewardLabel: `+${nextMilestone.r} Diamonds`,
+        targetTab: 'quest' as TabId,
+      };
+    }
+    const nextRankNum = Math.min(MAX_RANK, (state.rank || 1) + 1);
+    const nextRank = RANKS[nextRankNum] || RANKS[MAX_RANK];
+    const gdpPct = Math.max(0, Math.min(100, (snap.realGdp / Math.max(1, nextRank.minGdp)) * 100));
+    return {
+      label: 'Next Rank',
+      title: `Promote to ${nextRank.n}`,
+      pct: gdpPct,
+      rewardLabel: `+${nextRank.incomeBonusPct}% income`,
+      targetTab: 'shop' as TabId,
+    };
+  }, [state, rankPosition, snap.realGdp]);
+
+  const sparkBars = useMemo(() => {
+    const base = [
+      Math.min(100, Math.max(22, snap.energyRatio * 75)),
+      Math.min(100, Math.max(26, snap.housingRatio * 78)),
+      Math.min(100, Math.max(30, snap.publicSafetyScore)),
+      Math.min(100, Math.max(34, snap.employmentRate * 95)),
+      Math.min(100, Math.max(40, state.hap)),
+      Math.min(100, Math.max(48, Math.max(state.appr, perMin > 0 ? 78 : 48))),
+    ];
+    return base.map((h) => Math.round(h));
+  }, [snap.energyRatio, snap.housingRatio, snap.publicSafetyScore, snap.employmentRate, state.hap, state.appr, perMin]);
+
   const statItems = [
-    { icon: <Smile size={15} color="var(--mint)" />, label: 'Happiness', pct: state.hap, color: 'var(--mint)', text: `${Math.round(state.hap)}%` },
-    { icon: <Vote size={15} color="var(--cy)" />, label: 'Approval', pct: state.appr, color: 'var(--cy)', text: `${Math.round(state.appr)}%` },
-    { icon: <Users size={15} color="var(--vio)" />, label: 'Population', pct: Math.min(100, state.pop), color: 'var(--vio)', text: `${state.pop.toFixed(1)}M` },
-    { icon: <TrendingUp size={15} color="var(--gold)" />, label: 'Real GDP', pct: Math.min(100, (snap.realGdp / GDP_TARGET) * 100), color: 'var(--gold)', text: `₨ ${formatNumber(snap.realGdp)}` },
+    { icon: <Smile size={16} color="#ffffff" />, tone: 'mint', label: 'Happiness', pct: state.hap, color: 'var(--mint)', text: `${Math.round(state.hap)}%` },
+    { icon: <Vote size={16} color="#ffffff" />, tone: 'cy', label: 'Approval', pct: state.appr, color: 'var(--cy)', text: `${Math.round(state.appr)}%` },
+    { icon: <Users size={16} color="#ffffff" />, tone: 'vio', label: 'Population', pct: Math.min(100, state.pop), color: 'var(--vio)', text: `${state.pop.toFixed(1)}M` },
+    { icon: <TrendingUp size={16} color="#ffffff" />, tone: 'gold', label: 'Real GDP', pct: Math.min(100, (snap.realGdp / GDP_TARGET) * 100), color: 'var(--gold)', text: `₨ ${formatNumber(snap.realGdp)}` },
   ];
 
   return (
@@ -116,19 +163,62 @@ export const HeroPanel: React.FC<HeroPanelProps> = memo(({
         animationsEnabled={state.set?.anim !== 0 && !graphics.reducedMotion && graphics.uiEffectsEnabled !== false}
         className="card hero"
       >
-        <div className="inc">
-          <span className="lab">
-            <TrendingUp size={14} color="var(--mint)" />
-            National Income per minute
-          </span>
-          <div className="num">
-            <AnimatedNumber
-              value={perMin}
-              format={(val) => (val < 100 ? val.toFixed(1) : formatNumber(val))}
-              data-testid="income-per-min"
-            />
-            <em>/min</em>
+        <div className="hero-city-stage">
+          <City3D
+            state={state}
+            graphics={graphics}
+            visible={showCity}
+            tradeTier={tradeTier}
+            serverOffsetMs={serverOffsetMs}
+            selectedBuildingId={selectedBuildingId}
+            focusRequest={focusRequest}
+            previewLandmarkId={previewLandmarkId}
+            landmarkFocusRequest={landmarkFocusRequest}
+            onSelectBuilding={onSelectBuilding}
+            onBuyBuilding={onBuyBuilding}
+            onUpgradeBuilding={onUpgradeBuilding}
+            onDemolishBuilding={onDemolishBuilding}
+            onSetBuildingPolicy={onSetBuildingPolicy}
+            onChangeTimeMode={onChangeTimeMode}
+            onChangeWeather={onChangeWeather}
+            onPerfStats={onPerfStats}
+          />
+        </div>
+
+        <div className="inc hero-gdp-panel">
+          <div className="hero-gdp-main">
+            <div className="hero-gdp-copy">
+              <span className="lab">
+                <span className="icon-3d icon-3d--cy" aria-hidden="true">
+                  <TrendingUp size={15} color="#ffffff" />
+                </span>
+                <span>National Income / min</span>
+              </span>
+              <div className="num">
+                <AnimatedNumber
+                  value={perMin}
+                  format={(val) => (val < 100 ? val.toFixed(1) : formatNumber(val))}
+                  data-testid="income-per-min"
+                />
+                <em>/min</em>
+              </div>
+              <div className="hero-gdp-subline">
+                <span className="hero-gdp-tag">
+                  Real GDP <b>₨ {formatNumber(snap.realGdp)}</b>
+                </span>
+                <span className="hero-gdp-delta">
+                  {snap.net >= 0 ? '▲' : '▼'} ₨ {formatNumber(Math.abs(snap.net))}/s
+                </span>
+              </div>
+            </div>
+
+            <div className="hero-spark-bars" aria-hidden="true">
+              {sparkBars.map((h, i) => (
+                <span key={i} style={{ height: `${h}%` }} />
+              ))}
+            </div>
           </div>
+
           <small id="net">
             <span>
               <CashCoinIcon size={14} /> Tax Pool: ₨ {formatNumber(state.taxPool || 0)}
@@ -171,25 +261,53 @@ export const HeroPanel: React.FC<HeroPanelProps> = memo(({
           </small>
         </div>
 
-        <City3D
-          state={state}
-          graphics={graphics}
-          visible={showCity}
-          tradeTier={tradeTier}
-          serverOffsetMs={serverOffsetMs}
-          selectedBuildingId={selectedBuildingId}
-          focusRequest={focusRequest}
-          previewLandmarkId={previewLandmarkId}
-          landmarkFocusRequest={landmarkFocusRequest}
-          onSelectBuilding={onSelectBuilding}
-          onBuyBuilding={onBuyBuilding}
-          onUpgradeBuilding={onUpgradeBuilding}
-          onDemolishBuilding={onDemolishBuilding}
-          onSetBuildingPolicy={onSetBuildingPolicy}
-          onChangeTimeMode={onChangeTimeMode}
-          onChangeWeather={onChangeWeather}
-          onPerfStats={onPerfStats}
-        />
+        <div className="hero-goal-card">
+          <span className="icon-3d icon-3d--gold hero-goal-ic" aria-hidden="true">
+            <Trophy size={18} color="#4d2600" />
+          </span>
+          <div className="hero-goal-body">
+            <div className="hero-goal-head">
+              <b>{nextGoal.label}: {nextGoal.title}</b>
+              <small>{Math.round(nextGoal.pct)}%</small>
+            </div>
+            <ProgressIndicator value={nextGoal.pct} max={100} color="var(--mint)" height={8} />
+          </div>
+          {onNavigateTab && (
+            <button
+              type="button"
+              className="hero-goal-go"
+              title={`Open ${nextGoal.targetTab === 'quest' ? 'Rewards' : 'Shop'} (${nextGoal.rewardLabel})`}
+              aria-label={`Open ${nextGoal.targetTab === 'quest' ? 'Rewards' : 'Shop'}`}
+              onClick={() => onNavigateTab(nextGoal.targetTab)}
+            >
+              <ChevronRight size={16} />
+            </button>
+          )}
+        </div>
+
+        <div className="hero-acts">
+          <button type="button" className="btn gold collect btn-glow" id="col" onClick={onCollectTax}>
+            <CashCoinIcon size={20} />
+            <span>Collect tax (₨ {formatNumber(Math.floor(state.taxPool || 0))})</span>
+          </button>
+          <button
+            type="button"
+            className="btn sm"
+            id="bst"
+            disabled={state.gems < 5 || state.boost > 0}
+            onClick={onActivateGemBoost}
+          >
+            <Zap size={15} color="var(--gold)" />
+            {state.boost > 0 ? (
+              <span>Boost active ({Math.ceil(state.boost)}s)</span>
+            ) : (
+              <>
+                <span>Boost ×2 for 30s · 5</span>
+                <GemDiamondIcon size={14} />
+              </>
+            )}
+          </button>
+        </div>
 
         <div className="hero-macro">
           <div className="hero-macro-cell">
@@ -248,42 +366,41 @@ export const HeroPanel: React.FC<HeroPanelProps> = memo(({
           </div>
         </div>
 
-        <div className="hero-acts">
-          <button type="button" className="btn gold collect" id="col" onClick={onCollectTax}>
-            <CashCoinIcon size={20} />
-            <span>Collect tax (₨ {formatNumber(Math.floor(state.taxPool || 0))})</span>
-          </button>
-          <button
-            type="button"
-            className="btn sm"
-            id="bst"
-            disabled={state.gems < 5 || state.boost > 0}
-            onClick={onActivateGemBoost}
-          >
-            <Zap size={15} color="var(--gold)" />
-            {state.boost > 0 ? (
-              <span>Boost active ({Math.ceil(state.boost)}s)</span>
-            ) : (
-              <>
-                <span>Boost ×2 for 30s · 5</span>
-                <GemDiamondIcon size={14} />
-              </>
-            )}
-          </button>
-        </div>
+        {onNavigateTab && (
+          <div className="hero-quick-actions" aria-label="Quick navigation">
+            <button type="button" className="quick-tile" onClick={() => onNavigateTab('policy')}>
+              <span className="icon-3d icon-3d--blue" aria-hidden="true">
+                <SlidersHorizontal size={14} color="#ffffff" />
+              </span>
+              <span>Manage Taxes</span>
+            </button>
+            <button type="button" className="quick-tile" onClick={() => onNavigateTab('rivals')}>
+              <span className="icon-3d icon-3d--gold" aria-hidden="true">
+                <Trophy size={14} color="#4d2600" />
+              </span>
+              <span>Rankings</span>
+            </button>
+            <button type="button" className="quick-tile" onClick={() => onNavigateTab('quest')}>
+              <span className="icon-3d icon-3d--mint" aria-hidden="true">
+                <Award size={14} color="#ffffff" />
+              </span>
+              <span>Rewards</span>
+            </button>
+          </div>
+        )}
       </CosmeticCardWrap>
 
       <div className="card stats" id="stats">
         {statItems.map((item) => (
           <div key={item.label} className="st">
             <span className="ic">
-              {item.icon}
+              <span className={`icon-3d icon-3d--${item.tone}`} aria-hidden="true">
+                {item.icon}
+              </span>
               <span>{item.label}</span>
             </span>
             <b>{item.text}</b>
-            <div className="bar">
-              <i style={{ width: `${Math.max(0, Math.min(100, item.pct))}%`, '--c': item.color } as React.CSSProperties} />
-            </div>
+            <ProgressIndicator value={item.pct} max={100} color={item.color} />
           </div>
         ))}
       </div>

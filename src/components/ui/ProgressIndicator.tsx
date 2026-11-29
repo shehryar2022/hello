@@ -6,6 +6,7 @@ interface ProgressIndicatorProps {
   max?: number;
   color?: string;
   height?: number;
+  animated?: boolean;
   className?: string;
 }
 
@@ -14,12 +15,13 @@ export const ProgressIndicator: React.FC<ProgressIndicatorProps> = ({
   max = 100,
   color = 'var(--cy)',
   height,
+  animated = true,
   className = '',
 }) => {
   const pct = clampPct(value, max);
   return (
     <div
-      className={`bar ${className}`.trim()}
+      className={`bar ui-progress ${animated ? 'ui-progress--animated' : ''} ${className}`.trim()}
       style={height ? { height } : undefined}
       role="progressbar"
       aria-valuenow={Math.round(pct)}

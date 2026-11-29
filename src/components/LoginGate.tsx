@@ -128,14 +128,14 @@ export const LoginGate: React.FC<LoginGateProps> = React.memo(({
             </button>
             <button
               type="button"
-              className="btn sm mint"
+              className="btn sm mint btn-glow"
               disabled={isBusyMsg}
               onClick={() => void onEmailAuth(email, password, true)}
             >
               Register
             </button>
           </div>
-          <button type="button" className="lnk" data-start="true" onClick={onPlayOffline}>
+          <button type="button" className="lnk gate-offline-btn" data-start="true" onClick={onPlayOffline}>
             <Zap size={14} color="var(--gold)" />
             <span>Play offline (no leaderboard, no gifting)</span>
           </button>

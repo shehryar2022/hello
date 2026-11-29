@@ -509,7 +509,11 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = memo(({
           </div>
 
           <div className="acts" style={{ marginTop: 10 }}>
-            <button type="submit" className="btn gold" disabled={busy || !status?.ok}>
+            <button
+              type="submit"
+              className={`btn gold${status?.ok ? ' btn-glow' : ''}${busy ? ' is-loading' : ''}`}
+              disabled={busy || !status?.ok}
+            >
               {busy ? 'Creating…' : 'Start Ruling'}
             </button>
             <button type="button" className="lnk" onClick={onSignOut}>

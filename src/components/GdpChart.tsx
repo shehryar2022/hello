@@ -132,7 +132,7 @@ export const GdpChart: React.FC<GdpChartProps> = memo(({ history, currentGdp }) 
     ctx.stroke();
 
     const label = `₨ ${formatNumber(h[s])}`;
-    ctx.font = `700 ${12 * dpr}px Outfit, system-ui, sans-serif`;
+    ctx.font = `700 ${12 * dpr}px Fredoka, system-ui, sans-serif`;
     const tw = ctx.measureText(label).width + 20 * dpr;
     const th = 26 * dpr;
     const bx = Math.min(w - tw - 4 * dpr, Math.max(4 * dpr, px - tw / 2));

@@ -412,7 +412,7 @@ export const GiftTableModal: React.FC<GiftTableModalProps> = ({
                 </button>
                 <button
                   type="button"
-                  className="btn sm mint"
+                  className={`btn sm mint btn-glow${busy ? ' is-loading' : ''}`}
                   disabled={busy}
                   onClick={() => void handleConfirmSend()}
                 >
@@ -443,7 +443,7 @@ export const GiftTableModal: React.FC<GiftTableModalProps> = ({
               </div>
               <button
                 type="button"
-                className="btn mint bc"
+                className={`btn mint bc${totalSummary ? ' btn-glow' : ''}`}
                 disabled={!totalSummary}
                 onClick={() => setConfirming(true)}
               >
@@ -481,7 +481,7 @@ export const GiftTableModal: React.FC<GiftTableModalProps> = ({
                 </button>
                 <button
                   type="button"
-                  className="btn mint bc"
+                  className={`btn mint bc btn-glow${busy ? ' is-loading' : ''}`}
                   disabled={busy}
                   onClick={async () => {
                     setBusy(true);

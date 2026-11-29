@@ -430,7 +430,7 @@ export const PolicyTab: React.FC<PolicyTabProps> = memo(({
             )}
             <button
               type="button"
-              className={`btn sm ${commitCheck.ok ? 'mint' : 'no'}`}
+              className={`btn sm ${commitCheck.ok ? 'mint btn-glow' : 'no'}`}
               disabled={!commitCheck.ok}
               title={commitCheck.reason}
               onClick={handleCommit}

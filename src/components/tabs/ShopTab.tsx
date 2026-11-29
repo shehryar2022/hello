@@ -313,7 +313,7 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
                   ) : (
                     <button
                       type="button"
-                      className={`btn sm ${elig.eligible ? 'gold' : 'no'}`}
+                      className={`btn sm ${elig.eligible ? 'gold btn-glow' : 'no'}`}
                       disabled={!elig.eligible}
                       title={elig.reason}
                       onClick={(e) => onBuyRank(r.id, e)}
@@ -388,7 +388,7 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
                   </span>
                   <button
                     type="button"
-                    className={`btn sm ${canClaimDaily ? 'gold' : 'no'}`}
+                    className={`btn sm ${canClaimDaily ? 'gold btn-glow' : 'no'}`}
                     disabled={!canClaimDaily}
                     onClick={onClaimSubDaily}
                   >
