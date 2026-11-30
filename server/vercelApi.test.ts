@@ -3,23 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Readable } from 'node:stream';
-import friendRequestHandler from '../api/social/friend-request';
-import removeFriendHandler from '../api/social/remove-friend';
-import blockHandler from '../api/social/block';
-import reportHandler from '../api/social/report';
-import sendDmHandler from '../api/social/send-dm';
-import markDmReadHandler from '../api/social/mark-dm-read';
-import checkStreaksHandler from '../api/social/check-streaks';
+import economyActionHandler from '../api/economy/[action]';
 import avatarUpsertHandler from '../api/profile/avatar';
 import avatarGetHandler from '../api/profile/avatar/[uid]';
-import promoteRankHandler from '../api/economy/promote-rank';
-import purchaseCosmeticHandler from '../api/economy/purchase-cosmetic';
-import purchaseBundleHandler from '../api/economy/purchase-bundle';
-import claimRewardHandler from '../api/economy/claim-reward';
-import purchaseSubscriptionHandler from '../api/economy/purchase-subscription';
-import purchaseQueueSubscriptionHandler from '../api/economy/purchase-queue-subscription';
-import purchaseBoosterHandler from '../api/economy/purchase-booster';
-import purchaseStickerHandler from '../api/economy/purchase-sticker';
 import { readJsonBody, type ApiRequest, type ApiResponse } from './httpHelpers';
 
 interface MockResponseState {
@@ -78,71 +64,123 @@ function createMockReqRes(options: {
   return { req: stream, res, out };
 }
 
-test('all expected Vercel /api serverless route files exist', () => {
+function listFilesRecursive(dir: string): string[] {
+  const out: string[] = [];
+  if (!fs.existsSync(dir)) return out;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      out.push(...listFilesRecursive(full));
+    } else if (entry.isFile()) {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
+test('Vercel Hobby Serverless Function count is <= 12 and matches consolidated /api layout', () => {
+  const apiRoot = path.resolve(process.cwd(), 'api');
+  const actualRelFiles = listFilesRecursive(apiRoot)
+    .map((f) => path.relative(process.cwd(), f).replace(/\\/g, '/'))
+    .sort();
+
   const expectedFiles = [
+    'api/economy/[action].ts',
     'api/profile/avatar.ts',
     'api/profile/avatar/[uid].ts',
-    'api/social/friend-request.ts',
-    'api/social/remove-friend.ts',
-    'api/social/block.ts',
-    'api/social/report.ts',
-    'api/social/send-dm.ts',
-    'api/social/mark-dm-read.ts',
-    'api/social/check-streaks.ts',
-    'api/economy/promote-rank.ts',
-    'api/economy/purchase-cosmetic.ts',
-    'api/economy/purchase-bundle.ts',
-    'api/economy/claim-reward.ts',
-    'api/economy/purchase-subscription.ts',
-    'api/economy/purchase-queue-subscription.ts',
-    'api/economy/purchase-booster.ts',
-    'api/economy/purchase-sticker.ts',
+  ].sort();
+
+  assert.equal(
+    actualRelFiles.length <= 12,
+    true,
+    `Vercel Hobby plan allows max 12 Serverless Functions, found ${actualRelFiles.length}: ${actualRelFiles.join(', ')}`,
+  );
+  assert.deepEqual(actualRelFiles, expectedFiles);
+});
+
+test('POST /api/economy/* handles all 8 consolidated economy routes (OPTIONS, 401 unauthenticated, 405 wrong method)', async () => {
+  const economyActions = [
+    'promote-rank',
+    'purchase-cosmetic',
+    'purchase-bundle',
+    'claim-reward',
+    'purchase-subscription',
+    'purchase-queue-subscription',
+    'purchase-booster',
+    'purchase-sticker',
   ];
-  for (const rel of expectedFiles) {
-    assert.equal(fs.existsSync(path.resolve(process.cwd(), rel)), true, `Missing serverless endpoint: ${rel}`);
+
+  for (const action of economyActions) {
+    const url = `/api/economy/${action}`;
+
+    const preflight = createMockReqRes({
+      method: 'OPTIONS',
+      url,
+      query: { action },
+      headers: { origin: 'https://countryeconomysimulator.vercel.app' },
+    });
+    await economyActionHandler(preflight.req, preflight.res);
+    assert.equal(preflight.out.statusCode, 204, `${url} OPTIONS should return 204`);
+    assert.equal(
+      preflight.out.headers['access-control-allow-origin'],
+      'https://countryeconomysimulator.vercel.app',
+    );
+
+    const unauth = createMockReqRes({
+      method: 'POST',
+      url,
+      body: { sid: 's1' },
+    });
+    await economyActionHandler(unauth.req, unauth.res);
+    assert.equal(unauth.out.statusCode, 401, `${url} should return 401 without Bearer token`);
+    assert.match(unauth.out.headers['content-type'] || '', /application\/json/);
+    assert.equal(JSON.parse(unauth.out.body).ok, false);
+
+    const wrongMethod = createMockReqRes({
+      method: 'GET',
+      url,
+      query: { action },
+    });
+    await economyActionHandler(wrongMethod.req, wrongMethod.res);
+    assert.equal(wrongMethod.out.statusCode, 405, `${url} should return 405 for GET`);
+    assert.match(wrongMethod.out.headers['content-type'] || '', /application\/json/);
+    assert.equal(JSON.parse(wrongMethod.out.body).ok, false);
   }
 });
 
-test('POST /api/social/friend-request responds to OPTIONS and returns JSON 401 when unauthenticated', async () => {
-  const preflight = createMockReqRes({
+test('unknown /api/economy/* action returns JSON 404 and handles OPTIONS cleanly', async () => {
+  const pre = createMockReqRes({
     method: 'OPTIONS',
-    url: '/api/social/friend-request',
+    url: '/api/economy/nonexistent-action',
+    query: { action: 'nonexistent-action' },
     headers: { origin: 'https://countryeconomysimulator.vercel.app' },
   });
-  await friendRequestHandler(preflight.req, preflight.res);
-  assert.equal(preflight.out.statusCode, 204);
-  assert.equal(
-    preflight.out.headers['access-control-allow-origin'],
-    'https://countryeconomysimulator.vercel.app',
-  );
+  await economyActionHandler(pre.req, pre.res);
+  assert.equal(pre.out.statusCode, 204);
 
-  for (const action of ['send', 'accept', 'reject', 'cancel'] as const) {
-    const { req, res, out } = createMockReqRes({
-      method: 'POST',
-      url: '/api/social/friend-request',
-      body: { action, targetUid: 'peer_uid_123' },
-    });
-    await friendRequestHandler(req, res);
-    assert.equal(out.statusCode, 401);
-    assert.match(out.headers['content-type'] || '', /application\/json/);
-    const json = JSON.parse(out.body) as { ok?: boolean; error?: string };
-    assert.equal(json.ok, false);
-    assert.ok(json.error);
-  }
-});
-
-test('POST /api/economy/promote-rank returns JSON 401 when unauthenticated', async () => {
-  const { req, res, out } = createMockReqRes({
+  const missing = createMockReqRes({
     method: 'POST',
-    url: '/api/economy/promote-rank',
-    body: { targetRank: 2, sid: 's1' },
+    url: '/api/economy/nonexistent-action',
+    body: {},
   });
-  await promoteRankHandler(req, res);
-  assert.equal(out.statusCode, 401);
-  assert.match(out.headers['content-type'] || '', /application\/json/);
+  await economyActionHandler(missing.req, missing.res);
+  assert.equal(missing.out.statusCode, 404);
+  assert.match(missing.out.headers['content-type'] || '', /application\/json/);
+  assert.equal(JSON.parse(missing.out.body).code, 'API_NOT_FOUND');
+
+  // Guard against prototype lookup bypass (e.g. "constructor" / "toString")
+  const protoCall = createMockReqRes({
+    method: 'POST',
+    url: '/api/economy/constructor',
+    query: { action: 'constructor' },
+    body: {},
+  });
+  await economyActionHandler(protoCall.req, protoCall.res);
+  assert.equal(protoCall.out.statusCode, 404);
+  assert.equal(JSON.parse(protoCall.out.body).code, 'API_NOT_FOUND');
 });
 
-test('/api/profile/avatar and /api/profile/avatar/[uid] handle GET/HEAD/OPTIONS/POST cleanly', async () => {
+test('/api/profile/avatar and /api/profile/avatar/[uid] handle GET/HEAD/OPTIONS/POST/DELETE cleanly', async () => {
   const pre = createMockReqRes({
     method: 'OPTIONS',
     url: '/api/profile/avatar/player_demo_1',
@@ -175,57 +213,33 @@ test('/api/profile/avatar and /api/profile/avatar/[uid] handle GET/HEAD/OPTIONS/
   await avatarUpsertHandler(postUnauth.req, postUnauth.res);
   assert.equal(postUnauth.out.statusCode, 401);
   assert.match(postUnauth.out.headers['content-type'] || '', /application\/json/);
+
+  const delUnauth = createMockReqRes({
+    method: 'DELETE',
+    url: '/api/profile/avatar',
+  });
+  await avatarUpsertHandler(delUnauth.req, delUnauth.res);
+  assert.equal(delUnauth.out.statusCode, 401);
+  assert.match(delUnauth.out.headers['content-type'] || '', /application\/json/);
 });
 
 test('readJsonBody parses Buffer, string, and object bodies consistently', async () => {
   const bufReq = createMockReqRes({
     method: 'POST',
-    url: '/api/social/friend-request',
-    body: Buffer.from(JSON.stringify({ action: 'send', targetUid: 'u2' }), 'utf8'),
+    url: '/api/economy/promote-rank',
+    body: Buffer.from(JSON.stringify({ targetRank: 2, sid: 's1' }), 'utf8'),
   }).req;
-  assert.deepEqual(await readJsonBody(bufReq), { action: 'send', targetUid: 'u2' });
+  assert.deepEqual(await readJsonBody(bufReq), { targetRank: 2, sid: 's1' });
 
   const strReq = createMockReqRes({
     method: 'POST',
-    url: '/api/social/friend-request',
-    body: JSON.stringify({ action: 'accept', requestId: 'r1' }),
+    url: '/api/economy/promote-rank',
+    body: JSON.stringify({ targetRank: 3, sid: 's2' }),
   }).req;
-  assert.deepEqual(await readJsonBody(strReq), { action: 'accept', requestId: 'r1' });
+  assert.deepEqual(await readJsonBody(strReq), { targetRank: 3, sid: 's2' });
 });
 
-test('all 17 Vercel POST /api/* endpoints return JSON 401 unauthenticated and JSON 405 on unsupported methods', async () => {
-  const postRoutes: Array<{ url: string; handler: (req: ApiRequest, res: ApiResponse) => Promise<void> | void }> = [
-    { url: '/api/social/friend-request', handler: friendRequestHandler },
-    { url: '/api/social/remove-friend', handler: removeFriendHandler },
-    { url: '/api/social/block', handler: blockHandler },
-    { url: '/api/social/report', handler: reportHandler },
-    { url: '/api/social/send-dm', handler: sendDmHandler },
-    { url: '/api/social/mark-dm-read', handler: markDmReadHandler },
-    { url: '/api/social/check-streaks', handler: checkStreaksHandler },
-    { url: '/api/economy/promote-rank', handler: promoteRankHandler },
-    { url: '/api/economy/purchase-cosmetic', handler: purchaseCosmeticHandler },
-    { url: '/api/economy/purchase-bundle', handler: purchaseBundleHandler },
-    { url: '/api/economy/claim-reward', handler: claimRewardHandler },
-    { url: '/api/economy/purchase-subscription', handler: purchaseSubscriptionHandler },
-    { url: '/api/economy/purchase-queue-subscription', handler: purchaseQueueSubscriptionHandler },
-    { url: '/api/economy/purchase-booster', handler: purchaseBoosterHandler },
-    { url: '/api/economy/purchase-sticker', handler: purchaseStickerHandler },
-  ];
-
-  for (const route of postRoutes) {
-    const unauth = createMockReqRes({ method: 'POST', url: route.url, body: {} });
-    await route.handler(unauth.req, unauth.res);
-    assert.equal(unauth.out.statusCode, 401, `${route.url} should return 401 without Bearer token`);
-    assert.match(unauth.out.headers['content-type'] || '', /application\/json/);
-    assert.equal(JSON.parse(unauth.out.body).ok, false);
-
-    const wrongMethod = createMockReqRes({ method: 'GET', url: route.url });
-    await route.handler(wrongMethod.req, wrongMethod.res);
-    assert.equal(wrongMethod.out.statusCode, 405, `${route.url} should return 405 for GET`);
-    assert.match(wrongMethod.out.headers['content-type'] || '', /application\/json/);
-    assert.equal(JSON.parse(wrongMethod.out.body).ok, false);
-  }
-
+test('vercel.json excludes /api routes from SPA fallback rewrite', () => {
   const vercelCfg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'vercel.json'), 'utf8')) as {
     rewrites?: Array<{ source?: string; destination?: string }>;
   };
