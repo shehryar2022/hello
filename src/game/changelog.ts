@@ -17,12 +17,63 @@ export interface ChangelogEntry {
   sections: ChangelogSection[];
 }
 
-export const CURRENT_APP_VERSION = '2.3';
+export const CURRENT_APP_VERSION = '2.3.1';
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
-    version: '2.3',
+    version: '2.3.1',
     badgeLabel: 'New',
+    title: 'Patch Update v2.3.1',
+    summary: 'Reliability and performance maintenance patch for friend requests, live profile photo sync, unread DM/bell badges, peer listeners, and mobile scrolling.',
+    releaseDate: 'Nov 30, 2026',
+    sections: [
+      {
+        category: 'fixes',
+        title: 'Bug Fixes',
+        items: [
+          {
+            id: 'v231-friend-readd',
+            title: 'Friend Request Re-Send After Unfriend',
+            description:
+              'Fixed permission-denied errors when re-sending friend requests after unfriending or across reversed sender directions on shared pair requests.',
+          },
+          {
+            id: 'v231-avatar-live-sync',
+            title: 'Live Profile Photos & Own Profile Stats Sync',
+            description:
+              'Prevented stale message/notification snapshot URLs from overwriting live avatars, prioritized real-time peer listeners over periodic leaderboard snapshots, and synced live GDP, balance, rank, and building counts when opening your own profile.',
+          },
+          {
+            id: 'v231-dm-unread-bell',
+            title: 'Unread DM Count & Notification Bell Sync',
+            description:
+              'Excluded blocked players from unread DM badge counts, added in-flight read-receipt deduplication, and synced DM notification bell items as read when opening a conversation.',
+          },
+        ],
+      },
+      {
+        category: 'improvements',
+        title: 'Performance & Mobile Stability',
+        items: [
+          {
+            id: 'v231-peer-listeners',
+            title: 'Stable Social Peer Listeners',
+            description:
+              'Decoupled focused profile and DM peer listeners from the persistent social pool so opening a player profile or chat no longer restarts all active peer listeners.',
+          },
+          {
+            id: 'v231-mobile-scroll',
+            title: 'Smoother Mobile Scrolling & Sticky Layouts',
+            description:
+              'Replaced body horizontal overflow trapping with clip overflow, added touch scroll containment and dvh bounds to modals and DM lists, and reduced unnecessary reward summary recalculations.',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    version: '2.3',
+    badgeLabel: 'Archive',
     title: 'Game Update v2.3',
     summary: 'Free-tier Spark realtime Friends & Chat, Firebase Storage avatar uploads with cross-account live sync, top-center NEW MESSAGE! DM popups, and responsive performance upgrades.',
     releaseDate: 'Nov 30, 2026',

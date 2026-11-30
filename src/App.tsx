@@ -554,6 +554,8 @@ export default function App() {
   const [notifsOpen, setNotifsOpen] = useState(false);
   const [avatarModalOpen, setAvatarModalOpen] = useState(false);
   const [ownAvatarUrl, setOwnAvatarUrl] = useState<string | null>(null);
+  const ownAvatarUrlRef = useRef<string | null>(null);
+  ownAvatarUrlRef.current = ownAvatarUrl;
   const [profileView, setProfileView] = useState<PlayerProfile | null>(null);
 
   useEffect(() => {
@@ -659,6 +661,7 @@ export default function App() {
   const projPrevTickMsRef = useRef<Record<string, number>>({});
   const settlingTradesRef = useRef<boolean>(false);
   const markingNotifIdsRef = useRef<Set<string>>(new Set());
+  const markDmInflightRef = useRef<Set<string>>(new Set());
   const seenNotifIdsRef = useRef<Set<string>>(new Set());
   const notifsInitializedRef = useRef<boolean>(false);
   const socialToastTimersRef = useRef<Map<string, number>>(new Map());
@@ -1479,6 +1482,7 @@ export default function App() {
       projLastSyncRef.current = {};
       projPrevTickMsRef.current = {};
       markingNotifIdsRef.current.clear();
+      markDmInflightRef.current.clear();
       seenNotifIdsRef.current.clear();
       notifsInitializedRef.current = false;
       socialToastTimersRef.current.forEach((tId) => window.clearTimeout(tId));
@@ -6082,11 +6086,38 @@ export default function App() {
 
     const boundedLevel = getPlayerLevelInfo(cur).level;
     if (uidRef.current && pubProfileRef.current) {
+      const liveBuildings = Object.values(cur.b || {}).reduce((a, b) => a + b, 0);
       setProfileView({
         ...pubProfileRef.current,
+        countryCode: cur.country?.[0] || pubProfileRef.current.countryCode,
+        countryName: cur.country?.[1] || pubProfileRef.current.countryName,
+        gdp: calculateGdp(cur),
+        cash: cur.cash,
+        gems: cur.gems,
+        rank: cur.rank,
         level: boundedLevel,
+        eqStk: cur.eqStk || '',
+        cosFrame: cur.cosEq?.frame || '',
+        cosNameFx: cur.cosEq?.nameEffect || '',
+        cosBadge: cur.cosEq?.badge || '',
+        cosAnim: cur.cosEq?.anim || '',
+        avatarUrl:
+          ownAvatarUrlRef.current !== null
+            ? ownAvatarUrlRef.current
+            : pubProfileRef.current.avatarUrl,
         subTier: liveSubTier,
         subExp: liveSubExp,
+        stats: {
+          ...(pubProfileRef.current.stats || {
+            buildings: 0,
+            completedTrades: 0,
+            tradesSent: 0,
+            tradesReceived: 0,
+            cashTraded: 0,
+            gemsTraded: 0,
+          }),
+          buildings: liveBuildings,
+        },
       });
     } else {
       setProfileView({
@@ -6122,7 +6153,9 @@ export default function App() {
     async (targetUid: string) => {
       const capturedUid = uidRef.current;
       const capturedSeq = authSeqRef.current;
-      const cached = leaderboardRef.current.find((p) => p.id === targetUid);
+      const cached =
+        peerProfilesRef.current[targetUid] ||
+        leaderboardRef.current.find((p) => p.id === targetUid);
       if (cached) {
         setProfileView(cached);
         return;
@@ -6145,7 +6178,10 @@ export default function App() {
     async (targetUid: string) => {
       const capturedUid = uidRef.current;
       const capturedSeq = authSeqRef.current;
-      let target = leaderboardRef.current.find((p) => p.id === targetUid) || null;
+      let target: PlayerProfile | null =
+        peerProfilesRef.current[targetUid] ||
+        leaderboardRef.current.find((p) => p.id === targetUid) ||
+        null;
       if (!target) {
         target = await fetchPlayerProfile(targetUid).catch((err) => {
           recordFirestoreError(err, OperationType.GET, `players/${targetUid}`);
@@ -6385,13 +6421,37 @@ export default function App() {
   const handleMarkDmRead = useCallback((targetUid: string, unreadIds?: string[]) => {
     const currentUid = uidRef.current;
     if (!currentUid || !targetUid) return;
-    const unreadMsgs =
-      unreadIds && unreadIds.length > 0
-        ? dmMessagesRef.current.filter((m) => unreadIds.includes(m.id))
-        : dmMessagesRef.current.filter(
-            (m) => m.from === targetUid && !m.readBy?.[currentUid] && m.status !== 'read',
-          );
-    void markDmThreadReadOnline(targetUid, unreadMsgs);
+    if (!markDmInflightRef.current.has(targetUid)) {
+      const unreadMsgs =
+        unreadIds && unreadIds.length > 0
+          ? dmMessagesRef.current.filter((m) => unreadIds.includes(m.id))
+          : dmMessagesRef.current.filter(
+              (m) => m.from === targetUid && !m.readBy?.[currentUid] && m.status !== 'read',
+            );
+      markDmInflightRef.current.add(targetUid);
+      void markDmThreadReadOnline(targetUid, unreadMsgs)
+        .catch(() => null)
+        .finally(() => {
+          markDmInflightRef.current.delete(targetUid);
+        });
+    }
+    const matchingDmNotifIds = notificationsRef.current
+      .filter(
+        (n) =>
+          !n.read &&
+          n.type === 'dm' &&
+          n.from === targetUid &&
+          !markingNotifIdsRef.current.has(n.id),
+      )
+      .map((n) => n.id);
+    if (matchingDmNotifIds.length > 0) {
+      for (const id of matchingDmNotifIds) markingNotifIdsRef.current.add(id);
+      void markNotificationsRead(currentUid, matchingDmNotifIds)
+        .catch(() => null)
+        .finally(() => {
+          for (const id of matchingDmNotifIds) markingNotifIdsRef.current.delete(id);
+        });
+    }
   }, []);
   const handleSendFriendRequest = useCallback(
     async (targetUid: string): Promise<boolean> => {
@@ -6655,12 +6715,25 @@ export default function App() {
   const handleCopiedToast = useCallback(() => addToast('Error details copied!'), [addToast]);
   const handleSelectNotification = useCallback((n: NotificationItem) => {
     setNotifsOpen(false);
+    const currentUid = uidRef.current;
+    if (currentUid && !n.read && !markingNotifIdsRef.current.has(n.id)) {
+      markingNotifIdsRef.current.add(n.id);
+      void markNotificationsRead(currentUid, [n.id])
+        .catch(() => null)
+        .finally(() => markingNotifIdsRef.current.delete(n.id));
+    }
     if (n.type === 'dm' && n.from) {
+      const livePeer =
+        peerProfilesRef.current[n.from] || leaderboardRef.current.find((p) => p.id === n.from);
       setDmRecipient({
         uid: n.from,
-        name: n.fromName || 'Player',
-        cc: n.fromCc || '',
-        avatarUrl: n.fromAvatarUrl,
+        name: livePeer?.username || n.fromName || 'Player',
+        cc: livePeer?.countryCode || n.fromCc || '',
+        avatarUrl: livePeer
+          ? typeof livePeer.avatarUrl === 'string'
+            ? livePeer.avatarUrl
+            : ''
+          : n.fromAvatarUrl,
       });
       setTab('rivals');
       setPlayersSubTab('dm');
@@ -6786,8 +6859,8 @@ export default function App() {
   const currentTabMeta = TAB_META[tab];
 
   const unclaimedSummary = useMemo(
-    () => getUnclaimedRewardsSummary(state, state.t + serverOffsetMs, rankPosition),
-    [state, serverOffsetMs, rankPosition],
+    () => getUnclaimedRewardsSummary(state, srvMinute * 60_000, rankPosition),
+    [state, srvMinute, rankPosition],
   );
 
   const equippedCosmetics = useMemo(() => getEquippedCosmetics(state), [state.cos, state.cosEq]);
@@ -6809,8 +6882,6 @@ export default function App() {
       seen.add(candidate);
       ordered.push(candidate);
     };
-    pushPeer(profileView?.id);
-    pushPeer(dmRecipient?.uid);
     for (const th of dmThreads) pushPeer(th.otherUid);
     for (const r of friendRequests) {
       if (r.status === 'pending') {
@@ -6821,22 +6892,34 @@ export default function App() {
     for (const f of friendships) pushPeer(f.friendUid);
     for (const b of blockedUids) pushPeer(b);
     return ordered.slice(0, 60).sort().join('|');
-  }, [uid, friendships, friendRequests, dmThreads, blockedUids, dmRecipient?.uid, profileView?.id]);
+  }, [uid, friendships, friendRequests, dmThreads, blockedUids]);
 
-  // Real-time listeners for active social peers so avatars, names, and lastSeen stay live across accounts
-  useEffect(() => {
-    if (!uid || !cloudReady || !db || !activeSocialPeerKey) return;
-    const peerIds = activeSocialPeerKey.split('|').filter(Boolean);
-    if (peerIds.length === 0) return;
+  const focusedSocialPeerKey = useMemo(() => {
+    const pool = new Set(activeSocialPeerKey ? activeSocialPeerKey.split('|') : []);
+    const extra: string[] = [];
+    for (const candidate of [profileView?.id, dmRecipient?.uid]) {
+      if (
+        candidate &&
+        candidate !== uid &&
+        candidate !== 'offline' &&
+        !pool.has(candidate) &&
+        !extra.includes(candidate)
+      ) {
+        extra.push(candidate);
+      }
+    }
+    return extra.sort().join('|');
+  }, [uid, activeSocialPeerKey, profileView?.id, dmRecipient?.uid]);
 
-    return subscribeActivePeerProfiles(peerIds, (nextMap) => {
+  const handlePeerProfileUpdates = useCallback(
+    (nextMap: Record<string, PlayerProfile>) => {
       setPeerProfiles((prev) => {
         const merged = { ...prev, ...nextMap };
         for (const [peerId, prof] of Object.entries(nextMap)) {
           const prevUrl = prev[peerId]?.avatarUrl;
           const nextUrl = typeof prof.avatarUrl === 'string' ? prof.avatarUrl : '';
           if (prevUrl !== nextUrl) {
-            void loadPlayerAvatar(peerId, nextUrl);
+            void loadPlayerAvatar(peerId, nextUrl, { authoritative: true });
           }
         }
         return merged;
@@ -6845,29 +6928,46 @@ export default function App() {
         if (!cur) return cur;
         const p = nextMap[cur.uid];
         if (!p) return cur;
-        const nextAv = typeof p.avatarUrl === 'string' ? p.avatarUrl : cur.avatarUrl;
+        const nextAv = typeof p.avatarUrl === 'string' ? p.avatarUrl : '';
         if (cur.name === p.username && cur.cc === p.countryCode && cur.avatarUrl === nextAv) {
           return cur;
         }
         return { ...cur, name: p.username, cc: p.countryCode, avatarUrl: nextAv };
       });
       setProfileView((cur) => {
-        if (!cur || cur.id === uid || cur.id === 'offline') return cur;
+        if (!cur || cur.id === uidRef.current || cur.id === 'offline') return cur;
         const p = nextMap[cur.id];
         if (!p) return cur;
         return p;
       });
-    });
-  }, [uid, cloudReady, activeSocialPeerKey]);
+    },
+    [],
+  );
 
-  // Live avatar URL lookup across peers, active leaderboard, and own session
+  // Real-time listeners for active social peers so avatars, names, and lastSeen stay live across accounts
+  useEffect(() => {
+    if (!uid || !cloudReady || !db || !activeSocialPeerKey) return;
+    const peerIds = activeSocialPeerKey.split('|').filter(Boolean);
+    if (peerIds.length === 0) return;
+    return subscribeActivePeerProfiles(peerIds, handlePeerProfileUpdates);
+  }, [uid, cloudReady, activeSocialPeerKey, handlePeerProfileUpdates]);
+
+  // Separate focused peer listener so opening a modal or DM thread never restarts the 60-peer pool
+  useEffect(() => {
+    if (!uid || !cloudReady || !db || !focusedSocialPeerKey) return;
+    const peerIds = focusedSocialPeerKey.split('|').filter(Boolean);
+    if (peerIds.length === 0) return;
+    return subscribeActivePeerProfiles(peerIds, handlePeerProfileUpdates);
+  }, [uid, cloudReady, focusedSocialPeerKey, handlePeerProfileUpdates]);
+
+  // Live avatar URL lookup across active leaderboard, real-time peers, and own session
   const liveAvatarByUid = useMemo(() => {
     const map: Record<string, string> = {};
-    for (const [peerId, p] of Object.entries(peerProfiles)) {
-      if (typeof p.avatarUrl === 'string') map[peerId] = p.avatarUrl;
-    }
     for (const p of leaderboard) {
       if (typeof p.avatarUrl === 'string') map[p.id] = p.avatarUrl;
+    }
+    for (const [peerId, p] of Object.entries(peerProfiles)) {
+      map[peerId] = typeof p.avatarUrl === 'string' ? p.avatarUrl : '';
     }
     if (uid) {
       map[uid] = ownAvatarUrl ?? (typeof pubProfile?.avatarUrl === 'string' ? pubProfile.avatarUrl : '');
@@ -6893,7 +6993,7 @@ export default function App() {
       const f = friendMap.get(th.otherUid);
       const lb = lbMap.get(th.otherUid);
       const peer = peerProfiles[th.otherUid];
-      const liveProfile = lb || peer;
+      const liveProfile = peer || lb;
       return {
         ...th,
         otherName:
@@ -6901,10 +7001,11 @@ export default function App() {
           f?.friendName ||
           (th.otherName && th.otherName !== 'Friend' ? th.otherName : 'Leader'),
         otherCc: liveProfile?.countryCode || f?.friendCc || th.otherCc || 'PK',
-        otherAvatarUrl:
-          liveProfile && typeof liveProfile.avatarUrl === 'string'
+        otherAvatarUrl: liveProfile
+          ? typeof liveProfile.avatarUrl === 'string'
             ? liveProfile.avatarUrl
-            : f?.friendAvatarUrl || th.otherAvatarUrl || undefined,
+            : ''
+          : f?.friendAvatarUrl || th.otherAvatarUrl || undefined,
       };
     });
   }, [dmThreads, friendships, leaderboard, peerProfiles]);

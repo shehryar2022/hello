@@ -3,6 +3,7 @@ import { getCosmeticDef } from '../game/cosmetics';
 import { CountryFlag } from './GameIcons';
 import {
   getCachedPlayerAvatar,
+  getCachedPlayerAvatarSource,
   isAcceptableAvatarUrl,
   loadPlayerAvatar,
   normalizeUidKey,
@@ -78,19 +79,27 @@ export function usePlayerAvatar(uid: string | null | undefined, explicitUrl?: st
   const key = normalizeUidKey(uid);
   const explicitlyCleared = explicitUrl === '';
   const validExplicit = isAcceptableAvatarUrl(explicitUrl) ? explicitUrl.trim() : null;
+  const hasLiveCache = getCachedPlayerAvatarSource(key) === 'live';
   const [avatarUrl, setAvatarUrl] = useState<string | null>(() =>
-    explicitlyCleared ? null : validExplicit || getCachedPlayerAvatar(key) || null,
+    hasLiveCache
+      ? getCachedPlayerAvatar(key)
+      : explicitlyCleared
+        ? null
+        : validExplicit || getCachedPlayerAvatar(key) || null,
   );
 
   useEffect(() => {
     let mounted = true;
+    const liveCached = getCachedPlayerAvatarSource(key) === 'live';
 
-    if (explicitlyCleared) {
+    if (liveCached) {
+      setAvatarUrl(getCachedPlayerAvatar(key));
+    } else if (explicitlyCleared) {
       setAvatarUrl(null);
-      void loadPlayerAvatar(key, '');
+      void loadPlayerAvatar(key, '', { authoritative: false });
     } else if (validExplicit) {
       setAvatarUrl(validExplicit);
-      void loadPlayerAvatar(key, validExplicit);
+      void loadPlayerAvatar(key, validExplicit, { authoritative: false });
     } else {
       const initial = getCachedPlayerAvatar(key) || null;
       setAvatarUrl(initial);

@@ -110,11 +110,13 @@ export const GiftsTab: React.FC<GiftsTabProps> = memo(({
   );
   const avatarByUid = useMemo(() => {
     const map = new Map<string, string>();
-    for (const p of Object.values(peerProfiles)) {
-      if (p?.id && typeof p.avatarUrl === 'string') map.set(p.id, p.avatarUrl);
-    }
     for (const p of leaderboard) {
       if (typeof p.avatarUrl === 'string') map.set(p.id, p.avatarUrl);
+    }
+    for (const p of Object.values(peerProfiles)) {
+      if (p?.id) {
+        map.set(p.id, typeof p.avatarUrl === 'string' ? p.avatarUrl : '');
+      }
     }
     return map;
   }, [leaderboard, peerProfiles]);

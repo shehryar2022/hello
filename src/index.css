@@ -375,7 +375,9 @@ body {
     radial-gradient(880px 460px at 88% 10%, var(--bg-glow2, var(--bg-glow)), transparent 70%),
     linear-gradient(180deg, var(--bg-top), var(--bg) 520px);
   overflow-x: hidden;
-  overscroll-behavior: none;
+  overflow-x: clip;
+  overscroll-behavior-x: none;
+  overscroll-behavior-y: auto;
   font-variant-numeric: tabular-nums;
   padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
 }
@@ -1630,7 +1632,7 @@ input[type=range]::-webkit-slider-thumb {
 .pstat b { font: 700 13px var(--d); color: var(--gold); display: inline-flex; align-items: center; gap: 4px; }
 .pid { font: 500 10px var(--m); color: var(--mu); word-break: break-all; margin-top: 8px; }
 
-.nlist { display: grid; gap: 8px; text-align: left; max-height: 55vh; overflow: auto; }
+.nlist { display: grid; gap: 8px; text-align: left; max-height: 55vh; max-height: 55dvh; overflow: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
 .nitem { display: grid; grid-template-columns: 36px 1fr; gap: 10px; padding: 10px 12px; cursor: pointer; align-items: center; }
 .nitem.un { box-shadow: 0 0 0 2px var(--blue), var(--sm), var(--in); }
 .nitem .ni { display: grid; place-items: center; }
@@ -1735,7 +1737,10 @@ input[type=range]::-webkit-slider-thumb {
   max-width: 440px;
   width: 100%;
   max-height: 92vh;
+  max-height: 92dvh;
   overflow: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
   text-align: center;
   animation: modalCardEnter 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
@@ -1932,6 +1937,8 @@ input[type=range]::-webkit-slider-thumb {
   z-index: 80;
   display: grid;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
   background:
     radial-gradient(900px 460px at 15% 0%, var(--bg-glow), transparent 70%),
     radial-gradient(760px 420px at 88% 15%, var(--bg-glow2, var(--bg-glow)), transparent 72%),
@@ -2129,7 +2136,7 @@ input[type=range]::-webkit-slider-thumb {
 
 /* Gift Table Overlay */
 #tov { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 10px; background: var(--modal-backdrop); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
-.tt { position: relative; width: min(900px, 100%); max-height: 94vh; overflow: auto; display: grid; gap: 12px; background: var(--clay); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur); border-radius: 24px; padding: 16px; box-shadow: var(--out), var(--in); animation: modalCardEnter 0.24s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.tt { position: relative; width: min(900px, 100%); max-height: 94vh; max-height: 94dvh; overflow: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; display: grid; gap: 12px; background: var(--clay); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur); border-radius: 24px; padding: 16px; box-shadow: var(--out), var(--in); animation: modalCardEnter 0.24s cubic-bezier(0.22, 1, 0.36, 1) both; }
 .ttbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .ttbar h2 { font-size: 19px; color: var(--tx); flex: 1; min-width: 0; margin: 0; display: inline-flex; align-items: center; gap: 8px; }
 .ttbar .tag { background: var(--clay2); border-radius: 99px; padding: 4px 12px; font: 600 12.5px var(--d); color: var(--mu); white-space: nowrap; }
@@ -2208,7 +2215,7 @@ input[type=range]::-webkit-slider-thumb {
 .chbox { display: flex; flex-direction: column; border-radius: 18px; background: var(--clay2); box-shadow: var(--sm), var(--in); overflow: hidden; }
 .chhd { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--border-subtle); font: 700 14px var(--d); }
 .chhd small { color: var(--mu); font-weight: 600; font-size: 11px; margin-left: auto; }
-.chlist { height: min(52vh, 420px); overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.chlist { height: min(52vh, 420px); height: min(52dvh, 420px); overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
 .cm { max-width: 88%; align-self: flex-start; padding: 8px 11px; border-radius: 14px; background: var(--well); box-shadow: var(--dent); }
 .cm.me { align-self: flex-end; background: var(--clay3); }
 .cmh { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--mu); flex-wrap: wrap; }

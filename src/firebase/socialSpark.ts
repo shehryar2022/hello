@@ -233,6 +233,8 @@ export async function sendFriendRequestSpark(params: {
       const reqRef = doc(db, 'friendRequests', deterministicReqId);
       if (ownReqSnap && ownReqSnap.exists()) {
         batch.update(reqRef, {
+          fromUid: me,
+          toUid: targetUid,
           fromName: meName,
           fromCc: meCc,
           fromAvatarUrl: meAv,

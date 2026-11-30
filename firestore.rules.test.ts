@@ -1158,5 +1158,16 @@ test('Version 2.3 storage.rules, 1024-char Firebase Storage avatar URLs, DM read
   };
   assert.ok(Array.isArray(parsedIndexes.indexes));
   assert.ok(Array.isArray(parsedIndexes.fieldOverrides));
+
+  // v2.3.1: Friend request re-send after unfriend (when friendship doc is gone) & participant-switched re-pending on shared pair docs
+  assert.match(
+    rules,
+    /match \/friendRequests\/\{reqId\}[\s\S]*existing\(\)\.status == 'accepted'[\s\S]*!exists\(\/databases\/\$\(database\)\/documents\/friendships\/\$\(/,
+  );
+  assert.match(
+    rules,
+    /match \/friendRequests\/\{reqId\}[\s\S]*incoming\(\)\.fromUid == request\.auth\.uid[\s\S]*incoming\(\)\.toUid in existing\(\)\.participants/,
+  );
 });
+
 

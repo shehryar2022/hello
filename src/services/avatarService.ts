@@ -169,9 +169,16 @@ const AVATAR_EVENT = 'cet-avatar-updated';
 const NULL_CACHE_TTL_MS = 15_000;
 const REMOTE_CACHE_TTL_MS = 60_000;
 
+type AvatarCacheSource = 'live' | 'hint';
+
 interface CacheEntry {
   value: string | null;
   cachedAt: number;
+  source?: AvatarCacheSource;
+}
+
+export interface LoadAvatarOptions {
+  authoritative?: boolean;
 }
 
 interface AvatarCloudBridge {
@@ -193,9 +200,14 @@ export function getCachedPlayerAvatar(uid: string | null | undefined): string | 
   return cached?.value ?? null;
 }
 
+export function getCachedPlayerAvatarSource(uid: string | null | undefined): AvatarCacheSource | null {
+  const key = normalizeUidKey(uid);
+  return memoryCache.get(key)?.source ?? null;
+}
+
 export function invalidatePlayerAvatar(uid: string | null | undefined, clearDisk = true): void {
   const key = normalizeUidKey(uid);
-  memoryCache.set(key, { value: null, cachedAt: Date.now() });
+  memoryCache.set(key, { value: null, cachedAt: Date.now(), source: 'live' });
   if (clearDisk) {
     void idbSetAvatar(key, null);
   }
@@ -268,7 +280,7 @@ async function idbSetAvatar(uidKey: string, dataUrl: string | null): Promise<voi
 
 export function emitAvatarChange(uidKey: string, dataUrl: string | null): void {
   const key = normalizeUidKey(uidKey);
-  memoryCache.set(key, { value: dataUrl, cachedAt: Date.now() });
+  memoryCache.set(key, { value: dataUrl, cachedAt: Date.now(), source: 'live' });
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent(AVATAR_EVENT, { detail: { uid: key, dataUrl } }));
   }
@@ -293,24 +305,42 @@ export function subscribeAvatarUpdates(
 export async function loadPlayerAvatar(
   uid: string | null | undefined,
   knownAvatarUrl?: string | null,
+  options?: LoadAvatarOptions,
 ): Promise<string | null> {
   const key = normalizeUidKey(uid);
+  const authoritative = options?.authoritative !== false;
+  const existingEntry = memoryCache.get(key);
+
   if (knownAvatarUrl === '') {
-    const prev = memoryCache.get(key)?.value ?? null;
-    memoryCache.set(key, { value: null, cachedAt: Date.now() });
-    if (key !== 'offline') {
+    if (!authoritative && existingEntry?.source === 'live') {
+      return existingEntry.value ?? null;
+    }
+    const prev = existingEntry?.value ?? null;
+    memoryCache.set(key, {
+      value: null,
+      cachedAt: Date.now(),
+      source: authoritative ? 'live' : 'hint',
+    });
+    if (authoritative && key !== 'offline') {
       void idbSetAvatar(key, null);
     }
-    if (prev !== null && typeof window !== 'undefined') {
+    if (authoritative && prev !== null && typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent(AVATAR_EVENT, { detail: { uid: key, dataUrl: null } }));
     }
     return null;
   }
   if (isAcceptableAvatarUrl(knownAvatarUrl)) {
     const clean = knownAvatarUrl.trim();
-    const prev = memoryCache.get(key)?.value ?? null;
-    memoryCache.set(key, { value: clean, cachedAt: Date.now() });
-    if (prev !== clean && typeof window !== 'undefined') {
+    if (!authoritative && existingEntry?.source === 'live') {
+      return existingEntry.value ?? null;
+    }
+    const prev = existingEntry?.value ?? null;
+    memoryCache.set(key, {
+      value: clean,
+      cachedAt: Date.now(),
+      source: authoritative ? 'live' : 'hint',
+    });
+    if (authoritative && prev !== clean && typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent(AVATAR_EVENT, { detail: { uid: key, dataUrl: clean } }));
     }
     return clean;

@@ -428,17 +428,17 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
 
   const leaderboardByUid = useMemo(() => {
     const map = new Map<string, PlayerProfile>();
+    for (const p of leaderboard) map.set(p.id, p);
     for (const p of Object.values(peerProfiles)) {
       if (p?.id) map.set(p.id, p);
     }
-    for (const p of leaderboard) map.set(p.id, p);
     return map;
   }, [leaderboard, peerProfiles]);
 
   const resolveLiveAvatar = (targetUid: string, fallbackUrl?: string): string | undefined => {
     const live = leaderboardByUid.get(targetUid);
-    if (live && typeof live.avatarUrl === 'string') {
-      return live.avatarUrl;
+    if (live) {
+      return typeof live.avatarUrl === 'string' ? live.avatarUrl : '';
     }
     return fallbackUrl;
   };
@@ -450,8 +450,13 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
   }, [buddyStreaks]);
 
   const unreadDmTotal = useMemo(
-    () => dmThreads.reduce((sum, t) => sum + Math.max(0, t.unreadCount || 0), 0),
-    [dmThreads],
+    () =>
+      dmThreads.reduce(
+        (sum, t) =>
+          !t.otherUid || blockedSet.has(t.otherUid) ? sum : sum + Math.max(0, t.unreadCount || 0),
+        0,
+      ),
+    [dmThreads, blockedSet],
   );
 
   const mergedDmContacts = useMemo(() => {
@@ -475,7 +480,7 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
         uid: t.otherUid,
         name: live?.username || t.otherName || 'Player',
         cc: live?.countryCode || t.otherCc || 'PK',
-        avatarUrl: live && typeof live.avatarUrl === 'string' ? live.avatarUrl : t.otherAvatarUrl,
+        avatarUrl: live ? (typeof live.avatarUrl === 'string' ? live.avatarUrl : '') : t.otherAvatarUrl,
         lastText: t.lastText,
         lastMs: t.lastMs,
         unreadCount: t.unreadCount || 0,
@@ -490,7 +495,7 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
           uid: f.friendUid,
           name: live?.username || f.friendName || 'Player',
           cc: live?.countryCode || f.friendCc || 'PK',
-          avatarUrl: live && typeof live.avatarUrl === 'string' ? live.avatarUrl : f.friendAvatarUrl,
+          avatarUrl: live ? (typeof live.avatarUrl === 'string' ? live.avatarUrl : '') : f.friendAvatarUrl,
           lastText: 'Friends — start chatting for Buddy Streak!',
           lastMs: f.createdMs || 0,
           unreadCount: 0,
@@ -554,7 +559,7 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
     if (!uid || subTab !== 'dm' || !dmRecipient?.uid) return;
     const thread = dmThreads.find((t) => t.otherUid === dmRecipient.uid);
     const unreadIds = dmMessages
-      .filter((m) => m.from === dmRecipient.uid && !m.readBy?.[uid])
+      .filter((m) => m.from === dmRecipient.uid && !m.readBy?.[uid] && m.status !== 'read')
       .map((m) => m.id);
     if ((thread?.unreadCount || 0) > 0 || unreadIds.length > 0) {
       onMarkDmRead(dmRecipient.uid, unreadIds);

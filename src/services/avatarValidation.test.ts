@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   clampCropTransform,
+  emitAvatarChange,
+  getCachedPlayerAvatar,
   invalidatePlayerAvatar,
   isAcceptableAvatarUrl,
   loadPlayerAvatar,
@@ -77,6 +79,22 @@ test('loadPlayerAvatar clears cached value and returns null immediately when kno
   assert.ok(first && first.includes('peerX'));
   const removed = await loadPlayerAvatar('peerX', '');
   assert.equal(removed, null);
+});
+
+test('non-authoritative hint props never overwrite or clear live cached avatars', async () => {
+  const liveUrl =
+    'https://firebasestorage.googleapis.com/v0/b/pakora-tab.firebasestorage.app/o/avatars%2FpeerLive%2Fnew.webp?alt=media&token=2';
+  const staleUrl =
+    'https://firebasestorage.googleapis.com/v0/b/pakora-tab.firebasestorage.app/o/avatars%2FpeerLive%2Fold.webp?alt=media&token=1';
+
+  emitAvatarChange('peerLive', liveUrl);
+  assert.equal(await loadPlayerAvatar('peerLive', staleUrl, { authoritative: false }), liveUrl);
+  assert.equal(await loadPlayerAvatar('peerLive', '', { authoritative: false }), liveUrl);
+  assert.equal(getCachedPlayerAvatar('peerLive'), liveUrl);
+
+  invalidatePlayerAvatar('peerLive', true);
+  assert.equal(await loadPlayerAvatar('peerLive', staleUrl, { authoritative: false }), null);
+  assert.equal(getCachedPlayerAvatar('peerLive'), null);
 });
 
 test('savePlayerAvatar caches tokenized Firebase Storage URLs without hitting /api/profile/avatar and rejects unsafe payloads', async () => {

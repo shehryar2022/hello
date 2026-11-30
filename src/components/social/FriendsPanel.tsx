@@ -118,17 +118,17 @@ export const FriendsPanel: React.FC<FriendsPanelProps> = memo(({
 
   const leaderboardByUid = useMemo(() => {
     const map = new Map<string, PlayerProfile>();
+    for (const p of leaderboard) map.set(p.id, p);
     for (const p of Object.values(peerProfiles)) {
       if (p?.id) map.set(p.id, p);
     }
-    for (const p of leaderboard) map.set(p.id, p);
     return map;
   }, [leaderboard, peerProfiles]);
 
   const resolveLiveAvatar = (targetUid: string, fallbackUrl?: string): string | undefined => {
     const live = leaderboardByUid.get(targetUid);
-    if (live && typeof live.avatarUrl === 'string') {
-      return live.avatarUrl;
+    if (live) {
+      return typeof live.avatarUrl === 'string' ? live.avatarUrl : '';
     }
     return fallbackUrl;
   };

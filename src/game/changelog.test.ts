@@ -12,7 +12,7 @@ test('changelog defines current version and truthful non-empty sections', () => 
   const latest = getLatestChangelogEntry();
   assert.equal(latest.version, CURRENT_APP_VERSION);
   assert.ok(CHANGELOG_ENTRIES.length >= 1);
-  assert.ok(latest.sections.length >= 3);
+  assert.ok(latest.sections.length >= 2);
   for (const sec of latest.sections) {
     assert.ok(sec.items.length > 0, `Section ${sec.title} should have items`);
   }
