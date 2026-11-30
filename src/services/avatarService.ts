@@ -99,6 +99,67 @@ export function renderCroppedAvatarDataUrl(
   return canvas.toDataURL('image/jpeg', 0.68);
 }
 
+export async function renderCroppedAvatarBlob(
+  img: CanvasImageSource & { width: number; height: number },
+  rawCrop: AvatarCropTransform,
+  size = 256,
+): Promise<{ blob: Blob; dataUrl: string; contentType: string; ext: 'webp' | 'jpeg' }> {
+  const dataUrl = renderCroppedAvatarDataUrl(img, rawCrop, Math.min(AVATAR_OUTPUT_SIZE, size));
+  const crop = clampCropTransform(rawCrop);
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas 2D context unavailable');
+
+  ctx.clearRect(0, 0, size, size);
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(size / 2, size / 2, size / 2, 0, Math.PI * 2);
+  ctx.closePath();
+  ctx.clip();
+
+  const iw = Math.max(1, img.width || 1);
+  const ih = Math.max(1, img.height || 1);
+  const baseScale = Math.max(size / iw, size / ih);
+  const drawW = iw * baseScale * crop.zoom;
+  const drawH = ih * baseScale * crop.zoom;
+  const dx = (size - drawW) / 2 + crop.offsetX * (size * 0.48);
+  const dy = (size - drawH) / 2 + crop.offsetY * (size * 0.48);
+
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, dx, dy, drawW, drawH);
+  ctx.restore();
+
+  const tryToBlob = (type: 'image/webp' | 'image/jpeg', quality: number) =>
+    new Promise<Blob | null>((resolve) => {
+      canvas.toBlob((b) => resolve(b), type, quality);
+    });
+
+  const webpBlob = await tryToBlob('image/webp', 0.9);
+  if (webpBlob && webpBlob.type === 'image/webp' && webpBlob.size > 0) {
+    return { blob: webpBlob, dataUrl, contentType: 'image/webp', ext: 'webp' };
+  }
+  const jpgBlob = await tryToBlob('image/jpeg', 0.88);
+  if (jpgBlob && jpgBlob.size > 0) {
+    return { blob: jpgBlob, dataUrl, contentType: 'image/jpeg', ext: 'jpeg' };
+  }
+
+  // Deterministic fallback decoding dataUrl if canvas.toBlob is unavailable
+  const b64 = dataUrl.split(',')[1] || '';
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+  const fallbackMime = dataUrl.startsWith('data:image/webp') ? 'image/webp' : 'image/jpeg';
+  return {
+    blob: new Blob([bytes], { type: fallbackMime }),
+    dataUrl,
+    contentType: fallbackMime,
+    ext: fallbackMime === 'image/webp' ? 'webp' : 'jpeg',
+  };
+}
+
 // ==================== PERSISTENCE (IndexedDB + Server API + Memory Cache) ====================
 
 const DB_NAME = 'cet_media_store';
@@ -150,7 +211,7 @@ export function isAcceptableAvatarUrl(val: unknown): val is string {
   if (trimmed.startsWith('data:image/')) {
     return validateAvatarDataUrl(trimmed).ok;
   }
-  return /^(\/api\/profile\/avatar\/[A-Za-z0-9_.-]+|https:\/\/[^\s"'<>]+)$/.test(trimmed);
+  return trimmed.length <= 1024 && /^(\/api\/profile\/avatar\/[A-Za-z0-9_.-]+|https:\/\/[^\s"'<>]+)$/.test(trimmed);
 }
 
 function openAvatarDb(): Promise<IDBDatabase> {
@@ -234,9 +295,24 @@ export async function loadPlayerAvatar(
   knownAvatarUrl?: string | null,
 ): Promise<string | null> {
   const key = normalizeUidKey(uid);
+  if (knownAvatarUrl === '') {
+    const prev = memoryCache.get(key)?.value ?? null;
+    memoryCache.set(key, { value: null, cachedAt: Date.now() });
+    if (key !== 'offline') {
+      void idbSetAvatar(key, null);
+    }
+    if (prev !== null && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(AVATAR_EVENT, { detail: { uid: key, dataUrl: null } }));
+    }
+    return null;
+  }
   if (isAcceptableAvatarUrl(knownAvatarUrl)) {
     const clean = knownAvatarUrl.trim();
+    const prev = memoryCache.get(key)?.value ?? null;
     memoryCache.set(key, { value: clean, cachedAt: Date.now() });
+    if (prev !== clean && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(AVATAR_EVENT, { detail: { uid: key, dataUrl: clean } }));
+    }
     return clean;
   }
 
@@ -265,6 +341,23 @@ export async function loadPlayerAvatar(
       return null;
     }
 
+    // Prefer direct authoritative Firestore profile when configured so removed/replaced photos sync immediately
+    if (avatarCloudBridge.fetchCloudAvatarUrl) {
+      try {
+        const cloudUrl = await avatarCloudBridge.fetchCloudAvatarUrl(key);
+        if (cloudUrl && isAcceptableAvatarUrl(cloudUrl)) {
+          const cleanUrl = cloudUrl.trim();
+          memoryCache.set(key, { value: cleanUrl, cachedAt: Date.now() });
+          return cleanUrl;
+        }
+        memoryCache.set(key, { value: null, cachedAt: Date.now() });
+        void idbSetAvatar(key, null);
+        return null;
+      } catch {
+        // Fallback cleanly to API / local cache when network read fails
+      }
+    }
+
     if (typeof fetch === 'function') {
       try {
         const token = await avatarCloudBridge.getAuthToken?.().catch(() => null);
@@ -278,22 +371,11 @@ export async function loadPlayerAvatar(
             memoryCache.set(key, { value: cleanUrl, cachedAt: Date.now() });
             return cleanUrl;
           }
+          memoryCache.set(key, { value: null, cachedAt: Date.now() });
+          return null;
         }
       } catch {
-        // Fallback to direct Firestore public profile or local cache
-      }
-    }
-
-    if (avatarCloudBridge.fetchCloudAvatarUrl) {
-      try {
-        const cloudUrl = await avatarCloudBridge.fetchCloudAvatarUrl(key);
-        if (cloudUrl && isAcceptableAvatarUrl(cloudUrl)) {
-          const cleanUrl = cloudUrl.trim();
-          memoryCache.set(key, { value: cleanUrl, cachedAt: Date.now() });
-          return cleanUrl;
-        }
-      } catch {
-        // Treat unavailable gracefully
+        // Fallback to local cache when API is unavailable
       }
     }
 

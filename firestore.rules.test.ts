@@ -1124,3 +1124,25 @@ test('AI chatbot and Global Chat rules removed; social/DM/receipt/notification/p
   assert.match(rules, /match \/provinceLeaderboard\/\{entryId\}[\s\S]*incoming\(\)\.provId == existing\(\)\.provId/);
   assert.match(rules, /match \/provinceLeaderboard\/\{entryId\}[\s\S]*incoming\(\)\.ownerName == get\(/);
 });
+
+test('Version 2.3 storage.rules, 1024-char Firebase Storage avatar URLs, DM read receipts & friendRequest transitions', () => {
+  const storageRulesPath = path.resolve(process.cwd(), 'storage.rules');
+  assert.equal(fs.existsSync(storageRulesPath), true, 'storage.rules must exist');
+  const storageRules = fs.readFileSync(storageRulesPath, 'utf8');
+  assert.match(storageRules, /rules_version\s*=\s*'2';/);
+  assert.match(storageRules, /match \/avatars\/\{uid\}\/\{fileName\}/);
+  assert.match(storageRules, /allow read:\s*if request\.auth != null;/);
+  assert.match(storageRules, /allow create,\s*update:\s*if request\.auth != null[\s\S]*request\.auth\.uid == uid[\s\S]*2 \* 1024 \* 1024/);
+  assert.match(storageRules, /allow delete:\s*if request\.auth != null[\s\S]*request\.auth\.uid == uid;/);
+  assert.match(storageRules, /match \/\{allPaths=\*\*\}\s*\{\s*allow read, write: if false;\s*\}/);
+
+  // Expanded Storage download URL length in firestore.rules
+  assert.match(rules, /function isValidAvatarUrl\(v\)[\s\S]*v\.size\(\) <= 1024/);
+
+  // Hardened friendRequests transition guards
+  assert.match(rules, /match \/friendRequests\/\{reqId\}[\s\S]*incoming\(\)\.fromUid == existing\(\)\.fromUid[\s\S]*existing\(\)\.status == 'pending' && request\.auth\.uid == existing\(\)\.toUid/);
+
+  // Recipient-only DM read receipt update rule
+  assert.match(rules, /match \/dms\/\{pairId\}\/messages\/\{messageId\}[\s\S]*allow update:\s*if isDmMember\(pairId\)[\s\S]*request\.auth\.uid != existing\(\)\.from[\s\S]*affectedOnly\(\['readBy', 'status'\]\)/);
+});
+

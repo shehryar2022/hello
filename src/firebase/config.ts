@@ -1,6 +1,7 @@
 import { getApp, getApps, initializeApp, type FirebaseApp } from 'firebase/app';
 import { getAuth, type Auth } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore, type Firestore } from 'firebase/firestore';
+import { getStorage, type FirebaseStorage } from 'firebase/storage';
 import firebaseAppletConfig from '../../firebase-applet-config.json';
 import { extractErrorCode, recordAppError } from './errorLog';
 
@@ -69,23 +70,29 @@ const hasRequiredFirebaseConfig = Boolean(
 let initializedApp: FirebaseApp | null = null;
 let initializedAuth: Auth | null = null;
 let initializedDb: Firestore | null = null;
+let initializedStorage: FirebaseStorage | null = null;
 
 if (hasRequiredFirebaseConfig) {
   try {
     initializedApp = getApps().length > 0 ? getApp() : initializeApp(FIREBASE_CONFIG);
     initializedAuth = getAuth(initializedApp);
     initializedDb = getFirestore(initializedApp);
+    if (FIREBASE_CONFIG.storageBucket) {
+      initializedStorage = getStorage(initializedApp);
+    }
   } catch (err) {
     console.error('Firebase initialization failed:', err);
     initializedApp = null;
     initializedAuth = null;
     initializedDb = null;
+    initializedStorage = null;
   }
 }
 
 export const firebaseApp = initializedApp;
 export const auth = initializedAuth as Auth;
 export const db = initializedDb as Firestore;
+export const storage = initializedStorage as FirebaseStorage;
 export const isFirebaseConfigured = Boolean(initializedApp && initializedAuth && initializedDb);
 
 export enum OperationType {

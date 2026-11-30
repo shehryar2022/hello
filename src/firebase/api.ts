@@ -61,6 +61,17 @@ import {
   recordFirestoreError,
 } from './config';
 import { recordAppError } from './errorLog';
+import {
+  blockPlayerSpark,
+  checkBuddyStreaksSpark,
+  fetchOlderDmMessagesSpark,
+  markDmThreadReadSpark,
+  removeFriendSpark,
+  reportPlayerSpark,
+  sendDirectMessageSpark,
+  sendFriendRequestSpark,
+  subscribeActivePeerProfiles,
+} from './socialSpark';
 
 export { dayKeyFor };
 
@@ -1661,127 +1672,61 @@ export async function purchaseStickerOnline(params: {
   );
 }
 
-async function postSocialEndpoint<T extends Record<string, unknown>>(
-  localPath: string,
-  payload: Record<string, unknown>,
-  defaultError: string,
-): Promise<
-  | ({ usedServer: true; rejected?: false } & T)
-  | { usedServer: true; rejected: true; error: string }
-  | { usedServer: false; rejected?: false }
-> {
-  const headers = await getBearerAuthHeaders({ 'Content-Type': 'application/json' });
-  if (!headers) {
-    return { usedServer: false };
-  }
-  try {
-    const res = await fetch(localPath, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(payload),
-    });
-    const contentType = (res.headers.get('content-type') || '').toLowerCase();
-    const isJson = contentType.includes('application/json');
-    const data = isJson
-      ? ((await res.json().catch(() => null)) as (T & { ok?: boolean; error?: string }) | null)
-      : null;
-    if (isJson && data !== null && res.status >= 400 && res.status < 500) {
-      return {
-        usedServer: true,
-        rejected: true,
-        error: data.error || defaultError,
-      };
-    }
-    if (!res.ok || !isJson || !data?.ok) {
-      return { usedServer: false };
-    }
-    return {
-      usedServer: true,
-      ...data,
-    };
-  } catch {
-    return { usedServer: false };
-  }
-}
+export { fetchOlderDmMessagesSpark, subscribeActivePeerProfiles };
 
 export async function sendFriendRequestActionOnline(params: {
   action: 'send' | 'accept' | 'reject' | 'cancel';
   targetUid?: string;
   requestId?: string;
+  serverOffsetMs?: number;
 }) {
-  return postSocialEndpoint<{ status?: string; pairId?: string; autoAccepted?: boolean }>(
-    '/api/social/friend-request',
-    params,
-    'Could not update friend request',
-  );
+  return sendFriendRequestSpark(params);
 }
 
 export async function removeFriendOnline(targetUid: string) {
-  return postSocialEndpoint<{ removed?: boolean; pairId?: string }>(
-    '/api/social/remove-friend',
-    { targetUid },
-    'Could not remove friend',
-  );
+  return removeFriendSpark(targetUid);
 }
 
-export async function blockPlayerOnline(targetUid: string, action: 'block' | 'unblock' = 'block') {
-  return postSocialEndpoint<{ action?: string; targetUid?: string }>(
-    '/api/social/block',
-    { targetUid, action },
-    'Could not update block status',
-  );
+export async function blockPlayerOnline(
+  targetUid: string,
+  action: 'block' | 'unblock' = 'block',
+  serverOffsetMs = 0,
+) {
+  return blockPlayerSpark(targetUid, action, serverOffsetMs);
 }
 
 export async function reportPlayerOnline(params: {
   targetUid: string;
   reason: string;
   details?: string;
+  serverOffsetMs?: number;
 }) {
-  return postSocialEndpoint<{ reportId?: string }>(
-    '/api/social/report',
-    params,
-    'Could not submit report',
-  );
+  return reportPlayerSpark(params);
 }
 
 export async function sendDirectMessageOnline(params: {
   toUid: string;
   text: string;
   clientMsgId?: string;
+  serverOffsetMs?: number;
 }) {
-  return postSocialEndpoint<{
-    id?: string;
-    pairId?: string;
-    ms?: number;
-    deduped?: boolean;
-    streak?: BuddyStreakInfo;
-    streakMaintainedNow?: boolean;
-    buddyCoinAwardedToSender?: boolean;
-    nextBuddyCoins?: number;
-  }>('/api/social/send-dm', params, 'Message could not be sent');
+  return sendDirectMessageSpark(params);
 }
 
-export async function markDmThreadReadOnline(targetUid: string) {
-  return postSocialEndpoint<{ pairId?: string }>(
-    '/api/social/mark-dm-read',
-    { targetUid },
-    'Could not mark conversation as read',
-  );
+export async function markDmThreadReadOnline(
+  targetUid: string,
+  loadedUnreadMsgs: Array<{ id: string; from: string; readBy?: Record<string, boolean>; status?: string }> = [],
+) {
+  return markDmThreadReadSpark(targetUid, loadedUnreadMsgs);
 }
 
-export async function checkBuddyStreaksOnline(friendUids: string[] = []) {
-  return postSocialEndpoint<{
-    todayKey?: string;
-    buddyCoins?: number;
-    awardedToday?: boolean;
-    alreadyClaimedToday?: boolean;
-    eligiblePairId?: string;
-    streakAtRiskCount?: number;
-    streaks?: Array<{
-      pairId: string;
-      streakCount: number;
-      completedToday: boolean;
-      atRisk: boolean;
-    }>;
-  }>('/api/social/check-streaks', { friendUids }, 'Could not sync buddy streaks');
+export async function checkBuddyStreaksOnline(
+  friendUids: string[] = [],
+  options: { sid?: string; serverOffsetMs?: number } = {},
+) {
+  return checkBuddyStreaksSpark({
+    friendUids,
+    sid: options.sid,
+    serverOffsetMs: options.serverOffsetMs,
+  });
 }

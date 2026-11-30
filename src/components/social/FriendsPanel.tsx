@@ -37,6 +37,7 @@ export interface FriendsPanelProps {
   uid: string;
   nowSrvMs: number;
   leaderboard: PlayerProfile[];
+  peerProfiles?: Record<string, PlayerProfile>;
   friendships: FriendshipItem[];
   friendRequests: FriendRequestItem[];
   blockedUids: string[];
@@ -68,10 +69,25 @@ const REPORT_REASONS = [
   'Other',
 ];
 
+function formatPresenceStatus(seenMs: number | undefined, nowSrvMs: number): { online: boolean; label: string } {
+  const online = isPlayerOnline(seenMs, nowSrvMs);
+  if (online) return { online: true, label: 'Online now' };
+  if (!seenMs || !Number.isFinite(seenMs) || seenMs <= 0) {
+    return { online: false, label: 'Offline' };
+  }
+  const diffMin = Math.max(1, Math.floor((nowSrvMs - seenMs) / 60_000));
+  if (diffMin < 60) return { online: false, label: `Last seen ${diffMin}m ago` };
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return { online: false, label: `Last seen ${diffHr}h ago` };
+  const diffDay = Math.floor(diffHr / 24);
+  return { online: false, label: `Last seen ${diffDay}d ago` };
+}
+
 export const FriendsPanel: React.FC<FriendsPanelProps> = memo(({
   uid,
   nowSrvMs,
   leaderboard,
+  peerProfiles = {},
   friendships,
   friendRequests,
   blockedUids,
@@ -102,9 +118,20 @@ export const FriendsPanel: React.FC<FriendsPanelProps> = memo(({
 
   const leaderboardByUid = useMemo(() => {
     const map = new Map<string, PlayerProfile>();
+    for (const p of Object.values(peerProfiles)) {
+      if (p?.id) map.set(p.id, p);
+    }
     for (const p of leaderboard) map.set(p.id, p);
     return map;
-  }, [leaderboard]);
+  }, [leaderboard, peerProfiles]);
+
+  const resolveLiveAvatar = (targetUid: string, fallbackUrl?: string): string | undefined => {
+    const live = leaderboardByUid.get(targetUid);
+    if (live && typeof live.avatarUrl === 'string') {
+      return live.avatarUrl;
+    }
+    return fallbackUrl;
+  };
 
   const friendUidSet = useMemo(
     () => new Set(friendships.map((f) => f.friendUid)),
@@ -414,21 +441,23 @@ export const FriendsPanel: React.FC<FriendsPanelProps> = memo(({
           <div className="list">
             {incomingRequests.map((req) => {
               const live = leaderboardByUid.get(req.fromUid);
-              const av = req.fromAvatarUrl || live?.avatarUrl;
+              const av = resolveLiveAvatar(req.fromUid, req.fromAvatarUrl);
+              const fromName = live?.username || req.fromName || 'Player';
+              const fromCc = live?.countryCode || req.fromCc;
               return (
                 <div key={req.id} className="row friend-row" data-testid={`incoming-req-${req.id}`}>
                   <PlayerAvatar
                     uid={req.fromUid}
-                    name={req.fromName}
-                    countryCode={req.fromCc}
+                    name={fromName}
+                    countryCode={fromCc}
                     avatarUrl={av}
                     size="sm"
                     showCountryBadge={false}
                   />
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <h2 className="friend-row-title">
-                      <span className="truncate">{req.fromName || 'Player'}</span>
-                      {req.fromCc && <CountryFlag code={req.fromCc} className="flagimg-inline" />}
+                      <span className="truncate">{fromName}</span>
+                      {fromCc && <CountryFlag code={fromCc} className="flagimg-inline" />}
                       <span className="friend-status-chip is-incoming">Incoming</span>
                     </h2>
                     <p>Wants to become friends &amp; start a Buddy Streak</p>
@@ -460,21 +489,23 @@ export const FriendsPanel: React.FC<FriendsPanelProps> = memo(({
             })}
             {outgoingRequests.map((req) => {
               const live = leaderboardByUid.get(req.toUid);
-              const av = req.toAvatarUrl || live?.avatarUrl;
+              const av = resolveLiveAvatar(req.toUid, req.toAvatarUrl);
+              const toName = live?.username || req.toName || 'Player';
+              const toCc = live?.countryCode || req.toCc;
               return (
                 <div key={req.id} className="row friend-row" data-testid={`outgoing-req-${req.id}`}>
                   <PlayerAvatar
                     uid={req.toUid}
-                    name={req.toName}
-                    countryCode={req.toCc}
+                    name={toName}
+                    countryCode={toCc}
                     avatarUrl={av}
                     size="sm"
                     showCountryBadge={false}
                   />
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <h2 className="friend-row-title">
-                      <span className="truncate">{req.toName || 'Player'}</span>
-                      {req.toCc && <CountryFlag code={req.toCc} className="flagimg-inline" />}
+                      <span className="truncate">{toName}</span>
+                      {toCc && <CountryFlag code={toCc} className="flagimg-inline" />}
                       <span className="friend-status-chip">Sent</span>
                     </h2>
                     <p>Awaiting their response</p>
@@ -523,9 +554,10 @@ export const FriendsPanel: React.FC<FriendsPanelProps> = memo(({
               const live = leaderboardByUid.get(f.friendUid);
               const name = live?.username || f.friendName || 'Player';
               const cc = live?.countryCode || f.friendCc || 'PK';
-              const avatarUrl = live?.avatarUrl || f.friendAvatarUrl;
+              const avatarUrl = resolveLiveAvatar(f.friendUid, f.friendAvatarUrl);
               const seenMs = live?.seen ?? f.friendSeen;
-              const online = isPlayerOnline(seenMs, nowSrvMs);
+              const presence = formatPresenceStatus(seenMs, nowSrvMs);
+              const online = presence.online;
               const pairId = f.pairId || pairIdFor(uid, f.friendUid);
               const st = streakByPairId.get(pairId) || emptyBuddyStreak(uid, f.friendUid, nowSrvMs);
               const streakCount = getEffectiveBuddyStreakCount(st, nowSrvMs);
@@ -575,7 +607,7 @@ export const FriendsPanel: React.FC<FriendsPanelProps> = memo(({
                         </span>
                       </h2>
                       <p>
-                        {online ? 'Online now' : 'Offline'} ·{' '}
+                        {presence.label} ·{' '}
                         {completedToday
                           ? 'Streak synced today (+1 Buddy Coin eligible)'
                           : atRisk

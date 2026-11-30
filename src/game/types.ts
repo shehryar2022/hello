@@ -921,6 +921,7 @@ export interface SocialToastNotification {
   fromCc?: string;
   fromAvatarUrl?: string;
   ms: number;
+  count?: number;
   unread?: boolean;
   linkSubTab?: PlayersSubTab;
 }

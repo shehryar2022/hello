@@ -28,7 +28,9 @@ export const WhatsNewPanel: React.FC<WhatsNewPanelProps> = ({
   onBack,
 }) => {
   const [selectedVer, setSelectedVer] = useState(CURRENT_APP_VERSION);
-  const [expandedItemId, setExpandedItemId] = useState<string | null>('feat-redesign');
+  const [expandedItemId, setExpandedItemId] = useState<string | null>(
+    () => CHANGELOG_ENTRIES[0]?.sections[0]?.items[0]?.id ?? null,
+  );
   const isUnread = hasUnreadChangelog(viewedVersion);
 
   useEffect(() => {

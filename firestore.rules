@@ -47,7 +47,7 @@ service cloud.firestore {
     function isValidAvatarUrl(v) {
       return v is string && (
         v == '' ||
-        (v.size() <= 256 && v.matches('^(/api/profile/avatar/[A-Za-z0-9_\\-]+(\\?v=[0-9]+)?|https://.*)$')) ||
+        (v.size() <= 1024 && v.matches('^(/api/profile/avatar/[A-Za-z0-9_\\-]+(\\?v=[0-9]+)?|https://.*)$')) ||
         (v.size() <= 120000 && v.matches('^data:image/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$'))
       );
     }
@@ -907,12 +907,25 @@ service cloud.firestore {
         && isValidFriendRequest(incoming())
         && request.auth.uid in incoming().participants
         && incoming().fromUid == request.auth.uid
-        && incoming().status == 'pending';
+        && incoming().status == 'pending'
+        && !exists(/databases/$(database)/documents/players/$(request.auth.uid)/blocked/$(incoming().toUid))
+        && !exists(/databases/$(database)/documents/players/$(incoming().toUid)/blocked/$(request.auth.uid));
       allow update: if isSignedIn()
         && isValidId(reqId)
         && isValidFriendRequest(incoming())
         && request.auth.uid in existing().participants
-        && request.auth.uid in incoming().participants;
+        && request.auth.uid in incoming().participants
+        && incoming().fromUid == existing().fromUid
+        && incoming().toUid == existing().toUid
+        && incoming().participants == existing().participants
+        && incoming().createdMs == existing().createdMs
+        && (
+          (existing().status == 'pending' && request.auth.uid == existing().toUid && incoming().status in ['accepted', 'rejected']) ||
+          (existing().status == 'pending' && request.auth.uid == existing().fromUid && incoming().status == 'cancelled') ||
+          (existing().status in ['rejected', 'cancelled'] && request.auth.uid == existing().fromUid && incoming().status == 'pending'
+            && !exists(/databases/$(database)/documents/players/$(request.auth.uid)/blocked/$(existing().toUid))
+            && !exists(/databases/$(database)/documents/players/$(existing().toUid)/blocked/$(request.auth.uid)))
+        );
       allow delete: if false;
     }
 
@@ -977,7 +990,20 @@ service cloud.firestore {
             && !exists(/databases/$(database)/documents/players/$(incoming().to)/blocked/$(request.auth.uid))
           )
         );
-      allow update, delete: if false;
+      allow update: if isDmMember(pairId)
+        && isValidId(messageId)
+        && isValidDmMessage(incoming())
+        && request.auth.uid != existing().from
+        && incoming().from == existing().from
+        && incoming().text == existing().text
+        && incoming().createdAt == existing().createdAt
+        && (!('to' in existing()) || incoming().to == existing().to)
+        && (!('clientMsgId' in existing()) || incoming().clientMsgId == existing().clientMsgId)
+        && affectedOnly(['readBy', 'status'])
+        && incoming().status in ['delivered', 'read']
+        && incoming().readBy is map
+        && incoming().readBy.size() <= 4;
+      allow delete: if false;
     }
 
     match /provinceLeaderboard/{entryId} {

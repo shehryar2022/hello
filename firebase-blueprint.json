@@ -260,6 +260,7 @@
         "to": { "type": "string", "maxLength": 128 },
         "text": { "type": "string", "minLength": 1, "maxLength": 300 },
         "clientMsgId": { "type": "string", "maxLength": 128 },
+        "readBy": { "type": "object" },
         "status": { "type": "string", "enum": ["sent", "delivered", "read"] },
         "ms": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" }

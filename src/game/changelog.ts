@@ -17,12 +17,81 @@ export interface ChangelogEntry {
   sections: ChangelogSection[];
 }
 
-export const CURRENT_APP_VERSION = '2.2';
+export const CURRENT_APP_VERSION = '2.3';
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
-    version: '2.2',
+    version: '2.3',
     badgeLabel: 'New',
+    title: 'Game Update v2.3',
+    summary: 'Free-tier Spark realtime Friends & Chat, Firebase Storage avatar uploads with cross-account live sync, top-center NEW MESSAGE! DM popups, and responsive performance upgrades.',
+    releaseDate: 'Nov 30, 2026',
+    sections: [
+      {
+        category: 'features',
+        title: 'Multiplayer, Chat & Notifications',
+        items: [
+          {
+            id: 'v23-spark-multiplayer',
+            title: 'Free-Tier Realtime Friends, Requests & Private DMs',
+            description:
+              'Friends management, mutual Buddy Streaks (+1 Buddy Coin daily cap), blocking, reporting, and 1:1 Direct Messaging run directly over Firebase Auth and Firestore transactions without requiring paid backend plans.',
+          },
+          {
+            id: 'v23-new-message-popup',
+            title: 'Top-Center NEW MESSAGE! Live Alert Popup',
+            description:
+              'Incoming DMs slide down in a glowing top-center alert banner showing the sender photo, message preview, grouped unread count, 5-second auto-dismiss, and a one-tap VIEW button to jump straight into chat.',
+          },
+          {
+            id: 'v23-dm-ux',
+            title: 'DM Read Receipts, Pagination & Emoji Quick-Picker',
+            description:
+              'Private chats now include recipient read receipts, calibrated Online / Last Seen indicators, quick emoji reactions, and Load Older Messages cursor pagination.',
+          },
+        ],
+      },
+      {
+        category: 'improvements',
+        title: 'Profile Sync & Performance',
+        items: [
+          {
+            id: 'v23-storage-avatars',
+            title: 'Firebase Storage Avatars & Live Cross-Account Sync',
+            description:
+              'Cropped 256×256 WebP/JPEG profile pictures upload to Firebase Storage with a progress bar, strict owner-only upload/delete rules, and live peer profile listeners across Leaderboards, Friends, Requests, DMs, Gifting, and Notifications.',
+          },
+          {
+            id: 'v23-presence-perf',
+            title: 'Calibrated Presence & Faster UI Updates',
+            description:
+              'Live peer listeners synchronize username, avatar, and Last Seen status without reloads, while strict memoization prevents unnecessary chat and dashboard re-renders.',
+          },
+        ],
+      },
+      {
+        category: 'fixes',
+        title: 'Confirmed Bug Fixes',
+        items: [
+          {
+            id: 'v23-avatar-visibility-fix',
+            title: 'Cross-Player Avatar & Removed Photo Cache Fix',
+            description:
+              'Resolved stale local and embedded avatar snapshots shadowing updated or removed player photos across Friends, DMs, Profile modals, Notifications, and Gift tables.',
+          },
+          {
+            id: 'v23-friend-dm-guards',
+            title: 'Block, Request Transitions & /api/* JSON Hardening',
+            description:
+              'Hardened Firestore security rules for friend request states, mutual block guards, recipient-only DM read receipts, and clean /api/* JSON error responses.',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    version: '2.2',
+    badgeLabel: 'Archive',
     title: 'Game Update v2.2',
     summary: 'Vercel serverless API repair, global multiplayer profile photo sync, persistent zero-reload 3D city rendering, and Friend/DM responsiveness upgrades.',
     releaseDate: 'Nov 30, 2026',

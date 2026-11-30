@@ -19,6 +19,7 @@ interface GiftsTabProps {
   subTab: GiftsSubTab;
   trades: TradeOffer[];
   leaderboard: PlayerProfile[];
+  peerProfiles?: Record<string, PlayerProfile>;
   sentToday: number;
   nowSrvMs: number;
   onChangeSubTab: (sub: GiftsSubTab) => void;
@@ -46,6 +47,7 @@ export const GiftsTab: React.FC<GiftsTabProps> = memo(({
   subTab,
   trades,
   leaderboard,
+  peerProfiles = {},
   sentToday,
   nowSrvMs,
   onChangeSubTab,
@@ -108,11 +110,14 @@ export const GiftsTab: React.FC<GiftsTabProps> = memo(({
   );
   const avatarByUid = useMemo(() => {
     const map = new Map<string, string>();
+    for (const p of Object.values(peerProfiles)) {
+      if (p?.id && typeof p.avatarUrl === 'string') map.set(p.id, p.avatarUrl);
+    }
     for (const p of leaderboard) {
-      if (p.avatarUrl) map.set(p.id, p.avatarUrl);
+      if (typeof p.avatarUrl === 'string') map.set(p.id, p.avatarUrl);
     }
     return map;
-  }, [leaderboard]);
+  }, [leaderboard, peerProfiles]);
 
   if (!uid) {
     return (

@@ -18,15 +18,21 @@ import {
   onSnapshot,
   serverTimestamp,
   setDoc,
+  type Timestamp,
   type Unsubscribe,
 } from 'firebase/firestore';
-import { AvatarCropModal } from './components/AvatarCropModal';
+import { AvatarCropModal, type CroppedAvatarPayload } from './components/AvatarCropModal';
 import { UnlockCelebrationModal, type UnlockCelebrationInfo } from './components/CosmeticIdentity';
 import { AlertTriangle, BuddyCoinIcon, CashCoinIcon, GemDiamondIcon, Landmark, StickerArt, TabIcon } from './components/GameIcons';
 import { HeroPanel } from './components/HeroPanel';
 import { HomeDashboard } from './components/HomeDashboard';
 import { LoginGate } from './components/LoginGate';
 import { SocialToastStack } from './components/social/SocialToastStack';
+import {
+  getSocialToastDurationMs,
+  mergeSocialToastNotifications,
+  shouldSuppressIncomingDmToast,
+} from './components/social/socialToastModel';
 import {
   DialogModal,
   ErrorLogModal,
@@ -103,6 +109,7 @@ import {
   createGovProject,
   dayKeyFor,
   endSenderOffer,
+  fetchOlderDmMessagesSpark,
   fetchPlayerAvatarUrl,
   fetchPlayerProfile,
   finishGovProject,
@@ -127,11 +134,16 @@ import {
   syncOwnAvatarToProfile,
   sendHeartbeat,
   settleExpiredTrades,
+  subscribeActivePeerProfiles,
   syncPublicProfileMetrics,
   syncSaveToCloud,
   tickGovProject,
   timestampToMs,
 } from './firebase/api';
+import {
+  deleteOwnedStorageAvatarByUrl,
+  uploadAvatarBlobToFirebaseStorage,
+} from './firebase/avatarStorage';
 import {
   auth,
   db,
@@ -140,6 +152,7 @@ import {
   formatFirebaseError,
   OperationType,
   recordFirestoreError,
+  storage,
 } from './firebase/config';
 import {
   clearErrorLog,
@@ -440,8 +453,12 @@ export default function App() {
   stateRef.current = state;
 
   const [tab, setTab] = useState<TabId>('home');
+  const tabRef = useRef<TabId>(tab);
+  tabRef.current = tab;
   const [govtSubTab, setGovtSubTab] = useState<GovtSubTab>('infra');
   const [playersSubTab, setPlayersSubTab] = useState<PlayersSubTab>('lb');
+  const playersSubTabRef = useRef<PlayersSubTab>(playersSubTab);
+  playersSubTabRef.current = playersSubTab;
   const [giftsSubTab, setGiftsSubTab] = useState<GiftsSubTab>('in');
   const [shopSubTab, setShopSubTab] = useState<ShopSubTab>('rank');
 
@@ -490,8 +507,16 @@ export default function App() {
   const [buddyStreaks, setBuddyStreaks] = useState<BuddyStreakInfo[]>([]);
   const [dmThreads, setDmThreads] = useState<DmThreadSummary[]>([]);
   const [peerProfiles, setPeerProfiles] = useState<Record<string, PlayerProfile>>({});
+  const peerProfilesRef = useRef<Record<string, PlayerProfile>>({});
+  peerProfilesRef.current = peerProfiles;
   const fetchedPeerUidsRef = useRef<Set<string>>(new Set());
   const [dmMessages, setDmMessages] = useState<DmMessageExtended[]>([]);
+  const [olderDmMessages, setOlderDmMessages] = useState<DmMessageExtended[]>([]);
+  const [dmHasMoreOlder, setDmHasMoreOlder] = useState(false);
+  const [dmLoadingOlder, setDmLoadingOlder] = useState(false);
+  const dmOldestCursorRef = useRef<Timestamp | number | null>(null);
+  const dmMessagesRef = useRef<DmMessageExtended[]>([]);
+  dmMessagesRef.current = dmMessages;
   const [dmRecipient, setDmRecipient] = useState<DmRecipient | null>(null);
   const dmRecipientRef = useRef<DmRecipient | null>(null);
   dmRecipientRef.current = dmRecipient;
@@ -1485,6 +1510,10 @@ export default function App() {
       setPeerProfiles({});
       fetchedPeerUidsRef.current.clear();
       setDmMessages([]);
+      setOlderDmMessages([]);
+      setDmHasMoreOlder(false);
+      setDmLoadingOlder(false);
+      dmOldestCursorRef.current = null;
       setDmRecipient(null);
       setSocialToasts([]);
       setDialog(null);
@@ -2059,13 +2088,28 @@ export default function App() {
               if (seenNotifIdsRef.current.has(n.id)) continue;
               seenNotifIdsRef.current.add(n.id);
               if (n.read) continue;
-              const isInActiveDm =
-                n.type === 'dm' &&
-                dmRecipientRef.current?.uid === n.from;
-              if (isInActiveDm) continue;
+              if (
+                shouldSuppressIncomingDmToast({
+                  type: n.type,
+                  fromUid: n.from,
+                  activeTab: tabRef.current,
+                  playersSubTab: playersSubTabRef.current,
+                  activeDmRecipientUid: dmRecipientRef.current?.uid,
+                })
+              ) {
+                continue;
+              }
+              const liveSender =
+                (n.from ? peerProfilesRef.current[n.from] : undefined) ||
+                (n.from ? leaderboardRef.current.find((p) => p.id === n.from) : undefined);
+              const resolvedAvatar =
+                liveSender && typeof liveSender.avatarUrl === 'string'
+                  ? liveSender.avatarUrl
+                  : n.fromAvatarUrl;
+              const resolvedName = liveSender?.username || n.fromName || 'Player';
               const title =
                 n.type === 'dm'
-                  ? n.fromName || 'Direct Message'
+                  ? resolvedName
                   : n.type === 'friend_request'
                     ? 'Friend Request'
                     : n.type === 'friend_accepted'
@@ -2085,22 +2129,35 @@ export default function App() {
                 title,
                 preview: n.text,
                 fromUid: n.from,
-                fromName: n.fromName || 'Player',
-                fromCc: n.fromCc,
-                fromAvatarUrl: n.fromAvatarUrl,
+                fromName: resolvedName,
+                fromCc: liveSender?.countryCode || n.fromCc,
+                fromAvatarUrl: resolvedAvatar,
                 ms: n.ms || Date.now(),
                 unread: !n.read,
                 linkSubTab: n.linkSubTab,
               });
             }
             if (freshSocial.length > 0) {
-              setSocialToasts((prev) => [...freshSocial, ...prev].slice(0, 4));
+              setSocialToasts((prev) => mergeSocialToastNotifications(prev, freshSocial));
               for (const st of freshSocial) {
+                const timerKey =
+                  st.type === 'dm' && st.fromUid ? `dm:${st.fromUid}` : st.id;
+                const existingTimer = socialToastTimersRef.current.get(timerKey);
+                if (existingTimer) {
+                  window.clearTimeout(existingTimer);
+                }
+                const durationMs = getSocialToastDurationMs(st.type);
                 const timerId = window.setTimeout(() => {
-                  socialToastTimersRef.current.delete(st.id);
-                  setSocialToasts((prev) => prev.filter((item) => item.id !== st.id));
-                }, 7000);
-                socialToastTimersRef.current.set(st.id, timerId);
+                  socialToastTimersRef.current.delete(timerKey);
+                  setSocialToasts((prev) =>
+                    prev.filter((item) =>
+                      st.type === 'dm' && st.fromUid
+                        ? !(item.type === 'dm' && item.fromUid === st.fromUid)
+                        : item.id !== st.id,
+                    ),
+                  );
+                }, durationMs);
+                socialToastTimersRef.current.set(timerKey, timerId);
               }
             }
           }
@@ -2429,10 +2486,15 @@ export default function App() {
   // Direct messages listener for active DM recipient (keyed only on primitive UID)
   const dmUid = dmRecipient?.uid || '';
   useEffect(() => {
+    setOlderDmMessages([]);
+    setDmHasMoreOlder(false);
+    setDmLoadingOlder(false);
+    dmOldestCursorRef.current = null;
     if (!uid || !cloudReady || !dmUid) {
       setDmMessages((prev) => (prev.length === 0 ? prev : []));
       return;
     }
+    let hasPagedOlder = false;
     const q = buildQueryHelpers().dmQuery(uid, dmUid);
     const unsub = onSnapshot(
       q,
@@ -2459,12 +2521,63 @@ export default function App() {
             };
           })
           .reverse();
+        if (!hasPagedOlder && dmOldestCursorRef.current === null && snap.docs.length > 0) {
+          const oldestDoc = snap.docs[snap.docs.length - 1];
+          const od = oldestDoc.data();
+          dmOldestCursorRef.current =
+            (od.createdAt as Timestamp | undefined) || Number(od.ms) || null;
+          setDmHasMoreOlder(snap.docs.length >= 40);
+          hasPagedOlder = true;
+        }
         setDmMessages((prev) => (areDmMessagesEqual(prev, msgs) ? prev : msgs));
       },
       (err) => handleSnapshotError(`dms/${dmUid}`, err),
     );
     return () => unsub();
   }, [uid, cloudReady, dmUid, handleSnapshotError]);
+
+  const mergedDmMessages = useMemo(() => {
+    if (olderDmMessages.length === 0) return dmMessages;
+    const byId = new Map<string, DmMessageExtended>();
+    for (const m of olderDmMessages) byId.set(m.id, m);
+    for (const m of dmMessages) byId.set(m.id, m);
+    return Array.from(byId.values()).sort((a, b) => a.ms - b.ms);
+  }, [olderDmMessages, dmMessages]);
+
+  const handleLoadOlderDm = useCallback(async () => {
+    const currentUid = uidRef.current;
+    const curRec = dmRecipientRef.current;
+    const cursor = dmOldestCursorRef.current;
+    if (!currentUid || !curRec || cursor === null || dmLoadingOlder) return;
+    setDmLoadingOlder(true);
+    try {
+      const page = await fetchOlderDmMessagesSpark({
+        uidA: currentUid,
+        uidB: curRec.uid,
+        cursorCreatedAt: cursor,
+        peerFallbackName: curRec.name,
+        peerFallbackCc: curRec.cc,
+        ownName: pubProfileRef.current?.username || 'You',
+        ownCc: stateRef.current.country[0],
+        pageSize: 30,
+      });
+      if (dmRecipientRef.current?.uid !== curRec.uid || uidRef.current !== currentUid) return;
+      dmOldestCursorRef.current = page.nextCursor;
+      setDmHasMoreOlder(page.hasMore && page.nextCursor !== null);
+      if (page.messages.length > 0) {
+        setOlderDmMessages((prev) => {
+          const byId = new Map<string, DmMessageExtended>();
+          for (const m of page.messages) byId.set(m.id, m);
+          for (const m of prev) byId.set(m.id, m);
+          return Array.from(byId.values()).sort((a, b) => a.ms - b.ms);
+        });
+      }
+    } catch (err) {
+      recordFirestoreError(err, OperationType.LIST, `dms/${curRec.uid}`);
+    } finally {
+      setDmLoadingOlder(false);
+    }
+  }, [dmLoadingOlder]);
 
   // Sync Buddy Streaks & daily Buddy Coin reward when friends or streaks change
   useEffect(() => {
@@ -6085,49 +6198,106 @@ export default function App() {
     [saveLocal, scheduleCloudSync],
   );
   const handleSaveAvatar = useCallback(
-    async (dataUrl: string) => {
+    async (
+      dataUrl: string,
+      options?: { payload?: CroppedAvatarPayload; onProgress?: (pct: number) => void },
+    ): Promise<{ ok: boolean; error?: string }> => {
       const curUid = uidRef.current;
       const idToken = userRef.current ? await userRef.current.getIdToken().catch(() => null) : null;
-      const res = await savePlayerAvatar(curUid, dataUrl, idToken);
-      if (!res.ok) {
-        addToast(res.reason || 'Could not update profile photo.');
-        return;
+      const prevAvatarUrl = ownAvatarUrl || pubProfileRef.current?.avatarUrl || '';
+      const payload = options?.payload || null;
+      const onProgress = options?.onProgress;
+
+      let nextAvatarUrl = dataUrl;
+      const canUseStorage = Boolean(curUid && db && storage && payload && !curUid.startsWith('offline'));
+
+      if (canUseStorage && curUid && payload) {
+        onProgress?.(6);
+        try {
+          const uploaded = await uploadAvatarBlobToFirebaseStorage({
+            uid: curUid,
+            blob: payload.blob,
+            contentType: payload.contentType,
+            ext: payload.ext,
+            onProgress,
+          });
+          nextAvatarUrl = uploaded.downloadUrl;
+        } catch (err) {
+          const msg = formatFirebaseError(err) || 'Could not upload profile photo to cloud storage.';
+          addToast(msg);
+          return { ok: false, error: msg };
+        }
+      } else {
+        onProgress?.(55);
+        const localRes = await savePlayerAvatar(curUid, dataUrl, idToken);
+        if (!localRes.ok) {
+          const msg = localRes.reason || 'Could not update profile photo.';
+          addToast(msg);
+          return { ok: false, error: msg };
+        }
       }
-      setOwnAvatarUrl(dataUrl);
+
       if (curUid && db && !curUid.startsWith('offline')) {
         try {
-          await syncOwnAvatarToProfile(curUid, dataUrl);
-          setPubProfile((prev) => (prev ? { ...prev, avatarUrl: dataUrl } : prev));
+          onProgress?.(94);
+          await syncOwnAvatarToProfile(curUid, nextAvatarUrl);
+          if (canUseStorage && prevAvatarUrl && prevAvatarUrl !== nextAvatarUrl) {
+            void deleteOwnedStorageAvatarByUrl(curUid, prevAvatarUrl);
+          }
+          // Cache locally for fast offline/cold renders & emit live update everywhere
+          void savePlayerAvatar(curUid, nextAvatarUrl, idToken);
+          emitAvatarChange(curUid, nextAvatarUrl);
+          setPubProfile((prev) => (prev ? { ...prev, avatarUrl: nextAvatarUrl } : prev));
           setLeaderboard((prev) =>
-            prev.map((p) => (p.id === curUid ? { ...p, avatarUrl: dataUrl } : p)),
+            prev.map((p) => (p.id === curUid ? { ...p, avatarUrl: nextAvatarUrl } : p)),
+          );
+          setPeerProfiles((prev) =>
+            prev[curUid] ? { ...prev, [curUid]: { ...prev[curUid], avatarUrl: nextAvatarUrl } } : prev,
           );
         } catch (err) {
           recordFirestoreError(err, OperationType.UPDATE, `players/${curUid}`);
+          const msg = formatFirebaseError(err);
+          addToast(msg);
+          return { ok: false, error: msg };
         }
       }
+
+      onProgress?.(100);
+      setOwnAvatarUrl(nextAvatarUrl);
       addToast('Profile photo updated!');
+      return { ok: true };
     },
-    [addToast],
+    [addToast, ownAvatarUrl],
   );
   const handleRemoveAvatar = useCallback(async () => {
     const curUid = uidRef.current;
     const idToken = userRef.current ? await userRef.current.getIdToken().catch(() => null) : null;
-    await removePlayerAvatar(curUid, idToken);
-    invalidatePlayerAvatar(curUid, true);
-    setOwnAvatarUrl(null);
+    const prevAvatarUrl = ownAvatarUrl || pubProfileRef.current?.avatarUrl || '';
     if (curUid && db && !curUid.startsWith('offline')) {
       try {
         await syncOwnAvatarToProfile(curUid, '');
+        if (prevAvatarUrl) {
+          void deleteOwnedStorageAvatarByUrl(curUid, prevAvatarUrl);
+        }
         setPubProfile((prev) => (prev ? { ...prev, avatarUrl: '' } : prev));
         setLeaderboard((prev) =>
           prev.map((p) => (p.id === curUid ? { ...p, avatarUrl: '' } : p)),
         );
+        setPeerProfiles((prev) =>
+          prev[curUid] ? { ...prev, [curUid]: { ...prev[curUid], avatarUrl: '' } } : prev,
+        );
       } catch (err) {
         recordFirestoreError(err, OperationType.UPDATE, `players/${curUid}`);
+        addToast(formatFirebaseError(err));
+        return;
       }
     }
+    await removePlayerAvatar(curUid, idToken);
+    invalidatePlayerAvatar(curUid, true);
+    emitAvatarChange(curUid || 'offline', null);
+    setOwnAvatarUrl(null);
     addToast('Profile photo removed.');
-  }, [addToast]);
+  }, [addToast, ownAvatarUrl]);
   const handleOpenSettings = useCallback(() => {
     setPerfStats(perfStatsRef.current);
     setSettingsOpen(true);
@@ -6190,9 +6360,16 @@ export default function App() {
     [],
   );
   const handleBackDm = useCallback(() => setDmRecipient(null), []);
-  const handleMarkDmRead = useCallback((targetUid: string) => {
-    if (!uidRef.current || !targetUid) return;
-    void markDmThreadReadOnline(targetUid);
+  const handleMarkDmRead = useCallback((targetUid: string, unreadIds?: string[]) => {
+    const currentUid = uidRef.current;
+    if (!currentUid || !targetUid) return;
+    const unreadMsgs =
+      unreadIds && unreadIds.length > 0
+        ? dmMessagesRef.current.filter((m) => unreadIds.includes(m.id))
+        : dmMessagesRef.current.filter(
+            (m) => m.from === targetUid && !m.readBy?.[currentUid] && m.status !== 'read',
+          );
+    void markDmThreadReadOnline(targetUid, unreadMsgs);
   }, []);
   const handleSendFriendRequest = useCallback(
     async (targetUid: string): Promise<boolean> => {
@@ -6208,7 +6385,7 @@ export default function App() {
         }
         return true;
       }
-      addToast((res.usedServer && res.error) || 'Could not send friend request.');
+      addToast((res.usedServer && res.rejected && res.error) || 'Could not send friend request.');
       return false;
     },
     [addToast],
@@ -6227,7 +6404,7 @@ export default function App() {
         );
         return true;
       }
-      addToast((res.usedServer && res.error) || 'Could not update friend request.');
+      addToast((res.usedServer && res.rejected && res.error) || 'Could not update friend request.');
       return false;
     },
     [addToast],
@@ -6243,7 +6420,7 @@ export default function App() {
         addToast('Friend removed.');
         return true;
       }
-      addToast((res.usedServer && res.error) || 'Could not remove friend.');
+      addToast((res.usedServer && res.rejected && res.error) || 'Could not remove friend.');
       return false;
     },
     [addToast],
@@ -6259,7 +6436,7 @@ export default function App() {
         addToast(action === 'block' ? 'Player blocked.' : 'Player unblocked.');
         return true;
       }
-      addToast((res.usedServer && res.error) || 'Could not update block status.');
+      addToast((res.usedServer && res.rejected && res.error) || 'Could not update block status.');
       return false;
     },
     [addToast],
@@ -6272,7 +6449,7 @@ export default function App() {
         addToast('Report submitted. Thank you for keeping the community safe.');
         return true;
       }
-      addToast((res.usedServer && res.error) || 'Could not submit report.');
+      addToast((res.usedServer && res.rejected && res.error) || 'Could not submit report.');
       return false;
     },
     [addToast],
@@ -6303,7 +6480,7 @@ export default function App() {
         }
         return true;
       }
-      addToast((res.usedServer && res.error) || 'Message could not be sent.');
+      addToast((res.usedServer && res.rejected && res.error) || 'Message could not be sent.');
       return false;
     },
     [addToast, saveLocal],
@@ -6480,12 +6657,23 @@ export default function App() {
     }
   }, []);
   const handleDismissSocialToast = useCallback((id: string) => {
-    const timer = socialToastTimersRef.current.get(id);
-    if (timer) {
-      window.clearTimeout(timer);
+    const directTimer = socialToastTimersRef.current.get(id);
+    if (directTimer) {
+      window.clearTimeout(directTimer);
       socialToastTimersRef.current.delete(id);
     }
-    setSocialToasts((prev) => prev.filter((item) => item.id !== id));
+    setSocialToasts((prev) => {
+      const target = prev.find((item) => item.id === id);
+      if (target?.type === 'dm' && target.fromUid) {
+        const groupedKey = `dm:${target.fromUid}`;
+        const groupedTimer = socialToastTimersRef.current.get(groupedKey);
+        if (groupedTimer) {
+          window.clearTimeout(groupedTimer);
+          socialToastTimersRef.current.delete(groupedKey);
+        }
+      }
+      return prev.filter((item) => item.id !== id);
+    });
   }, []);
   const handleSelectSocialToast = useCallback(
     (toast: SocialToastNotification) => {
@@ -6594,31 +6782,86 @@ export default function App() {
   const previewLandmarkId = effectiveCosmetics.landmarkId || null;
 
   const friendUids = useMemo(() => friendships.map((f) => f.friendUid), [friendships]);
+  const activeSocialPeerKey = useMemo(() => {
+    const set = new Set<string>();
+    for (const f of friendships) if (f.friendUid) set.add(f.friendUid);
+    for (const r of friendRequests) {
+      if (r.status === 'pending') {
+        if (r.fromUid && r.fromUid !== uid) set.add(r.fromUid);
+        if (r.toUid && r.toUid !== uid) set.add(r.toUid);
+      }
+    }
+    for (const th of dmThreads) if (th.otherUid) set.add(th.otherUid);
+    for (const b of blockedUids) if (b) set.add(b);
+    if (dmRecipient?.uid) set.add(dmRecipient.uid);
+    if (profileView?.id && profileView.id !== uid && profileView.id !== 'offline') {
+      set.add(profileView.id);
+    }
+    if (uid) set.delete(uid);
+    return Array.from(set).sort().slice(0, 30).join('|');
+  }, [uid, friendships, friendRequests, dmThreads, blockedUids, dmRecipient?.uid, profileView?.id]);
 
+  // Real-time listeners for active social peers so avatars, names, and lastSeen stay live across accounts
   useEffect(() => {
-    if (!uid || !cloudReady || !db) return;
-    const knownUids = new Set<string>();
-    for (const f of friendships) knownUids.add(f.friendUid);
-    for (const p of leaderboard) knownUids.add(p.id);
-    const missing = dmThreads
-      .map((th) => th.otherUid)
-      .filter((peerId) => peerId && !knownUids.has(peerId) && !fetchedPeerUidsRef.current.has(peerId));
-    if (missing.length === 0) return;
+    if (!uid || !cloudReady || !db || !activeSocialPeerKey) return;
+    const peerIds = activeSocialPeerKey.split('|').filter(Boolean);
+    if (peerIds.length === 0) return;
 
-    let cancelled = false;
-    missing.slice(0, 12).forEach((peerId) => {
-      fetchedPeerUidsRef.current.add(peerId);
-      void fetchPlayerProfile(peerId)
-        .then((prof) => {
-          if (cancelled || !prof) return;
-          setPeerProfiles((prev) => ({ ...prev, [peerId]: prof }));
-        })
-        .catch(() => null);
+    return subscribeActivePeerProfiles(peerIds, (nextMap) => {
+      setPeerProfiles((prev) => {
+        const merged = { ...prev, ...nextMap };
+        for (const [peerId, prof] of Object.entries(nextMap)) {
+          const prevUrl = prev[peerId]?.avatarUrl;
+          const nextUrl = typeof prof.avatarUrl === 'string' ? prof.avatarUrl : '';
+          if (prevUrl !== nextUrl) {
+            void loadPlayerAvatar(peerId, nextUrl);
+          }
+        }
+        return merged;
+      });
+      setDmRecipient((cur) => {
+        if (!cur) return cur;
+        const p = nextMap[cur.uid];
+        if (!p) return cur;
+        const nextAv = typeof p.avatarUrl === 'string' ? p.avatarUrl : cur.avatarUrl;
+        if (cur.name === p.username && cur.cc === p.countryCode && cur.avatarUrl === nextAv) {
+          return cur;
+        }
+        return { ...cur, name: p.username, cc: p.countryCode, avatarUrl: nextAv };
+      });
+      setProfileView((cur) => {
+        if (!cur || cur.id === uid || cur.id === 'offline') return cur;
+        const p = nextMap[cur.id];
+        if (!p) return cur;
+        return p;
+      });
     });
-    return () => {
-      cancelled = true;
-    };
-  }, [uid, cloudReady, dmThreads, friendships, leaderboard]);
+  }, [uid, cloudReady, activeSocialPeerKey]);
+
+  // Live avatar URL lookup across peers, active leaderboard, and own session
+  const liveAvatarByUid = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const [peerId, p] of Object.entries(peerProfiles)) {
+      if (typeof p.avatarUrl === 'string') map[peerId] = p.avatarUrl;
+    }
+    for (const p of leaderboard) {
+      if (typeof p.avatarUrl === 'string') map[p.id] = p.avatarUrl;
+    }
+    if (uid) {
+      map[uid] = ownAvatarUrl ?? (typeof pubProfile?.avatarUrl === 'string' ? pubProfile.avatarUrl : '');
+    }
+    return map;
+  }, [peerProfiles, leaderboard, uid, ownAvatarUrl, pubProfile?.avatarUrl]);
+
+  const effectiveBlockedProfiles = useMemo(() => {
+    const out: Record<string, PlayerProfile> = { ...blockedProfiles };
+    for (const bUid of blockedUids) {
+      if (peerProfiles[bUid]) {
+        out[bUid] = peerProfiles[bUid];
+      }
+    }
+    return out;
+  }, [blockedProfiles, blockedUids, peerProfiles]);
 
   const enrichedDmThreads = useMemo(() => {
     if (dmThreads.length === 0) return dmThreads;
@@ -6628,20 +6871,18 @@ export default function App() {
       const f = friendMap.get(th.otherUid);
       const lb = lbMap.get(th.otherUid);
       const peer = peerProfiles[th.otherUid];
+      const liveProfile = lb || peer;
       return {
         ...th,
         otherName:
+          liveProfile?.username ||
           f?.friendName ||
-          lb?.username ||
-          peer?.username ||
           (th.otherName && th.otherName !== 'Friend' ? th.otherName : 'Leader'),
-        otherCc: f?.friendCc || lb?.countryCode || peer?.countryCode || th.otherCc || 'PK',
+        otherCc: liveProfile?.countryCode || f?.friendCc || th.otherCc || 'PK',
         otherAvatarUrl:
-          f?.friendAvatarUrl ||
-          lb?.avatarUrl ||
-          peer?.avatarUrl ||
-          th.otherAvatarUrl ||
-          undefined,
+          liveProfile && typeof liveProfile.avatarUrl === 'string'
+            ? liveProfile.avatarUrl
+            : f?.friendAvatarUrl || th.otherAvatarUrl || undefined,
       };
     });
   }, [dmThreads, friendships, leaderboard, peerProfiles]);
@@ -7081,16 +7322,20 @@ export default function App() {
                     ready={cloudReady}
                     subTab={playersSubTab}
                     leaderboard={leaderboard}
+                    peerProfiles={peerProfiles}
+                    ownAvatarUrl={ownAvatarUrl}
                     lbLoaded={lbLoaded}
                     serverOffsetMs={serverOffsetMs}
                     friendships={friendships}
                     friendRequests={friendRequests}
                     blockedUids={blockedUids}
-                    blockedProfiles={blockedProfiles}
+                    blockedProfiles={effectiveBlockedProfiles}
                     buddyStreaks={buddyStreaks}
                     dmThreads={enrichedDmThreads}
-                    dmMessages={dmMessages}
+                    dmMessages={mergedDmMessages}
                     dmRecipient={dmRecipient}
+                    dmHasMoreOlder={dmHasMoreOlder}
+                    dmLoadingOlder={dmLoadingOlder}
                     onChangeSubTab={setPlayersSubTab}
                     onOpenLogin={handleOpenLoginGate}
                     onOpenProfile={handleOpenPlayerProfileCb}
@@ -7099,6 +7344,7 @@ export default function App() {
                     onBackDm={handleBackDm}
                     onSendDm={handleSendDm}
                     onMarkDmRead={handleMarkDmRead}
+                    onLoadOlderDm={handleLoadOlderDm}
                     onSearchPlayers={handleSearchPlayers}
                     onSendFriendRequest={handleSendFriendRequest}
                     onRespondFriendRequest={handleRespondFriendRequest}
@@ -7150,6 +7396,7 @@ export default function App() {
                     subTab={giftsSubTab}
                     trades={trades}
                     leaderboard={leaderboard}
+                    peerProfiles={peerProfiles}
                     sentToday={sentToday}
                     nowSrvMs={giftsNowSrvMs}
                     onChangeSubTab={setGiftsSubTab}
@@ -7358,6 +7605,7 @@ export default function App() {
       <NotificationsModal
         open={notifsOpen}
         notifications={notifications}
+        liveAvatarByUid={liveAvatarByUid}
         onClose={handleCloseNotifs}
         onSelectNotification={handleSelectNotification}
       />
@@ -7447,16 +7695,14 @@ export default function App() {
             myAvatarUrl={ownAvatarUrl || pubProfile?.avatarUrl || null}
             peerAvatarUrl={
               giftModal.trade
-                ? leaderboard.find(
-                    (p) =>
-                      p.id ===
-                      (giftModal.trade?.from === uid ? giftModal.trade?.to : giftModal.trade?.from),
-                  )?.avatarUrl ||
-                  friendships.find(
-                    (f) =>
-                      f.friendUid ===
-                      (giftModal.trade?.from === uid ? giftModal.trade?.to : giftModal.trade?.from),
-                  )?.friendAvatarUrl
+                ? (() => {
+                    const peerId =
+                      giftModal.trade.from === uid ? giftModal.trade.to : giftModal.trade.from;
+                    if (Object.prototype.hasOwnProperty.call(liveAvatarByUid, peerId)) {
+                      return liveAvatarByUid[peerId] || undefined;
+                    }
+                    return friendships.find((f) => f.friendUid === peerId)?.friendAvatarUrl;
+                  })()
                 : undefined
             }
             serverOffsetMs={serverOffsetMs}
@@ -7513,6 +7759,7 @@ export default function App() {
 
       <SocialToastStack
         toasts={socialToasts}
+        liveAvatarByUid={liveAvatarByUid}
         onSelectToast={handleSelectSocialToast}
         onDismiss={handleDismissSocialToast}
       />

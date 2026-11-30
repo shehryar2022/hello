@@ -112,7 +112,9 @@ export const ProfileModal: React.FC<ProfileModalProps> = memo(({
   const badgeId = (isMe ? ownCosmetics?.badge : undefined) || profile.cosBadge;
   const animId = (isMe ? ownCosmetics?.anim : undefined) || profile.cosAnim;
   const eqStkId = (isMe ? ownEqStk : undefined) || profile.eqStk;
-  const resolvedProfileAvatar = isMe ? (ownAvatarUrl || profile.avatarUrl || undefined) : (profile.avatarUrl || undefined);
+  const resolvedProfileAvatar = isMe
+    ? (ownAvatarUrl !== undefined ? (ownAvatarUrl ?? '') : (profile.avatarUrl ?? ''))
+    : (profile.avatarUrl ?? '');
 
   return (
     <div className="modal" role="dialog" aria-modal="true" aria-label="Player Profile" onClick={onClose}>
@@ -623,6 +625,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = memo(({
 interface NotificationsModalProps {
   open: boolean;
   notifications: NotificationItem[];
+  liveAvatarByUid?: Record<string, string>;
   onClose: () => void;
   onSelectNotification: (n: NotificationItem) => void;
 }
@@ -630,6 +633,7 @@ interface NotificationsModalProps {
 export const NotificationsModal: React.FC<NotificationsModalProps> = memo(({
   open,
   notifications,
+  liveAvatarByUid,
   onClose,
   onSelectNotification,
 }) => {
@@ -658,7 +662,11 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = memo(({
                         uid={n.from}
                         name={n.fromName || 'Player'}
                         countryCode={n.fromCc}
-                        avatarUrl={n.fromAvatarUrl}
+                        avatarUrl={
+                          liveAvatarByUid && Object.prototype.hasOwnProperty.call(liveAvatarByUid, n.from)
+                            ? liveAvatarByUid[n.from]
+                            : n.fromAvatarUrl
+                        }
                         size="sm"
                         showCountryBadge={false}
                       />

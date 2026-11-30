@@ -2,12 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   clampCropTransform,
+  invalidatePlayerAvatar,
+  isAcceptableAvatarUrl,
+  loadPlayerAvatar,
   MAX_AVATAR_DATA_URL_LENGTH,
   MAX_AVATAR_FILE_BYTES,
   normalizeUidKey,
   validateAvatarDataUrl,
   validateAvatarFile,
 } from './avatarService';
+import { extractOwnedAvatarStoragePath } from '../firebase/avatarStorage';
 
 test('validateAvatarFile accepts valid JPEG, PNG, and WEBP under 5 MB', () => {
   assert.equal(validateAvatarFile({ type: 'image/jpeg', size: 120_000 }).ok, true);
@@ -44,4 +48,32 @@ test('clampCropTransform bounds zoom and pan offsets cleanly', () => {
 test('normalizeUidKey blocks path traversal characters', () => {
   assert.equal(normalizeUidKey('../../etc/passwd'), 'offline');
   assert.equal(normalizeUidKey('user_123-abc'), 'user_123-abc');
+});
+
+test('isAcceptableAvatarUrl accepts tokenized Firebase Storage URLs up to 1024 chars and rejects invalid hosts/lengths', () => {
+  const storageUrl =
+    'https://firebasestorage.googleapis.com/v0/b/pakora-tab.firebasestorage.app/o/avatars%2Fuser123%2Fav_123.webp?alt=media&token=9a1b2c3d-4e5f-6789-0123-456789abcdef';
+  assert.equal(isAcceptableAvatarUrl(storageUrl), true);
+  assert.equal(isAcceptableAvatarUrl(`https://firebasestorage.googleapis.com/${'a'.repeat(1020)}`), false);
+  assert.equal(isAcceptableAvatarUrl('javascript:alert(1)'), false);
+});
+
+test('extractOwnedAvatarStoragePath only returns paths owned by the active uid', () => {
+  const ownUrl =
+    'https://firebasestorage.googleapis.com/v0/b/pakora-tab.firebasestorage.app/o/avatars%2FuA%2Fav_1.webp?alt=media&token=abc';
+  const peerUrl =
+    'https://firebasestorage.googleapis.com/v0/b/pakora-tab.firebasestorage.app/o/avatars%2FuB%2Fav_1.webp?alt=media&token=abc';
+  assert.equal(extractOwnedAvatarStoragePath(ownUrl, 'uA'), 'avatars/uA/av_1.webp');
+  assert.equal(extractOwnedAvatarStoragePath(peerUrl, 'uA'), null);
+});
+
+test('loadPlayerAvatar clears cached value and returns null immediately when knownAvatarUrl is explicit empty string', async () => {
+  invalidatePlayerAvatar('peerX', true);
+  const first = await loadPlayerAvatar(
+    'peerX',
+    'https://firebasestorage.googleapis.com/v0/b/pakora-tab.firebasestorage.app/o/avatars%2FpeerX%2Fav.webp?alt=media&token=1',
+  );
+  assert.ok(first && first.includes('peerX'));
+  const removed = await loadPlayerAvatar('peerX', '');
+  assert.equal(removed, null);
 });

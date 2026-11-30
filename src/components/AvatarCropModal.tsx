@@ -1,19 +1,29 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   clampCropTransform,
-  renderCroppedAvatarDataUrl,
+  renderCroppedAvatarBlob,
   validateAvatarFile,
   type AvatarCropTransform,
 } from '../services/avatarService';
 import { RefreshCw, Trash2, Upload, X, ZoomIn, ZoomOut } from './GameIcons';
 import { DefaultPlayerAvatar } from './PlayerAvatar';
 
+export interface CroppedAvatarPayload {
+  dataUrl: string;
+  blob: Blob;
+  contentType: string;
+  ext: 'webp' | 'jpeg';
+}
+
 interface AvatarCropModalProps {
   open: boolean;
   currentAvatarUrl: string | null;
   username: string;
-  onSave: (dataUrl: string) => Promise<void>;
-  onRemove: () => Promise<void>;
+  onSave: (
+    dataUrl: string,
+    options?: { payload?: CroppedAvatarPayload; onProgress?: (pct: number) => void },
+  ) => Promise<{ ok: boolean; error?: string } | void>;
+  onRemove: () => Promise<{ ok: boolean; error?: string } | void>;
   onClose: () => void;
 }
 
@@ -34,6 +44,7 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
   const [crop, setCrop] = useState<AvatarCropTransform>({ zoom: 1.1, offsetX: 0, offsetY: 0 });
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [uploadPct, setUploadPct] = useState<number | null>(null);
 
   useEffect(() => {
     if (!open) {
@@ -42,6 +53,7 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
       setCrop({ zoom: 1.1, offsetX: 0, offsetY: 0 });
       setError('');
       setSaving(false);
+      setUploadPct(null);
     }
   }, [open]);
 
@@ -113,15 +125,24 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
       return;
     }
     setSaving(true);
+    setUploadPct(5);
     setError('');
     try {
-      const dataUrl = renderCroppedAvatarDataUrl(loadedImgRef.current, crop);
-      await onSave(dataUrl);
+      const payload = await renderCroppedAvatarBlob(loadedImgRef.current, crop, 256);
+      const res = await onSave(payload.dataUrl, {
+        payload,
+        onProgress: (pct) => setUploadPct(pct),
+      });
+      if (res && res.ok === false) {
+        setError(res.error || 'Could not save profile photo.');
+        return;
+      }
       onClose();
-    } catch {
-      setError('Failed to process and save profile photo.');
+    } catch (err) {
+      setError(err instanceof Error && err.message ? err.message : 'Failed to process and save profile photo.');
     } finally {
       setSaving(false);
+      setUploadPct(null);
     }
   };
 
@@ -129,8 +150,14 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
     setSaving(true);
     setError('');
     try {
-      await onRemove();
+      const res = await onRemove();
+      if (res && res.ok === false) {
+        setError(res.error || 'Could not remove profile photo.');
+        return;
+      }
       onClose();
+    } catch (err) {
+      setError(err instanceof Error && err.message ? err.message : 'Failed to remove profile photo.');
     } finally {
       setSaving(false);
     }
@@ -264,6 +291,18 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
             />
             <ZoomIn size={15} color="var(--mu)" />
             <span className="avatar-zoom-val">{crop.zoom.toFixed(1)}×</span>
+          </div>
+        )}
+
+        {saving && uploadPct !== null && (
+          <div style={{ margin: '10px 0 6px' }} aria-live="polite">
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 4 }}>
+              <span className="dim">Uploading photo…</span>
+              <b>{uploadPct}%</b>
+            </div>
+            <div className="countdown">
+              <i style={{ width: `${Math.max(4, Math.min(100, uploadPct))}%` }} />
+            </div>
           </div>
         )}
 

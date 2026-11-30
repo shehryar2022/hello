@@ -76,21 +76,26 @@ export const DefaultPlayerAvatar: React.FC<{ size?: number; label?: string }> = 
 
 export function usePlayerAvatar(uid: string | null | undefined, explicitUrl?: string): string | null {
   const key = normalizeUidKey(uid);
+  const explicitlyCleared = explicitUrl === '';
   const validExplicit = isAcceptableAvatarUrl(explicitUrl) ? explicitUrl.trim() : null;
-  const [avatarUrl, setAvatarUrl] = useState<string | null>(
-    () => validExplicit || getCachedPlayerAvatar(key) || null,
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(() =>
+    explicitlyCleared ? null : validExplicit || getCachedPlayerAvatar(key) || null,
   );
 
   useEffect(() => {
     let mounted = true;
-    const initial = validExplicit || getCachedPlayerAvatar(key) || null;
-    setAvatarUrl(initial);
 
-    if (validExplicit) {
+    if (explicitlyCleared) {
+      setAvatarUrl(null);
+      void loadPlayerAvatar(key, '');
+    } else if (validExplicit) {
+      setAvatarUrl(validExplicit);
       void loadPlayerAvatar(key, validExplicit);
     } else {
+      const initial = getCachedPlayerAvatar(key) || null;
+      setAvatarUrl(initial);
       void loadPlayerAvatar(key).then((loaded) => {
-        if (mounted && loaded) {
+        if (mounted) {
           setAvatarUrl(loaded);
         }
       });
@@ -106,7 +111,7 @@ export function usePlayerAvatar(uid: string | null | undefined, explicitUrl?: st
       mounted = false;
       unsub();
     };
-  }, [key, validExplicit]);
+  }, [key, explicitlyCleared, validExplicit]);
 
   return avatarUrl;
 }
@@ -164,6 +169,7 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = memo(({
           src={loadedUrl}
           alt={`${resolvedName} profile photo`}
           className="pa-img"
+          referrerPolicy="no-referrer"
           onError={() => setImgFailed(true)}
         />
       ) : (
