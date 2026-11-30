@@ -56,6 +56,20 @@ export function clampCropTransform(crop: AvatarCropTransform): AvatarCropTransfo
   return { zoom, offsetX, offsetY };
 }
 
+export function computeAvatarStageSize(viewportWidth: number, viewportHeight: number): number {
+  const safeW = Number.isFinite(viewportWidth) && viewportWidth > 0 ? viewportWidth : 1024;
+  const safeH = Number.isFinite(viewportHeight) && viewportHeight > 0 ? viewportHeight : 768;
+  const byWidth = Math.floor(safeW - 96);
+  const byHeight = Math.floor(safeH * 0.34);
+  return Math.max(156, Math.min(216, byWidth, byHeight));
+}
+
+export function computeUploadProgressPct(bytesTransferred: number, totalBytes: number): number | null {
+  if (!Number.isFinite(totalBytes) || totalBytes <= 0) return null;
+  if (!Number.isFinite(bytesTransferred) || bytesTransferred < 0) return 0;
+  return Math.min(100, Math.max(0, Math.round((bytesTransferred / totalBytes) * 100)));
+}
+
 export function renderCroppedAvatarDataUrl(
   img: CanvasImageSource & { width: number; height: number },
   rawCrop: AvatarCropTransform,

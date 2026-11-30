@@ -246,38 +246,38 @@ export const FriendsPanel: React.FC<FriendsPanelProps> = memo(({
       {/* Buddy Streak & Buddy Coin Overview */}
       <div className="buddy-streak-banner" data-testid="buddy-streak-summary">
         <div className="buddy-streak-banner-head">
-          <span className="buddy-streak-banner-ic">
+          <span className="buddy-streak-banner-ic" aria-hidden="true">
             <BuddyCoinIcon size={22} />
           </span>
-          <div style={{ minWidth: 0, flex: 1 }}>
+          <div className="buddy-streak-banner-copy">
             <h3>Buddy Streaks &amp; Buddy Coins</h3>
             <p>
               Exchange a DM with a friend on the same Asia/Karachi day to maintain your{' '}
-              <strong style={{ color: '#fb923c' }}>Buddy Streak</strong> and earn{' '}
-              <strong style={{ color: '#2dd4bf' }}>+1 Buddy Coin/day</strong> across all friends.
+              <strong className="buddy-streak-hl-streak">Buddy Streak</strong> and earn{' '}
+              <strong className="buddy-streak-hl-coin">+1 Buddy Coin/day</strong> across all friends.
             </p>
           </div>
-          <div className="buddy-streak-pills">
-            <span className="streak-pill streak-pill--fire">
-              <Flame size={13} />
-              <span>{streakSummary.activeStreaks} active</span>
+        </div>
+        <div className="buddy-streak-pills" data-testid="buddy-streak-pills">
+          <span className="streak-pill streak-pill--fire">
+            <Flame size={13} />
+            <span>{streakSummary.activeStreaks} active</span>
+          </span>
+          {streakSummary.earnedToday ? (
+            <span className="streak-pill streak-pill--done">
+              <Check size={12} />
+              <span>+1 Earned Today</span>
             </span>
-            {streakSummary.earnedToday ? (
-              <span className="streak-pill streak-pill--done">
-                <Check size={12} />
-                <span>+1 Earned Today</span>
-              </span>
-            ) : (
-              <span className="streak-pill streak-pill--pending">
-                <span>Daily Coin Available</span>
-              </span>
-            )}
-            {streakSummary.atRiskCount > 0 && (
-              <span className="streak-pill streak-pill--risk">
-                <span>{streakSummary.atRiskCount} at risk</span>
-              </span>
-            )}
-          </div>
+          ) : (
+            <span className="streak-pill streak-pill--pending">
+              <span>Daily Coin Available</span>
+            </span>
+          )}
+          {streakSummary.atRiskCount > 0 && (
+            <span className="streak-pill streak-pill--risk">
+              <span>{streakSummary.atRiskCount} at risk</span>
+            </span>
+          )}
         </div>
       </div>
 

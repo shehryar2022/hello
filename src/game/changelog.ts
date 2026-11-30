@@ -17,12 +17,51 @@ export interface ChangelogEntry {
   sections: ChangelogSection[];
 }
 
-export const CURRENT_APP_VERSION = '2.3.1';
+export const CURRENT_APP_VERSION = '2.4';
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
-    version: '2.3.1',
+    version: '2.4',
     badgeLabel: 'New',
+    title: 'Patch Update v2.4',
+    summary: 'Mobile responsiveness and UI polish patch for the Buddy Streaks & Buddy Coins card and the Profile Photo upload and crop modal.',
+    releaseDate: 'Nov 30, 2026',
+    sections: [
+      {
+        category: 'fixes',
+        title: 'UI & Mobile Fixes',
+        items: [
+          {
+            id: 'v24-buddy-streaks-card',
+            title: 'Buddy Streaks & Buddy Coins Responsive Card',
+            description:
+              'Separated the icon, full-width description copy, and status badges into distinct rows so text wraps naturally without squeezing or badge overlap on narrow mobile screens.',
+          },
+          {
+            id: 'v24-profile-photo-modal',
+            title: 'Profile Photo Modal Mobile Layout & Upload Stages',
+            description:
+              'Centered and sized the circular crop preview cleanly within mobile safe areas, aligned controls and action buttons without clipping, and separated real upload progress from the profile saving stage with duplicate-upload protection.',
+          },
+        ],
+      },
+      {
+        category: 'improvements',
+        title: 'Reliability',
+        items: [
+          {
+            id: 'v24-upload-safety',
+            title: 'Safer Photo Cancellation & Error Handling',
+            description:
+              'Added safe cancellation for in-progress uploads, clear success and error messages, and guaranteed preservation of the existing profile photo if an upload or save fails.',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    version: '2.3.1',
+    badgeLabel: 'Archive',
     title: 'Patch Update v2.3.1',
     summary: 'Reliability and performance maintenance patch for friend requests, live profile photo sync, unread DM/bell badges, peer listeners, and mobile scrolling.',
     releaseDate: 'Nov 30, 2026',

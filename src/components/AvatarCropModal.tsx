@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   clampCropTransform,
+  computeAvatarStageSize,
   renderCroppedAvatarBlob,
   validateAvatarFile,
   type AvatarCropTransform,
 } from '../services/avatarService';
-import { RefreshCw, Trash2, Upload, X, ZoomIn, ZoomOut } from './GameIcons';
+import { CheckCircle2, RefreshCw, Trash2, Upload, X, ZoomIn, ZoomOut } from './GameIcons';
 import { DefaultPlayerAvatar } from './PlayerAvatar';
 
 export interface CroppedAvatarPayload {
@@ -15,14 +16,21 @@ export interface CroppedAvatarPayload {
   ext: 'webp' | 'jpeg';
 }
 
+export type AvatarUploadStage = 'idle' | 'uploading' | 'saving' | 'removing' | 'success';
+
 interface AvatarCropModalProps {
   open: boolean;
   currentAvatarUrl: string | null;
   username: string;
   onSave: (
     dataUrl: string,
-    options?: { payload?: CroppedAvatarPayload; onProgress?: (pct: number) => void },
-  ) => Promise<{ ok: boolean; error?: string } | void>;
+    options?: {
+      payload?: CroppedAvatarPayload;
+      onProgress?: (pct: number) => void;
+      onStageChange?: (stage: 'uploading' | 'saving') => void;
+      signal?: AbortSignal;
+    },
+  ) => Promise<{ ok: boolean; error?: string; cancelled?: boolean } | void>;
   onRemove: () => Promise<{ ok: boolean; error?: string } | void>;
   onClose: () => void;
 }
@@ -38,60 +46,105 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const loadedImgRef = useRef<HTMLImageElement | null>(null);
   const dragStartRef = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null);
+  const inFlightRef = useRef(false);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const closeTimerRef = useRef<number | null>(null);
 
   const [sourceUrl, setSourceUrl] = useState<string | null>(null);
   const [imgSize, setImgSize] = useState<{ w: number; h: number }>({ w: 1, h: 1 });
-  const [crop, setCrop] = useState<AvatarCropTransform>({ zoom: 1.1, offsetX: 0, offsetY: 0 });
+  const [crop, setCrop] = useState<AvatarCropTransform>({ zoom: 1.05, offsetX: 0, offsetY: 0 });
   const [error, setError] = useState('');
-  const [saving, setSaving] = useState(false);
+  const [stage, setStage] = useState<AvatarUploadStage>('idle');
   const [uploadPct, setUploadPct] = useState<number | null>(null);
+  const [successMsg, setSuccessMsg] = useState('');
+  const [stageSize, setStageSize] = useState<number>(() =>
+    typeof window !== 'undefined'
+      ? computeAvatarStageSize(window.innerWidth, window.innerHeight)
+      : 216,
+  );
+
+  const busy = stage === 'uploading' || stage === 'saving' || stage === 'removing';
+
+  const clearCloseTimer = useCallback(() => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     if (!open) {
+      clearCloseTimer();
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+      inFlightRef.current = false;
       setSourceUrl(null);
       loadedImgRef.current = null;
-      setCrop({ zoom: 1.1, offsetX: 0, offsetY: 0 });
+      setImgSize({ w: 1, h: 1 });
+      setCrop({ zoom: 1.05, offsetX: 0, offsetY: 0 });
       setError('');
-      setSaving(false);
+      setSuccessMsg('');
+      setStage('idle');
       setUploadPct(null);
-    }
-  }, [open]);
-
-  const handleFilePicked = useCallback((file: File | undefined) => {
-    setError('');
-    const check = validateAvatarFile(file);
-    if (!check.ok) {
-      setError(check.reason || 'Invalid image file.');
       return;
     }
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = typeof reader.result === 'string' ? reader.result : '';
-      if (!result) {
-        setError('Unable to read image file.');
+
+    const updateStageSize = () => {
+      setStageSize(computeAvatarStageSize(window.innerWidth, window.innerHeight));
+    };
+    updateStageSize();
+    window.addEventListener('resize', updateStageSize);
+    return () => window.removeEventListener('resize', updateStageSize);
+  }, [open, clearCloseTimer]);
+
+  useEffect(() => () => clearCloseTimer(), [clearCloseTimer]);
+
+  const handleFilePicked = useCallback(
+    (file: File | undefined) => {
+      if (inFlightRef.current) return;
+      clearCloseTimer();
+      setError('');
+      setSuccessMsg('');
+      setStage('idle');
+      setUploadPct(null);
+
+      const check = validateAvatarFile(file);
+      if (!check.ok) {
+        setError(check.reason || 'Invalid image file.');
         return;
       }
-      const img = new Image();
-      img.onload = () => {
-        loadedImgRef.current = img;
-        setImgSize({ w: Math.max(1, img.width), h: Math.max(1, img.height) });
-        setSourceUrl(result);
-        setCrop({ zoom: 1.05, offsetX: 0, offsetY: 0 });
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = typeof reader.result === 'string' ? reader.result : '';
+        if (!result) {
+          setError('Unable to read image file.');
+          return;
+        }
+        const img = new Image();
+        img.onload = () => {
+          loadedImgRef.current = img;
+          const naturalW = Math.max(1, img.naturalWidth || img.width || 1);
+          const naturalH = Math.max(1, img.naturalHeight || img.height || 1);
+          setImgSize({ w: naturalW, h: naturalH });
+          setSourceUrl(result);
+          setCrop({ zoom: 1.05, offsetX: 0, offsetY: 0 });
+        };
+        img.onerror = () => {
+          setError('Selected file could not be decoded as an image.');
+        };
+        img.src = result;
       };
-      img.onerror = () => {
-        setError('Selected file could not be decoded as an image.');
+      reader.onerror = () => {
+        setError('Unable to read selected file.');
       };
-      img.src = result;
-    };
-    reader.onerror = () => {
-      setError('Unable to read selected file.');
-    };
-    reader.readAsDataURL(file);
-  }, []);
+      reader.readAsDataURL(file);
+    },
+    [clearCloseTimer],
+  );
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!sourceUrl) return;
+    if (!sourceUrl || busy) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     dragStartRef.current = {
       x: e.clientX,
@@ -103,9 +156,10 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const start = dragStartRef.current;
-    if (!start) return;
-    const dx = (e.clientX - start.x) / 140;
-    const dy = (e.clientY - start.y) / 140;
+    if (!start || busy) return;
+    const scaleDenom = Math.max(80, stageSize * 0.48);
+    const dx = (e.clientX - start.x) / scaleDenom;
+    const dy = (e.clientY - start.y) / scaleDenom;
     setCrop((prev) =>
       clampCropTransform({
         zoom: prev.zoom,
@@ -119,58 +173,141 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
     dragStartRef.current = null;
   };
 
+  const handleCancelOrClose = useCallback(() => {
+    if (stage === 'saving' || stage === 'removing') {
+      return;
+    }
+    if (stage === 'uploading') {
+      abortControllerRef.current?.abort();
+      return;
+    }
+    clearCloseTimer();
+    onClose();
+  }, [stage, clearCloseTimer, onClose]);
+
   const handleSave = async () => {
-    if (!loadedImgRef.current) {
+    if (inFlightRef.current || busy) return;
+    if (!loadedImgRef.current || !sourceUrl) {
       setError('Choose a photo first before saving.');
       return;
     }
-    setSaving(true);
-    setUploadPct(5);
+
+    inFlightRef.current = true;
+    clearCloseTimer();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     setError('');
+    setSuccessMsg('');
+    setUploadPct(null);
+    setStage('uploading');
+
     try {
       const payload = await renderCroppedAvatarBlob(loadedImgRef.current, crop, 256);
+      if (controller.signal.aborted) {
+        setStage('idle');
+        setUploadPct(null);
+        return;
+      }
+
       const res = await onSave(payload.dataUrl, {
         payload,
-        onProgress: (pct) => setUploadPct(pct),
+        signal: controller.signal,
+        onProgress: (pct) => {
+          if (!controller.signal.aborted) {
+            setUploadPct(Math.max(0, Math.min(100, Math.round(pct))));
+          }
+        },
+        onStageChange: (nextStage) => {
+          if (!controller.signal.aborted) {
+            setStage(nextStage);
+          }
+        },
       });
+
+      if (res && res.cancelled) {
+        setStage('idle');
+        setUploadPct(null);
+        onClose();
+        return;
+      }
+
       if (res && res.ok === false) {
+        setStage('idle');
+        setUploadPct(null);
         setError(res.error || 'Could not save profile photo.');
         return;
       }
-      onClose();
-    } catch (err) {
-      setError(err instanceof Error && err.message ? err.message : 'Failed to process and save profile photo.');
-    } finally {
-      setSaving(false);
+
+      setStage('success');
       setUploadPct(null);
+      setSuccessMsg('Profile photo updated!');
+      closeTimerRef.current = window.setTimeout(() => {
+        closeTimerRef.current = null;
+        onClose();
+      }, 900);
+    } catch (err) {
+      if (controller.signal.aborted) {
+        setStage('idle');
+        setUploadPct(null);
+        onClose();
+        return;
+      }
+      setStage('idle');
+      setUploadPct(null);
+      setError(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Failed to process and save profile photo.',
+      );
+    } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
+      inFlightRef.current = false;
     }
   };
 
   const handleRemove = async () => {
-    setSaving(true);
+    if (inFlightRef.current || busy) return;
+    inFlightRef.current = true;
+    clearCloseTimer();
+    setStage('removing');
+    setUploadPct(null);
     setError('');
+    setSuccessMsg('');
     try {
       const res = await onRemove();
       if (res && res.ok === false) {
+        setStage('idle');
         setError(res.error || 'Could not remove profile photo.');
         return;
       }
-      onClose();
+      setStage('success');
+      setSuccessMsg('Profile photo removed.');
+      closeTimerRef.current = window.setTimeout(() => {
+        closeTimerRef.current = null;
+        onClose();
+      }, 750);
     } catch (err) {
-      setError(err instanceof Error && err.message ? err.message : 'Failed to remove profile photo.');
+      setStage('idle');
+      setError(
+        err instanceof Error && err.message ? err.message : 'Failed to remove profile photo.',
+      );
     } finally {
-      setSaving(false);
+      inFlightRef.current = false;
     }
   };
 
   if (!open) return null;
 
-  const viewportSize = 216;
-  const baseScale = Math.max(viewportSize / imgSize.w, viewportSize / imgSize.h);
+  const baseScale = Math.max(stageSize / imgSize.w, stageSize / imgSize.h);
   const renderW = imgSize.w * baseScale * crop.zoom;
   const renderH = imgSize.h * baseScale * crop.zoom;
-  const tx = crop.offsetX * (viewportSize * 0.48);
-  const ty = crop.offsetY * (viewportSize * 0.48);
+  const tx = crop.offsetX * (stageSize * 0.48);
+  const ty = crop.offsetY * (stageSize * 0.48);
+  const cancelDisabled = stage === 'saving' || stage === 'removing';
+  const saveDisabled = busy || !sourceUrl || stage === 'success';
 
   return (
     <div
@@ -180,7 +317,7 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
       aria-modal="true"
       aria-label="Profile Photo Editor"
       onClick={(e) => {
-        if (e.target === e.currentTarget && !saving) onClose();
+        if (e.target === e.currentTarget && !busy) handleCancelOrClose();
       }}
     >
       <div className="card avatar-crop-card">
@@ -188,160 +325,229 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
           <h2>Profile Photo</h2>
           <button
             type="button"
-            className="city3d-icon-btn"
+            className="city3d-icon-btn avatar-crop-close-btn"
             aria-label="Close photo editor"
-            disabled={saving}
-            onClick={onClose}
+            disabled={cancelDisabled}
+            onClick={handleCancelOrClose}
           >
             <X size={16} />
           </button>
         </div>
-        <p className="dim" style={{ margin: '2px 0 12px' }}>
-          Upload a JPG, PNG, or WEBP photo (max 5 MB), then drag and zoom to fit the circular frame.
-        </p>
 
-        <div
-          className={`avatar-crop-stage ${sourceUrl ? 'is-draggable' : ''}`}
-          style={{ width: viewportSize, height: viewportSize }}
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerUp}
-          onPointerCancel={handlePointerUp}
-        >
-          {sourceUrl ? (
-            <img
-              src={sourceUrl}
-              alt="Crop preview"
-              draggable={false}
-              className="avatar-crop-img"
-              style={{
-                width: renderW,
-                height: renderH,
-                transform: `translate3d(calc(-50% + ${tx}px), calc(-50% + ${ty}px), 0)`,
-              }}
-            />
-          ) : currentAvatarUrl ? (
-            <img
-              src={currentAvatarUrl}
-              alt={`${username} current photo`}
-              className="avatar-crop-current"
-            />
-          ) : (
-            <DefaultPlayerAvatar size={viewportSize - 8} label={username} />
-          )}
-          <div className="avatar-crop-ring" aria-hidden="true" />
-        </div>
+        <div className="avatar-crop-body">
+          <p className="dim avatar-crop-desc">
+            Upload a JPG, PNG, or WEBP photo (max 5 MB), then drag and zoom to fit the circular frame.
+          </p>
 
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="image/jpeg,image/png,image/webp"
-          data-testid="avatar-file-input"
-          className="sr-only"
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            if (f) handleFilePicked(f);
-            e.target.value = '';
-          }}
-        />
-
-        <div className="avatar-crop-picker-row">
-          <button
-            type="button"
-            className="btn sm"
-            disabled={saving}
-            onClick={() => fileInputRef.current?.click()}
+          <div
+            className={`avatar-crop-stage ${sourceUrl && !busy ? 'is-draggable' : ''}`}
+            data-testid="avatar-crop-stage"
+            style={{ width: stageSize, height: stageSize }}
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            onPointerCancel={handlePointerUp}
           >
-            <Upload size={15} />
-            <span>{sourceUrl ? 'Choose Another Photo' : 'Upload Photo'}</span>
-          </button>
-          {sourceUrl && (
+            {sourceUrl ? (
+              <img
+                src={sourceUrl}
+                alt="Crop preview"
+                draggable={false}
+                className="avatar-crop-img"
+                style={{
+                  width: renderW,
+                  height: renderH,
+                  transform: `translate3d(calc(-50% + ${tx}px), calc(-50% + ${ty}px), 0)`,
+                }}
+              />
+            ) : currentAvatarUrl ? (
+              <img
+                src={currentAvatarUrl}
+                alt={`${username} current photo`}
+                className="avatar-crop-current"
+              />
+            ) : (
+              <DefaultPlayerAvatar size={stageSize - 8} label={username} />
+            )}
+            <div className="avatar-crop-ring" aria-hidden="true" />
+          </div>
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            data-testid="avatar-file-input"
+            className="sr-only"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) handleFilePicked(f);
+              e.target.value = '';
+            }}
+          />
+
+          <div className="avatar-crop-picker-row">
             <button
               type="button"
-              className="btn sm ghost"
-              disabled={saving}
-              onClick={() => setCrop({ zoom: 1.05, offsetX: 0, offsetY: 0 })}
+              className="btn sm"
+              data-testid="avatar-choose-btn"
+              disabled={busy}
+              onClick={() => fileInputRef.current?.click()}
             >
-              <RefreshCw size={14} />
-              <span>Reset Crop</span>
+              <Upload size={15} />
+              <span>{sourceUrl ? 'Choose Another Photo' : 'Upload Photo'}</span>
             </button>
+            {sourceUrl && (
+              <button
+                type="button"
+                className="btn sm ghost"
+                data-testid="avatar-reset-btn"
+                disabled={busy}
+                onClick={() => setCrop({ zoom: 1.05, offsetX: 0, offsetY: 0 })}
+              >
+                <RefreshCw size={14} />
+                <span>Reset Crop</span>
+              </button>
+            )}
+          </div>
+
+          {sourceUrl && (
+            <div className="avatar-zoom-row">
+              <button
+                type="button"
+                className="avatar-zoom-step-btn"
+                aria-label="Zoom out"
+                disabled={busy || crop.zoom <= 1}
+                onClick={() =>
+                  setCrop((prev) =>
+                    clampCropTransform({
+                      zoom: Math.round((prev.zoom - 0.15) * 100) / 100,
+                      offsetX: prev.offsetX,
+                      offsetY: prev.offsetY,
+                    }),
+                  )
+                }
+              >
+                <ZoomOut size={15} />
+              </button>
+              <input
+                type="range"
+                min="1"
+                max="3"
+                step="0.05"
+                value={crop.zoom}
+                disabled={busy}
+                aria-label="Zoom profile photo"
+                data-testid="avatar-zoom-slider"
+                onChange={(e) =>
+                  setCrop((prev) =>
+                    clampCropTransform({
+                      zoom: Number(e.target.value),
+                      offsetX: prev.offsetX,
+                      offsetY: prev.offsetY,
+                    }),
+                  )
+                }
+              />
+              <button
+                type="button"
+                className="avatar-zoom-step-btn"
+                aria-label="Zoom in"
+                disabled={busy || crop.zoom >= 3}
+                onClick={() =>
+                  setCrop((prev) =>
+                    clampCropTransform({
+                      zoom: Math.round((prev.zoom + 0.15) * 100) / 100,
+                      offsetX: prev.offsetX,
+                      offsetY: prev.offsetY,
+                    }),
+                  )
+                }
+              >
+                <ZoomIn size={15} />
+              </button>
+              <span className="avatar-zoom-val">{crop.zoom.toFixed(1)}×</span>
+            </div>
+          )}
+
+          {stage === 'uploading' && (
+            <div className="avatar-upload-status" data-testid="avatar-upload-status" aria-live="polite">
+              <div className="avatar-upload-status-row">
+                <span>Uploading photo…</span>
+                <b>{uploadPct !== null ? `${uploadPct}%` : 'Preparing…'}</b>
+              </div>
+              <div className="avatar-upload-track">
+                {uploadPct !== null ? (
+                  <i className="avatar-upload-fill" style={{ width: `${uploadPct}%` }} />
+                ) : (
+                  <i className="avatar-upload-indeterminate" />
+                )}
+              </div>
+            </div>
+          )}
+
+          {(stage === 'saving' || stage === 'removing') && (
+            <div className="avatar-upload-status" data-testid="avatar-saving-status" aria-live="polite">
+              <div className="avatar-upload-status-row">
+                <span>{stage === 'removing' ? 'Removing profile photo…' : 'Saving to profile…'}</span>
+                <span className="avatar-stage-pill">Step {stage === 'saving' ? '2/2' : '1/1'}</span>
+              </div>
+              <div className="avatar-upload-track">
+                <i className="avatar-upload-indeterminate" />
+              </div>
+            </div>
+          )}
+
+          {stage === 'success' && successMsg && (
+            <div className="avatar-crop-success" data-testid="avatar-crop-success" role="status">
+              <CheckCircle2 size={16} />
+              <span>{successMsg}</span>
+            </div>
+          )}
+
+          {error && (
+            <p className="bad avatar-crop-err" data-testid="avatar-crop-error" role="alert">
+              {error}
+            </p>
           )}
         </div>
-
-        {sourceUrl && (
-          <div className="avatar-zoom-row">
-            <ZoomOut size={15} color="var(--mu)" />
-            <input
-              type="range"
-              min="1"
-              max="3"
-              step="0.05"
-              value={crop.zoom}
-              aria-label="Zoom profile photo"
-              data-testid="avatar-zoom-slider"
-              onChange={(e) =>
-                setCrop((prev) =>
-                  clampCropTransform({
-                    zoom: Number(e.target.value),
-                    offsetX: prev.offsetX,
-                    offsetY: prev.offsetY,
-                  }),
-                )
-              }
-            />
-            <ZoomIn size={15} color="var(--mu)" />
-            <span className="avatar-zoom-val">{crop.zoom.toFixed(1)}×</span>
-          </div>
-        )}
-
-        {saving && uploadPct !== null && (
-          <div style={{ margin: '10px 0 6px' }} aria-live="polite">
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 4 }}>
-              <span className="dim">Uploading photo…</span>
-              <b>{uploadPct}%</b>
-            </div>
-            <div className="countdown">
-              <i style={{ width: `${Math.max(4, Math.min(100, uploadPct))}%` }} />
-            </div>
-          </div>
-        )}
-
-        {error && (
-          <p className="bad avatar-crop-err" role="alert">
-            {error}
-          </p>
-        )}
 
         <div className="avatar-crop-actions">
           {currentAvatarUrl && (
             <button
               type="button"
-              className="btn sm red"
+              className="btn sm red avatar-crop-remove-btn"
               data-testid="avatar-remove-btn"
-              disabled={saving}
+              disabled={busy || stage === 'success'}
               onClick={() => void handleRemove()}
             >
               <Trash2 size={14} />
               <span>Remove</span>
             </button>
           )}
-          <button
-            type="button"
-            className="btn sm ghost"
-            disabled={saving}
-            onClick={onClose}
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            className="btn sm primary"
-            data-testid="avatar-save-btn"
-            disabled={saving || !sourceUrl}
-            onClick={() => void handleSave()}
-          >
-            {saving ? 'Saving…' : 'Save Photo'}
-          </button>
+          <div className="avatar-crop-actions-main">
+            <button
+              type="button"
+              className="btn sm ghost"
+              data-testid="avatar-cancel-btn"
+              disabled={cancelDisabled}
+              onClick={handleCancelOrClose}
+            >
+              {stage === 'success' ? 'Done' : stage === 'uploading' ? 'Cancel Upload' : 'Cancel'}
+            </button>
+            <button
+              type="button"
+              className="btn sm primary"
+              data-testid="avatar-save-btn"
+              disabled={saveDisabled}
+              onClick={() => void handleSave()}
+            >
+              {stage === 'uploading'
+                ? 'Uploading…'
+                : stage === 'saving'
+                  ? 'Saving…'
+                  : 'Save Photo'}
+            </button>
+          </div>
         </div>
       </div>
     </div>

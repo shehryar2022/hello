@@ -4,6 +4,7 @@ import {
   ref,
   uploadBytesResumable,
 } from 'firebase/storage';
+import { computeUploadProgressPct } from '../services/avatarService';
 import { auth, FIREBASE_CONFIG, storage } from './config';
 
 export const MAX_STORAGE_AVATAR_BYTES = 2 * 1024 * 1024;
@@ -57,8 +58,12 @@ export async function uploadAvatarBlobToFirebaseStorage(params: {
   contentType: string;
   ext: 'webp' | 'jpeg' | 'png';
   onProgress?: (pct: number) => void;
+  signal?: AbortSignal;
 }): Promise<{ downloadUrl: string; objectPath: string }> {
-  const { uid, blob, contentType, ext, onProgress } = params;
+  const { uid, blob, contentType, ext, onProgress, signal } = params;
+  if (signal?.aborted) {
+    throw Object.assign(new Error('Upload cancelled.'), { code: 'storage/canceled', cancelled: true });
+  }
   if (!storage || !FIREBASE_CONFIG.storageBucket) {
     throw new Error('Firebase Storage is not configured.');
   }
@@ -82,22 +87,38 @@ export async function uploadAvatarBlobToFirebaseStorage(params: {
     cacheControl: 'public,max-age=31536000,immutable',
   });
 
-  await new Promise<void>((resolve, reject) => {
-    task.on(
-      'state_changed',
-      (snap) => {
-        if (snap.totalBytes > 0) {
-          const pct = Math.min(88, Math.max(8, Math.round((snap.bytesTransferred / snap.totalBytes) * 88)));
-          onProgress?.(pct);
-        }
-      },
-      (err) => reject(err),
-      () => resolve(),
-    );
-  });
+  const handleAbort = () => {
+    try {
+      task.cancel();
+    } catch {
+      // Ignore cancel errors if task already settled
+    }
+  };
+  signal?.addEventListener('abort', handleAbort, { once: true });
 
-  onProgress?.(92);
-  const downloadUrl = await getDownloadURL(storageRef);
-  onProgress?.(96);
-  return { downloadUrl, objectPath };
+  try {
+    await new Promise<void>((resolve, reject) => {
+      task.on(
+        'state_changed',
+        (snap) => {
+          const pct = computeUploadProgressPct(snap.bytesTransferred, snap.totalBytes);
+          if (pct !== null) {
+            onProgress?.(pct);
+          }
+        },
+        (err) => reject(err),
+        () => resolve(),
+      );
+    });
+
+    if (signal?.aborted) {
+      await deleteObject(storageRef).catch(() => {});
+      throw Object.assign(new Error('Upload cancelled.'), { code: 'storage/canceled', cancelled: true });
+    }
+
+    const downloadUrl = await getDownloadURL(storageRef);
+    return { downloadUrl, objectPath };
+  } finally {
+    signal?.removeEventListener('abort', handleAbort);
+  }
 }

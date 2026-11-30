@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   clampCropTransform,
+  computeAvatarStageSize,
+  computeUploadProgressPct,
   emitAvatarChange,
   getCachedPlayerAvatar,
   invalidatePlayerAvatar,
@@ -46,6 +48,21 @@ test('clampCropTransform bounds zoom and pan offsets cleanly', () => {
   assert.ok(clamped.offsetX <= 2);
   assert.ok(clamped.offsetY >= -2);
   assert.equal(clampCropTransform({ zoom: 0.2, offsetX: 0, offsetY: 0 }).zoom, 1);
+});
+
+test('computeAvatarStageSize scales responsively for narrow mobile and desktop viewports', () => {
+  assert.equal(computeAvatarStageSize(1440, 900), 216);
+  assert.equal(computeAvatarStageSize(390, 844), 216);
+  assert.equal(computeAvatarStageSize(320, 568), 193);
+  assert.equal(computeAvatarStageSize(640, 360), 156);
+});
+
+test('computeUploadProgressPct reports accurate 0-100% progress and null for invalid totals', () => {
+  assert.equal(computeUploadProgressPct(0, 1000), 0);
+  assert.equal(computeUploadProgressPct(450, 1000), 45);
+  assert.equal(computeUploadProgressPct(1000, 1000), 100);
+  assert.equal(computeUploadProgressPct(1200, 1000), 100);
+  assert.equal(computeUploadProgressPct(10, 0), null);
 });
 
 test('normalizeUidKey blocks path traversal characters', () => {
