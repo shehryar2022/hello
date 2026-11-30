@@ -1055,6 +1055,31 @@ export async function fetchPlayerProfile(uid: string): Promise<PlayerProfile | n
   return { ...d, id: snap.id, seen: timestampToMs(d.lastSeen) };
 }
 
+export async function getFirebaseAuthToken(): Promise<string | null> {
+  if (!auth?.currentUser) return null;
+  return auth.currentUser.getIdToken().catch(() => null);
+}
+
+export async function syncOwnAvatarToProfile(uid: string, avatarUrl: string): Promise<void> {
+  const activeUid = requireUid(uid);
+  const clean = avatarUrl.trim();
+  await updateDoc(doc(db, 'players', activeUid), {
+    avatarUrl: clean,
+    lastSeen: serverTimestamp(),
+  });
+}
+
+export async function fetchPlayerAvatarUrl(uid: string): Promise<string | null> {
+  const cleanUid = String(uid || '').trim();
+  if (!cleanUid || cleanUid === 'offline' || !db || !/^[A-Za-z0-9_-]{1,128}$/.test(cleanUid)) {
+    return null;
+  }
+  const snap = await getDoc(doc(db, 'players', cleanUid));
+  if (!snap.exists()) return null;
+  const raw = snap.data()?.avatarUrl;
+  return typeof raw === 'string' && raw.trim() ? raw.trim() : null;
+}
+
 // Global chat removed in Update 2.1; direct messaging is private & friends-only via /api/social/send-dm.
 
 export async function markNotificationsRead(uid: string, ids: string[]): Promise<void> {
@@ -1346,17 +1371,19 @@ async function postEconomyEndpoint<T extends Record<string, unknown>>(
       headers,
       body: JSON.stringify({ ...payload, txId }),
     });
-    const data = (await res.json().catch(() => null)) as
-      | (T & { ok?: boolean; error?: string })
-      | null;
-    if (res.status === 400 || res.status === 403) {
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    const isJson = contentType.includes('application/json');
+    const data = isJson
+      ? ((await res.json().catch(() => null)) as (T & { ok?: boolean; error?: string }) | null)
+      : null;
+    if (isJson && data !== null && res.status >= 400 && res.status < 500) {
       return {
         usedServer: true,
         rejected: true,
-        error: data?.error || defaultError,
+        error: data.error || defaultError,
       };
     }
-    if (!res.ok || !data?.ok) {
+    if (!res.ok || !isJson || !data?.ok) {
       return { usedServer: false };
     }
     return {
@@ -1653,17 +1680,19 @@ async function postSocialEndpoint<T extends Record<string, unknown>>(
       headers,
       body: JSON.stringify(payload),
     });
-    const data = (await res.json().catch(() => null)) as
-      | (T & { ok?: boolean; error?: string })
-      | null;
-    if (res.status >= 400 && res.status < 500) {
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    const isJson = contentType.includes('application/json');
+    const data = isJson
+      ? ((await res.json().catch(() => null)) as (T & { ok?: boolean; error?: string }) | null)
+      : null;
+    if (isJson && data !== null && res.status >= 400 && res.status < 500) {
       return {
         usedServer: true,
         rejected: true,
-        error: data?.error || defaultError,
+        error: data.error || defaultError,
       };
     }
-    if (!res.ok || !data?.ok) {
+    if (!res.ok || !isJson || !data?.ok) {
       return { usedServer: false };
     }
     return {

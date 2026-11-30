@@ -63,7 +63,7 @@ export function isOriginAllowed(req: ApiRequest): { allowed: boolean; origin: st
 export function applyCorsHeaders(req: ApiRequest, res: ApiResponse): boolean {
   const { allowed, origin } = isOriginAllowed(req);
   res.setHeader('Vary', 'Origin');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, HEAD, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
   if (allowed && origin) {
@@ -73,6 +73,7 @@ export function applyCorsHeaders(req: ApiRequest, res: ApiResponse): boolean {
 }
 
 export function sendJson(res: ApiResponse, statusCode: number, payload: unknown): void {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
   const statusFn = res.status;
   const jsonFn = res.json;
   if (typeof statusFn === 'function' && typeof jsonFn === 'function') {
@@ -83,7 +84,6 @@ export function sendJson(res: ApiResponse, statusCode: number, payload: unknown)
     }
   }
   res.statusCode = statusCode;
-  res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.end(JSON.stringify(payload));
 }
 
@@ -104,6 +104,16 @@ export function sendEmpty(res: ApiResponse, statusCode: number): void {
 export async function readJsonBody(req: ApiRequest): Promise<Record<string, unknown>> {
   if (req.body && typeof req.body === 'object' && !Buffer.isBuffer(req.body)) {
     return req.body as Record<string, unknown>;
+  }
+  if (Buffer.isBuffer(req.body)) {
+    const rawText = req.body.toString('utf8').trim();
+    if (!rawText) return {};
+    try {
+      const parsed = JSON.parse(rawText);
+      return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
+    } catch {
+      return {};
+    }
   }
   if (typeof req.body === 'string' && req.body.trim()) {
     try {

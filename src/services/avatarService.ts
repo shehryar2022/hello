@@ -106,16 +106,44 @@ const STORE_NAME = 'avatars';
 const AVATAR_EVENT = 'cet-avatar-updated';
 
 const NULL_CACHE_TTL_MS = 15_000;
+const REMOTE_CACHE_TTL_MS = 60_000;
 
 interface CacheEntry {
   value: string | null;
   cachedAt: number;
 }
 
+interface AvatarCloudBridge {
+  getAuthToken?: () => Promise<string | null>;
+  fetchCloudAvatarUrl?: (uid: string) => Promise<string | null>;
+}
+
 const memoryCache = new Map<string, CacheEntry>();
 const inflightLoads = new Map<string, Promise<string | null>>();
+let avatarCloudBridge: AvatarCloudBridge = {};
 
-function isAcceptableAvatarUrl(val: unknown): val is string {
+export function registerAvatarCloudBridge(bridge: AvatarCloudBridge): void {
+  avatarCloudBridge = { ...avatarCloudBridge, ...bridge };
+}
+
+export function getCachedPlayerAvatar(uid: string | null | undefined): string | null {
+  const key = normalizeUidKey(uid);
+  const cached = memoryCache.get(key);
+  return cached?.value ?? null;
+}
+
+export function invalidatePlayerAvatar(uid: string | null | undefined, clearDisk = true): void {
+  const key = normalizeUidKey(uid);
+  memoryCache.set(key, { value: null, cachedAt: Date.now() });
+  if (clearDisk) {
+    void idbSetAvatar(key, null);
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(AVATAR_EVENT, { detail: { uid: key, dataUrl: null } }));
+  }
+}
+
+export function isAcceptableAvatarUrl(val: unknown): val is string {
   if (typeof val !== 'string') return false;
   const trimmed = val.trim();
   if (!trimmed) return false;
@@ -215,9 +243,10 @@ export async function loadPlayerAvatar(
   const cached = memoryCache.get(key);
   if (cached) {
     if (cached.value !== null) {
-      return cached.value;
-    }
-    if (Date.now() - cached.cachedAt < NULL_CACHE_TTL_MS) {
+      if (key === 'offline' || Date.now() - cached.cachedAt < REMOTE_CACHE_TTL_MS) {
+        return cached.value;
+      }
+    } else if (Date.now() - cached.cachedAt < NULL_CACHE_TTL_MS) {
       return null;
     }
   }
@@ -226,29 +255,52 @@ export async function loadPlayerAvatar(
   if (existing) return existing;
 
   const task = (async () => {
-    const local = await idbGetAvatar(key);
-    if (local && validateAvatarDataUrl(local).ok) {
-      memoryCache.set(key, { value: local, cachedAt: Date.now() });
-      return local;
+    if (key === 'offline') {
+      const local = await idbGetAvatar(key);
+      if (local && validateAvatarDataUrl(local).ok) {
+        memoryCache.set(key, { value: local, cachedAt: Date.now() });
+        return local;
+      }
+      memoryCache.set(key, { value: null, cachedAt: Date.now() });
+      return null;
     }
 
-    if (key !== 'offline' && typeof fetch === 'function') {
+    if (typeof fetch === 'function') {
       try {
-        const resp = await fetch(`/api/profile/avatar/${encodeURIComponent(key)}`);
-        if (resp.ok) {
+        const token = await avatarCloudBridge.getAuthToken?.().catch(() => null);
+        const resp = await fetch(`/api/profile/avatar/${encodeURIComponent(key)}`, {
+          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        });
+        if (resp.ok && (resp.headers.get('content-type') || '').toLowerCase().includes('application/json')) {
           const payload = (await resp.json()) as { ok?: boolean; dataUrl?: string | null };
           if (payload?.dataUrl && isAcceptableAvatarUrl(payload.dataUrl)) {
             const cleanUrl = payload.dataUrl.trim();
             memoryCache.set(key, { value: cleanUrl, cachedAt: Date.now() });
-            if (validateAvatarDataUrl(cleanUrl).ok) {
-              await idbSetAvatar(key, cleanUrl);
-            }
             return cleanUrl;
           }
         }
       } catch {
-        // Offline or server unavailable; treat gracefully
+        // Fallback to direct Firestore public profile or local cache
       }
+    }
+
+    if (avatarCloudBridge.fetchCloudAvatarUrl) {
+      try {
+        const cloudUrl = await avatarCloudBridge.fetchCloudAvatarUrl(key);
+        if (cloudUrl && isAcceptableAvatarUrl(cloudUrl)) {
+          const cleanUrl = cloudUrl.trim();
+          memoryCache.set(key, { value: cleanUrl, cachedAt: Date.now() });
+          return cleanUrl;
+        }
+      } catch {
+        // Treat unavailable gracefully
+      }
+    }
+
+    const local = await idbGetAvatar(key);
+    if (local && validateAvatarDataUrl(local).ok) {
+      memoryCache.set(key, { value: local, cachedAt: Date.now() });
+      return local;
     }
 
     memoryCache.set(key, { value: null, cachedAt: Date.now() });

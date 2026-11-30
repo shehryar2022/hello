@@ -13,6 +13,7 @@ interface GiftTableModalProps {
   myCountryCode: string;
   target: PlayerProfile | null;
   trade: TradeOffer | null;
+  myAvatarUrl?: string | null;
   peerAvatarUrl?: string;
   serverOffsetMs: number;
   onClose: () => void;
@@ -45,6 +46,7 @@ export const GiftTableModal: React.FC<GiftTableModalProps> = ({
   myCountryCode,
   target,
   trade,
+  myAvatarUrl,
   peerAvatarUrl,
   serverOffsetMs,
   onClose,
@@ -254,6 +256,7 @@ export const GiftTableModal: React.FC<GiftTableModalProps> = ({
               uid={uid}
               username={myName || 'You'}
               countryCode={myCountryCode}
+              avatarUrl={myAvatarUrl || undefined}
               size={38}
               frameId={state.cosEq?.frame}
               animEnabled={Boolean(state.set.anim)}

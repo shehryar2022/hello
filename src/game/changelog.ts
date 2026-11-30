@@ -17,12 +17,69 @@ export interface ChangelogEntry {
   sections: ChangelogSection[];
 }
 
-export const CURRENT_APP_VERSION = '2.1.0';
+export const CURRENT_APP_VERSION = '2.2';
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
-    version: '2.1.0',
+    version: '2.2',
     badgeLabel: 'New',
+    title: 'Game Update v2.2',
+    summary: 'Vercel serverless API repair, global multiplayer profile photo sync, persistent zero-reload 3D city rendering, and Friend/DM responsiveness upgrades.',
+    releaseDate: 'Nov 30, 2026',
+    sections: [
+      {
+        category: 'features',
+        title: 'Serverless Multiplayer Architecture',
+        items: [
+          {
+            id: 'v22-vercel-api',
+            title: 'Full /api/* Serverless Endpoint Coverage',
+            description:
+              'Added native Vercel serverless functions for Friend Requests, Direct Messages, Buddy Streaks, Rank Promotions, Shop Purchases, Rewards, and Avatars so requests always return authoritative JSON.',
+          },
+          {
+            id: 'v22-multiplayer-avatars',
+            title: 'Cross-Player Profile Picture Synchronization',
+            description:
+              'Profile photos now sync authoritatively with public player profiles and load consistently across Leaderboards, Friends, Requests, Search, DMs, Notifications, and Gifting.',
+          },
+        ],
+      },
+      {
+        category: 'improvements',
+        title: 'Performance & Responsiveness',
+        items: [
+          {
+            id: 'v22-webgl-portal',
+            title: 'Persistent 3D City Stage Across Tabs',
+            description:
+              'Preserved a single persistent 3D WebGL stage across Home and Buildings navigation without destroying or rebuilding the 3D scene between tabs.',
+          },
+          {
+            id: 'v22-memo-engine',
+            title: 'Lag-Free Simulation & Dashboard Rendering',
+            description:
+              'Eliminated redundant 1Hz component re-renders across Home, 3D Hero, and Economy tabs while fixing Governance subtab switching.',
+          },
+        ],
+      },
+      {
+        category: 'fixes',
+        title: 'Critical Fixes',
+        items: [
+          {
+            id: 'v22-dm-threads',
+            title: 'DM Thread Identity & Avatar Fallback Repair',
+            description:
+              'Enriched Direct Message thread headers with real player names, flags, and photos, and ensured deleted or broken photos recover cleanly to the default emblem.',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    version: '2.1.0',
+    badgeLabel: 'Archive',
     title: 'Game Update v2.1',
     summary: 'Buddy Coin Premium Benefits, Diamond Construction Queue expansions, Friends & Buddy Streaks, Private DMs, Recommended Buildings, and game-wide avatar & level fixes.',
     releaseDate: 'Nov 30, 2026',

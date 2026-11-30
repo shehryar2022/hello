@@ -32,7 +32,7 @@ async function startServer(): Promise<void> {
   app.disable('x-powered-by');
   app.use(express.json({ limit: '256kb' }));
 
-  app.get('/api/profile/avatar/:uid', (req, res) => {
+  app.all('/api/profile/avatar/:uid', (req, res) => {
     void handleGetAvatar(
       String(req.params?.uid || ''),
       req as unknown as ApiRequest,
@@ -104,6 +104,16 @@ async function startServer(): Promise<void> {
     void handleCheckStreaks(req as unknown as ApiRequest, res as unknown as ApiResponse);
   });
 
+  // Never let unknown /api/* routes fall through to SPA index.html
+  app.use('/api', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+    res.status(404).json({
+      ok: false,
+      code: 'API_NOT_FOUND',
+      error: 'API endpoint not found.',
+    });
+  });
+
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -113,7 +123,16 @@ async function startServer(): Promise<void> {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distDir, { index: false }));
+    app.use(
+      express.static(distDir, {
+        index: false,
+        setHeaders(res, filePath) {
+          if (filePath.endsWith(`${path.sep}version.json`) || filePath.endsWith(`${path.sep}index.html`)) {
+            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+          }
+        },
+      }),
+    );
     app.use((req, res, next) => {
       if (req.method !== 'GET' && req.method !== 'HEAD') {
         next();
@@ -121,6 +140,7 @@ async function startServer(): Promise<void> {
       }
       const indexPath = path.join(distDir, 'index.html');
       if (fs.existsSync(indexPath)) {
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
         res.sendFile(indexPath);
       } else {
         res.status(404).send('Build output not found.');

@@ -179,7 +179,7 @@ export async function verifyBearerAuth(authHeader: string | undefined): Promise<
 
 export async function verifyBearerUid(authHeader: string | undefined): Promise<string | null> {
   const res = await verifyBearerAuth(authHeader);
-  return res ? res.idToken && res.uid : null;
+  return res ? res.uid : null;
 }
 
 export function isFirebaseAdminCredentialError(err: unknown): boolean {

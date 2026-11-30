@@ -40,3 +40,14 @@ This audit covered the full **Country Economy Tycoon (`pakora-tab`)** codebaseâ€
   - Full test suite across `server/economyHandlers.test.ts`, `firestore.rules.test.ts`, `src/game/*.test.ts`, and `src/firebase/*.test.ts` executed cleanly with all tests passing.
 - **TypeScript, Production Build & Browser Smoke Verification**:
   - Verified full TypeScript check (`tsc --noEmit`), Vite production build, Firebase Functions TypeScript compilation (`npx --prefix functions tsc`), and live headless browser rendering at desktop (`1440x900`) and mobile (`390x844`) viewports with zero runtime page/console errors and verified absence of any AI Assistant tab or chatbot surface.
+
+## Version 2.2 Release Hardening
+- **Vercel Serverless `/api/*` Routing Repair**:
+  - Added native Vercel Serverless Functions across `/api/social/*`, `/api/economy/*`, `/api/profile/avatar.ts`, and `/api/profile/avatar/[uid].ts` forwarding to shared `server/socialHandlers.ts`, `server/economyHandlers.ts`, and `server/avatarRoutes.ts`.
+  - Updated `server/httpHelpers.ts` (`Buffer` body parsing, explicit `application/json; charset=utf-8` headers, `OPTIONS`/`DELETE`/`HEAD` CORS support), `server.ts` (`/api` JSON 404 fallback), `vercel.json` (`no-store` cache headers for `/api/(.*)` and `/version.json`), and hardened `postEconomyEndpoint` / `postSocialEndpoint` in `src/firebase/api.ts` so HTML fallback responses cannot masquerade as business-rule rejections.
+- **Multiplayer Profile Picture Synchronization**:
+  - Synced own avatar saves/removals directly with Firestore public `players/{uid}.avatarUrl` (`syncOwnAvatarToProfile`), added Bearer-authenticated + Firestore cloud fallback in `src/services/avatarService.ts`, updated `mergeProfileFields` in `src/firebase/presence.ts` to clear deleted photos cleanly, wired synchronous memory caching in `PlayerAvatar.tsx`, and connected missing avatar bindings across `ProfileModal`, `SettingsModal`, `GiftTableModal`, and DM threads.
+- **Performance & WebGL Persistence**:
+  - Kept a single persistent `HeroPanel` / `City3D` WebGL instance mounted via React Portal (`HeroSlot` + `createPortal`) across tab transitions so switching between `Home`, `Buildings`, and other tabs never destroys or rebuilds the Three.js `WebGLRenderer`.
+  - Added selective `memo` comparators across `HeroPanel`, `HomeDashboard`, `City3D`, and `GovtTab` to stop 1Hz simulation tick re-render cascades.
+

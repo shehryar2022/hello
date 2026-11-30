@@ -1,4 +1,5 @@
-import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   createUserWithEmailAndPassword,
   getRedirectResult,
@@ -44,8 +45,11 @@ import {
   writeLocalViewedChangelogVersion,
 } from './game/changelog';
 import {
+  emitAvatarChange,
+  invalidatePlayerAvatar,
   loadPlayerAvatar,
   normalizeUidKey,
+  registerAvatarCloudBridge,
   removePlayerAvatar,
   savePlayerAvatar,
   subscribeAvatarUpdates,
@@ -99,8 +103,10 @@ import {
   createGovProject,
   dayKeyFor,
   endSenderOffer,
+  fetchPlayerAvatarUrl,
   fetchPlayerProfile,
   finishGovProject,
+  getFirebaseAuthToken,
   markDmThreadReadOnline,
   markNotificationsRead,
   normalizeProject,
@@ -118,6 +124,7 @@ import {
   searchPlayersByUsername,
   sendDirectMessageOnline,
   sendFriendRequestActionOnline,
+  syncOwnAvatarToProfile,
   sendHeartbeat,
   settleExpiredTrades,
   syncPublicProfileMetrics,
@@ -407,6 +414,23 @@ function areDmMessagesEqual(a: DmMessageExtended[], b: DmMessageExtended[]): boo
   return true;
 }
 
+registerAvatarCloudBridge({
+  getAuthToken: getFirebaseAuthToken,
+  fetchCloudAvatarUrl: fetchPlayerAvatarUrl,
+});
+
+const HeroSlot: React.FC<{ stageEl: HTMLDivElement }> = React.memo(({ stageEl }) => {
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    if (stageEl.parentNode !== host) {
+      host.appendChild(stageEl);
+    }
+  }, [stageEl]);
+  return <div ref={hostRef} className="hero-slot-host" />;
+});
+
 export default function App() {
   // Never preload offline shared localStorage before Firebase auth resolves when Firebase is configured
   const [state, setState] = useState<GameState>(() =>
@@ -465,11 +489,18 @@ export default function App() {
   const [blockedProfiles, setBlockedProfiles] = useState<Record<string, PlayerProfile>>({});
   const [buddyStreaks, setBuddyStreaks] = useState<BuddyStreakInfo[]>([]);
   const [dmThreads, setDmThreads] = useState<DmThreadSummary[]>([]);
+  const [peerProfiles, setPeerProfiles] = useState<Record<string, PlayerProfile>>({});
+  const fetchedPeerUidsRef = useRef<Set<string>>(new Set());
   const [dmMessages, setDmMessages] = useState<DmMessageExtended[]>([]);
   const [dmRecipient, setDmRecipient] = useState<DmRecipient | null>(null);
   const dmRecipientRef = useRef<DmRecipient | null>(null);
   dmRecipientRef.current = dmRecipient;
   const [socialToasts, setSocialToasts] = useState<SocialToastNotification[]>([]);
+  const [heroStageEl] = useState<HTMLDivElement>(() => {
+    const el = document.createElement('div');
+    el.className = 'hero-stage-shell';
+    return el;
+  });
 
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [floats, setFloats] = useState<FloatPop[]>([]);
@@ -1451,6 +1482,8 @@ export default function App() {
       setBlockedProfiles({});
       setBuddyStreaks([]);
       setDmThreads([]);
+      setPeerProfiles({});
+      fetchedPeerUidsRef.current.clear();
       setDmMessages([]);
       setDmRecipient(null);
       setSocialToasts([]);
@@ -1525,6 +1558,10 @@ export default function App() {
 
         const pData = pSnap.data() as Omit<PlayerProfile, 'id'>;
         setPubProfile({ ...pData, id: u.uid, seen: timestampToMs(pData.lastSeen) });
+        if (typeof pData.avatarUrl === 'string' && pData.avatarUrl.trim()) {
+          emitAvatarChange(u.uid, pData.avatarUrl.trim());
+          setOwnAvatarUrl(pData.avatarUrl.trim());
+        }
 
         // Load authoritative wallet + save strictly from saves/{uid} (never fall back to localStorage)
         const wRef = doc(db, 'players', u.uid, 'private', 'wallet');
@@ -1906,6 +1943,16 @@ export default function App() {
           completedTradesRef.current = d.stats?.completedTrades || 0;
           const nextProfile: PlayerProfile = { ...d, id: snap.id, seen: seenMs };
           setPubProfile(nextProfile);
+          if (!snap.metadata.hasPendingWrites) {
+            if (typeof d.avatarUrl === 'string' && d.avatarUrl.trim()) {
+              const cloudAvatar = d.avatarUrl.trim();
+              emitAvatarChange(uid, cloudAvatar);
+              setOwnAvatarUrl(cloudAvatar);
+            } else if (d.avatarUrl === '') {
+              invalidatePlayerAvatar(uid, true);
+              setOwnAvatarUrl(null);
+            }
+          }
           setLeaderboard((prev) => {
             if (prev.length === 0) return prev;
             const merged = mergeLeaderboardProfiles(
@@ -6041,8 +6088,23 @@ export default function App() {
     async (dataUrl: string) => {
       const curUid = uidRef.current;
       const idToken = userRef.current ? await userRef.current.getIdToken().catch(() => null) : null;
-      await savePlayerAvatar(curUid, dataUrl, idToken);
+      const res = await savePlayerAvatar(curUid, dataUrl, idToken);
+      if (!res.ok) {
+        addToast(res.reason || 'Could not update profile photo.');
+        return;
+      }
       setOwnAvatarUrl(dataUrl);
+      if (curUid && db && !curUid.startsWith('offline')) {
+        try {
+          await syncOwnAvatarToProfile(curUid, dataUrl);
+          setPubProfile((prev) => (prev ? { ...prev, avatarUrl: dataUrl } : prev));
+          setLeaderboard((prev) =>
+            prev.map((p) => (p.id === curUid ? { ...p, avatarUrl: dataUrl } : p)),
+          );
+        } catch (err) {
+          recordFirestoreError(err, OperationType.UPDATE, `players/${curUid}`);
+        }
+      }
       addToast('Profile photo updated!');
     },
     [addToast],
@@ -6051,7 +6113,19 @@ export default function App() {
     const curUid = uidRef.current;
     const idToken = userRef.current ? await userRef.current.getIdToken().catch(() => null) : null;
     await removePlayerAvatar(curUid, idToken);
+    invalidatePlayerAvatar(curUid, true);
     setOwnAvatarUrl(null);
+    if (curUid && db && !curUid.startsWith('offline')) {
+      try {
+        await syncOwnAvatarToProfile(curUid, '');
+        setPubProfile((prev) => (prev ? { ...prev, avatarUrl: '' } : prev));
+        setLeaderboard((prev) =>
+          prev.map((p) => (p.id === curUid ? { ...p, avatarUrl: '' } : p)),
+        );
+      } catch (err) {
+        recordFirestoreError(err, OperationType.UPDATE, `players/${curUid}`);
+      }
+    }
     addToast('Profile photo removed.');
   }, [addToast]);
   const handleOpenSettings = useCallback(() => {
@@ -6519,6 +6593,61 @@ export default function App() {
   const previewAnimId = previewLoadout.anim;
   const previewLandmarkId = effectiveCosmetics.landmarkId || null;
 
+  const friendUids = useMemo(() => friendships.map((f) => f.friendUid), [friendships]);
+
+  useEffect(() => {
+    if (!uid || !cloudReady || !db) return;
+    const knownUids = new Set<string>();
+    for (const f of friendships) knownUids.add(f.friendUid);
+    for (const p of leaderboard) knownUids.add(p.id);
+    const missing = dmThreads
+      .map((th) => th.otherUid)
+      .filter((peerId) => peerId && !knownUids.has(peerId) && !fetchedPeerUidsRef.current.has(peerId));
+    if (missing.length === 0) return;
+
+    let cancelled = false;
+    missing.slice(0, 12).forEach((peerId) => {
+      fetchedPeerUidsRef.current.add(peerId);
+      void fetchPlayerProfile(peerId)
+        .then((prof) => {
+          if (cancelled || !prof) return;
+          setPeerProfiles((prev) => ({ ...prev, [peerId]: prof }));
+        })
+        .catch(() => null);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [uid, cloudReady, dmThreads, friendships, leaderboard]);
+
+  const enrichedDmThreads = useMemo(() => {
+    if (dmThreads.length === 0) return dmThreads;
+    const friendMap = new Map(friendships.map((f) => [f.friendUid, f]));
+    const lbMap = new Map(leaderboard.map((p) => [p.id, p]));
+    return dmThreads.map((th) => {
+      const f = friendMap.get(th.otherUid);
+      const lb = lbMap.get(th.otherUid);
+      const peer = peerProfiles[th.otherUid];
+      return {
+        ...th,
+        otherName:
+          f?.friendName ||
+          lb?.username ||
+          peer?.username ||
+          (th.otherName && th.otherName !== 'Friend' ? th.otherName : 'Leader'),
+        otherCc: f?.friendCc || lb?.countryCode || peer?.countryCode || th.otherCc || 'PK',
+        otherAvatarUrl:
+          f?.friendAvatarUrl ||
+          lb?.avatarUrl ||
+          peer?.avatarUrl ||
+          th.otherAvatarUrl ||
+          undefined,
+      };
+    });
+  }, [dmThreads, friendships, leaderboard, peerProfiles]);
+
+  const homeHeroSlot = useMemo(() => <HeroSlot stageEl={heroStageEl} />, [heroStageEl]);
+
   // Mandatory Website Version Detection & Cross-Tab Update Lock
   useEffect(() => {
     const runningVersion = getRunningAppVersion();
@@ -6778,6 +6907,41 @@ export default function App() {
           onOpenDiamondStore={handleOpenDiamondStore}
         />
 
+        {createPortal(
+          <HeroPanel
+            state={state}
+            graphics={graphicsSettings}
+            tradeTier={tradeTier}
+            rankPosition={rankPosition}
+            serverOffsetMs={serverOffsetMs}
+            showCity={tab === 'home' || tab === 'build'}
+            hidden={tab !== 'home' && tab !== 'build'}
+            selectedBuildingId={selectedBuildingId}
+            focusRequest={focusRequest}
+            previewAnimId={previewAnimId}
+            previewLandmarkId={previewLandmarkId}
+            landmarkFocusRequest={landmarkFocusRequest}
+            onCollectTax={handleCollectTax}
+            onActivateGemBoost={handleActivateGemBoost}
+            onNavigateTab={setTab}
+            onSelectBuilding={handleSelectBuilding}
+            onBuyBuilding={handleBuyBuilding}
+            onUpgradeBuilding={handleUpgradeBuilding}
+            onDemolishBuilding={handleDemolishBuilding}
+            onSetBuildingPolicy={handleSetBuildingPolicy}
+            onChangeTimeMode={handleChangeTimeMode}
+            onChangeWeather={handleChangeWeather}
+            onPerfStats={handlePerfStats}
+          />,
+          heroStageEl,
+        )}
+
+        {tab !== 'home' && tab !== 'build' && (
+          <div hidden aria-hidden="true">
+            <HeroSlot stageEl={heroStageEl} />
+          </div>
+        )}
+
         {tab === 'home' ? (
           <div className="main main--home">
             <HomeDashboard
@@ -6785,35 +6949,10 @@ export default function App() {
               uid={uid}
               pubProfile={pubProfile}
               leaderboard={leaderboard}
-              friendUids={friendships.map((f) => f.friendUid)}
+              friendUids={friendUids}
               rankPosition={rankPosition}
               serverOffsetMs={serverOffsetMs}
-              heroSlot={
-                <HeroPanel
-                  state={state}
-                  graphics={graphicsSettings}
-                  tradeTier={tradeTier}
-                  rankPosition={rankPosition}
-                  serverOffsetMs={serverOffsetMs}
-                  showCity
-                  selectedBuildingId={selectedBuildingId}
-                  focusRequest={focusRequest}
-                  previewAnimId={previewAnimId}
-                  previewLandmarkId={previewLandmarkId}
-                  landmarkFocusRequest={landmarkFocusRequest}
-                  onCollectTax={handleCollectTax}
-                  onActivateGemBoost={handleActivateGemBoost}
-                  onNavigateTab={setTab}
-                  onSelectBuilding={handleSelectBuilding}
-                  onBuyBuilding={handleBuyBuilding}
-                  onUpgradeBuilding={handleUpgradeBuilding}
-                  onDemolishBuilding={handleDemolishBuilding}
-                  onSetBuildingPolicy={handleSetBuildingPolicy}
-                  onChangeTimeMode={handleChangeTimeMode}
-                  onChangeWeather={handleChangeWeather}
-                  onPerfStats={handlePerfStats}
-                />
-              }
+              heroSlot={homeHeroSlot}
               onNavigateTab={setTab}
               onNavigateShopSub={setShopSubTab}
               onOpenAvatarEditor={handleOpenAvatarEditor}
@@ -6822,32 +6961,7 @@ export default function App() {
           </div>
         ) : (
         <div className={`main ${tab === 'build' ? 'main--build' : 'main--full'}`}>
-          {tab === 'build' && (
-            <HeroPanel
-              state={state}
-              graphics={graphicsSettings}
-              tradeTier={tradeTier}
-              rankPosition={rankPosition}
-              serverOffsetMs={serverOffsetMs}
-              showCity
-              selectedBuildingId={selectedBuildingId}
-              focusRequest={focusRequest}
-              previewAnimId={previewAnimId}
-              previewLandmarkId={previewLandmarkId}
-              landmarkFocusRequest={landmarkFocusRequest}
-              onCollectTax={handleCollectTax}
-              onActivateGemBoost={handleActivateGemBoost}
-              onNavigateTab={setTab}
-              onSelectBuilding={handleSelectBuilding}
-              onBuyBuilding={handleBuyBuilding}
-              onUpgradeBuilding={handleUpgradeBuilding}
-              onDemolishBuilding={handleDemolishBuilding}
-              onSetBuildingPolicy={handleSetBuildingPolicy}
-              onChangeTimeMode={handleChangeTimeMode}
-              onChangeWeather={handleChangeWeather}
-              onPerfStats={handlePerfStats}
-            />
-          )}
+          {tab === 'build' && <HeroSlot stageEl={heroStageEl} />}
 
           <div className="card">
             {tab !== 'whatsnew' && (
@@ -6974,7 +7088,7 @@ export default function App() {
                     blockedUids={blockedUids}
                     blockedProfiles={blockedProfiles}
                     buddyStreaks={buddyStreaks}
-                    dmThreads={dmThreads}
+                    dmThreads={enrichedDmThreads}
                     dmMessages={dmMessages}
                     dmRecipient={dmRecipient}
                     onChangeSubTab={setPlayersSubTab}
@@ -7182,6 +7296,7 @@ export default function App() {
         uid={uid}
         ownCosmetics={equippedCosmetics}
         ownEqStk={state.eqStk || ''}
+        ownAvatarUrl={ownAvatarUrl || pubProfile?.avatarUrl || null}
         animationsEnabled={Boolean(state.set.anim)}
         isFriend={Boolean(profileView && friendships.some((f) => f.friendUid === profileView.id))}
         isBlocked={Boolean(profileView && blockedUids.includes(profileView.id))}
@@ -7206,6 +7321,7 @@ export default function App() {
         email={user?.email || null}
         username={pubProfile?.username || state.country?.[1] || 'National Leader'}
         countryCode={state.country?.[0] || 'PK'}
+        avatarUrl={ownAvatarUrl || pubProfile?.avatarUrl || null}
         viewedChangelogVersion={state.viewedChangelogVersion}
         errorCount={appErrors.length}
         onToggleSetting={handleToggleSetting}
@@ -7328,13 +7444,19 @@ export default function App() {
             myCountryCode={state.country[0]}
             target={giftModal.target}
             trade={giftModal.trade}
+            myAvatarUrl={ownAvatarUrl || pubProfile?.avatarUrl || null}
             peerAvatarUrl={
               giftModal.trade
                 ? leaderboard.find(
                     (p) =>
                       p.id ===
                       (giftModal.trade?.from === uid ? giftModal.trade?.to : giftModal.trade?.from),
-                  )?.avatarUrl
+                  )?.avatarUrl ||
+                  friendships.find(
+                    (f) =>
+                      f.friendUid ===
+                      (giftModal.trade?.from === uid ? giftModal.trade?.to : giftModal.trade?.from),
+                  )?.friendAvatarUrl
                 : undefined
             }
             serverOffsetMs={serverOffsetMs}

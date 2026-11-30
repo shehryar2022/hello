@@ -2,6 +2,8 @@ import React, { memo, useEffect, useId, useState } from 'react';
 import { getCosmeticDef } from '../game/cosmetics';
 import { CountryFlag } from './GameIcons';
 import {
+  getCachedPlayerAvatar,
+  isAcceptableAvatarUrl,
   loadPlayerAvatar,
   normalizeUidKey,
   subscribeAvatarUpdates,
@@ -74,29 +76,37 @@ export const DefaultPlayerAvatar: React.FC<{ size?: number; label?: string }> = 
 
 export function usePlayerAvatar(uid: string | null | undefined, explicitUrl?: string): string | null {
   const key = normalizeUidKey(uid);
-  const [avatarUrl, setAvatarUrl] = useState<string | null>(explicitUrl || null);
+  const validExplicit = isAcceptableAvatarUrl(explicitUrl) ? explicitUrl.trim() : null;
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(
+    () => validExplicit || getCachedPlayerAvatar(key) || null,
+  );
 
   useEffect(() => {
-    if (explicitUrl) {
-      setAvatarUrl(explicitUrl);
-      void loadPlayerAvatar(key, explicitUrl);
-    } else {
-      setAvatarUrl(null);
-    }
     let mounted = true;
-    if (!explicitUrl) {
+    const initial = validExplicit || getCachedPlayerAvatar(key) || null;
+    setAvatarUrl(initial);
+
+    if (validExplicit) {
+      void loadPlayerAvatar(key, validExplicit);
+    } else {
       void loadPlayerAvatar(key).then((loaded) => {
-        if (mounted) setAvatarUrl(loaded);
+        if (mounted && loaded) {
+          setAvatarUrl(loaded);
+        }
       });
     }
+
     const unsub = subscribeAvatarUpdates(key, (nextUrl) => {
-      if (mounted) setAvatarUrl(nextUrl ?? explicitUrl ?? null);
+      if (mounted) {
+        setAvatarUrl(nextUrl);
+      }
     });
+
     return () => {
       mounted = false;
       unsub();
     };
-  }, [key, explicitUrl]);
+  }, [key, validExplicit]);
 
   return avatarUrl;
 }

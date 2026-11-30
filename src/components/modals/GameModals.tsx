@@ -55,6 +55,7 @@ interface ProfileModalProps {
   animationsEnabled?: boolean;
   isFriend?: boolean;
   isBlocked?: boolean;
+  ownAvatarUrl?: string | null;
   onClose: () => void;
   onOpenAvatarEditor?: () => void;
   onGift: (profile: PlayerProfile) => void;
@@ -90,6 +91,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = memo(({
   animationsEnabled = true,
   isFriend = false,
   isBlocked = false,
+  ownAvatarUrl,
   onClose,
   onOpenAvatarEditor,
   onGift,
@@ -110,6 +112,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = memo(({
   const badgeId = (isMe ? ownCosmetics?.badge : undefined) || profile.cosBadge;
   const animId = (isMe ? ownCosmetics?.anim : undefined) || profile.cosAnim;
   const eqStkId = (isMe ? ownEqStk : undefined) || profile.eqStk;
+  const resolvedProfileAvatar = isMe ? (ownAvatarUrl || profile.avatarUrl || undefined) : (profile.avatarUrl || undefined);
 
   return (
     <div className="modal" role="dialog" aria-modal="true" aria-label="Player Profile" onClick={onClose}>
@@ -128,7 +131,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = memo(({
               size={84}
               frameId={frameId}
               animEnabled={animationsEnabled}
-              avatarUrlOverride={!isMe ? profile.avatarUrl : undefined}
+              avatarUrlOverride={resolvedProfileAvatar}
             />
             {isMe && onOpenAvatarEditor && (
               <button
@@ -279,6 +282,7 @@ interface SettingsModalProps {
   email: string | null;
   username: string;
   countryCode: string;
+  avatarUrl?: string | null;
   viewedChangelogVersion?: string;
   errorCount: number;
   onToggleSetting: (key: 'sfx' | 'vib' | 'anim') => void;
@@ -301,6 +305,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = memo(({
   email,
   username,
   countryCode,
+  avatarUrl,
   viewedChangelogVersion,
   errorCount,
   onToggleSetting,
@@ -382,6 +387,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = memo(({
                   uid={uid}
                   username={username}
                   countryCode={countryCode}
+                  avatarUrl={avatarUrl || undefined}
                   size={56}
                   frameId={state.cosEq?.frame}
                   animEnabled={Boolean(state.set.anim)}
@@ -599,6 +605,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = memo(({
     prev.email === next.email &&
     prev.username === next.username &&
     prev.countryCode === next.countryCode &&
+    prev.avatarUrl === next.avatarUrl &&
     prev.viewedChangelogVersion === next.viewedChangelogVersion &&
     prev.errorCount === next.errorCount &&
     prev.onToggleSetting === next.onToggleSetting &&

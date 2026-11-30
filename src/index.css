@@ -621,6 +621,11 @@ h2, .tabs b {
 
 .main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .main > * { min-width: 0; }
+.hero-slot-host,
+.hero-stage-shell {
+  min-width: 0;
+  width: 100%;
+}
 
 .card {
   background: var(--clay);
@@ -2097,7 +2102,8 @@ input[type=range]::-webkit-slider-thumb {
   #login { max-width: 152px; }
 
   .main { grid-template-columns: minmax(380px, 460px) minmax(0, 1fr); align-items: start; }
-  .main > .list { position: sticky; top: 16px; }
+  .main > .list,
+  .main > .hero-slot-host { position: sticky; top: 16px; }
   .card { padding: 18px; }
   .inc .num { font-size: 40px; }
 

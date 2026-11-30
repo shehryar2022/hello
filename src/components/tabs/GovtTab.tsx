@@ -1600,8 +1600,13 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
     p.tech !== n.tech ||
     p.techLvls !== n.techLvls ||
     p.pol !== n.pol ||
+    p.bPolicies !== n.bPolicies ||
+    p.gov !== n.gov ||
+    p.tax !== n.tax ||
     p.sub !== n.sub ||
     p.rank !== n.rank ||
+    p.activeFx !== n.activeFx ||
+    (p.boost > 0) !== (n.boost > 0) ||
     p.boosterCd !== n.boosterCd ||
     p.decisionsCd !== n.decisionsCd ||
     p.upgQueue !== n.upgQueue ||
@@ -1642,7 +1647,7 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
     return true;
   }
   if (prev.subTab === 'ecosystem') {
-    if ((n.dynEvent && (n.dynEvent.expiresAt || 0) > nNow) || (p.dynEvent && (p.dynEvent.expiresAt || 0) > pNow)) {
+    if ((n.dynEvent && (n.dynEvent.expiresAt || 0) > nNow) || (p.dynEvent && (p.dynEvent.expiresAt || 0) > nNow)) {
       return Math.floor(pNow / 1000) === Math.floor(nNow / 1000);
     }
     return true;
@@ -1658,9 +1663,6 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
       p.hist === n.hist &&
       Math.round(p.hap) === Math.round(n.hap) &&
       Math.round(p.pop) === Math.round(n.pop) &&
-      p.gov === n.gov &&
-      p.tax === n.tax &&
-      p.activeFx === n.activeFx &&
       p.boost === n.boost
     );
   }

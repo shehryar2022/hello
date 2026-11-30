@@ -216,6 +216,7 @@ const City3DInner: React.FC<City3DProps> = ({
   }, [landmarkFocusRequest]);
 
   const nowMs = (state.t || Date.now()) + serverOffsetMs;
+  const selectedNowMs = selectedBuildingId ? Math.floor(nowMs / 1000) * 1000 : 0;
   const builtTotal = totalBuildings(state);
 
   const selectedData = useMemo(() => {
@@ -227,8 +228,8 @@ const City3DInner: React.FC<City3DProps> = ({
     const activePolicyId = getActiveBuildingPolicyId(state, def.id);
     const activePolicy = getBuildingPolicyDef(activePolicyId);
     const lvMult = getBuildingLevelMultiplier(lv);
-    const disc = getDevelopmentDiscount(state, nowMs);
-    const snap = computeEconomySnapshot(state, { tradeTier, nowMs });
+    const disc = getDevelopmentDiscount(state, selectedNowMs);
+    const snap = computeEconomySnapshot(state, { tradeTier, nowMs: selectedNowMs });
 
     const incPerUnit = def.inc * lvMult * activePolicy.incomeMult;
     const maintPerUnit = def.maint * (1 + Math.pow(lv - 1, 0.85) * 0.14) * activePolicy.maintMult;
@@ -236,18 +237,18 @@ const City3DInner: React.FC<City3DProps> = ({
     const sharePct =
       snap.buildingGross > 0 && count > 0 ? ((incPerUnit * count) / snap.buildingGross) * 100 : 0;
 
-    const buy1Check = canStartBuildingConstruction(state, def.id, 1, nowMs);
-    const buy5Check = canStartBuildingConstruction(state, def.id, 5, nowMs);
+    const buy1Check = canStartBuildingConstruction(state, def.id, 1, selectedNowMs);
+    const buy5Check = canStartBuildingConstruction(state, def.id, 5, selectedNowMs);
     const nextCost1 = buy1Check.cost || buildingCost(def, count, disc);
     const nextCost5 = buy5Check.cost || bulkBuildingCost(def, count, 5, disc);
-    const upgQuote = getBuildingUpgradeQuote(state, def.id, nowMs);
-    const upgCheck = canStartBuildingUpgrade(state, def.id, nowMs);
+    const upgQuote = getBuildingUpgradeQuote(state, def.id, selectedNowMs);
+    const upgCheck = canStartBuildingUpgrade(state, def.id, selectedNowMs);
     const upgSlot = getUpgradeQueue(state).find((u) => u.buildingId === def.id);
-    const upgLeftSec = upgSlot ? Math.max(0, Math.ceil((upgSlot.finishAt - nowMs) / 1000)) : 0;
+    const upgLeftSec = upgSlot ? Math.max(0, Math.ceil((upgSlot.finishAt - selectedNowMs) / 1000)) : 0;
     const upCost = upgQuote?.cost || 0;
     const refund1 = getDemolishRefund(def, 1);
-    const queueSlot = getConstructionQueue(state, nowMs).find((q) => q.buildingId === def.id);
-    const queueLeftSec = queueSlot ? Math.max(0, Math.ceil((queueSlot.finishAt - nowMs) / 1000)) : 0;
+    const queueSlot = getConstructionQueue(state, selectedNowMs).find((q) => q.buildingId === def.id);
+    const queueLeftSec = queueSlot ? Math.max(0, Math.ceil((queueSlot.finishAt - selectedNowMs) / 1000)) : 0;
 
     const canUpgrade = upgCheck.ok;
     const rankBlocked = (state.rank || 1) < (def.reqRank || 1);
@@ -284,7 +285,7 @@ const City3DInner: React.FC<City3DProps> = ({
       demolishReason: demoCheck.reason,
       mult: lvMult,
     };
-  }, [selectedBuildingId, state, tradeTier, nowMs, builtTotal]);
+  }, [selectedBuildingId, state, tradeTier, selectedNowMs, builtTotal]);
 
   const timeMode: CityTimeMode = state.cityTimeMode || 'auto';
   const weatherMode: CityWeatherMode = state.cityWeather || 'clear';
@@ -598,4 +599,55 @@ const City3DInner: React.FC<City3DProps> = ({
   );
 };
 
-export const City3D = memo(City3DInner);
+export const City3D = memo(City3DInner, (prev, next) => {
+  if (prev.visible !== next.visible || prev.graphics !== next.graphics) {
+    return false;
+  }
+  if (!next.visible) {
+    return true;
+  }
+  if (
+    prev.tradeTier !== next.tradeTier ||
+    prev.serverOffsetMs !== next.serverOffsetMs ||
+    prev.selectedBuildingId !== next.selectedBuildingId ||
+    prev.focusRequest !== next.focusRequest ||
+    prev.previewLandmarkId !== next.previewLandmarkId ||
+    prev.landmarkFocusRequest !== next.landmarkFocusRequest ||
+    prev.onSelectBuilding !== next.onSelectBuilding ||
+    prev.onBuyBuilding !== next.onBuyBuilding ||
+    prev.onUpgradeBuilding !== next.onUpgradeBuilding ||
+    prev.onDemolishBuilding !== next.onDemolishBuilding ||
+    prev.onSetBuildingPolicy !== next.onSetBuildingPolicy ||
+    prev.onChangeTimeMode !== next.onChangeTimeMode ||
+    prev.onChangeWeather !== next.onChangeWeather ||
+    prev.onPerfStats !== next.onPerfStats
+  ) {
+    return false;
+  }
+  const p = prev.state;
+  const n = next.state;
+  if (
+    p.b !== n.b ||
+    p.gx.lvl !== n.gx.lvl ||
+    p.upgQueue !== n.upgQueue ||
+    p.cos !== n.cos ||
+    p.megaProjects !== n.megaProjects ||
+    p.cityTimeMode !== n.cityTimeMode ||
+    p.cityWeather !== n.cityWeather ||
+    p.milestones !== n.milestones
+  ) {
+    return false;
+  }
+  if (next.selectedBuildingId) {
+    return (
+      Math.floor(p.cash) === Math.floor(n.cash) &&
+      p.tech === n.tech &&
+      p.rank === n.rank &&
+      p.bPolicies === n.bPolicies &&
+      p.sub === n.sub &&
+      Math.floor(((p.t || 0) + (prev.serverOffsetMs || 0)) / 1000) ===
+        Math.floor(((n.t || 0) + (next.serverOffsetMs || 0)) / 1000)
+    );
+  }
+  return true;
+});

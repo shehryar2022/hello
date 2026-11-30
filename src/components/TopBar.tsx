@@ -1,5 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { hasUnreadChangelog, resolveViewedChangelogVersion } from '../game/changelog';
+import {
+  CURRENT_APP_VERSION,
+  hasUnreadChangelog,
+  resolveViewedChangelogVersion,
+} from '../game/changelog';
 import { MAX_RANK, RANKS, TAB_META } from '../game/constants';
 import { getEquippedCosmetics } from '../game/cosmetics';
 import { formatCoinsCompact, formatNumber, getActiveSubscription } from '../game/rules';
@@ -421,7 +425,7 @@ export const NavBar = React.memo<NavBarProps>(({
                 <span className="nav-ic"><Megaphone size={18} /></span>
                 <span className="nav-more-text">
                   <b>What&apos;s New</b>
-                  <small>Update notes v2.1</small>
+                  <small>Update notes v{CURRENT_APP_VERSION}</small>
                 </span>
                 {hasUnread && <em className="nb">New</em>}
               </button>

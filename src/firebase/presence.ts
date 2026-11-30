@@ -70,7 +70,7 @@ function mergeProfileFields(prev: PlayerProfile | undefined, next: PlayerProfile
     cosAnim: resolveCos(next.cosAnim, prev.cosAnim),
     cosLbAnim: resolveCos(next.cosLbAnim, prev.cosLbAnim),
     eqStk: resolveCos(next.eqStk, prev.eqStk),
-    avatarUrl: typeof next.avatarUrl === 'string' && next.avatarUrl ? next.avatarUrl : prev.avatarUrl,
+    avatarUrl: typeof next.avatarUrl === 'string' ? next.avatarUrl : prev.avatarUrl,
     seen: nextSeen > 0 ? nextSeen : prev.seen,
     stats: next.stats
       ? {

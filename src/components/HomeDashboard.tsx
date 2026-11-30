@@ -534,4 +534,59 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = memo(({
       </div>
     </div>
   );
+}, (prev, next) => {
+  if (
+    prev.uid !== next.uid ||
+    prev.pubProfile !== next.pubProfile ||
+    prev.leaderboard !== next.leaderboard ||
+    prev.friendUids !== next.friendUids ||
+    prev.rankPosition !== next.rankPosition ||
+    prev.serverOffsetMs !== next.serverOffsetMs ||
+    prev.heroSlot !== next.heroSlot ||
+    prev.onNavigateTab !== next.onNavigateTab ||
+    prev.onNavigateShopSub !== next.onNavigateShopSub ||
+    prev.onOpenAvatarEditor !== next.onOpenAvatarEditor ||
+    prev.onOpenPlayerProfile !== next.onOpenPlayerProfile
+  ) {
+    return false;
+  }
+  const p = prev.state;
+  const n = next.state;
+  if (
+    p.b !== n.b ||
+    p.hist !== n.hist ||
+    p.rank !== n.rank ||
+    p.milestones !== n.milestones ||
+    p.achievements !== n.achievements ||
+    p.country !== n.country ||
+    p.viewedChangelogVersion !== n.viewedChangelogVersion ||
+    p.tech !== n.tech ||
+    p.techLvls !== n.techLvls ||
+    p.pol !== n.pol ||
+    p.bPolicies !== n.bPolicies ||
+    p.gov !== n.gov ||
+    p.tax !== n.tax ||
+    p.sub !== n.sub ||
+    p.cos !== n.cos ||
+    p.cosEq !== n.cosEq ||
+    p.set !== n.set ||
+    p.gx !== n.gx ||
+    p.megaProjects !== n.megaProjects ||
+    p.resources !== n.resources ||
+    p.finance !== n.finance ||
+    p.diplomacy !== n.diplomacy ||
+    p.dynEvent !== n.dynEvent ||
+    p.activeFx !== n.activeFx ||
+    (p.boost > 0) !== (n.boost > 0) ||
+    Math.round(p.hap) !== Math.round(n.hap) ||
+    Math.round(p.appr) !== Math.round(n.appr) ||
+    Math.floor(p.pop) !== Math.floor(n.pop) ||
+    Math.floor(p.gems) !== Math.floor(n.gems) ||
+    formatCoinsCompact(p.cash) !== formatCoinsCompact(n.cash)
+  ) {
+    return false;
+  }
+  const pNow = (p.t || 0) + prev.serverOffsetMs;
+  const nNow = (n.t || 0) + next.serverOffsetMs;
+  return Math.floor(pNow / 30_000) === Math.floor(nNow / 30_000);
 });
