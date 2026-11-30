@@ -4,12 +4,17 @@ import {
   BUILDING_META_OVERRIDES_16,
   BUILDINGS,
   MAX_BUILDING_LEVEL,
-  MAX_CONSTRUCTION_QUEUE,
+  MAX_CONSTRUCTION_QUEUE_CAP,
   MAX_UPGRADE_QUEUE,
   RESOURCE_CATALOG_16,
   TECH_TREE,
   getBuildingLevelMultiplier,
 } from '../../game/constants';
+import {
+  analyzeRecommendedBuildings,
+  formatPaybackPeriod,
+  RECOMMENDED_CATEGORY_META,
+} from '../../game/recommendedBuildings';
 import {
   bulkBuildingCost,
   canDemolishBuilding,
@@ -17,6 +22,7 @@ import {
   canStartBuildingUpgrade,
   formatNumber,
   getActiveBuildingPolicyId,
+  getActiveQueueSubscription,
   getBuildingPolicyDef,
   getBuildingUpgradeQuote,
   getBuildingUpgradeTier,
@@ -24,12 +30,19 @@ import {
   getConstructionQueue,
   getDemolishRefund,
   getDevelopmentDiscount,
+  getMaxConstructionQueueSlots,
   getRecommendedBuildings,
   getUpgradeQueue,
   hasTech,
   totalBuildings,
 } from '../../game/rules';
-import type { BuildingCategory, BuildingDef, BuildingTier, GameState } from '../../game/types';
+import type {
+  BuildingCategory,
+  BuildingDef,
+  BuildingTier,
+  GameState,
+  RecommendedCategoryKey,
+} from '../../game/types';
 import {
   Briefcase,
   BuildingIcon,
@@ -38,6 +51,8 @@ import {
   Compass,
   Crown,
   Eye,
+  GemDiamondIcon,
+  Hammer,
   Lock,
   Search,
   Smile,
@@ -56,6 +71,7 @@ interface BuildTabProps {
   onDemolishBuilding?: (id: string, qty: 1 | 5) => void;
   onFocusBuilding?: (id: string) => void;
   onOpenSubscriptions?: () => void;
+  onOpenQueueStore?: () => void;
 }
 
 function formatBuildSec(sec: number): string {
@@ -112,12 +128,15 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
   onDemolishBuilding,
   onFocusBuilding,
   onOpenSubscriptions,
+  onOpenQueueStore,
 }) => {
   const [cat, setCat] = useState<'all' | BuildingCategory>('all');
   const [tierFilter, setTierFilter] = useState<'all' | BuildingTier>('all');
   const [qty, setQty] = useState<1 | 5>(1);
   const [searchText, setSearchText] = useState('');
   const [sortBy, setSortBy] = useState<'default' | 'cost' | 'roi'>('default');
+  const [recCat, setRecCat] = useState<RecommendedCategoryKey>('most_profitable');
+  const [recExpanded, setRecExpanded] = useState(true);
   const [confirmDemoId, setConfirmDemoId] = useState<string | null>(null);
   const [inspectId, setInspectId] = useState<string | null>(null);
 
@@ -125,9 +144,17 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
   const disc = useMemo(() => getDevelopmentDiscount(state, nowSrv), [state, nowSrv]);
   const speedMult = useMemo(() => getBuildSpeedMultiplier(state, nowSrv), [state, nowSrv]);
   const queue = useMemo(() => getConstructionQueue(state, nowSrv), [state, nowSrv]);
+  const activeQueueSub = useMemo(() => getActiveQueueSubscription(state, nowSrv), [state, nowSrv]);
+  const maxQueueSlots = useMemo(() => getMaxConstructionQueueSlots(state, nowSrv), [state, nowSrv]);
   const upgQueue = useMemo(() => getUpgradeQueue(state), [state]);
   const recMap = useMemo(() => getRecommendedBuildings(state, qty, nowSrv), [state, qty, nowSrv]);
+  const recAnalysis = useMemo(() => analyzeRecommendedBuildings(state, nowSrv), [state, nowSrv]);
   const ownedTotal = useMemo(() => totalBuildings(state), [state]);
+  const activeRecMeta = useMemo(
+    () => RECOMMENDED_CATEGORY_META.find((m) => m.key === recCat) || RECOMMENDED_CATEGORY_META[0],
+    [recCat],
+  );
+  const activeRecEntries = recAnalysis.categories[recCat] || [];
 
   const visibleBuildings = useMemo(() => {
     const q = searchText.trim().toLowerCase();
@@ -185,6 +212,35 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
         </div>
       )}
 
+      <div className="cqueue-cap-bar" data-testid="construction-queue-capacity">
+        <div className="cqueue-cap-meta">
+          <Hammer size={14} color="var(--cy)" />
+          <span>
+            Construction Queue: <b>{queue.length} / {maxQueueSlots}</b> slots
+          </span>
+          {activeQueueSub ? (
+            <span className="qsub-inline-badge">
+              {activeQueueSub.def.n} (+{activeQueueSub.slotsBonus})
+            </span>
+          ) : (
+            <span className="dim" style={{ fontSize: 11.5 }}>
+              Max {MAX_CONSTRUCTION_QUEUE_CAP} with Diamond Queue Passes
+            </span>
+          )}
+        </div>
+        {(onOpenQueueStore || onOpenSubscriptions) && maxQueueSlots < MAX_CONSTRUCTION_QUEUE_CAP && (
+          <button
+            type="button"
+            className="btn sm"
+            data-testid="expand-queue-slots-btn"
+            onClick={() => (onOpenQueueStore || onOpenSubscriptions)?.()}
+          >
+            <GemDiamondIcon size={13} />
+            <span>Expand Slots</span>
+          </button>
+        )}
+      </div>
+
       {queue.length > 0 && (
         <div className="cqueue" data-testid="construction-queue">
           <div className="cqueue-hdr">
@@ -193,7 +249,7 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
               Active Construction Queue
             </span>
             <span className="dim">
-              {queue.length} / {MAX_CONSTRUCTION_QUEUE} slots
+              {queue.length} / {maxQueueSlots} slots
             </span>
           </div>
           <div className="cqueue-grid">
@@ -222,6 +278,167 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
           </div>
         </div>
       )}
+
+      {/* Recommended Buildings 6-Category Advisor */}
+      <section className="rec-advisor" data-testid="recommended-buildings">
+        <div className="rec-advisor-hdr">
+          <div className="rec-advisor-title">
+            <Sparkles size={16} color="var(--gold)" />
+            <div>
+              <h3>Recommended Buildings</h3>
+              <p>{activeRecMeta.desc}</p>
+            </div>
+          </div>
+          <div className="rec-advisor-flags">
+            {recAnalysis.energyDeficit && (
+              <span className="rec-warn-pill">
+                <Zap size={11} /> Grid Deficit
+              </span>
+            )}
+            {recAnalysis.lowHappiness && (
+              <span className="rec-warn-pill rec-warn-pill--pink">
+                <Smile size={11} /> Low Happiness
+              </span>
+            )}
+            <button
+              type="button"
+              className="btn sm ghost"
+              onClick={() => setRecExpanded((v) => !v)}
+            >
+              {recExpanded ? 'Hide' : 'Show'}
+            </button>
+          </div>
+        </div>
+
+        <div className="rec-cat-tabs" role="tablist" aria-label="Recommended building categories">
+          {RECOMMENDED_CATEGORY_META.map((m) => {
+            const count = recAnalysis.categories[m.key]?.length || 0;
+            return (
+              <button
+                key={m.key}
+                type="button"
+                role="tab"
+                aria-selected={recCat === m.key}
+                data-testid={`rec-cat-${m.key}`}
+                className={`rec-cat-tab${recCat === m.key ? ' on' : ''}`}
+                onClick={() => {
+                  setRecCat(m.key);
+                  setRecExpanded(true);
+                }}
+              >
+                <span>{m.shortLabel}</span>
+                <em>{count}</em>
+              </button>
+            );
+          })}
+        </div>
+
+        {recExpanded && (
+          activeRecEntries.length === 0 ? (
+            <div className="rec-empty">
+              <p className="dim">
+                {recCat === 'affordable'
+                  ? 'Treasury needs more Sovereign Coins for the next profitable unlocked building. Collect taxes or check Best for Beginners!'
+                  : 'No eligible positive-profit buildings match this category yet.'}
+              </p>
+            </div>
+          ) : (
+            <div className="rec-cards-grid">
+              {activeRecEntries.slice(0, 6).map((entry) => {
+                const reasonLabel = entry.categoryReasons[recCat] || entry.badgeText || activeRecMeta.shortLabel;
+                return (
+                  <article
+                    key={entry.def.id}
+                    className="rec-bcard"
+                    data-testid={`rec-card-${entry.def.id}`}
+                    style={{ '--c': entry.def.c } as React.CSSProperties}
+                  >
+                    <div className="rec-bcard-top">
+                      <span className="rec-bcard-ic">
+                        {entry.unlocked ? (
+                          <BuildingIcon id={entry.def.id} size={18} color={entry.def.c} />
+                        ) : (
+                          <Lock size={16} color="var(--mu)" />
+                        )}
+                      </span>
+                      <div className="rec-bcard-title">
+                        <b>{entry.def.n}</b>
+                        <span className="rec-badge">
+                          <Sparkles size={10} />
+                          <span>{reasonLabel}</span>
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="rec-bcard-metrics">
+                      <div>
+                        <small>Cost</small>
+                        <b>₨ {formatNumber(entry.cost)}</b>
+                      </div>
+                      <div>
+                        <small>Net / sec</small>
+                        <b className="ok">+₨ {formatRate(entry.netProfitPerSec)}</b>
+                      </div>
+                      <div>
+                        <small>ROI / min</small>
+                        <b style={{ color: 'var(--cy)' }}>{entry.roiPctPerMin.toFixed(1)}%</b>
+                      </div>
+                      <div>
+                        <small>Payback</small>
+                        <b>{formatPaybackPeriod(entry.paybackSec)}</b>
+                      </div>
+                    </div>
+
+                    <div className="rec-bcard-sub">
+                      <span>Gross +₨ {formatRate(entry.grossIncomePerSec)}/s</span>
+                      <span>Upkeep −₨ {formatRate(entry.upkeepPerSec)}/s</span>
+                      <span>{entry.energyDelta >= 0 ? `+${entry.energyDelta}` : entry.energyDelta} MW</span>
+                      {entry.hapDelta !== 0 && (
+                        <span>{entry.hapDelta > 0 ? `+${entry.hapDelta}` : entry.hapDelta} hap</span>
+                      )}
+                    </div>
+
+                    <div className="rec-bcard-foot">
+                      {entry.blockReason ? (
+                        <span className="rec-block-note">{entry.blockReason}</span>
+                      ) : (
+                        <span className="ok" style={{ fontSize: 11, fontWeight: 700 }}>Ready to build</span>
+                      )}
+                      <div style={{ display: 'flex', gap: 6, marginLeft: 'auto' }}>
+                        <button
+                          type="button"
+                          className="city3d-icon-btn"
+                          style={{ width: 28, height: 28 }}
+                          title={`Inspect ${entry.def.n}`}
+                          onClick={() => setInspectId(entry.def.id)}
+                        >
+                          <Eye size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          className={`btn sm ${entry.buildable ? 'mint' : 'no'}`}
+                          disabled={!entry.buildable}
+                          title={entry.blockReason || `Build ${entry.def.n}`}
+                          onClick={(e) => onBuyBuilding(entry.def.id, 1, e)}
+                        >
+                          {entry.unlocked ? (
+                            <>
+                              <CashCoinIcon size={13} />
+                              <span>Build</span>
+                            </>
+                          ) : (
+                            <span>Locked</span>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )
+        )}
+      </section>
 
       {upgQueue.length > 0 && (
         <div className="cqueue" data-testid="upgrade-queue" style={{ borderColor: 'rgba(63, 224, 176, 0.38)' }}>
@@ -739,6 +956,7 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
     prev.onDemolishBuilding !== next.onDemolishBuilding ||
     prev.onFocusBuilding !== next.onFocusBuilding ||
     prev.onOpenSubscriptions !== next.onOpenSubscriptions ||
+    prev.onOpenQueueStore !== next.onOpenQueueStore ||
     prev.state.cash !== next.state.cash ||
     prev.state.rank !== next.state.rank
   ) {
@@ -749,6 +967,15 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
   const pSubActive = !!(prev.state.sub?.tier && (prev.state.sub?.exp || 0) > pNow);
   const nSubActive = !!(next.state.sub?.tier && (next.state.sub?.exp || 0) > nNow);
   if (pSubActive !== nSubActive || prev.state.sub?.tier !== next.state.sub?.tier) return false;
+  const pQSubActive = !!getActiveQueueSubscription(prev.state, pNow);
+  const nQSubActive = !!getActiveQueueSubscription(next.state, nNow);
+  if (
+    pQSubActive !== nQSubActive ||
+    prev.state.queueSub?.tier !== next.state.queueSub?.tier ||
+    prev.state.queueSub?.exp !== next.state.queueSub?.exp
+  ) {
+    return false;
+  }
   if ((prev.state.hap < 55) !== (next.state.hap < 55)) return false;
 
   const pB = prev.state.b;
@@ -766,6 +993,7 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
     }
   }
   if (prev.state.bPolicies !== next.state.bPolicies) return false;
+  if (prev.state.pol !== next.state.pol) return false;
   if (prev.state.tech !== next.state.tech) return false;
   if ((prev.state.boosterCd?.ba_build_speed_boost || 0) !== (next.state.boosterCd?.ba_build_speed_boost || 0)) {
     return false;

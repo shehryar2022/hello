@@ -84,8 +84,10 @@ type PendingConfirm =
 
 interface DiamondExclusivesShopProps {
   state: GameState;
+  uid?: string | null;
   username: string;
   countryCode: string;
+  avatarUrl?: string | null;
   previewLoadout: CosmeticPreviewLoadout;
   onTogglePreviewItem: (item: CosmeticItemDef) => void;
   onCancelPreview: () => void;
@@ -99,8 +101,10 @@ interface DiamondExclusivesShopProps {
 
 export const DiamondExclusivesShop = memo(function DiamondExclusivesShop({
   state,
+  uid,
   username,
   countryCode,
+  avatarUrl,
   previewLoadout,
   onTogglePreviewItem,
   onCancelPreview,
@@ -269,8 +273,10 @@ export const DiamondExclusivesShop = memo(function DiamondExclusivesShop({
       <div ref={studioRef}>
         <LivePreviewStudio
           state={state}
+          uid={uid}
           username={username}
           countryCode={countryCode}
+          avatarUrl={avatarUrl}
           previewLoadout={previewLoadout}
           onTogglePreviewItem={onTogglePreviewItem}
           onCancelPreview={onCancelPreview}
@@ -427,8 +433,10 @@ export const DiamondExclusivesShop = memo(function DiamondExclusivesShop({
 
                       <CollectionArtwork
                         bundle={bundle}
+                        uid={uid}
                         username={username}
                         countryCode={countryCode}
+                        avatarUrl={avatarUrl}
                       />
 
                       <div className="dx-bundle-body">
@@ -644,8 +652,10 @@ export const DiamondExclusivesShop = memo(function DiamondExclusivesShop({
                           >
                             <CosmeticItemArtwork
                               item={asset}
+                              uid={uid}
                               username={username}
                               countryCode={countryCode}
+                              avatarUrl={avatarUrl}
                             />
                             <div className="dx-portrait-scrim" />
                             <div className="dx-portrait-top-badges">
@@ -792,8 +802,10 @@ export const DiamondExclusivesShop = memo(function DiamondExclusivesShop({
                         >
                           <CosmeticItemArtwork
                             item={item}
+                            uid={uid}
                             username={username}
                             countryCode={countryCode}
+                            avatarUrl={avatarUrl}
                           />
                           <div className="dx-portrait-scrim" />
                           <div className="dx-portrait-top-badges">
@@ -973,14 +985,18 @@ export const DiamondExclusivesShop = memo(function DiamondExclusivesShop({
                 {pendingConfirm.kind === 'bundle' ? (
                   <CollectionArtwork
                     bundle={pendingConfirm.bundle}
+                    uid={uid}
                     username={username}
                     countryCode={countryCode}
+                    avatarUrl={avatarUrl}
                   />
                 ) : (
                   <CosmeticItemArtwork
                     item={pendingConfirm.item}
+                    uid={uid}
                     username={username}
                     countryCode={countryCode}
+                    avatarUrl={avatarUrl}
                   />
                 )}
               </div>

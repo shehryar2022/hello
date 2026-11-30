@@ -26,6 +26,7 @@ import {
   LEGACY_22_BUILDING_IDS,
   MAX_BUILDING_LEVEL,
   MAX_CONSTRUCTION_QUEUE,
+  MAX_CONSTRUCTION_QUEUE_CAP,
   MAX_RANK,
   MIN_RANK,
   NATIONAL_DECISIONS,
@@ -33,6 +34,7 @@ import {
   OFFLINE_CAP_SEC,
   OFFLINE_RATE,
   PRODUCTION_CHAINS_16,
+  QUEUE_SUBSCRIPTIONS,
   RANKS,
   REAL_GDP_SCALED,
   RESOURCE_CATALOG_16,
@@ -84,6 +86,7 @@ import {
 import {
   applyAdvanceLocalMegaProjectStage,
   applyBuyBoosterV2,
+  applyBuyQueueSubscription,
   applyChangePolicyStance,
   applyCommitFiscalReform,
   applyDemolishBuilding,
@@ -99,6 +102,7 @@ import {
   bulkBuildingCost,
   canAdvanceLocalMegaProjectStage,
   canBuyBoosterV2,
+  canBuyQueueSubscription,
   canChangePolicyStance,
   canClaimLocalMegaProjectStageMilestone,
   canCommitFiscalReform,
@@ -117,6 +121,7 @@ import {
   extractFiscalDraft,
   FISCAL_COOLDOWN_KEY,
   getActiveBuildingPolicyId,
+  getActiveQueueSubscription,
   getActiveShopIncomeBooster,
   getActiveSubscription,
   getBoosterActivationInfo,
@@ -132,7 +137,9 @@ import {
   getFiscalCooldownLeftMs,
   getGovDefinition,
   getLocalMegaProjectStageQuote,
+  getMaxConstructionQueueSlots,
   getNationalDecisionCooldownLeftSec,
+  getPlayerLevelInfo,
   getPolicyCooldownLeftMs,
   getPolicyStance,
   getRankEligibility,
@@ -156,6 +163,7 @@ import {
   isBoosterActive,
   isBuildingPolicyAllowedFor,
   LEGACY_PROVINCE_MIGRATED_KEY,
+  MAX_PLAYER_LEVEL,
   migrateLegacySaveToNational,
   migrateRanksV2OneTime,
   POLICY_BOUNDS,
@@ -194,6 +202,11 @@ export function formatFullNumber(n: number): string {
   return v.toLocaleString('en-US');
 }
 
+export function formatBuddyCoins(n: number): string {
+  const safe = Number.isFinite(n) ? Math.max(0, Math.round(n * 10) / 10) : 0;
+  return Number.isInteger(safe) ? safe.toLocaleString('en-US') : safe.toFixed(1);
+}
+
 export function sanitizeCountryCode(c: unknown): string {
   return String(c == null ? '' : c).replace(/[^A-Za-z]/g, '').slice(0, 3);
 }
@@ -223,6 +236,7 @@ export function freshState(): GameState {
   return {
     cash: 260,
     gems: 3,
+    buddyCoins: 0,
     taxPool: 0,
     day: 0,
     b,
@@ -276,6 +290,7 @@ export function freshState(): GameState {
       exp: null,
     },
     sub: {},
+    queueSub: {},
     subPromo: {},
     tech: {},
     bPolicies: {},
@@ -362,7 +377,7 @@ export function cleanMilestonesMap(raw: unknown): Record<string, number> {
   let queuePairs = 0;
   for (const [k, rawVal] of Object.entries(rawObj)) {
     if (!k.startsWith(QUEUE_FINISH_PREFIX)) continue;
-    if (queuePairs >= MAX_CONSTRUCTION_QUEUE) break;
+    if (queuePairs >= MAX_CONSTRUCTION_QUEUE_CAP) break;
     const buildingId = k.slice(QUEUE_FINISH_PREFIX.length);
     if (!BUILDINGS.some((b) => b.id === buildingId)) continue;
     const finishAt = Math.floor(Number(rawVal));
@@ -375,9 +390,9 @@ export function cleanMilestonesMap(raw: unknown): Record<string, number> {
   }
 
   const keys = Object.keys(out);
-  if (keys.length > 40) {
+  if (keys.length > 80) {
     const trimmed: Record<string, number> = {};
-    for (const k of keys.slice(0, 40)) {
+    for (const k of keys.slice(0, 80)) {
       trimmed[k] = out[k];
     }
     return trimmed;
@@ -531,7 +546,7 @@ export function migrateState(
     : legacyFused;
 
   const numFields: Array<keyof GameState> = [
-    'cash', 'gems', 'taxPool', 'day', 'tax', 'wel', 'hap', 'appr', 'pop',
+    'cash', 'gems', 'buddyCoins', 'taxPool', 'day', 'tax', 'wel', 'hap', 'appr', 'pop',
     'boost', 'ev', 'edu', 'streak', 'lastDaily', 'crateCd', 'fuel', 'carbon', 'luxury',
     'corp', 'gst', 'prop', 'duty', 'tourism', 'digital', 'wealth', 'rd', 'green', 'transitSub', 'rank', 'govT',
   ];
@@ -542,6 +557,7 @@ export function migrateState(
   const now = Number.isFinite(nowMs) ? nowMs : Date.now();
   s.cash = Math.min(1e13, Math.max(0, s.cash));
   s.gems = Math.min(1e9, Math.max(0, Math.floor(s.gems)));
+  s.buddyCoins = Math.min(1_000_000, Math.max(0, Math.round((Number(s.buddyCoins) || 0) * 10) / 10));
   s.taxPool = Math.min(1e13, Math.max(0, s.taxPool));
   s.boost = Math.max(0, Math.min(30, s.boost));
   s.rank = Math.max(MIN_RANK, Math.min(MAX_RANK, Math.floor(s.rank || MIN_RANK)));
@@ -745,6 +761,20 @@ export function migrateState(
     };
   } else {
     s.sub = {};
+  }
+
+  const rawQSub = s.queueSub && typeof s.queueSub === 'object' ? s.queueSub : {};
+  const qSubDef = QUEUE_SUBSCRIPTIONS.find((x) => x.id === rawQSub.tier);
+  const qSubExp = Number(rawQSub.exp);
+  if (qSubDef && Number.isFinite(qSubExp) && qSubExp > 0) {
+    const clampedQExp = Math.max(0, Math.min(1e13, Math.floor(Math.min(qSubExp, now + 31 * 86_400_000)))) + 0;
+    s.queueSub = {
+      tier: qSubDef.id,
+      exp: clampedQExp,
+      slotsBonus: qSubDef.slotsBonus,
+    };
+  } else {
+    s.queueSub = {};
   }
 
   const rawPromo = s.subPromo && typeof s.subPromo === 'object' ? s.subPromo : {};
@@ -1120,12 +1150,12 @@ function toSafeInt(value: unknown, min: number, max: number): number {
 }
 
 const CLOUD_TOP_LEVEL_KEYS = [
-  'cash', 'gems', 'taxPool', 'day', 'b', 'tax', 'wel', 'hap', 'appr', 'pop',
+  'cash', 'gems', 'buddyCoins', 'taxPool', 'day', 'b', 'tax', 'wel', 'hap', 'appr', 'pop',
   'boost', 'claimed', 'milestones', 'crateCd', 't', 'ev', 'edu', 'hist', 'stk',
   'streak', 'lastDaily', 'set', 'fuel', 'carbon', 'luxury', 'corp', 'gst', 'prop',
   'duty', 'tourism', 'digital', 'wealth', 'rd', 'green', 'transitSub', 'questDay',
   'questIds', 'rank', 'activeFx', 'boosterCd', 'fused', 'gov', 'govT', 'gx',
-  'sub', 'subPromo', 'tech', 'provBudgetLog',
+  'sub', 'queueSub', 'subPromo', 'tech', 'provBudgetLog',
 ] as const;
 
 export const ALLOWED_SAVE_KEYS = new Set<string>(CLOUD_TOP_LEVEL_KEYS);
@@ -1136,6 +1166,7 @@ export function cleanSavePayload(s: GameState, nowMs = Date.now()): Record<strin
   const normalized = migrateState({ ...(s as GameState & Record<string, unknown>) }, nowMs);
   normalized.cash = Math.min(1e13, Math.max(0, Number.isFinite(Number(normalized.cash)) ? Number(normalized.cash) : 0)) + 0;
   normalized.gems = toSafeInt(normalized.gems, 0, 1e9);
+  normalized.buddyCoins = Math.min(1_000_000, Math.max(0, Math.round((Number(normalized.buddyCoins) || 0) * 10) / 10)) + 0;
   normalized.taxPool = Math.min(1e13, Math.max(0, Number.isFinite(Number(normalized.taxPool)) ? Number(normalized.taxPool) : 0)) + 0;
   const fullRank = toSafeInt(normalized.rank, MIN_RANK, MAX_RANK);
   normalized.rank = Math.min(CLOUD_MAX_RANK, fullRank) + 0;
@@ -1463,7 +1494,7 @@ export function calculateOnlineRank(
 }
 
 export function playerLevel(s: GameState): number {
-  return 1 + Math.floor(Math.sqrt(calculateGdp(s) / 1000));
+  return getPlayerLevelInfo(s).level;
 }
 
 const POLLUTING_INDUSTRY_IDS = new Set([
@@ -1756,23 +1787,19 @@ export function weekKeyFor(nowMs: number): string {
   return `${utcDate.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
 }
 
-const WEEKLY_PROMO_PCTS = [15, 20, 25, 30, 35] as const;
-
 export function rollWeeklySubPromo(
   s: GameState,
   nowMs = Date.now(),
-  rng: () => number = Math.random,
+  _rng: () => number = Math.random,
 ): { state: GameState; rolled: boolean; promo?: SubPromoState } {
   const wk = weekKeyFor(nowMs);
   if (s.subPromo?.weekKey === wk) {
     return { state: s, rolled: false, promo: s.subPromo };
   }
-  const tierDef = SUBSCRIPTIONS[Math.floor(rng() * SUBSCRIPTIONS.length) % SUBSCRIPTIONS.length];
-  const pct = WEEKLY_PROMO_PCTS[Math.floor(rng() * WEEKLY_PROMO_PCTS.length) % WEEKLY_PROMO_PCTS.length];
   const promo: SubPromoState = {
     weekKey: wk,
-    tier: tierDef.id,
-    pct,
+    tier: 'monthly',
+    pct: 15,
     exp: nowMs + 72 * 3_600_000,
   };
   return {
@@ -1805,7 +1832,9 @@ export function getSubscriptionPrice(
       p.exp > nowMs,
   );
   const discountPct = promoActive ? Math.round(p!.pct!) : 0;
-  const finalCost = promoActive ? Math.max(1, Math.ceil(subDef.cost * (1 - discountPct / 100))) : subDef.cost;
+  const finalCost = promoActive
+    ? Math.max(0.1, Math.round(subDef.cost * (1 - discountPct / 100) * 10) / 10)
+    : subDef.cost;
   const msLeft = promoActive ? Math.max(0, (p!.exp || 0) - nowMs) : 0;
   return {
     baseCost: subDef.cost,
@@ -1838,18 +1867,20 @@ export function canBuySubscription(
     }
   }
   const { finalCost } = getSubscriptionPrice(s, subDef, nowMs);
-  const safeCash = Number.isFinite(s.cash) ? Math.max(0, Math.floor(s.cash)) : 0;
-  if (!Number.isFinite(s.cash) || finalCost <= 0 || safeCash < finalCost) {
-    const shortfall = Math.max(0, finalCost - safeCash);
+  const safeBuddyCoins = Number.isFinite(s.buddyCoins)
+    ? Math.max(0, Math.round(Number(s.buddyCoins) * 10) / 10)
+    : 0;
+  if (finalCost <= 0 || safeBuddyCoins + 1e-9 < finalCost) {
+    const shortfall = Math.max(0, Math.round((finalCost - safeBuddyCoins) * 10) / 10);
     return {
       ok: false,
-      reason: `Not enough Coins (need ${formatNumber(finalCost)} Coins, have ${formatNumber(safeCash)} Coins)`,
+      reason: `Not enough Buddy Coins (need ${formatBuddyCoins(finalCost)}, have ${formatBuddyCoins(safeBuddyCoins)})`,
       shortfall,
       required: finalCost,
-      available: safeCash,
+      available: safeBuddyCoins,
     };
   }
-  return { ok: true, required: finalCost, available: safeCash };
+  return { ok: true, required: finalCost, available: safeBuddyCoins };
 }
 
 export function applyBuySubscription(
@@ -1860,19 +1891,21 @@ export function applyBuySubscription(
   const check = canBuySubscription(s, subDef, nowMs);
   if (!check.ok) return { ok: false, state: s, reason: check.reason };
   const { finalCost } = getSubscriptionPrice(s, subDef, nowMs);
-  const safeCash = Number.isFinite(s.cash) ? Math.max(0, s.cash) : 0;
-  if (finalCost <= 0 || Math.floor(safeCash) < finalCost) {
+  const safeBuddyCoins = Number.isFinite(s.buddyCoins)
+    ? Math.max(0, Math.round(Number(s.buddyCoins) * 10) / 10)
+    : 0;
+  if (finalCost <= 0 || safeBuddyCoins + 1e-9 < finalCost) {
     return {
       ok: false,
       state: s,
-      reason: `Not enough Coins (need ${formatNumber(finalCost)} Coins, have ${formatNumber(Math.floor(safeCash))} Coins)`,
+      reason: `Not enough Buddy Coins (need ${formatBuddyCoins(finalCost)}, have ${formatBuddyCoins(safeBuddyCoins)})`,
     };
   }
-  const remainingCash = Math.max(0, safeCash - finalCost);
+  const remainingBuddyCoins = Math.max(0, Math.round((safeBuddyCoins - finalCost) * 10) / 10);
   const startAt = Math.max(0, Math.floor(nowMs));
   const exp = startAt + subDef.durMs;
   const existingLog = Array.isArray(s.gx?.log) ? s.gx.log : [];
-  const txEntry = `Subscription: ${subDef.n} (${subDef.durationLabel}) · −${formatNumber(finalCost)} Coins · ${fmtSubStamp(startAt)}→${fmtSubStamp(exp)}`.slice(0, 120);
+  const txEntry = `Subscription: ${subDef.n} (${subDef.durationLabel}) · −${formatBuddyCoins(finalCost)} Buddy Coins · ${fmtSubStamp(startAt)}→${fmtSubStamp(exp)}`.slice(0, 120);
 
   return {
     ok: true,
@@ -1881,7 +1914,7 @@ export function applyBuySubscription(
     exp,
     state: {
       ...s,
-      cash: remainingCash,
+      buddyCoins: remainingBuddyCoins,
       gx: {
         ...s.gx,
         log: [txEntry, ...existingLog].slice(0, 8),
@@ -2888,6 +2921,7 @@ export function computeDailyAndOfflineChecks(
 
 export {
   applyAdvanceLocalMegaProjectStage,
+  applyBuyQueueSubscription,
   applyChangePolicyStance,
   applyCommitFiscalReform,
   applyDemolishBuilding,
@@ -2900,6 +2934,7 @@ export {
   buildingCost,
   bulkBuildingCost,
   canAdvanceLocalMegaProjectStage,
+  canBuyQueueSubscription,
   canChangePolicyStance,
   canClaimLocalMegaProjectStageMilestone,
   canCommitFiscalReform,
@@ -2917,6 +2952,7 @@ export {
   currentWorldEvent,
   extractFiscalDraft,
   getActiveBuildingPolicyId,
+  getActiveQueueSubscription,
   getActiveShopIncomeBooster,
   getActiveSubscription,
   getBoosterActivationInfo,
@@ -2932,7 +2968,9 @@ export {
   getFiscalCooldownLeftMs,
   getGovDefinition,
   getLocalMegaProjectStageQuote,
+  getMaxConstructionQueueSlots,
   getNationalDecisionCooldownLeftSec,
+  getPlayerLevelInfo,
   getPolicyCooldownLeftMs,
   getPolicyStance,
   getRankEligibility,
@@ -2955,6 +2993,7 @@ export {
   hasTech,
   isBoosterActive,
   isBuildingPolicyAllowedFor,
+  MAX_PLAYER_LEVEL,
   migrateRanksV2OneTime,
   presetToFiscalDraft,
   PROJECT_STAGES,

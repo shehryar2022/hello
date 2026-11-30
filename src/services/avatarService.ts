@@ -105,8 +105,25 @@ const DB_NAME = 'cet_media_store';
 const STORE_NAME = 'avatars';
 const AVATAR_EVENT = 'cet-avatar-updated';
 
-const memoryCache = new Map<string, string | null>();
+const NULL_CACHE_TTL_MS = 15_000;
+
+interface CacheEntry {
+  value: string | null;
+  cachedAt: number;
+}
+
+const memoryCache = new Map<string, CacheEntry>();
 const inflightLoads = new Map<string, Promise<string | null>>();
+
+function isAcceptableAvatarUrl(val: unknown): val is string {
+  if (typeof val !== 'string') return false;
+  const trimmed = val.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('data:image/')) {
+    return validateAvatarDataUrl(trimmed).ok;
+  }
+  return /^(\/api\/profile\/avatar\/[A-Za-z0-9_.-]+|https:\/\/[^\s"'<>]+)$/.test(trimmed);
+}
 
 function openAvatarDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -162,7 +179,7 @@ async function idbSetAvatar(uidKey: string, dataUrl: string | null): Promise<voi
 
 export function emitAvatarChange(uidKey: string, dataUrl: string | null): void {
   const key = normalizeUidKey(uidKey);
-  memoryCache.set(key, dataUrl);
+  memoryCache.set(key, { value: dataUrl, cachedAt: Date.now() });
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent(AVATAR_EVENT, { detail: { uid: key, dataUrl } }));
   }
@@ -184,18 +201,34 @@ export function subscribeAvatarUpdates(
   return () => window.removeEventListener(AVATAR_EVENT, handler);
 }
 
-export async function loadPlayerAvatar(uid: string | null | undefined): Promise<string | null> {
+export async function loadPlayerAvatar(
+  uid: string | null | undefined,
+  knownAvatarUrl?: string | null,
+): Promise<string | null> {
   const key = normalizeUidKey(uid);
-  if (memoryCache.has(key)) {
-    return memoryCache.get(key) ?? null;
+  if (isAcceptableAvatarUrl(knownAvatarUrl)) {
+    const clean = knownAvatarUrl.trim();
+    memoryCache.set(key, { value: clean, cachedAt: Date.now() });
+    return clean;
   }
+
+  const cached = memoryCache.get(key);
+  if (cached) {
+    if (cached.value !== null) {
+      return cached.value;
+    }
+    if (Date.now() - cached.cachedAt < NULL_CACHE_TTL_MS) {
+      return null;
+    }
+  }
+
   const existing = inflightLoads.get(key);
   if (existing) return existing;
 
   const task = (async () => {
     const local = await idbGetAvatar(key);
     if (local && validateAvatarDataUrl(local).ok) {
-      memoryCache.set(key, local);
+      memoryCache.set(key, { value: local, cachedAt: Date.now() });
       return local;
     }
 
@@ -204,10 +237,13 @@ export async function loadPlayerAvatar(uid: string | null | undefined): Promise<
         const resp = await fetch(`/api/profile/avatar/${encodeURIComponent(key)}`);
         if (resp.ok) {
           const payload = (await resp.json()) as { ok?: boolean; dataUrl?: string | null };
-          if (payload?.dataUrl && validateAvatarDataUrl(payload.dataUrl).ok) {
-            memoryCache.set(key, payload.dataUrl);
-            await idbSetAvatar(key, payload.dataUrl);
-            return payload.dataUrl;
+          if (payload?.dataUrl && isAcceptableAvatarUrl(payload.dataUrl)) {
+            const cleanUrl = payload.dataUrl.trim();
+            memoryCache.set(key, { value: cleanUrl, cachedAt: Date.now() });
+            if (validateAvatarDataUrl(cleanUrl).ok) {
+              await idbSetAvatar(key, cleanUrl);
+            }
+            return cleanUrl;
           }
         }
       } catch {
@@ -215,7 +251,7 @@ export async function loadPlayerAvatar(uid: string | null | undefined): Promise<
       }
     }
 
-    memoryCache.set(key, null);
+    memoryCache.set(key, { value: null, cachedAt: Date.now() });
     return null;
   })().finally(() => {
     inflightLoads.delete(key);

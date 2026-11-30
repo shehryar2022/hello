@@ -122,6 +122,7 @@ export function buildMeaningfulSaveFingerprint(state: GameState, nowSrvMs?: numb
   return JSON.stringify({
     cash: Math.floor(Number(cleaned.cash) || 0),
     gems: Math.floor(Number(cleaned.gems) || 0),
+    buddyCoins: Math.round((Number(cleaned.buddyCoins) || 0) * 10) / 10,
     taxPool: Math.floor(Number(cleaned.taxPool) || 0),
     hap: Math.round((Number(cleaned.hap) || 0) * 10),
     appr: Math.round((Number(cleaned.appr) || 0) * 10),
@@ -149,6 +150,7 @@ export function buildMeaningfulSaveFingerprint(state: GameState, nowSrvMs?: numb
     transitSub: cleaned.transitSub,
     stk: cleaned.stk,
     sub: cleaned.sub,
+    queueSub: cleaned.queueSub,
     subPromo: cleaned.subPromo,
     milestones: cleaned.milestones,
     claimed: cleaned.claimed,
@@ -234,10 +236,10 @@ export function computeCoalescedDelayMs(
  */
 export function resolveWalletRevisionConflict(params: {
   localState: GameState;
-  serverWallet: { cash: number; gems: number; stk: Record<string, number> };
+  serverWallet: { cash: number; gems: number; buddyCoins?: number; stk: Record<string, number> };
   serverSave?: Partial<GameState> | null;
   hasLocalMutationsDuringWrite: boolean;
-  preWriteWallet?: { cash: number; gems: number; stk: Record<string, number> };
+  preWriteWallet?: { cash: number; gems: number; buddyCoins?: number; stk: Record<string, number> };
 }): { nextState: GameState; shouldFollowUpSync: boolean } {
   const { localState, serverWallet, serverSave, hasLocalMutationsDuringWrite, preWriteWallet } = params;
   const srvT = Number(serverSave?.t || 0);
@@ -267,6 +269,10 @@ export function resolveWalletRevisionConflict(params: {
     ...base,
     cash: mergedCash,
     gems: mergedGems,
+    buddyCoins:
+      serverWallet.buddyCoins !== undefined
+        ? Math.max(0, Math.round((Number(serverWallet.buddyCoins) || 0) * 10) / 10)
+        : Math.max(0, Math.round((Number(base.buddyCoins) || 0) * 10) / 10),
     stk: serverWallet.stk,
   };
 

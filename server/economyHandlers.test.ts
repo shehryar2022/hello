@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { cleanSavePayload, freshState, selectWeeklyMissionIds, weekKeyFor } from '../src/game/rules';
-import { ACHIEVEMENTS, BOOSTERS, RANKS, STICKERS, SUBSCRIPTIONS, TECH_TREE, WEEKLY_MISSIONS } from '../src/game/constants';
+import { ACHIEVEMENTS, BOOSTERS, QUEUE_SUBSCRIPTIONS, RANKS, STICKERS, SUBSCRIPTIONS, TECH_TREE, WEEKLY_MISSIONS } from '../src/game/constants';
 import { COSMETIC_BUNDLES } from '../src/game/cosmetics';
 import { DAILY_QUEST_POOL, rewardsDayKey } from '../src/game/rewards';
 import {
@@ -11,6 +11,7 @@ import {
   handlePurchaseBooster,
   handlePurchaseBundle,
   handlePurchaseCosmetic,
+  handlePurchaseQueueSubscription,
   handlePurchaseSticker,
   handlePurchaseSubscription,
   type EconomyHandlerDeps,
@@ -95,11 +96,12 @@ function makeMockDb(store: MockStore): DbAdapter {
 
 function seedPlayerStore(
   uid: string,
-  opts?: { cash?: number; gems?: number; gdp?: number; buildings?: number; hap?: number; rank?: number },
+  opts?: { cash?: number; gems?: number; buddyCoins?: number; gdp?: number; buildings?: number; hap?: number; rank?: number },
 ): MockStore {
   const s = freshState();
   s.cash = opts?.cash ?? 5_000_000;
   s.gems = opts?.gems ?? 1_500;
+  s.buddyCoins = opts?.buddyCoins ?? 50;
   s.rank = opts?.rank ?? 1;
   s.hap = opts?.hap ?? 80;
   s.b.farms = opts?.buildings ?? 25;
@@ -114,6 +116,7 @@ function seedPlayerStore(
   docs.set(`players/${uid}/private/wallet`, {
     cash: s.cash,
     gems: s.gems,
+    buddyCoins: s.buddyCoins,
     stk: {},
     rev: 1,
     sid: 'test_sid',
@@ -353,13 +356,13 @@ test('claimReward enforces server clock period keys and immutable claim ledger a
   assert.equal(dqBad.result().status, 400);
 });
 
-test('subscription, booster, and sticker crate/unlock routes deduct server wallet atomically', async () => {
+test('subscription (Buddy Coins), queue pass (Diamonds), booster, and sticker routes deduct server wallet atomically', async () => {
   const uid = 'u_eco';
   const nowMs = 1_780_000_000_000;
-  const store = seedPlayerStore(uid, { cash: 50_000_000, gems: 500, rank: 6, buildings: 50 });
+  const store = seedPlayerStore(uid, { cash: 50_000_000, gems: 500, buddyCoins: 10, rank: 6, buildings: 50 });
   const deps = makeDeps(uid, store, nowMs);
 
-  // Subscription
+  // Subscription uses Buddy Coins only (cash & gems stay untouched)
   const subReq = makeMockReqRes({
     authHeader: 'Bearer valid-token',
     body: { tierId: SUBSCRIPTIONS[0].id, txId: 'sub_tx_00001' },
@@ -367,6 +370,38 @@ test('subscription, booster, and sticker crate/unlock routes deduct server walle
   await handlePurchaseSubscription(subReq.req, subReq.res, deps);
   assert.equal(subReq.result().status, 200);
   assert.equal(subReq.result().json?.tierId, SUBSCRIPTIONS[0].id);
+  assert.equal(subReq.result().json?.nextBuddyCoins, 8);
+  assert.equal(subReq.result().json?.nextCash, 50_000_000);
+  assert.equal(subReq.result().json?.nextGems, 500);
+
+  // Queue Pass uses Diamonds only (25/150/350)
+  const qReq = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { tierId: QUEUE_SUBSCRIPTIONS[0].id, txId: 'qsub_tx_0001' },
+  });
+  await handlePurchaseQueueSubscription(qReq.req, qReq.res, deps);
+  assert.equal(qReq.result().status, 200);
+  assert.equal(qReq.result().json?.tierId, QUEUE_SUBSCRIPTIONS[0].id);
+  assert.equal(qReq.result().json?.slotsBonus, 2);
+  assert.equal(qReq.result().json?.nextGems, 475);
+  assert.equal(qReq.result().json?.nextBuddyCoins, 8);
+
+  // Reject re-buying same or lower queue pass tier while active
+  const qDupReq = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { tierId: QUEUE_SUBSCRIPTIONS[0].id, txId: 'qsub_tx_0002' },
+  });
+  await handlePurchaseQueueSubscription(qDupReq.req, qDupReq.res, deps);
+  assert.equal(qDupReq.result().status, 400);
+
+  // Reject subscription purchase when buddyCoins = 0 even with huge cash/gems
+  const zeroBuddyStore = seedPlayerStore('u_nobuddy', { cash: 999_999_999, gems: 9999, buddyCoins: 0 });
+  const subFail = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { tierId: SUBSCRIPTIONS[0].id, txId: 'sub_fail_0001' },
+  });
+  await handlePurchaseSubscription(subFail.req, subFail.res, makeDeps('u_nobuddy', zeroBuddyStore, nowMs));
+  assert.equal(subFail.result().status, 400);
 
   // Charter stipend claim immediately after subscribing
   const stipendReq = makeMockReqRes({

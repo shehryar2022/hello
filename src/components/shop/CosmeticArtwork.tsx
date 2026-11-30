@@ -46,13 +46,17 @@ export const RarityCrestGem = memo(function RarityCrestGem({
 
 export const CosmeticItemArtwork = memo(function CosmeticItemArtwork({
   item,
+  uid,
   username,
   countryCode,
+  avatarUrl,
   compact = false,
 }: {
   item: CosmeticItemDef;
+  uid?: string | null;
   username: string;
   countryCode: string;
+  avatarUrl?: string | null;
   compact?: boolean;
 }) {
   if (item.category === 'profile_effect') {
@@ -65,7 +69,14 @@ export const CosmeticItemArtwork = memo(function CosmeticItemArtwork({
         } as React.CSSProperties}
       >
         <div className="dx-art-orb" />
-        <CosmeticAvatar countryCode={countryCode} frameId={item.id} size={compact ? 'md' : 'lg'} />
+        <CosmeticAvatar
+          uid={uid}
+          username={username}
+          avatarUrl={avatarUrl || undefined}
+          countryCode={countryCode}
+          frameId={item.id}
+          size={compact ? 'md' : 'lg'}
+        />
         <span className="dx-art-tag">{item.previewTag}</span>
       </div>
     );
@@ -254,12 +265,16 @@ export const CosmeticItemArtwork = memo(function CosmeticItemArtwork({
 
 export const CollectionArtwork = memo(function CollectionArtwork({
   bundle,
+  uid,
   username,
   countryCode,
+  avatarUrl,
 }: {
   bundle: CosmeticBundleDef;
+  uid?: string | null;
   username: string;
   countryCode: string;
+  avatarUrl?: string | null;
 }) {
   const frameId = bundle.itemIds.find((id) => id.startsWith('frame_'));
   const nameId = bundle.itemIds.find((id) => id.startsWith('nfx_'));
@@ -278,7 +293,14 @@ export const CollectionArtwork = memo(function CollectionArtwork({
     >
       <div className="dx-bundle-art-glow" />
       <div className="dx-bundle-art-stage">
-        <CosmeticAvatar countryCode={countryCode} frameId={frameId} size="lg" />
+        <CosmeticAvatar
+          uid={uid}
+          username={username}
+          avatarUrl={avatarUrl || undefined}
+          countryCode={countryCode}
+          frameId={frameId}
+          size="lg"
+        />
         <div className="dx-bundle-art-copy">
           <CosmeticName name={username || 'Governor'} nameEffectId={nameId} />
           <div className="dx-bundle-art-meta">

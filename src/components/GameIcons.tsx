@@ -8,6 +8,7 @@ import {
   Atom,
   Award,
   BadgeCheck,
+  Ban,
   Banknote,
   BarChart3,
   BatteryCharging,
@@ -22,6 +23,7 @@ import {
   CalendarDays,
   Camera,
   Check,
+  CheckCheck,
   CheckCircle2,
   ChevronDown,
   ChevronLeft,
@@ -41,6 +43,7 @@ import {
   Feather,
   FileText,
   Fish,
+  Flag,
   Flame,
   FlaskConical,
   Gem,
@@ -107,6 +110,9 @@ import {
   Turtle,
   Upload,
   User,
+  UserCheck,
+  UserPlus,
+  UserX,
   Users,
   Volume2,
   Vote,
@@ -205,6 +211,43 @@ export const GemDiamondIcon: React.FC<{ size?: number; className?: string }> = m
         <linearGradient id={facetId} x1="6" y1="4" x2="18" y2="10" gradientUnits="userSpaceOnUse">
           <stop stopColor="#FFFFFF" />
           <stop offset="1" stopColor="#A5F3FC" />
+        </linearGradient>
+      </defs>
+    </svg>
+  );
+});
+
+export const BuddyCoinIcon: React.FC<{ size?: number; className?: string }> = memo(({ size = 18, className }) => {
+  const gradId = useId();
+  const rimId = useId();
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      className={className}
+      aria-hidden="true"
+    >
+      <circle cx="12" cy="12.6" r="9.6" fill="#0F766E" opacity="0.32" />
+      <circle cx="12" cy="11.6" r="9.8" fill={`url(#${gradId})`} stroke={`url(#${rimId})`} strokeWidth="1.5" />
+      <circle cx="12" cy="11.6" r="6.9" stroke="#99F6E4" strokeOpacity="0.48" strokeWidth="1.15" strokeDasharray="2 1.5" />
+      <path
+        d="M12 15.6c-2.6-1.9-4.1-3.4-4.1-5.15a2.35 2.35 0 0 1 4.1-1.52 2.35 2.35 0 0 1 4.1 1.52c0 1.75-1.5 3.25-4.1 5.15z"
+        fill="#FFFBEB"
+        stroke="#0F766E"
+        strokeWidth="1.2"
+        strokeLinejoin="round"
+      />
+      <defs>
+        <linearGradient id={gradId} x1="3" y1="2" x2="21" y2="21" gradientUnits="userSpaceOnUse">
+          <stop stopColor="#6EE7B7" />
+          <stop offset="0.52" stopColor="#14B8A6" />
+          <stop offset="1" stopColor="#0D9488" />
+        </linearGradient>
+        <linearGradient id={rimId} x1="4" y1="2" x2="20" y2="21" gradientUnits="userSpaceOnUse">
+          <stop stopColor="#CCFBF1" />
+          <stop offset="1" stopColor="#F59E0B" />
         </linearGradient>
       </defs>
     </svg>
@@ -871,7 +914,18 @@ export const NotifIcon: React.FC<{ type: NotificationItem['type']; size?: number
     case 'accepted':
       return <CheckCircle2 size={size} color="#3fe0b0" />;
     case 'rejected':
+    case 'cancelled':
       return <Shield size={size} color="#ff6fa5" />;
+    case 'friend_request':
+      return <UserPlus size={size} color="#38bdf8" />;
+    case 'friend_accepted':
+      return <UserCheck size={size} color="#10b981" />;
+    case 'streak_maintained':
+      return <Flame size={size} color="#f97316" />;
+    case 'streak_at_risk':
+      return <AlertTriangle size={size} color="#f59e0b" />;
+    case 'buddy_coin_reward':
+      return <BuddyCoinIcon size={size} />;
     default:
       return <Clock size={size} color="#b9afe2" />;
   }
@@ -884,6 +938,7 @@ export {
   ArrowRight,
   Award,
   BadgeCheck,
+  Ban,
   Banknote,
   BarChart3,
   Bell,
@@ -892,6 +947,7 @@ export {
   Calendar,
   Camera,
   Check,
+  CheckCheck,
   CheckCircle2,
   ChevronDown,
   ChevronLeft,
@@ -906,6 +962,7 @@ export {
   Eye,
   Factory,
   FileText,
+  Flag,
   Flame,
   FlaskConical,
   Gem,
@@ -950,6 +1007,9 @@ export {
   Trophy,
   Upload,
   User,
+  UserCheck,
+  UserPlus,
+  UserX,
   Users,
   Volume2,
   Vote,

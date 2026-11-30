@@ -39,17 +39,19 @@
         "megaCount": { "type": "integer", "minimum": 0 },
         "tradeScore": { "type": "number", "minimum": 0 },
         "stability": { "type": "number", "minimum": 0, "maximum": 100 },
+        "avatarUrl": { "type": "string", "maxLength": 120000 },
         "stats": { "type": "object" }
       },
       "required": ["username", "usernameLower", "countryCode", "countryName", "gdp", "cash", "gems", "level", "rank", "lastSeen", "stats", "createdAt"]
     },
     "PlayerWallet": {
       "title": "PlayerWallet",
-      "description": "Private authoritative wallet holding cash, gems, stickers, and optimistic revision.",
+      "description": "Private authoritative wallet holding cash, gems, buddyCoins, stickers, and optimistic revision.",
       "type": "object",
       "properties": {
         "cash": { "type": "number" },
         "gems": { "type": "integer" },
+        "buddyCoins": { "type": "number", "minimum": 0 },
         "stk": { "type": "object" },
         "rev": { "type": "integer" },
         "sid": { "type": "string", "minLength": 1, "maxLength": 128 },
@@ -79,16 +81,20 @@
     },
     "Notification": {
       "title": "Notification",
-      "description": "Real-time notification delivered from another player for gifts (linked to tradeId) and DMs.",
+      "description": "Real-time Discord-style interactive notification for gifts, DMs, friend requests, Buddy Streaks, and Buddy Coin rewards.",
       "type": "object",
       "properties": {
-        "type": { "type": "string", "enum": ["dm", "new_offer", "accepted", "rejected", "cancelled", "expired"] },
+        "type": { "type": "string", "enum": ["dm", "new_offer", "accepted", "rejected", "cancelled", "expired", "friend_request", "friend_accepted", "streak_maintained", "streak_at_risk", "buddy_coin_reward"] },
         "text": { "type": "string", "minLength": 1, "maxLength": 200 },
         "tradeId": { "type": "string", "maxLength": 128 },
         "read": { "type": "boolean" },
         "from": { "type": "string", "minLength": 1, "maxLength": 128 },
         "fromName": { "type": "string", "maxLength": 16 },
         "fromCc": { "type": "string", "maxLength": 3 },
+        "fromAvatarUrl": { "type": "string", "maxLength": 120000 },
+        "linkTab": { "type": "string", "maxLength": 24 },
+        "linkSubTab": { "type": "string", "enum": ["lb", "friends", "dm"] },
+        "linkUid": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["type", "text", "read", "from", "createdAt"]
@@ -147,32 +153,115 @@
       },
       "required": ["uid", "count"]
     },
-    "GlobalChatMessage": {
-      "title": "GlobalChatMessage",
-      "description": "Public global chat message.",
+    "FriendRequest": {
+      "title": "FriendRequest",
+      "description": "Friend request record between two players.",
       "type": "object",
       "properties": {
-        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "name": { "type": "string", "minLength": 1, "maxLength": 16 },
-        "cc": { "type": "string", "maxLength": 3 },
-        "rank": { "type": "integer", "minimum": 0, "maximum": 25 },
-        "cosFrame": { "type": "string", "maxLength": 36, "pattern": "^[a-z0-9_]{0,36}$" },
-        "cosNameFx": { "type": "string", "maxLength": 36, "pattern": "^[a-z0-9_]{0,36}$" },
-        "cosBadge": { "type": "string", "maxLength": 36, "pattern": "^[a-z0-9_]{0,36}$" },
-        "cosAnim": { "type": "string", "maxLength": 36, "pattern": "^[a-z0-9_]{0,36}$" },
-        "eqStk": { "type": "string", "maxLength": 36, "pattern": "^[a-z0-9_]{0,36}$" },
-        "text": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "fromUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "toUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "participants": { "type": "array" },
+        "status": { "type": "string", "enum": ["pending", "accepted", "rejected", "cancelled"] },
+        "createdMs": { "type": "number" },
+        "updatedMs": { "type": "number" }
+      },
+      "required": ["fromUid", "toUid", "participants", "status", "createdMs", "updatedMs"]
+    },
+    "Friendship": {
+      "title": "Friendship",
+      "description": "Accepted bidirectional friendship document keyed by sorted pairId.",
+      "type": "object",
+      "properties": {
+        "pairId": { "type": "string", "minLength": 3, "maxLength": 260 },
+        "users": { "type": "array" },
+        "profiles": { "type": "object" },
+        "createdMs": { "type": "number" }
+      },
+      "required": ["pairId", "users", "createdMs"]
+    },
+    "BuddyStreak": {
+      "title": "BuddyStreak",
+      "description": "Mutual daily messaging Buddy Streak state for an accepted friend pair.",
+      "type": "object",
+      "properties": {
+        "pairId": { "type": "string", "minLength": 3, "maxLength": 260 },
+        "users": { "type": "array" },
+        "streakCount": { "type": "integer", "minimum": 0 },
+        "lastCompletedDay": { "type": "string", "maxLength": 16 },
+        "dayActivityDay": { "type": "string", "maxLength": 16 },
+        "sentTodayByUser": { "type": "object" },
+        "updatedMs": { "type": "number" }
+      },
+      "required": ["pairId", "users", "streakCount", "lastCompletedDay", "dayActivityDay", "sentTodayByUser", "updatedMs"]
+    },
+    "DmThread": {
+      "title": "DmThread",
+      "description": "Private conversation summary & unread counter per friend pair.",
+      "type": "object",
+      "properties": {
+        "pairId": { "type": "string", "minLength": 3, "maxLength": 260 },
+        "users": { "type": "array" },
+        "lastMessage": { "type": "string", "maxLength": 140 },
+        "lastSenderUid": { "type": "string", "maxLength": 128 },
+        "lastMs": { "type": "number" },
+        "unreadBy": { "type": "object" }
+      },
+      "required": ["pairId", "users", "lastMessage", "lastSenderUid", "lastMs", "unreadBy"]
+    },
+    "BlockedPlayer": {
+      "title": "BlockedPlayer",
+      "description": "Owner-only blocked player entry.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "targetUid": { "type": "string", "maxLength": 128 },
+        "createdMs": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["uid", "name", "cc", "rank", "text", "createdAt"]
+      "required": ["uid", "targetUid", "createdMs", "createdAt"]
+    },
+    "BuddyCoinClaim": {
+      "title": "BuddyCoinClaim",
+      "description": "Immutable daily +1 Buddy Coin claim ledger preventing duplicate daily Buddy Coin farming across multiple friends.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "dayKey": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "pairId": { "type": "string", "maxLength": 260 },
+        "amount": { "type": "integer", "minimum": 1, "maximum": 1 },
+        "claimedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "dayKey", "pairId", "amount", "claimedAt"]
+    },
+    "PlayerReport": {
+      "title": "PlayerReport",
+      "description": "Abuse/harassment moderation report filed by a player.",
+      "type": "object",
+      "properties": {
+        "reportId": { "type": "string", "maxLength": 128 },
+        "reporterUid": { "type": "string", "maxLength": 128 },
+        "targetUid": { "type": "string", "maxLength": 128 },
+        "reason": { "type": "string", "maxLength": 48 },
+        "details": { "type": "string", "maxLength": 280 },
+        "createdMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reportId", "reporterUid", "targetUid", "reason", "createdMs", "createdAt"]
     },
     "DirectMessage": {
       "title": "DirectMessage",
-      "description": "Private 1-on-1 message between two players.",
+      "description": "Private 1-on-1 message between accepted non-blocked friends.",
       "type": "object",
       "properties": {
         "from": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "fromName": { "type": "string", "maxLength": 16 },
+        "fromCc": { "type": "string", "maxLength": 3 },
+        "fromAvatarUrl": { "type": "string", "maxLength": 120000 },
+        "to": { "type": "string", "maxLength": 128 },
         "text": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "clientMsgId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["sent", "delivered", "read"] },
+        "ms": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["from", "text", "createdAt"]
@@ -252,7 +341,7 @@
       "properties": {
         "txId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "kind": { "type": "string", "enum": ["promote_rank", "cosmetic_item", "cosmetic_bundle", "reward_claim", "subscription", "booster", "sticker_crate", "sticker_unlock"] },
+        "kind": { "type": "string", "enum": ["promote_rank", "cosmetic_item", "cosmetic_bundle", "reward_claim", "subscription", "queue_subscription", "booster", "sticker_crate", "sticker_unlock"] },
         "targetId": { "type": "string", "minLength": 1, "maxLength": 96 },
         "cashDelta": { "type": "number" },
         "gemsDelta": { "type": "number" },
@@ -306,6 +395,14 @@
       "schema": { "$ref": "#/entities/EconomyReceipt" },
       "description": "Immutable economy action receipts."
     },
+    "/players/{uid}/blocked/{targetUid}": {
+      "schema": { "$ref": "#/entities/BlockedPlayer" },
+      "description": "Owner-only blocked player list."
+    },
+    "/players/{uid}/buddyCoinClaims/{dayKey}": {
+      "schema": { "$ref": "#/entities/BuddyCoinClaim" },
+      "description": "Immutable daily +1 Buddy Coin reward claim ledger."
+    },
     "/saves/{uid}": {
       "schema": { "$ref": "#/entities/PlayerSave" },
       "description": "Owner-only full game state save."
@@ -318,13 +415,29 @@
       "schema": { "$ref": "#/entities/DailyLimit" },
       "description": "Daily gift limit counter per user per day."
     },
-    "/globalChat/{messageId}": {
-      "schema": { "$ref": "#/entities/GlobalChatMessage" },
-      "description": "Global chat feed."
+    "/friendRequests/{reqId}": {
+      "schema": { "$ref": "#/entities/FriendRequest" },
+      "description": "Player-to-player friend requests."
+    },
+    "/friendships/{pairId}": {
+      "schema": { "$ref": "#/entities/Friendship" },
+      "description": "Accepted friendships keyed by sorted pairId."
+    },
+    "/buddyStreaks/{pairId}": {
+      "schema": { "$ref": "#/entities/BuddyStreak" },
+      "description": "Mutual daily messaging Buddy Streaks."
+    },
+    "/dmThreads/{pairId}": {
+      "schema": { "$ref": "#/entities/DmThread" },
+      "description": "Direct message thread summaries and unread counts."
+    },
+    "/playerReports/{reportId}": {
+      "schema": { "$ref": "#/entities/PlayerReport" },
+      "description": "Write-only moderation reports."
     },
     "/dms/{pairId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/DirectMessage" },
-      "description": "Direct messages between two players."
+      "description": "Direct messages between accepted friends."
     },
     "/provinceLeaderboard/{entryId}": {
       "schema": { "$ref": "#/entities/ProvinceLeaderboardEntry" },

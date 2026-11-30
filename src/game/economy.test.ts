@@ -16,6 +16,7 @@ import {
   NATIONAL_DECISIONS,
   NATIONAL_POLICIES,
   POLICY_CATEGORY_CD_MS,
+  QUEUE_SUBSCRIPTIONS,
   RANKS,
   SUBSCRIPTIONS,
   TECH_TREE,
@@ -25,6 +26,7 @@ import {
   applyAdvanceLocalMegaProjectStage,
   applyBuyBooster,
   applyBuyBuilding,
+  applyBuyQueueSubscription,
   applyBuyRank,
   applyBuySubscription,
   applyChangePolicyStance,
@@ -49,6 +51,7 @@ import {
   getBuildSpeedMultiplier,
   getConstructionQueue,
   getDemolishRefund,
+  getMaxConstructionQueueSlots,
   getRankEligibility,
   getUpgradeQueue,
   karachiDateInt,
@@ -358,21 +361,66 @@ test('6. Multi-factor Rank 1..25 progression gates, promotion rewards, & Real GD
   assert.ok(sPowered.net > sStarved.net);
 });
 
-test('7. Coin subscriptions (Basic=5M, Pro=300M, Ultimate=1B) preserve exact expiry and block duplicates', () => {
+test('7. Buddy Coin subscriptions (2/5/12) and Diamond Queue Passes (25/150/350 -> 7/10/20 slots) enforce strict currency separation', () => {
   const now = 1_750_000_000_000;
-  assert.equal(SUBSCRIPTIONS[0].cost, 5_000_000);
+  assert.equal(SUBSCRIPTIONS[0].currency, 'buddyCoins');
+  assert.equal(SUBSCRIPTIONS[0].cost, 2);
   assert.equal(SUBSCRIPTIONS[0].durMs, 2 * 3_600_000);
-  assert.equal(SUBSCRIPTIONS[1].cost, 300_000_000);
+  assert.equal(SUBSCRIPTIONS[1].currency, 'buddyCoins');
+  assert.equal(SUBSCRIPTIONS[1].cost, 5);
   assert.equal(SUBSCRIPTIONS[1].durMs, 3 * 86_400_000);
-  assert.equal(SUBSCRIPTIONS[2].cost, 1_000_000_000);
+  assert.equal(SUBSCRIPTIONS[2].currency, 'buddyCoins');
+  assert.equal(SUBSCRIPTIONS[2].cost, 12);
   assert.equal(SUBSCRIPTIONS[2].durMs, 7 * 86_400_000);
 
   let s = freshState();
-  s.cash = 10_000_000;
+  s.cash = 1_000_000_000;
+  s.gems = 500;
+  s.buddyCoins = 5;
   const r1 = applyBuySubscription(s, SUBSCRIPTIONS[0], now);
   assert.equal(r1.ok, true);
   assert.equal(r1.exp, now + 2 * 3_600_000);
+  assert.equal(r1.state.buddyCoins, 3);
+  assert.equal(r1.state.cash, 1_000_000_000);
+  assert.equal(r1.state.gems, 500);
   assert.equal(applyBuySubscription(r1.state, SUBSCRIPTIONS[0], now + 1000).ok, false);
+
+  // Queue Pass requires Diamonds only and expands slots 5 -> 7 -> 10 -> 20
+  assert.equal(getMaxConstructionQueueSlots(s, now), 5);
+  assert.equal(QUEUE_SUBSCRIPTIONS[0].cost, 25);
+  assert.equal(QUEUE_SUBSCRIPTIONS[1].cost, 150);
+  assert.equal(QUEUE_SUBSCRIPTIONS[2].cost, 350);
+
+  const qBuy = applyBuyQueueSubscription(r1.state, QUEUE_SUBSCRIPTIONS[0], now);
+  assert.equal(qBuy.ok, true);
+  assert.equal(qBuy.state.gems, 475);
+  assert.equal(qBuy.state.cash, 1_000_000_000);
+  assert.equal(qBuy.state.buddyCoins, 3);
+  assert.equal(getMaxConstructionQueueSlots(qBuy.state, now + 1000), 7);
+  // Cannot re-buy same queue pass tier while active
+  assert.equal(applyBuyQueueSubscription(qBuy.state, QUEUE_SUBSCRIPTIONS[0], now + 1000).ok, false);
+
+  // Upgrade to 3d Queue Pass (+5 slots -> 10 total)
+  const qUpgrade = applyBuyQueueSubscription(qBuy.state, QUEUE_SUBSCRIPTIONS[1], now + 1000);
+  assert.equal(qUpgrade.ok, true);
+  assert.equal(qUpgrade.state.gems, 325);
+  assert.equal(getMaxConstructionQueueSlots(qUpgrade.state, now + 2000), 10);
+
+  // Active builds in queue slots 6..7 still finish even after Queue Pass expires!
+  let queuedState = qUpgrade.state;
+  queuedState.rank = 5;
+  queuedState.b.farms = 20;
+  for (const id of ['markets', 'textile_mills', 'greenhouses', 'roads', 'solar_plants', 'food_plant', 'power_stations']) {
+    const res = applyBuyBuilding(queuedState, id, 1, now + 3000);
+    assert.equal(res.ok, true, `Expected ${id} to queue into expanded slots: ${res.reason}`);
+    queuedState = res.state;
+  }
+  assert.equal(getConstructionQueue(queuedState, now + 3000).length, 7);
+  const afterQueuePassExpiry = QUEUE_SUBSCRIPTIONS[1].durMs + now + 10_000;
+  assert.equal(getMaxConstructionQueueSlots(queuedState, afterQueuePassExpiry), 5);
+  const finished = tickConstructionQueue(queuedState, afterQueuePassExpiry);
+  assert.equal(finished.completed.length, 7);
+  assert.equal(finished.state.b.power_stations, 1);
 });
 
 import {

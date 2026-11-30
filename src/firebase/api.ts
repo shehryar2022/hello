@@ -34,6 +34,7 @@ import {
   dayKeyFor,
   getActiveSubscription,
   getEquippedCosmetics,
+  MAX_PLAYER_LEVEL,
   migrateState,
   playerLevel,
   sanitizeCosmeticIdField,
@@ -43,10 +44,13 @@ import {
   totalBuildings,
 } from '../game/rules';
 import type {
+  BuddyStreakInfo,
   GameState,
+  NotificationType,
   PlayerProfile,
   PlayerStats,
   ProjectType,
+  QueueSubscriptionTierId,
   TradeOffer,
 } from '../game/types';
 import {
@@ -76,6 +80,12 @@ export function capValue(v: unknown, max: number): number {
   const raw = Number(v);
   const n = Number.isFinite(raw) ? Math.floor(raw) : 0;
   return Math.min(max, Math.max(0, n)) + 0;
+}
+
+export function capBuddyCoins(v: unknown): number {
+  const raw = Number(v);
+  if (!Number.isFinite(raw) || raw <= 0) return 0;
+  return Math.min(1_000_000, Math.round(raw * 10) / 10);
 }
 
 function buildExtendedPublicMetrics(state: GameState) {
@@ -171,7 +181,7 @@ function writeNotifInTx(
   tx: Transaction,
   toUid: string,
   fromUid: string,
-  type: 'new_offer' | 'accepted' | 'rejected' | 'cancelled' | 'expired',
+  type: NotificationType,
   text: string,
   tradeId: string | null,
 ) {
@@ -215,7 +225,7 @@ export async function createPlayerProfile(
   nowSrvMs?: number,
 ): Promise<{
   restoredSave?: Partial<GameState>;
-  wallet?: { cash: number; gems: number; stk: Record<string, number> };
+  wallet?: { cash: number; gems: number; buddyCoins?: number; stk: Record<string, number> };
   walletRev: number;
 }> {
   const username = usernameRaw.trim();
@@ -226,7 +236,7 @@ export async function createPlayerProfile(
   const cn = COUNTRIES.find((c) => c[0] === countryCodeRaw) || COUNTRIES[0];
   let out: {
     restoredSave?: Partial<GameState>;
-    wallet?: { cash: number; gems: number; stk: Record<string, number> };
+    wallet?: { cash: number; gems: number; buddyCoins?: number; stk: Record<string, number> };
     walletRev: number;
   } = { walletRev: 1 };
 
@@ -254,9 +264,10 @@ export async function createPlayerProfile(
       const cleanedSave = cleanSavePayload(baseState, effectiveNow);
       const cash = capValue(cleanedSave.cash, 1e13);
       const gems = capValue(cleanedSave.gems, 1e9);
+      const buddyCoins = capBuddyCoins(cleanedSave.buddyCoins);
       const stk = cleanStickersMap(cleanedSave.stk);
       const gdpVal = Math.max(1, capValue(calculateGdp(baseState), 1e13));
-      const levelVal = Math.max(1, Math.min(10_000_000, Math.floor(playerLevel(baseState))));
+      const levelVal = Math.max(1, Math.min(MAX_PLAYER_LEVEL, Math.floor(playerLevel(baseState))));
       const rankVal = Math.max(1, Math.min(CLOUD_MAX_RANK, Math.floor(Number(baseState.rank) || 1)));
 
       if (pSnap.exists()) {
@@ -270,6 +281,7 @@ export async function createPlayerProfile(
           tx.set(wRef, {
             cash,
             gems,
+            buddyCoins,
             stk,
             rev: 1,
             sid,
@@ -285,6 +297,7 @@ export async function createPlayerProfile(
             ? {
                 cash: capValue(wData.cash, 1e13),
                 gems: capValue(wData.gems, 1e9),
+                buddyCoins: capBuddyCoins(wData.buddyCoins),
                 stk: cleanStickersMap(wData.stk),
               }
             : undefined,
@@ -330,6 +343,7 @@ export async function createPlayerProfile(
       tx.set(wRef, {
         cash,
         gems,
+        buddyCoins,
         stk,
         rev: nextRev,
         sid,
@@ -360,7 +374,7 @@ export async function syncSaveToCloud(params: {
   onKicked: () => void;
 }): Promise<{
   accepted: boolean;
-  wallet: { cash: number; gems: number; stk: Record<string, number>; rev: number };
+  wallet: { cash: number; gems: number; buddyCoins: number; stk: Record<string, number>; rev: number };
   serverSave?: Partial<GameState>;
 }> {
   const { expectedUid, state, pubStats, completedTradesCount, rev, sid, nowSrvMs, onKicked } = params;
@@ -374,7 +388,7 @@ export async function syncSaveToCloud(params: {
 
   let result!: {
     accepted: boolean;
-    wallet: { cash: number; gems: number; stk: Record<string, number>; rev: number };
+    wallet: { cash: number; gems: number; buddyCoins: number; stk: Record<string, number>; rev: number };
     serverSave?: Partial<GameState>;
   };
 
@@ -393,12 +407,16 @@ export async function syncSaveToCloud(params: {
         const curRev =
           wData && Number.isFinite(Number(wData.rev)) ? Math.max(0, Math.floor(Number(wData.rev))) : 0;
         const accepted = !wData || curRev === rev;
+        const authoritativeBuddyCoins =
+          wData?.buddyCoins !== undefined ? capBuddyCoins(wData.buddyCoins) : capBuddyCoins(cleanedSave.buddyCoins);
 
         if (accepted) {
           const nextRev = (curRev >= 1e9 ? 1e9 : curRev + 1) + 0;
+          const saveToCommit = { ...cleanedSave, buddyCoins: authoritativeBuddyCoins };
           tx.set(wRef, {
             cash,
             gems,
+            buddyCoins: authoritativeBuddyCoins,
             stk,
             rev: nextRev,
             sid,
@@ -419,7 +437,7 @@ export async function syncSaveToCloud(params: {
             gdp: gdpVal,
             cash,
             gems,
-            level: capValue(playerLevel(state), 10_000_000) || 1,
+            level: capValue(playerLevel(state), MAX_PLAYER_LEVEL) || 1,
             rank: capValue(state.rank, CLOUD_MAX_RANK),
             subTier: activeSub ? activeSub.def.id : '',
             subExp: activeSub ? capValue(activeSub.exp, 1e13) : 0,
@@ -433,10 +451,10 @@ export async function syncSaveToCloud(params: {
             lastSeen: serverTimestamp(),
             stats: mergedStats,
           });
-          tx.set(doc(db, 'saves', uid), { save: cleanedSave });
+          tx.set(doc(db, 'saves', uid), { save: saveToCommit });
           result = {
             accepted: true,
-            wallet: { cash, gems, stk, rev: nextRev },
+            wallet: { cash, gems, buddyCoins: authoritativeBuddyCoins, stk, rev: nextRev },
           };
         } else {
           if (wData.sid && wData.sid !== sid) {
@@ -452,6 +470,7 @@ export async function syncSaveToCloud(params: {
             wallet: {
               cash: capValue(wData.cash, 1e13),
               gems: capValue(wData.gems, 1e9),
+              buddyCoins: authoritativeBuddyCoins,
               stk: cleanStickersMap(wData.stk),
               rev: curRev,
             },
@@ -515,6 +534,8 @@ export async function syncSaveToCloud(params: {
     const wData = wSnap.exists() ? wSnap.data() : null;
     const curRev =
       wData && Number.isFinite(Number(wData.rev)) ? Math.max(0, Math.floor(Number(wData.rev))) : 0;
+    const salvageBuddyCoins =
+      wData?.buddyCoins !== undefined ? capBuddyCoins(wData.buddyCoins) : capBuddyCoins(cleanedSave.buddyCoins);
     if (wData && curRev !== rev) {
       if (wData.sid && wData.sid !== sid) {
         onKicked();
@@ -530,6 +551,7 @@ export async function syncSaveToCloud(params: {
         wallet: {
           cash: capValue(wData.cash, 1e13),
           gems: capValue(wData.gems, 1e9),
+          buddyCoins: salvageBuddyCoins,
           stk: cleanStickersMap(wData.stk),
           rev: curRev,
         },
@@ -538,9 +560,11 @@ export async function syncSaveToCloud(params: {
     }
 
     nextRev = Math.min(1e9, curRev + 1);
+    const saveFallback = { ...cleanedSave, buddyCoins: salvageBuddyCoins };
     const walletPayload = {
       cash,
       gems,
+      buddyCoins: salvageBuddyCoins,
       stk,
       rev: nextRev,
       sid,
@@ -560,7 +584,7 @@ export async function syncSaveToCloud(params: {
       gdp: gdpVal,
       cash,
       gems,
-      level: capValue(playerLevel(state), 10_000_000) || 1,
+      level: capValue(playerLevel(state), MAX_PLAYER_LEVEL) || 1,
       rank: capValue(state.rank, CLOUD_MAX_RANK),
       subTier: activeSub ? activeSub.def.id : '',
       subExp: activeSub ? capValue(activeSub.exp, 1e13) : 0,
@@ -578,12 +602,12 @@ export async function syncSaveToCloud(params: {
     try {
       const fullBatch = writeBatch(db);
       fullBatch.set(wRef, walletPayload);
-      fullBatch.set(sRef, { save: cleanedSave });
+      fullBatch.set(sRef, { save: saveFallback });
       fullBatch.update(pRef, playerPayload);
       await fullBatch.commit();
       return {
         accepted: true,
-        wallet: { cash, gems, stk, rev: nextRev },
+        wallet: { cash, gems, buddyCoins: salvageBuddyCoins, stk, rev: nextRev },
       };
     } catch (batchErr) {
       if (!isPermissionDeniedError(batchErr)) {
@@ -595,7 +619,7 @@ export async function syncSaveToCloud(params: {
       try {
         const coreBatch = writeBatch(db);
         coreBatch.set(wRef, walletPayload);
-        coreBatch.set(sRef, { save: cleanedSave });
+        coreBatch.set(sRef, { save: saveFallback });
         await coreBatch.commit();
         recordFirestoreError(batchErr, OperationType.UPDATE, `players/${uid}`);
         recordAppError({
@@ -605,7 +629,7 @@ export async function syncSaveToCloud(params: {
         });
         return {
           accepted: true,
-          wallet: { cash, gems, stk, rev: nextRev },
+          wallet: { cash, gems, buddyCoins: salvageBuddyCoins, stk, rev: nextRev },
         };
       } catch (coreErr) {
         const info = recordFirestoreError(coreErr, OperationType.WRITE, `saves/${uid}`);
@@ -694,6 +718,7 @@ export async function createGiftOffer(params: {
     tx.set(wRef, {
       cash: wCash - oc,
       gems: wGems - og,
+      buddyCoins: capBuddyCoins(wd.buddyCoins),
       stk: nextStk,
       rev: Math.min(1e9, prevRev + 1),
       sid: params.sid,
@@ -708,7 +733,7 @@ export async function createGiftOffer(params: {
       gdp: Math.min(1e13, Math.max(1, capValue(meData.gdp, 1e13), newCash)),
       cash: newCash,
       gems: newGems,
-      level: Math.max(1, Math.min(10_000_000, Math.floor(Number(meData.level) || 1))),
+      level: Math.max(1, Math.min(MAX_PLAYER_LEVEL, Math.floor(Number(meData.level) || 1))),
       rank: Math.max(1, Math.min(CLOUD_MAX_RANK, Math.floor(Number(meData.rank) || 1))),
       lastSeen: serverTimestamp(),
       stats: sanitizeStats(prevStats, {
@@ -792,6 +817,7 @@ export async function acceptGiftOffer(
       tx.set(wRef, {
         cash: newCash,
         gems: newGems,
+        buddyCoins: capBuddyCoins(w.buddyCoins),
         stk: mStk,
         rev: Math.min(1e9, prevRev + 1),
         sid,
@@ -806,7 +832,7 @@ export async function acceptGiftOffer(
           gdp: Math.min(1e13, Math.max(1, capValue(md.gdp, 1e13), newCash)),
           cash: newCash,
           gems: newGems,
-          level: Math.max(1, Math.min(10_000_000, Math.floor(Number(md.level) || 1))),
+          level: Math.max(1, Math.min(MAX_PLAYER_LEVEL, Math.floor(Number(md.level) || 1))),
           rank: Math.max(1, Math.min(CLOUD_MAX_RANK, Math.floor(Number(md.rank) || 1))),
           lastSeen: serverTimestamp(),
           stats: sanitizeStats(prevStats, {
@@ -895,6 +921,7 @@ export async function endSenderOffer(
     tx.set(wRef, {
       cash: Math.min(1e13, capValue(w.cash, 1e13) + capValue(t.offerCash, 1e12)),
       gems: Math.min(1e9, capValue(w.gems, 1e9) + capValue(t.offerGems, 1e9)),
+      buddyCoins: capBuddyCoins(w.buddyCoins),
       stk: refundStk,
       rev: Math.min(1e9, prevRev + 1),
       sid,
@@ -947,6 +974,7 @@ export async function reclaimUnrefundedOffer(
     tx.set(wRef, {
       cash: Math.min(1e13, capValue(w.cash, 1e13) + capValue(t.offerCash, 1e12)),
       gems: Math.min(1e9, capValue(w.gems, 1e9) + capValue(t.offerGems, 1e9)),
+      buddyCoins: capBuddyCoins(w.buddyCoins),
       stk: refundStk,
       rev: Math.min(1e9, prevRev + 1),
       sid,
@@ -1027,79 +1055,7 @@ export async function fetchPlayerProfile(uid: string): Promise<PlayerProfile | n
   return { ...d, id: snap.id, seen: timestampToMs(d.lastSeen) };
 }
 
-export async function sendGlobalChatMessage(params: {
-  uid: string;
-  username: string;
-  countryCode: string;
-  rank: number;
-  text: string;
-  cosFrame?: string;
-  cosNameFx?: string;
-  cosBadge?: string;
-  cosAnim?: string;
-  eqStk?: string;
-}): Promise<void> {
-  const activeUid = requireUid(params.uid);
-  const cleanText = params.text.trim().slice(0, 200);
-  if (!cleanText || !/\S/.test(cleanText)) {
-    throw makeError('invalid', 'Enter a message first');
-  }
-  const cleanName = params.username.trim().slice(0, 16) || 'Player';
-  await addDoc(collection(db, 'globalChat'), {
-    uid: activeUid,
-    name: cleanName,
-    cc: sanitizeCountryCode(params.countryCode),
-    rank: Math.max(0, Math.min(CLOUD_MAX_RANK, Math.floor(params.rank || 0))),
-    cosFrame: sanitizeCosmeticIdField(params.cosFrame),
-    cosNameFx: sanitizeCosmeticIdField(params.cosNameFx),
-    cosBadge: sanitizeCosmeticIdField(params.cosBadge),
-    cosAnim: sanitizeCosmeticIdField(params.cosAnim),
-    eqStk: sanitizeCosmeticIdField(params.eqStk),
-    text: cleanText,
-    createdAt: serverTimestamp(),
-  });
-}
-
-export async function sendDirectMessage(params: {
-  fromUid: string;
-  fromName: string;
-  fromCc: string;
-  toUid: string;
-  text: string;
-  notify: boolean;
-}): Promise<void> {
-  const activeFromUid = requireUid(params.fromUid);
-  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(params.toUid)) {
-    throw makeError('invalid', 'Invalid recipient');
-  }
-  if (activeFromUid === params.toUid) {
-    throw makeError('invalid', "You can't message yourself");
-  }
-  const cleanText = params.text.trim().slice(0, 300);
-  if (!cleanText || !/\S/.test(cleanText)) {
-    throw makeError('invalid', 'Enter a message first');
-  }
-  const cleanName = params.fromName.trim().slice(0, 16) || 'Player';
-  await addDoc(collection(db, 'dms', pairIdFor(params.fromUid, params.toUid), 'messages'), {
-    from: params.fromUid,
-    text: cleanText,
-    createdAt: serverTimestamp(),
-  });
-  if (params.notify) {
-    await addDoc(collection(db, 'players', params.toUid, 'notifications'), {
-      type: 'dm',
-      text: `${cleanName}: ${cleanText.slice(0, 60)}`,
-      tradeId: null,
-      read: false,
-      from: params.fromUid,
-      fromName: cleanName,
-      fromCc: sanitizeCountryCode(params.fromCc),
-      createdAt: serverTimestamp(),
-    }).catch((err) => {
-      recordFirestoreError(err, OperationType.CREATE, `players/${params.toUid}/notifications`);
-    });
-  }
-}
+// Global chat removed in Update 2.1; direct messaging is private & friends-only via /api/social/send-dm.
 
 export async function markNotificationsRead(uid: string, ids: string[]): Promise<void> {
   const activeUid = requireUid(uid);
@@ -1156,7 +1112,7 @@ export async function syncPublicProfileMetrics(params: {
     gdp,
     cash,
     gems,
-    level: capValue(playerLevel(state), 10_000_000) || 1,
+    level: capValue(playerLevel(state), MAX_PLAYER_LEVEL) || 1,
     rank: capValue(state.rank, CLOUD_MAX_RANK),
     subTier: activeSub ? activeSub.def.id : '',
     subExp: activeSub ? capValue(activeSub.exp, 1e13) : 0,
@@ -1330,10 +1286,18 @@ export function buildQueryHelpers() {
       query(collection(db, 'players', uid, 'notifications'), orderBy('createdAt', 'desc'), limit(20)),
     projectsQuery: (uid: string) =>
       query(collection(db, 'players', uid, 'projects'), orderBy('startedAt', 'desc'), limit(15)),
-    globalChatQuery: () =>
-      query(collection(db, 'globalChat'), orderBy('createdAt', 'desc'), limit(25)),
+    friendRequestsQuery: (uid: string) =>
+      query(collection(db, 'friendRequests'), where('participants', 'array-contains', uid), limit(50)),
+    friendshipsQuery: (uid: string) =>
+      query(collection(db, 'friendships'), where('users', 'array-contains', uid), limit(60)),
+    blockedQuery: (uid: string) =>
+      query(collection(db, 'players', uid, 'blocked'), limit(60)),
+    buddyStreaksQuery: (uid: string) =>
+      query(collection(db, 'buddyStreaks'), where('users', 'array-contains', uid), limit(60)),
+    dmThreadsQuery: (uid: string) =>
+      query(collection(db, 'dmThreads'), where('users', 'array-contains', uid), limit(50)),
     dmQuery: (uidA: string, uidB: string) =>
-      query(collection(db, 'dms', pairIdFor(uidA, uidB), 'messages'), orderBy('createdAt', 'desc'), limit(25)),
+      query(collection(db, 'dms', pairIdFor(uidA, uidB), 'messages'), orderBy('createdAt', 'desc'), limit(40)),
   };
 }
 
@@ -1553,6 +1517,7 @@ export async function purchaseSubscriptionOnline(params: {
   nextSub?: GameState['sub'];
   nextCash?: number;
   nextGems?: number;
+  nextBuddyCoins?: number;
   walletRev?: number;
 }> {
   return postEconomyEndpoint<{
@@ -1562,12 +1527,51 @@ export async function purchaseSubscriptionOnline(params: {
     nextSub?: GameState['sub'];
     nextCash?: number;
     nextGems?: number;
+    nextBuddyCoins?: number;
     walletRev?: number;
   }>(
     '/api/economy/purchase-subscription',
     null,
     { tierId: params.tierId, sid: params.sid, txId: params.txId },
     'SUBSCRIPTION_REJECTED',
+  );
+}
+
+export async function purchaseQueueSubscriptionOnline(params: {
+  tierId: QueueSubscriptionTierId;
+  sid: string;
+  txId?: string;
+}): Promise<{
+  usedServer: boolean;
+  rejected?: boolean;
+  error?: string;
+  tierId?: QueueSubscriptionTierId;
+  paidDiamonds?: number;
+  slotsBonus?: number;
+  startAt?: number;
+  exp?: number;
+  nextQueueSub?: GameState['queueSub'];
+  nextCash?: number;
+  nextGems?: number;
+  nextBuddyCoins?: number;
+  walletRev?: number;
+}> {
+  return postEconomyEndpoint<{
+    tierId?: QueueSubscriptionTierId;
+    paidDiamonds?: number;
+    slotsBonus?: number;
+    startAt?: number;
+    exp?: number;
+    nextQueueSub?: GameState['queueSub'];
+    nextCash?: number;
+    nextGems?: number;
+    nextBuddyCoins?: number;
+    walletRev?: number;
+  }>(
+    '/api/economy/purchase-queue-subscription',
+    null,
+    { tierId: params.tierId, sid: params.sid, txId: params.txId },
+    'QUEUE_SUBSCRIPTION_REJECTED',
   );
 }
 
@@ -1630,3 +1634,125 @@ export async function purchaseStickerOnline(params: {
   );
 }
 
+async function postSocialEndpoint<T extends Record<string, unknown>>(
+  localPath: string,
+  payload: Record<string, unknown>,
+  defaultError: string,
+): Promise<
+  | ({ usedServer: true; rejected?: false } & T)
+  | { usedServer: true; rejected: true; error: string }
+  | { usedServer: false; rejected?: false }
+> {
+  const headers = await getBearerAuthHeaders({ 'Content-Type': 'application/json' });
+  if (!headers) {
+    return { usedServer: false };
+  }
+  try {
+    const res = await fetch(localPath, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+    });
+    const data = (await res.json().catch(() => null)) as
+      | (T & { ok?: boolean; error?: string })
+      | null;
+    if (res.status >= 400 && res.status < 500) {
+      return {
+        usedServer: true,
+        rejected: true,
+        error: data?.error || defaultError,
+      };
+    }
+    if (!res.ok || !data?.ok) {
+      return { usedServer: false };
+    }
+    return {
+      usedServer: true,
+      ...data,
+    };
+  } catch {
+    return { usedServer: false };
+  }
+}
+
+export async function sendFriendRequestActionOnline(params: {
+  action: 'send' | 'accept' | 'reject' | 'cancel';
+  targetUid?: string;
+  requestId?: string;
+}) {
+  return postSocialEndpoint<{ status?: string; pairId?: string; autoAccepted?: boolean }>(
+    '/api/social/friend-request',
+    params,
+    'Could not update friend request',
+  );
+}
+
+export async function removeFriendOnline(targetUid: string) {
+  return postSocialEndpoint<{ removed?: boolean; pairId?: string }>(
+    '/api/social/remove-friend',
+    { targetUid },
+    'Could not remove friend',
+  );
+}
+
+export async function blockPlayerOnline(targetUid: string, action: 'block' | 'unblock' = 'block') {
+  return postSocialEndpoint<{ action?: string; targetUid?: string }>(
+    '/api/social/block',
+    { targetUid, action },
+    'Could not update block status',
+  );
+}
+
+export async function reportPlayerOnline(params: {
+  targetUid: string;
+  reason: string;
+  details?: string;
+}) {
+  return postSocialEndpoint<{ reportId?: string }>(
+    '/api/social/report',
+    params,
+    'Could not submit report',
+  );
+}
+
+export async function sendDirectMessageOnline(params: {
+  toUid: string;
+  text: string;
+  clientMsgId?: string;
+}) {
+  return postSocialEndpoint<{
+    id?: string;
+    pairId?: string;
+    ms?: number;
+    deduped?: boolean;
+    streak?: BuddyStreakInfo;
+    streakMaintainedNow?: boolean;
+    buddyCoinAwardedToSender?: boolean;
+    nextBuddyCoins?: number;
+  }>('/api/social/send-dm', params, 'Message could not be sent');
+}
+
+export async function markDmThreadReadOnline(targetUid: string) {
+  return postSocialEndpoint<{ pairId?: string }>(
+    '/api/social/mark-dm-read',
+    { targetUid },
+    'Could not mark conversation as read',
+  );
+}
+
+export async function checkBuddyStreaksOnline(friendUids: string[] = []) {
+  return postSocialEndpoint<{
+    todayKey?: string;
+    buddyCoins?: number;
+    awardedToday?: boolean;
+    alreadyClaimedToday?: boolean;
+    eligiblePairId?: string;
+    streakAtRiskCount?: number;
+    streaks?: Array<{
+      pairId: string;
+      streakCount: number;
+      completedToday: boolean;
+      atRisk: boolean;
+    }>;
+  }>('/api/social/check-streaks', { friendUids }, 'Could not sync buddy streaks');
+}

@@ -15,6 +15,7 @@ import {
   LEGACY_RANK_V2_MAP,
   MAX_BUILDING_LEVEL,
   MAX_CONSTRUCTION_QUEUE,
+  MAX_CONSTRUCTION_QUEUE_CAP,
   MAX_RANK,
   MAX_UPGRADE_QUEUE,
   MIN_RANK,
@@ -22,6 +23,7 @@ import {
   NATIONAL_POLICIES,
   POLICY_CATEGORY_CD_MS,
   POLICY_PRESETS,
+  QUEUE_SUBSCRIPTIONS,
   RANKS,
   STICKERS,
   SUBSCRIPTIONS,
@@ -56,6 +58,7 @@ import type {
   NationalDecisionDef,
   PolicyCategoryId,
   ProjectType,
+  QueueSubscriptionDef,
   RankDef,
   UpgradeHistoryEntry,
   UpgradeQueueSlot,
@@ -67,6 +70,7 @@ const TECH_BY_ID = new Map(TECH_TREE.map((t) => [t.id, t] as const));
 const BUILDING_POLICIES_BY_ID = new Map(BUILDING_POLICIES.map((p) => [p.id, p] as const));
 const BOOSTERS_BY_ID = new Map(BOOSTERS.map((b) => [b.id, b] as const));
 const SUBSCRIPTIONS_BY_ID = new Map(SUBSCRIPTIONS.map((s) => [s.id, s] as const));
+const QUEUE_SUBSCRIPTIONS_BY_ID = new Map(QUEUE_SUBSCRIPTIONS.map((q) => [q.id, q] as const));
 const STICKERS_BY_ID = new Map(STICKERS.map((s) => [s.id, s] as const));
 const NATIONAL_POLICIES_BY_ID = new Map(NATIONAL_POLICIES.map((p) => [p.id, p] as const));
 const NATIONAL_DECISIONS_BY_ID = new Map(NATIONAL_DECISIONS.map((d) => [d.id, d] as const));
@@ -213,6 +217,92 @@ export function getActiveSubscription(s: GameState, nowMs = Date.now()) {
     exp: sub.exp,
     leftMs: Math.max(0, sub.exp - nowMs),
     lastClaimDay: sub.lastClaimDay || '',
+  };
+}
+
+export function getActiveQueueSubscription(s: GameState, nowMs = Date.now()) {
+  const qSub = s.queueSub;
+  if (!qSub?.tier || !qSub.exp || qSub.exp <= nowMs) return null;
+  const def = QUEUE_SUBSCRIPTIONS_BY_ID.get(qSub.tier);
+  if (!def) return null;
+  return {
+    def,
+    slotsBonus: def.slotsBonus,
+    startedAt: Math.max(0, qSub.exp - def.durMs),
+    exp: qSub.exp,
+    leftMs: Math.max(0, qSub.exp - nowMs),
+  };
+}
+
+export function getMaxConstructionQueueSlots(s: GameState, nowMs = Date.now()): number {
+  const active = getActiveQueueSubscription(s, nowMs);
+  return Math.min(MAX_CONSTRUCTION_QUEUE_CAP, MAX_CONSTRUCTION_QUEUE + (active?.slotsBonus || 0));
+}
+
+export function canBuyQueueSubscription(
+  s: GameState,
+  qDef: QueueSubscriptionDef,
+  nowMs = Date.now(),
+): { ok: boolean; reason?: string; shortfall?: number; required?: number; available?: number } {
+  const active = getActiveQueueSubscription(s, nowMs);
+  if (active && active.slotsBonus >= qDef.slotsBonus) {
+    return {
+      ok: false,
+      reason: `${active.def.n} (+${active.slotsBonus} slots) is already active`,
+    };
+  }
+  const safeGems = Number.isFinite(s.gems) ? Math.max(0, Math.floor(s.gems)) : 0;
+  if (!Number.isFinite(s.gems) || qDef.cost <= 0 || safeGems < qDef.cost) {
+    return {
+      ok: false,
+      reason: `Not enough Diamonds (need ${qDef.cost}, have ${safeGems})`,
+      shortfall: Math.max(0, qDef.cost - safeGems),
+      required: qDef.cost,
+      available: safeGems,
+    };
+  }
+  return { ok: true, required: qDef.cost, available: safeGems };
+}
+
+export function applyBuyQueueSubscription(
+  s: GameState,
+  qDef: QueueSubscriptionDef,
+  nowMs = Date.now(),
+): { ok: boolean; state: GameState; paidDiamonds?: number; startAt?: number; exp?: number; reason?: string } {
+  const check = canBuyQueueSubscription(s, qDef, nowMs);
+  if (!check.ok) return { ok: false, state: s, reason: check.reason };
+  const safeGems = Number.isFinite(s.gems) ? Math.max(0, Math.floor(s.gems)) : 0;
+  if (safeGems < qDef.cost) {
+    return {
+      ok: false,
+      state: s,
+      reason: `Not enough Diamonds (need ${qDef.cost}, have ${safeGems})`,
+    };
+  }
+  const startAt = Math.max(0, Math.floor(nowMs));
+  const exp = startAt + qDef.durMs;
+  const stamp = new Date(startAt).toISOString().slice(5, 16).replace('T', ' ');
+  const existingLog = Array.isArray(s.gx?.log) ? s.gx.log : [];
+  const txEntry = `Queue Pass: ${qDef.n} (+${qDef.slotsBonus} slots) · −${qDef.cost} Diamonds · ${stamp}`.slice(0, 120);
+
+  return {
+    ok: true,
+    paidDiamonds: qDef.cost,
+    startAt,
+    exp,
+    state: {
+      ...s,
+      gems: Math.max(0, safeGems - qDef.cost),
+      gx: {
+        ...s.gx,
+        log: [txEntry, ...existingLog].slice(0, 8),
+      },
+      queueSub: {
+        tier: qDef.id,
+        exp,
+        slotsBonus: qDef.slotsBonus,
+      },
+    },
   };
 }
 
@@ -774,12 +864,13 @@ export function canStartBuildingConstruction(
   }
 
   const queue = getConstructionQueue(s, nowMs);
+  const maxQueueSlots = getMaxConstructionQueueSlots(s, nowMs);
   if (def.buildSec > 0) {
     if (queue.some((q) => q.buildingId === id)) {
       return { ok: false, reason: 'Already under construction', cost: 0, durationSec: 0 };
     }
-    if (queue.length >= MAX_CONSTRUCTION_QUEUE) {
-      return { ok: false, reason: `Construction queue full (${MAX_CONSTRUCTION_QUEUE}/${MAX_CONSTRUCTION_QUEUE})`, cost: 0, durationSec: 0 };
+    if (queue.length >= maxQueueSlots) {
+      return { ok: false, reason: `Construction queue full (${queue.length}/${maxQueueSlots})`, cost: 0, durationSec: 0 };
     }
   }
 
@@ -2584,6 +2675,78 @@ export function getRankEligibility(s: GameState, targetRankId: number): RankElig
     missingTech,
     missingCash,
     reason,
+  };
+}
+
+export const MAX_PLAYER_LEVEL = 250;
+
+export interface PlayerLevelInfo {
+  level: number;
+  xp: number;
+  levelStartXp: number;
+  nextLevelXp: number;
+  xpIntoLevel: number;
+  xpRequiredForNext: number;
+  progressPct: number;
+  isMaxLevel: boolean;
+}
+
+function cumulativeXpForLevel(level: number): number {
+  if (level <= 1) return 0;
+  const k = Math.min(MAX_PLAYER_LEVEL, Math.floor(level)) - 1;
+  // Arithmetic sum of per-level steps (80 + i * 12) for i = 0 .. k-1
+  return k * 80 + 6 * k * (k - 1);
+}
+
+export function getPlayerLevelInfo(s: GameState): PlayerLevelInfo {
+  const snap = computeEconomySnapshot(s, { ignoreTempBoosters: true });
+  const gdpVal = Math.max(1000, Number(snap.realGdp) || 1000);
+  const logGdpXp = Math.max(0, Math.log10(gdpVal / 1000)) * 900;
+  const blds = totalBuildings(s);
+  const bldXp = blds * 28;
+  let upgradeLevels = 0;
+  for (const [id, count] of Object.entries(s.b || {})) {
+    if ((Number(count) || 0) > 0) {
+      upgradeLevels += Math.max(0, Math.floor(Number(s.gx?.lvl?.[id]) || 1) - 1);
+    }
+  }
+  const upgradeXp = upgradeLevels * 18;
+  const rankXp = Math.max(0, Math.floor(Number(s.rank) || MIN_RANK) - 1) * 320;
+  const researchedXp = techCount(s) * 180;
+  const megaCompleted = Array.isArray(s.megaProjects)
+    ? s.megaProjects.filter((m) => m.claimed || m.status === 'done').length
+    : 0;
+  const megaXp = megaCompleted * 350;
+
+  const xp = Math.max(0, Math.floor(logGdpXp + bldXp + upgradeXp + rankXp + researchedXp + megaXp));
+
+  let level = 1;
+  for (let l = 2; l <= MAX_PLAYER_LEVEL; l++) {
+    if (xp >= cumulativeXpForLevel(l)) {
+      level = l;
+    } else {
+      break;
+    }
+  }
+
+  const isMaxLevel = level >= MAX_PLAYER_LEVEL;
+  const levelStartXp = cumulativeXpForLevel(level);
+  const nextLevelXp = isMaxLevel ? levelStartXp : cumulativeXpForLevel(level + 1);
+  const xpIntoLevel = Math.max(0, xp - levelStartXp);
+  const xpRequiredForNext = isMaxLevel ? 1 : Math.max(1, nextLevelXp - levelStartXp);
+  const progressPct = isMaxLevel
+    ? 100
+    : Math.max(0, Math.min(100, (xpIntoLevel / xpRequiredForNext) * 100));
+
+  return {
+    level,
+    xp,
+    levelStartXp,
+    nextLevelXp,
+    xpIntoLevel,
+    xpRequiredForNext,
+    progressPct,
+    isMaxLevel,
   };
 }
 

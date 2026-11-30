@@ -27,10 +27,13 @@ export function computeAuthoritativeCountryGdp(input: AuthoritativeEconomyInput)
     try {
       const cash = walletRaw?.cash !== undefined ? Number(walletRaw.cash) : Number(saveRaw.cash);
       const gems = walletRaw?.gems !== undefined ? Number(walletRaw.gems) : Number(saveRaw.gems);
+      const buddyCoins =
+        walletRaw?.buddyCoins !== undefined ? Number(walletRaw.buddyCoins) : Number(saveRaw.buddyCoins);
       const mergedInput: Record<string, unknown> = {
         ...saveRaw,
         ...(Number.isFinite(cash) ? { cash: Math.max(0, cash) } : {}),
         ...(Number.isFinite(gems) ? { gems: Math.max(0, gems) } : {}),
+        ...(Number.isFinite(buddyCoins) ? { buddyCoins: Math.max(0, Math.round(buddyCoins * 10) / 10) } : {}),
       };
       const migrated = migrateState(mergedInput, nowMs);
       const computed = calculateGdp(migrated);
@@ -51,4 +54,14 @@ export function extractWalletDiamonds(
   const raw = walletData?.gems ?? saveData?.gems ?? playerData?.gems ?? 0;
   const n = Math.floor(Number(raw) || 0);
   return Math.max(0, Math.min(1_000_000_000, n));
+}
+
+export function extractWalletBuddyCoins(
+  walletData: Record<string, unknown> | null | undefined,
+  saveData: Record<string, unknown> | null | undefined,
+): number {
+  const raw = walletData?.buddyCoins ?? saveData?.buddyCoins ?? 0;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.max(0, Math.min(1_000_000, Math.round(n * 10) / 10));
 }

@@ -269,7 +269,7 @@ test('Part 16.10, 16.11 & 16.13: Achievements (49), Challenges (14), Leaderboard
   s.techLvls = { smart_grid: 1, agentic_workflow_os: 2 };
 
   const cleaned = cleanSavePayload(s);
-  assert.equal(ALLOWED_SAVE_KEYS.size, 48);
+  assert.equal(ALLOWED_SAVE_KEYS.size, 50);
   assert.ok(Object.keys(cleaned).every((k) => ALLOWED_SAVE_KEYS.has(k)));
   const provLog = cleaned.provBudgetLog as string[];
   assert.ok(Array.isArray(provLog) && provLog.length <= 50);

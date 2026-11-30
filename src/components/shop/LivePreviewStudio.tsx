@@ -42,8 +42,10 @@ import { CosmeticItemArtwork } from './CosmeticArtwork';
 
 interface LivePreviewStudioProps {
   state: GameState;
+  uid?: string | null;
   username: string;
   countryCode: string;
+  avatarUrl?: string | null;
   previewLoadout: CosmeticPreviewLoadout;
   onTogglePreviewItem: (item: CosmeticItemDef) => void;
   onCancelPreview: () => void;
@@ -67,8 +69,10 @@ const CATEGORY_DISPLAY: Record<string, string> = {
 
 export const LivePreviewStudio = memo(function LivePreviewStudio({
   state,
+  uid,
   username,
   countryCode,
+  avatarUrl,
   previewLoadout,
   onTogglePreviewItem,
   onCancelPreview,
@@ -259,7 +263,14 @@ export const LivePreviewStudio = memo(function LivePreviewStudio({
           </div>
 
           <div className="lps-avatar-ring">
-            <CosmeticAvatar countryCode={countryCode} frameId={resolved.frame} size="lg" />
+            <CosmeticAvatar
+              uid={uid}
+              username={username}
+              avatarUrl={avatarUrl || undefined}
+              countryCode={countryCode}
+              frameId={resolved.frame}
+              size="lg"
+            />
           </div>
 
           <div className="lps-profile-name">
@@ -332,7 +343,14 @@ export const LivePreviewStudio = memo(function LivePreviewStudio({
             >
               <div className="lps-stage-ambient" />
               <div className="lps-stage-identity">
-                <CosmeticAvatar countryCode={countryCode} frameId={resolved.frame} size="lg" />
+                <CosmeticAvatar
+                  uid={uid}
+                  username={username}
+                  avatarUrl={avatarUrl || undefined}
+                  countryCode={countryCode}
+                  frameId={resolved.frame}
+                  size="lg"
+                />
                 <div className="lps-stage-id-copy">
                   <div className="lps-stage-name">
                     <CosmeticName name={username || 'Governor'} nameEffectId={resolved.nameEffect} />
@@ -408,7 +426,14 @@ export const LivePreviewStudio = memo(function LivePreviewStudio({
                   </div>
                   <div className="lps-tm-bottom-row">
                     <div className="lps-tm-mini-prof">
-                      <CosmeticAvatar countryCode={countryCode} frameId={resolved.frame} size="xs" />
+                      <CosmeticAvatar
+                        uid={uid}
+                        username={username}
+                        avatarUrl={avatarUrl || undefined}
+                        countryCode={countryCode}
+                        frameId={resolved.frame}
+                        size="xs"
+                      />
                       <CosmeticName name={username || 'Governor'} nameEffectId={resolved.nameEffect} />
                     </div>
                     <div className="lps-tm-mini-modal">
@@ -571,8 +596,10 @@ export const LivePreviewStudio = memo(function LivePreviewStudio({
                   <div className="lps-quick-art">
                     <CosmeticItemArtwork
                       item={item}
+                      uid={uid}
                       username={username}
                       countryCode={countryCode}
+                      avatarUrl={avatarUrl}
                       compact
                     />
                   </div>

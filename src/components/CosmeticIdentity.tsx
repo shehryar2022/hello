@@ -1,15 +1,28 @@
 import React, { memo } from 'react';
 import { getCosmeticDef } from '../game/cosmetics';
-import { CountryFlag } from './GameIcons';
+import { PlayerAvatar } from './PlayerAvatar';
 
 interface CosmeticAvatarProps {
+  uid?: string | null;
+  username?: string;
+  avatarUrl?: string;
   countryCode: string;
   frameId?: string;
   size?: 'xs' | 'sm' | 'md' | 'lg';
   className?: string;
 }
 
+const COS_INNER_PX: Record<'xs' | 'sm' | 'md' | 'lg', number> = {
+  xs: 26,
+  sm: 34,
+  md: 44,
+  lg: 58,
+};
+
 export const CosmeticAvatar = memo(function CosmeticAvatar({
+  uid,
+  username,
+  avatarUrl,
   countryCode,
   frameId,
   size = 'md',
@@ -20,7 +33,14 @@ export const CosmeticAvatar = memo(function CosmeticAvatar({
   return (
     <span className={`cos-frame cos-frame--${size} ${frameClass} ${className}`.trim()}>
       <span className="cos-frame-inner">
-        <CountryFlag code={countryCode} />
+        <PlayerAvatar
+          uid={uid}
+          username={username}
+          countryCode={countryCode}
+          avatarUrlOverride={avatarUrl}
+          showCountryBadge={false}
+          size={COS_INNER_PX[size] || 44}
+        />
       </span>
     </span>
   );

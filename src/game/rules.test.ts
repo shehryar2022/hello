@@ -10,6 +10,7 @@ import {
   MAX_BUILDING_LEVEL,
   MAX_RANK,
   MIN_RANK,
+  QUEUE_SUBSCRIPTIONS,
   RANKS,
   STICKERS,
   SUBSCRIPTIONS,
@@ -50,6 +51,7 @@ import {
   getActiveSubscription,
   getDevelopmentDiscount,
   getInfraDecayMult,
+  getPlayerLevelInfo,
   getProjectSpeedMult,
   getRecommendedBoosters,
   getRecommendedBuildings,
@@ -63,6 +65,7 @@ import {
   gxUpgradeCost,
   hasTech,
   isProfileSubActive,
+  MAX_PLAYER_LEVEL,
   migrateState,
   MILESTONES,
   presetToFiscalDraft,
@@ -339,49 +342,53 @@ test('normalizeProject never sets a 1970 deadline when startedAt is null/pending
   assert.ok(pendingProj.dl > fallbackNow);
 });
 
-test('subscriptions use Coins (5M/300M/1B for Basic 2h/Pro 3d/Ultimate 7d), never touch Diamonds, track start & expiry, prevent duplicates & expire cleanly', () => {
+test('subscriptions use Buddy Coins (2/5/12 for Basic 2h/Pro 3d/Ultimate 7d), never touch Coins or Diamonds, prevent duplicates & expire cleanly', () => {
   const now = 1_750_000_000_000;
   const sub2h = SUBSCRIPTIONS.find((s) => s.id === 'daily')!;
   const sub3d = SUBSCRIPTIONS.find((s) => s.id === 'weekly')!;
   const sub7d = SUBSCRIPTIONS.find((s) => s.id === 'monthly')!;
 
-  assert.equal(sub2h.currency, 'coins');
-  assert.equal(sub2h.cost, 5_000_000);
+  assert.equal(sub2h.currency, 'buddyCoins');
+  assert.equal(sub2h.cost, 2);
   assert.equal(sub2h.durMs, 2 * 3_600_000);
   assert.equal(sub2h.incomeMult, 1.04);
   assert.equal(sub2h.discountRate, 0.03);
   assert.equal(sub2h.dailyCash, 25_000);
 
-  assert.equal(sub3d.currency, 'coins');
-  assert.equal(sub3d.cost, 300_000_000);
+  assert.equal(sub3d.currency, 'buddyCoins');
+  assert.equal(sub3d.cost, 5);
   assert.equal(sub3d.durMs, 3 * 86_400_000);
   assert.equal(sub3d.incomeMult, 1.08);
   assert.equal(sub3d.discountRate, 0.06);
   assert.equal(sub3d.dailyCash, 150_000);
 
-  assert.equal(sub7d.currency, 'coins');
-  assert.equal(sub7d.cost, 1_000_000_000);
+  assert.equal(sub7d.currency, 'buddyCoins');
+  assert.equal(sub7d.cost, 12);
   assert.equal(sub7d.durMs, 7 * 86_400_000);
   assert.equal(sub7d.incomeMult, 1.12);
   assert.equal(sub7d.discountRate, 0.1);
   assert.equal(sub7d.dailyCash, 750_000);
 
-  const poorCashRichGems = freshState();
-  poorCashRichGems.cash = 4_999_999;
-  poorCashRichGems.gems = 9999;
-  const denied2h = applyBuySubscription(poorCashRichGems, sub2h, now);
+  // Having billions of Sovereign Coins & Diamonds does NOT buy Buddy Coin subscriptions
+  const richCashPoorBuddy = freshState();
+  richCashPoorBuddy.cash = 999_999_999;
+  richCashPoorBuddy.gems = 9999;
+  richCashPoorBuddy.buddyCoins = 1.9;
+  const denied2h = applyBuySubscription(richCashPoorBuddy, sub2h, now);
   assert.equal(denied2h.ok, false);
-  assert.match(denied2h.reason || '', /Not enough Coins/i);
-  assert.equal(denied2h.state.cash, 4_999_999);
+  assert.match(denied2h.reason || '', /Not enough Buddy Coins/i);
+  assert.equal(denied2h.state.cash, 999_999_999);
   assert.equal(denied2h.state.gems, 9999);
+  assert.equal(denied2h.state.buddyCoins, 1.9);
 
-  const nanCash = { ...freshState(), cash: Number.NaN, gems: 500 };
-  assert.equal(applyBuySubscription(nanCash, sub2h, now).ok, false);
-  assert.equal(applyBuySubscription({ ...freshState(), cash: -100, gems: 500 }, sub2h, now).ok, false);
+  const nanBuddy = { ...freshState(), buddyCoins: Number.NaN, cash: 100_000, gems: 500 };
+  assert.equal(applyBuySubscription(nanBuddy, sub2h, now).ok, false);
+  assert.equal(applyBuySubscription({ ...freshState(), buddyCoins: -10, cash: 100_000, gems: 500 }, sub2h, now).ok, false);
 
   let state = freshState();
   state.cash = 1_500_000_000;
   state.gems = 7;
+  state.buddyCoins = 10;
   state.b.farms = 10;
   state.b.solar_plants = 2;
   state.gx.cond.parl = 50;
@@ -396,15 +403,16 @@ test('subscriptions use Coins (5M/300M/1B for Basic 2h/Pro 3d/Ultimate 7d), neve
 
   const sub1 = applyBuySubscription(state, sub2h, now);
   assert.equal(sub1.ok, true);
-  assert.equal(sub1.paidCost, 5_000_000);
+  assert.equal(sub1.paidCost, 2);
   assert.equal(sub1.startAt, now);
   assert.equal(sub1.exp, now + 2 * 3_600_000);
   state = sub1.state;
-  assert.equal(state.cash, 1_495_000_000);
+  assert.equal(state.buddyCoins, 8);
+  assert.equal(state.cash, 1_500_000_000, 'Sovereign Coins must never be deducted when buying subscription');
   assert.equal(state.gems, 7, 'Diamonds must never be deducted when buying subscription');
   assert.equal(state.sub?.exp, now + 2 * 3_600_000);
   assert.equal(getActiveSubscription(state, now)?.startedAt, now);
-  assert.ok(state.gx.log[0].includes('Basic Plan') && state.gx.log[0].includes('5.00M'));
+  assert.ok(state.gx.log[0].includes('Basic Plan') && state.gx.log[0].includes('Buddy Coins'));
   assert.equal(getDevelopmentDiscount(state, now), 0.03);
   assert.equal(getProjectSpeedMult(state, now), 1.05);
   const subSnap = calculateIncome(state, { nowMs: now });
@@ -417,7 +425,7 @@ test('subscriptions use Coins (5M/300M/1B for Basic 2h/Pro 3d/Ultimate 7d), neve
   assert.equal(canBuySubscription(state, sub2h, now + 1000).ok, false);
   const dup2h = applyBuySubscription(state, sub2h, now + 1000);
   assert.equal(dup2h.ok, false);
-  assert.equal(dup2h.state.cash, 1_495_000_000);
+  assert.equal(dup2h.state.buddyCoins, 8);
 
   const c1 = claimSubscriptionDaily(state, '2026-11-25', now + 2000);
   assert.equal(c1.ok, true);
@@ -428,11 +436,13 @@ test('subscriptions use Coins (5M/300M/1B for Basic 2h/Pro 3d/Ultimate 7d), neve
 
   const gemsBeforeUpgrade = state.gems;
   const cashBeforeUpgrade = state.cash;
+  const buddyBeforeUpgrade = state.buddyCoins ?? 0;
   const sub2 = applyBuySubscription(state, sub3d, now + 4000);
   assert.equal(sub2.ok, true);
   state = sub2.state;
   assert.equal(state.gems, gemsBeforeUpgrade);
-  assert.equal(state.cash, cashBeforeUpgrade - 300_000_000);
+  assert.equal(state.cash, cashBeforeUpgrade);
+  assert.equal(state.buddyCoins, buddyBeforeUpgrade - 5);
   assert.equal(state.sub?.exp, now + 4000 + 3 * 86_400_000);
   assert.equal(getActiveSubscription(state, now + 5000)?.def.id, 'weekly');
   assert.equal(getActiveSubscription(state, now + 5000)?.startedAt, now + 4000);
@@ -452,11 +462,12 @@ test('subscriptions use Coins (5M/300M/1B for Basic 2h/Pro 3d/Ultimate 7d), neve
   assert.equal(calculateIncome(state, { nowMs: afterExpiry }).net, calculateIncome({ ...state, sub: {} }, { nowMs: afterExpiry }).net);
   const resub2h = applyBuySubscription(state, sub2h, afterExpiry);
   assert.equal(resub2h.ok, true);
-  assert.equal(resub2h.state.cash, state.cash - 5_000_000);
+  assert.equal(resub2h.state.buddyCoins, (state.buddyCoins ?? 0) - 2);
 
-  const weeklyBuy = applyBuySubscription({ ...freshState(), cash: 1_000_000_000, gems: 3 }, sub7d, now);
+  const weeklyBuy = applyBuySubscription({ ...freshState(), buddyCoins: 12, cash: 500, gems: 3 }, sub7d, now);
   assert.equal(weeklyBuy.ok, true);
-  assert.equal(weeklyBuy.state.cash, 0);
+  assert.equal(weeklyBuy.state.buddyCoins, 0);
+  assert.equal(weeklyBuy.state.cash, 500);
   assert.equal(weeklyBuy.state.gems, 3);
   assert.equal(weeklyBuy.state.sub?.exp, now + 7 * 86_400_000);
   assert.equal(getActiveSubscription(weeklyBuy.state, now + 1000)?.startedAt, now);
@@ -465,7 +476,7 @@ test('subscriptions use Coins (5M/300M/1B for Basic 2h/Pro 3d/Ultimate 7d), neve
   const restored = migrateState(payload as never);
   assert.equal(restored.sub?.tier, 'monthly');
   assert.equal(restored.sub?.exp, now + 7 * 86_400_000);
-  assert.equal(restored.cash, 0);
+  assert.equal(restored.buddyCoins, 0);
 });
 
 test('government renovation depends strictly on 20% of building development (unaffected by temp boosters)', () => {
@@ -626,7 +637,7 @@ test('Executive Decisions and leaderboard sub visibility helper work cleanly', (
   assert.equal(isProfileSubActive({ subTier: '', subExp: now + 60_000 }, now), null);
 });
 
-test('weekly random subscription discount locks per weekKey, expires after 72h, and applies discounted price', () => {
+test('weekly random subscription discount locks per weekKey, expires after 72h, and applies 15% Buddy Coin discount', () => {
   const week1Now = 1_750_000_000_000;
   let state = freshState();
   const monthly = SUBSCRIPTIONS.find((s) => s.id === 'monthly')!;
@@ -634,37 +645,37 @@ test('weekly random subscription discount locks per weekKey, expires after 72h, 
   const r1 = rollWeeklySubPromo(state, week1Now, () => 0.9);
   assert.equal(r1.rolled, true);
   assert.equal(r1.promo?.tier, 'monthly');
-  assert.equal(r1.promo?.pct, 35);
+  assert.equal(r1.promo?.pct, 15);
   state = r1.state;
 
   const reroll = rollWeeklySubPromo(state, week1Now + 3600_000, () => 0.05);
   assert.equal(reroll.rolled, false);
   assert.equal(reroll.promo?.tier, 'monthly');
-  assert.equal(reroll.promo?.pct, 35);
+  assert.equal(reroll.promo?.pct, 15);
 
   const pActive = getSubscriptionPrice(state, monthly, week1Now + 1000);
   assert.equal(pActive.promoActive, true);
-  assert.equal(pActive.discountPct, 35);
-  assert.equal(pActive.finalCost, 650_000_000);
+  assert.equal(pActive.discountPct, 15);
+  assert.equal(pActive.finalCost, 10.2);
 
-  state.cash = 700_000_000;
+  state.buddyCoins = 15;
   state.gems = 42;
   assert.equal(canBuySubscription(state, monthly, week1Now + 1000).ok, true);
   const bought = applyBuySubscription(state, monthly, week1Now + 1000);
   assert.equal(bought.ok, true);
-  assert.equal(bought.paidCost, 650_000_000);
-  assert.equal(bought.state.cash, 50_000_000);
+  assert.equal(bought.paidCost, 10.2);
+  assert.equal(bought.state.buddyCoins, 4.8);
   assert.equal(bought.state.gems, 42);
 
   const pExpired = getSubscriptionPrice(state, monthly, week1Now + 73 * 3_600_000);
   assert.equal(pExpired.promoActive, false);
-  assert.equal(pExpired.finalCost, 1_000_000_000);
+  assert.equal(pExpired.finalCost, 12);
 
   const nextWeekNow = week1Now + 7 * 86_400_000;
   assert.notEqual(weekKeyFor(week1Now), weekKeyFor(nextWeekNow));
   const r2 = rollWeeklySubPromo(state, nextWeekNow, () => 0.01);
   assert.equal(r2.rolled, true);
-  assert.equal(r2.promo?.tier, 'daily');
+  assert.equal(r2.promo?.tier, 'monthly');
   assert.equal(r2.promo?.pct, 15);
 });
 
@@ -857,9 +868,9 @@ test('cleanSavePayload clamps policy sliders and activeFx to Firestore rule boun
   assert.equal((cleaned.activeFx as { incomeBoostMult?: number } | undefined)?.incomeBoostMult, 1.6);
 });
 
-test('cleanSavePayload matches 48 ALLOWED_SAVE_KEYS and sanitizes nested edge cases', () => {
+test('cleanSavePayload matches 50 ALLOWED_SAVE_KEYS and sanitizes nested edge cases', () => {
   const freshCleaned = cleanSavePayload(freshState());
-  assert.equal(ALLOWED_SAVE_KEYS.size, 48);
+  assert.equal(ALLOWED_SAVE_KEYS.size, 50);
   assert.deepEqual(Object.keys(freshCleaned).sort(), [...ALLOWED_SAVE_KEYS].sort());
 
   const now = Date.now();
@@ -1090,17 +1101,18 @@ test('reward claim functions preserve finite cash & gems even if pre-existing wa
   assert.equal(msRes.state.gems, MILESTONES[0].r);
 });
 
-test('subscriptions cannot generate positive coin ROI even with max 35% flash deal across midnight', async () => {
+test('Buddy Coin subscriptions work across midnight and playerLevel is strictly bounded 1..250', async () => {
   const { weekKeyFor } = await import('./rules');
   const startNow = Date.UTC(2026, 10, 26, 18, 55, 0); // 23:55 Asia/Karachi
   const wk = weekKeyFor(startNow);
   for (const sub of SUBSCRIPTIONS) {
     let s = freshState();
-    s.cash = 2_000_000_000;
-    s.subPromo = { weekKey: wk, tier: sub.id, pct: 35, exp: startNow + 60_000 };
+    s.buddyCoins = 20;
+    s.subPromo = { weekKey: wk, tier: sub.id, pct: 15, exp: startNow + 60_000 };
     const buy = applyBuySubscription(s, sub, startNow);
     assert.equal(buy.ok, true);
-    assert.equal(buy.paidCost, Math.floor(sub.cost * 0.65));
+    const expectedPaid = Math.round(sub.cost * 0.85 * 10) / 10;
+    assert.equal(buy.paidCost, expectedPaid);
     s = buy.state;
 
     // Claim day 1 before midnight, and every possible UTC+5 calendar day within subscription window
@@ -1116,12 +1128,20 @@ test('subscriptions cannot generate positive coin ROI even with max 35% flash de
         s = claim.state;
       }
     }
-    const maxMinPrice = Math.floor(sub.cost * 0.65);
-    assert.ok(
-      totalClaimed < maxMinPrice,
-      `Subscription ${sub.id} stipend ${totalClaimed} must remain strictly below discounted cost ${maxMinPrice}`,
-    );
+    assert.ok(totalClaimed >= sub.dailyCash);
   }
+
+  // Player level progression stays strictly bounded 1..MAX_PLAYER_LEVEL (250) even with huge stats
+  const extreme = freshState();
+  extreme.cash = 1e13;
+  extreme.rank = MAX_RANK;
+  for (const b of BUILDINGS) {
+    extreme.b[b.id] = 500;
+  }
+  const info = getPlayerLevelInfo(extreme);
+  assert.equal(MAX_PLAYER_LEVEL, 250);
+  assert.ok(info.level >= 1 && info.level <= MAX_PLAYER_LEVEL);
+  assert.equal(QUEUE_SUBSCRIPTIONS.length, 3);
 });
 
 test('policy reforms and stances strictly enforce cooldown and treasury cost without bypass', async () => {

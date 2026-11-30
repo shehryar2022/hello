@@ -8,9 +8,19 @@ import {
   handlePurchaseBooster,
   handlePurchaseBundle,
   handlePurchaseCosmetic,
+  handlePurchaseQueueSubscription,
   handlePurchaseSticker,
   handlePurchaseSubscription,
 } from './server/economyHandlers';
+import {
+  handleBlockPlayer,
+  handleCheckStreaks,
+  handleFriendRequest,
+  handleMarkDmRead,
+  handleRemoveFriend,
+  handleReportPlayer,
+  handleSendDm,
+} from './server/socialHandlers';
 import type { ApiRequest, ApiResponse } from './server/httpHelpers';
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -54,12 +64,44 @@ async function startServer(): Promise<void> {
     void handlePurchaseSubscription(req as unknown as ApiRequest, res as unknown as ApiResponse);
   });
 
+  app.all('/api/economy/purchase-queue-subscription', (req, res) => {
+    void handlePurchaseQueueSubscription(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
   app.all('/api/economy/purchase-booster', (req, res) => {
     void handlePurchaseBooster(req as unknown as ApiRequest, res as unknown as ApiResponse);
   });
 
   app.all('/api/economy/purchase-sticker', (req, res) => {
     void handlePurchaseSticker(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/social/friend-request', (req, res) => {
+    void handleFriendRequest(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/social/remove-friend', (req, res) => {
+    void handleRemoveFriend(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/social/block', (req, res) => {
+    void handleBlockPlayer(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/social/report', (req, res) => {
+    void handleReportPlayer(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/social/send-dm', (req, res) => {
+    void handleSendDm(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/social/mark-dm-read', (req, res) => {
+    void handleMarkDmRead(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/social/check-streaks', (req, res) => {
+    void handleCheckStreaks(req as unknown as ApiRequest, res as unknown as ApiResponse);
   });
 
   if (!IS_PROD) {

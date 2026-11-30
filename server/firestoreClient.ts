@@ -41,6 +41,7 @@ export interface DbAdapter {
   updateDoc(docPath: string, fields: Record<string, unknown>, opts?: DbWriteOpts): Promise<void>;
   deleteDoc(docPath: string): Promise<void>;
   queryCollection(colPath: string, opts: DbQueryOpts): Promise<DbQueryRow[]>;
+  queryArrayContains?(colPath: string, field: string, value: string, limit?: number): Promise<DbQueryRow[]>;
   deleteCollectionDocs(colPath: string): Promise<void>;
   runTransaction<T>(fn: (tx: DbTx) => Promise<T>): Promise<T>;
 }
@@ -96,6 +97,17 @@ export function createAdminDbAdapter(db: Firestore): DbAdapter {
         .collection(colPath)
         .orderBy(opts.orderByField, opts.direction === 'DESC' ? 'desc' : 'asc')
         .limit(opts.limit)
+        .get();
+      return snap.docs.map((d) => ({
+        id: d.id,
+        data: (d.data() || {}) as Record<string, unknown>,
+      }));
+    },
+    async queryArrayContains(colPath, field, value, limit = 100) {
+      const snap = await db
+        .collection(colPath)
+        .where(field, 'array-contains', value)
+        .limit(limit)
         .get();
       return snap.docs.map((d) => ({
         id: d.id,
@@ -420,6 +432,48 @@ export function createRestDbAdapter(projectId: string, idToken: string): DbAdapt
               },
             ],
             limit: opts.limit,
+          },
+        }),
+      });
+      if (!resp.ok) {
+        throw await parseFirestoreError(resp, `Failed to query ${colPath}`);
+      }
+      const rows = (await resp.json()) as Array<{
+        document?: { name?: string; fields?: Record<string, FirestoreRestValue> };
+      }>;
+      const out: DbQueryRow[] = [];
+      for (const row of rows) {
+        if (!row.document?.name) continue;
+        const id = row.document.name.split('/').pop() || '';
+        if (!id) continue;
+        out.push({
+          id,
+          data: decodeFirestoreFields(row.document.fields),
+        });
+      }
+      return out;
+    },
+
+    async queryArrayContains(colPath, field, value, limit = 100) {
+      const segments = colPath.replace(/^\/+/, '').split('/').filter(Boolean);
+      const collectionId = segments[segments.length - 1];
+      const parentPath = segments.slice(0, -1).join('/');
+      const queryUrl = parentPath ? `${baseUrl}/${parentPath}:runQuery` : `${baseUrl}:runQuery`;
+
+      const resp = await fetch(queryUrl, {
+        method: 'POST',
+        headers: authHeaders(true),
+        body: JSON.stringify({
+          structuredQuery: {
+            from: [{ collectionId }],
+            where: {
+              fieldFilter: {
+                field: { fieldPath: field },
+                op: 'ARRAY_CONTAINS',
+                value: { stringValue: value },
+              },
+            },
+            limit,
           },
         }),
       });

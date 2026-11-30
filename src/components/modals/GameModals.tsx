@@ -8,7 +8,7 @@ import {
   resolveViewedChangelogVersion,
 } from '../../game/changelog';
 import { COUNTRIES, MAX_RANK, RANKS, SUBSCRIPTIONS } from '../../game/constants';
-import { formatNumber, isProfileSubActive } from '../../game/rules';
+import { formatNumber, isProfileSubActive, MAX_PLAYER_LEVEL } from '../../game/rules';
 import type { EquippedCosmetics, GameState, GraphicsSettings, NotificationItem, PlayerProfile, RuntimePerfStats } from '../../game/types';
 import { CosmeticBadgeChip, CosmeticCardWrap, CosmeticName } from '../CosmeticIdentity';
 import { GraphicsSettingsPanel } from '../GraphicsSettingsPanel';
@@ -16,11 +16,13 @@ import { PlayerAvatar } from '../PlayerAvatar';
 import {
   ArrowLeft,
   BadgeCheck,
+  Ban,
   Bell,
   Camera,
   ChevronRight,
   Cloud,
   CountryFlag,
+  Flag,
   GemDiamondIcon,
   Gift,
   Globe,
@@ -39,6 +41,8 @@ import {
   StickerArt,
   SubIcon,
   User,
+  UserCheck,
+  UserPlus,
   Volume2,
 } from '../GameIcons';
 
@@ -49,10 +53,15 @@ interface ProfileModalProps {
   ownCosmetics?: EquippedCosmetics;
   ownEqStk?: string;
   animationsEnabled?: boolean;
+  isFriend?: boolean;
+  isBlocked?: boolean;
   onClose: () => void;
   onOpenAvatarEditor?: () => void;
   onGift: (profile: PlayerProfile) => void;
   onMessage: (profile: PlayerProfile) => void;
+  onAddFriend?: (profile: PlayerProfile) => void;
+  onBlockPlayer?: (profile: PlayerProfile) => void;
+  onReportPlayer?: (profile: PlayerProfile) => void;
   onSignOut: () => void;
 }
 
@@ -79,10 +88,15 @@ export const ProfileModal: React.FC<ProfileModalProps> = memo(({
   ownCosmetics,
   ownEqStk,
   animationsEnabled = true,
+  isFriend = false,
+  isBlocked = false,
   onClose,
   onOpenAvatarEditor,
   onGift,
   onMessage,
+  onAddFriend,
+  onBlockPlayer,
+  onReportPlayer,
   onSignOut,
 }) => {
   useEscapeClose(Boolean(profile), onClose);
@@ -90,6 +104,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = memo(({
   const rk = RANKS[Math.max(1, Math.min(MAX_RANK, profile.rank || 1))] || RANKS[1];
   const subTier = isProfileSubActive(profile, Date.now());
   const subDef = subTier ? SUBSCRIPTIONS.find((x) => x.id === subTier) : null;
+  const clampedLevel = Math.min(MAX_PLAYER_LEVEL, Math.max(1, Math.floor(profile.level || 1)));
   const frameId = (isMe ? ownCosmetics?.frame : undefined) || profile.cosFrame;
   const nameFxId = (isMe ? ownCosmetics?.nameEffect : undefined) || profile.cosNameFx;
   const badgeId = (isMe ? ownCosmetics?.badge : undefined) || profile.cosBadge;
@@ -180,7 +195,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = memo(({
           </div>
           <div>
             <span>Level</span>
-            <b>Lv {profile.level || 1}</b>
+            <b>Lv {clampedLevel}</b>
           </div>
           <div>
             <span>Buildings</span>
@@ -202,17 +217,41 @@ export const ProfileModal: React.FC<ProfileModalProps> = memo(({
 
         <div className="pid">Player ID: #{String(profile.id || 'offline').slice(0, 10)}</div>
 
-        <div className="acts" style={{ marginTop: 14 }}>
+        <div className="acts" style={{ marginTop: 14, flexWrap: 'wrap' }}>
           {!isMe && uid && (
             <>
               <button type="button" className="btn mint" onClick={() => onGift(profile)}>
                 <Gift size={15} />
                 <span>Send Gift</span>
               </button>
-              <button type="button" className="btn" onClick={() => onMessage(profile)}>
-                <Mail size={15} />
-                <span>Private Message</span>
-              </button>
+              {isFriend ? (
+                <button type="button" className="btn" onClick={() => onMessage(profile)}>
+                  <Mail size={15} />
+                  <span>Message</span>
+                </button>
+              ) : !isBlocked && onAddFriend ? (
+                <button type="button" className="btn gold" onClick={() => onAddFriend(profile)}>
+                  <UserPlus size={15} />
+                  <span>Add Friend</span>
+                </button>
+              ) : (
+                <span className="btn sm" style={{ opacity: 0.72, cursor: 'default' }}>
+                  <UserCheck size={14} />
+                  <span>{isBlocked ? 'Blocked' : 'Friends Only DM'}</span>
+                </span>
+              )}
+              {onBlockPlayer && (
+                <button type="button" className="btn sm" onClick={() => onBlockPlayer(profile)}>
+                  <Ban size={14} />
+                  <span>{isBlocked ? 'Unblock' : 'Block'}</span>
+                </button>
+              )}
+              {onReportPlayer && (
+                <button type="button" className="btn sm" onClick={() => onReportPlayer(profile)}>
+                  <Flag size={14} />
+                  <span>Report</span>
+                </button>
+              )}
             </>
           )}
           {isMe && uid && (
@@ -606,7 +645,23 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = memo(({
                 onClick={() => onSelectNotification(n)}
               >
                 <div className="ni">
-                  <NotifIcon type={n.type} size={18} />
+                  {n.from ? (
+                    <div className="ni-avatar-wrap">
+                      <PlayerAvatar
+                        uid={n.from}
+                        name={n.fromName || 'Player'}
+                        countryCode={n.fromCc}
+                        avatarUrl={n.fromAvatarUrl}
+                        size="sm"
+                        showCountryBadge={false}
+                      />
+                      <span className="ni-avatar-badge" aria-hidden="true">
+                        <NotifIcon type={n.type} size={11} />
+                      </span>
+                    </div>
+                  ) : (
+                    <NotifIcon type={n.type} size={18} />
+                  )}
                 </div>
                 <div>
                   <p>{n.text}</p>

@@ -1,4 +1,5 @@
-import { BOOSTERS, CLOUD_MAX_RANK, SUBSCRIPTIONS } from '../src/game/constants';
+import { BOOSTERS, CLOUD_MAX_RANK, QUEUE_SUBSCRIPTIONS, SUBSCRIPTIONS } from '../src/game/constants';
+import { applyBuyQueueSubscription, MAX_PLAYER_LEVEL } from '../src/game/economy';
 import {
   applyBuyBooster,
   applyBuyCosmeticBundle,
@@ -67,6 +68,7 @@ type EconomyReceiptKind =
   | 'cosmetic_bundle'
   | 'reward_claim'
   | 'subscription'
+  | 'queue_subscription'
   | 'booster'
   | 'sticker_crate'
   | 'sticker_unlock';
@@ -107,6 +109,12 @@ function capNum(v: unknown, max: number): number {
   const n = Number(v);
   if (!Number.isFinite(n)) return 0;
   return Math.max(0, Math.min(max, Math.floor(n)));
+}
+
+function capBuddyCoins(v: unknown): number {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.max(0, Math.min(1_000_000, Math.round(n * 10) / 10));
 }
 
 async function prepareAuthorizedRequest(
@@ -173,6 +181,7 @@ interface HydratedPlayerContext {
   state: GameState;
   walletCash: number;
   walletGems: number;
+  walletBuddyCoins: number;
   walletRev: number;
   walletSid: string;
 }
@@ -187,6 +196,8 @@ function hydrateAuthoritativeState(
     walletDoc?.cash !== undefined ? capNum(walletDoc.cash, 1e13) : capNum(rawSave.cash, 1e13);
   const walletGems =
     walletDoc?.gems !== undefined ? capNum(walletDoc.gems, 1e9) : capNum(rawSave.gems, 1e9);
+  const walletBuddyCoins =
+    walletDoc?.buddyCoins !== undefined ? capBuddyCoins(walletDoc.buddyCoins) : capBuddyCoins(rawSave.buddyCoins);
   const walletStk =
     walletDoc?.stk && typeof walletDoc.stk === 'object'
       ? cleanStickersMap(walletDoc.stk as Record<string, number>)
@@ -198,17 +209,20 @@ function hydrateAuthoritativeState(
     ...rawSave,
     cash: walletCash,
     gems: walletGems,
+    buddyCoins: walletBuddyCoins,
     stk: walletStk,
   };
   const state = migrateState(mergedSave as Partial<GameState>, nowMs);
   state.cash = walletCash;
   state.gems = walletGems;
+  state.buddyCoins = walletBuddyCoins;
   state.stk = walletStk;
 
   return {
     state,
     walletCash,
     walletGems,
+    walletBuddyCoins,
     walletRev,
     walletSid,
   };
@@ -225,20 +239,33 @@ function commitAuthoritativeMutation(params: {
   receiptKind: EconomyReceiptKind;
   targetId: string;
   meta?: Record<string, unknown>;
-}): { nextCash: number; nextGems: number; nextStk: Record<string, number>; walletRev: number; gdp: number } {
+}): {
+  nextCash: number;
+  nextGems: number;
+  nextBuddyCoins: number;
+  nextStk: Record<string, number>;
+  walletRev: number;
+  gdp: number;
+} {
   const { tx, uid, ctx, nextState, nowMs, sid, txId, receiptKind, targetId, meta } = params;
   const cleanedSave = cleanSavePayload(nextState, nowMs);
   const nextCash = capNum(cleanedSave.cash, 1e13);
   const nextGems = capNum(cleanedSave.gems, 1e9);
+  const nextBuddyCoins = capBuddyCoins(cleanedSave.buddyCoins);
   const nextStk = cleanStickersMap(cleanedSave.stk as Record<string, number> | undefined);
   const nextRev = Math.min(1e9, ctx.walletRev + 1);
   const gdp = Math.max(1, capNum(calculateGdp(nextState), 1e13));
-  const level = Math.max(1, Math.min(10_000_000, Math.floor(playerLevel(nextState))));
+  const level = Math.max(1, Math.min(MAX_PLAYER_LEVEL, Math.floor(playerLevel(nextState))));
   const rank = Math.max(0, Math.min(CLOUD_MAX_RANK, Math.floor(Number(nextState.rank) || 0)));
   const activeSub = getActiveSubscription(nextState, nowMs);
   const eqCos = getEquippedCosmetics(nextState);
 
   if (txId) {
+    const mergedMeta = {
+      ...(meta || {}),
+      buddyCoinsDelta: Number((nextBuddyCoins - ctx.walletBuddyCoins).toFixed(1)),
+      nextBuddyCoins,
+    };
     tx.set(
       `players/${uid}/economyReceipts/${txId}`,
       {
@@ -251,7 +278,7 @@ function commitAuthoritativeMutation(params: {
         nextCash,
         nextGems,
         walletRev: nextRev,
-        ...(meta ? { meta } : {}),
+        meta: mergedMeta,
         createdAt: new Date(nowMs),
       },
       { requireMissing: true, serverTimestampFields: ['createdAt'] },
@@ -264,6 +291,7 @@ function commitAuthoritativeMutation(params: {
     {
       cash: nextCash,
       gems: nextGems,
+      buddyCoins: nextBuddyCoins,
       stk: nextStk,
       rev: nextRev,
       sid,
@@ -292,7 +320,7 @@ function commitAuthoritativeMutation(params: {
     { serverTimestampFields: ['lastSeen'] },
   );
 
-  return { nextCash, nextGems, nextStk, walletRev: nextRev, gdp };
+  return { nextCash, nextGems, nextBuddyCoins, nextStk, walletRev: nextRev, gdp };
 }
 
 async function checkIdempotentReplay(
@@ -311,6 +339,7 @@ async function checkIdempotentReplay(
     ...meta,
     nextCash: Number(d.nextCash ?? 0),
     nextGems: Number(d.nextGems ?? 0),
+    ...(meta.nextBuddyCoins !== undefined ? { nextBuddyCoins: capBuddyCoins(meta.nextBuddyCoins) } : {}),
     walletRev: Number(d.walletRev ?? 1),
   };
 }
@@ -804,6 +833,81 @@ export async function handlePurchaseSubscription(
     sendJson(res, 200, out);
   } catch (err) {
     handleEconomyFailure(res, err, 'SUBSCRIPTION_FAILED');
+  }
+}
+
+// ==================== 5B. CONSTRUCTION QUEUE SUBSCRIPTION PURCHASE (DIAMONDS ONLY) ====================
+
+export async function handlePurchaseQueueSubscription(
+  req: ApiRequest,
+  res: ApiResponse,
+  deps?: EconomyHandlerDeps,
+): Promise<void> {
+  const prep = await prepareAuthorizedRequest(req, res, deps);
+  if (!prep) return;
+  const { auth, body, db } = prep;
+  const nowMs = (deps?.nowFn || Date.now)();
+
+  try {
+    const tierId = sanitizeDocId(body.tierId, 32);
+    const qDef = QUEUE_SUBSCRIPTIONS.find((x) => x.id === tierId);
+    if (!qDef) {
+      throw new EconomyError('INVALID_QUEUE_SUB_TIER', 'Unknown construction queue pass tier.', 400);
+    }
+    const txId = sanitizeOptionalTxId(body.txId);
+
+    const out = await db.runTransaction(async (tx) => {
+      const replay = await checkIdempotentReplay(tx, auth.uid, txId);
+      if (replay) return replay;
+
+      const [saveSnap, walletSnap, playerSnap] = await Promise.all([
+        tx.get(`saves/${auth.uid}`),
+        tx.get(`players/${auth.uid}/private/wallet`),
+        tx.get(`players/${auth.uid}`),
+      ]);
+      if (!saveSnap.exists || !walletSnap.exists || !playerSnap.exists) {
+        throw new EconomyError('PLAYER_NOT_READY', 'Player save or wallet not initialized.', 409);
+      }
+
+      const ctx = hydrateAuthoritativeState(saveSnap.data, walletSnap.data, nowMs);
+      const qRes = applyBuyQueueSubscription(ctx.state, qDef, nowMs);
+      if (!qRes.ok) {
+        throw new EconomyError('QUEUE_SUBSCRIPTION_REJECTED', qRes.reason || 'Queue pass purchase rejected.', 400);
+      }
+
+      const committed = commitAuthoritativeMutation({
+        tx,
+        uid: auth.uid,
+        ctx,
+        nextState: qRes.state,
+        nowMs,
+        sid: sanitizeSid(body.sid, ctx.walletSid),
+        txId,
+        receiptKind: 'queue_subscription',
+        targetId: qDef.id,
+        meta: {
+          tierId: qDef.id,
+          paidDiamonds: qRes.paidDiamonds || qDef.cost,
+          slotsBonus: qDef.slotsBonus,
+          exp: qRes.exp || 0,
+        },
+      });
+
+      return {
+        ok: true,
+        tierId: qDef.id,
+        paidDiamonds: qRes.paidDiamonds || qDef.cost,
+        slotsBonus: qDef.slotsBonus,
+        startAt: qRes.startAt || nowMs,
+        exp: qRes.exp || 0,
+        nextQueueSub: qRes.state.queueSub,
+        ...committed,
+      };
+    });
+
+    sendJson(res, 200, out);
+  } catch (err) {
+    handleEconomyFailure(res, err, 'QUEUE_SUBSCRIPTION_FAILED');
   }
 }
 

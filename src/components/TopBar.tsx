@@ -156,6 +156,7 @@ export const TopBar = React.memo<TopBarProps>(({
             uid={uid}
             username={displayName}
             countryCode={cc}
+            avatarUrl={pubProfile?.avatarUrl}
             size={34}
             frameId={activeFrame}
             showCountryBadge={false}
@@ -184,6 +185,7 @@ export const TopBar = React.memo<TopBarProps>(({
     prev.uid !== next.uid ||
     prev.pubProfile?.username !== next.pubProfile?.username ||
     prev.pubProfile?.id !== next.pubProfile?.id ||
+    prev.pubProfile?.avatarUrl !== next.pubProfile?.avatarUrl ||
     prev.rankPosition !== next.rankPosition ||
     prev.unreadNotifs !== next.unreadNotifs ||
     prev.previewFrameId !== next.previewFrameId ||
@@ -336,7 +338,7 @@ export const NavBar = React.memo<NavBarProps>(({
                 <span className="nav-ic"><TabIcon tab="rivals" size={18} /></span>
                 <span className="nav-more-text">
                   <b>Leaderboard</b>
-                  <small>Global nations &amp; chat</small>
+                  <small>Friends, rankings &amp; DMs</small>
                 </span>
               </button>
 
@@ -419,7 +421,7 @@ export const NavBar = React.memo<NavBarProps>(({
                 <span className="nav-ic"><Megaphone size={18} /></span>
                 <span className="nav-more-text">
                   <b>What&apos;s New</b>
-                  <small>Update notes v2.0</small>
+                  <small>Update notes v2.1</small>
                 </span>
                 {hasUnread && <em className="nb">New</em>}
               </button>

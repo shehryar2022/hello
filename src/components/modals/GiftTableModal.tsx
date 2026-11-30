@@ -13,6 +13,7 @@ interface GiftTableModalProps {
   myCountryCode: string;
   target: PlayerProfile | null;
   trade: TradeOffer | null;
+  peerAvatarUrl?: string;
   serverOffsetMs: number;
   onClose: () => void;
   onSendGift: (payload: {
@@ -44,6 +45,7 @@ export const GiftTableModal: React.FC<GiftTableModalProps> = ({
   myCountryCode,
   target,
   trade,
+  peerAvatarUrl,
   serverOffsetMs,
   onClose,
   onSendGift,
@@ -237,7 +239,7 @@ export const GiftTableModal: React.FC<GiftTableModalProps> = ({
             username={peerName}
             countryCode={peerCc}
             size={44}
-            avatarUrlOverride={mode === 'compose' ? target?.avatarUrl : undefined}
+            avatarUrlOverride={mode === 'compose' ? target?.avatarUrl : peerAvatarUrl}
           />
           <div className="tr-info">
             <div className="tr-label">{mode === 'compose' ? 'Recipient' : trade?.from === uid ? 'To' : 'From'}</div>

@@ -17,12 +17,81 @@ export interface ChangelogEntry {
   sections: ChangelogSection[];
 }
 
-export const CURRENT_APP_VERSION = '2.0.0';
+export const CURRENT_APP_VERSION = '2.1.0';
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
-    version: '2.0.0',
+    version: '2.1.0',
     badgeLabel: 'New',
+    title: 'Game Update v2.1',
+    summary: 'Buddy Coin Premium Benefits, Diamond Construction Queue expansions, Friends & Buddy Streaks, Private DMs, Recommended Buildings, and game-wide avatar & level fixes.',
+    releaseDate: 'Nov 30, 2026',
+    sections: [
+      {
+        category: 'features',
+        title: 'New Features',
+        items: [
+          {
+            id: 'v21-buddy-coins',
+            title: 'Buddy Coins & Premium Benefits (2 / 5 / 12 Buddy Coins)',
+            description:
+              'Earn +1 Buddy Coin per day through mutual Friends Buddy Streak messaging and unlock Basic (2), Pro (5), and Ultimate (12) Premium Benefits with a Weekly 15% OFF Ultimate Flash Deal.',
+          },
+          {
+            id: 'v21-queue-subs',
+            title: 'Construction Queue Subscriptions in Diamonds',
+            description:
+              'Expand active construction slots with 2 Hours (+2 slots · 25 Diamonds), 3 Days (+5 slots · 150 Diamonds), or Weekly (+15 slots · 350 Diamonds). Active builds finish safely even after expiry.',
+          },
+          {
+            id: 'v21-friends-streaks',
+            title: 'Friends, Buddy Streaks, Private DMs & Interactive Toasts',
+            description:
+              'Search nations by username, manage friend requests and blocks, build daily Buddy Streaks in Private DMs, and jump straight into conversations from Discord-style popups.',
+          },
+          {
+            id: 'v21-rec-buildings',
+            title: 'Recommended Buildings Analyzer (6 Smart Categories)',
+            description:
+              'Explore Most Profitable, Best ROI, Best for Beginners, Best Long-Term Investment, Affordable Buildings, and Highest Income Potential powered by live national economics.',
+          },
+        ],
+      },
+      {
+        category: 'improvements',
+        title: 'Improvements',
+        items: [
+          {
+            id: 'v21-level-xp',
+            title: 'Consistent Bounded Player Level & XP Curve',
+            description:
+              'Unified logarithmic & milestone progression across Home, Profile, and Leaderboard so levels and next-level XP progress stay balanced.',
+          },
+          {
+            id: 'v21-no-global-chat',
+            title: 'Focused Private Social Experience',
+            description:
+              'Replaced Global Chat with dedicated Friends, Buddy Streaks, and private friend-only Direct Messages.',
+          },
+        ],
+      },
+      {
+        category: 'fixes',
+        title: 'Bug Fixes',
+        items: [
+          {
+            id: 'v21-avatar-fix',
+            title: 'Game-Wide Profile Picture & Live View Sync',
+            description:
+              'Fixed Live View and Diamond Store avatars displaying country flags instead of player profile photos, and synchronized avatar updates across all screens.',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    version: '2.0.0',
+    badgeLabel: 'Archive',
     title: 'Game Update v2.0',
     summary: 'Complete light commercial UI/UX redesign, custom profile photo cropper, and revamped analytics & plans.',
     releaseDate: 'Nov 30, 2026',

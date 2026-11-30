@@ -79,14 +79,18 @@ export function usePlayerAvatar(uid: string | null | undefined, explicitUrl?: st
   useEffect(() => {
     if (explicitUrl) {
       setAvatarUrl(explicitUrl);
-      return;
+      void loadPlayerAvatar(key, explicitUrl);
+    } else {
+      setAvatarUrl(null);
     }
     let mounted = true;
-    void loadPlayerAvatar(key).then((loaded) => {
-      if (mounted) setAvatarUrl(loaded);
-    });
+    if (!explicitUrl) {
+      void loadPlayerAvatar(key).then((loaded) => {
+        if (mounted) setAvatarUrl(loaded);
+      });
+    }
     const unsub = subscribeAvatarUpdates(key, (nextUrl) => {
-      if (mounted) setAvatarUrl(nextUrl);
+      if (mounted) setAvatarUrl(nextUrl ?? explicitUrl ?? null);
     });
     return () => {
       mounted = false;
@@ -134,17 +138,23 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = memo(({
   const resolvedName = username || name || 'Leader';
   const resolvedPx = typeof size === 'number' ? size : AVATAR_SIZE_MAP[size] || 48;
   const loadedUrl = usePlayerAvatar(uid, avatarUrlOverride ?? avatarUrl);
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [loadedUrl]);
 
   const inner = (
     <div
       className={`pa-circle ${className}`.trim()}
       style={{ width: resolvedPx, height: resolvedPx }}
     >
-      {loadedUrl ? (
+      {loadedUrl && !imgFailed ? (
         <img
           src={loadedUrl}
           alt={`${resolvedName} profile photo`}
           className="pa-img"
+          onError={() => setImgFailed(true)}
         />
       ) : (
         <DefaultPlayerAvatar size={resolvedPx} label={resolvedName} />

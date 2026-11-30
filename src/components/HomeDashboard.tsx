@@ -10,7 +10,7 @@ import {
   computeEconomySnapshot,
   formatCoinsCompact,
   formatNumber,
-  playerLevel,
+  getPlayerLevelInfo,
 } from '../game/rules';
 import type {
   GameState,
@@ -42,6 +42,7 @@ interface HomeDashboardProps {
   uid: string | null;
   pubProfile: PlayerProfile | null;
   leaderboard: PlayerProfile[];
+  friendUids?: string[];
   rankPosition: number;
   serverOffsetMs: number;
   heroSlot: React.ReactNode;
@@ -56,6 +57,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = memo(({
   uid,
   pubProfile,
   leaderboard,
+  friendUids,
   rankPosition,
   serverOffsetMs,
   heroSlot,
@@ -68,7 +70,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = memo(({
 
   const nowSrv = (state.t || Date.now()) + serverOffsetMs;
   const snap = useMemo(() => computeEconomySnapshot(state, { nowMs: nowSrv }), [state, nowSrv]);
-  const level = useMemo(() => playerLevel(state), [state]);
+  const levelInfo = useMemo(() => getPlayerLevelInfo(state), [state]);
+  const level = levelInfo.level;
   const displayName = pubProfile?.username || 'National Leader';
   const countryName = state.country?.[1] || 'Pakistan';
   const countryCode = state.country?.[0] || 'PK';
@@ -91,7 +94,11 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = memo(({
   const ringCircumference = 2 * Math.PI * ringRadius;
   const ringOffset = ringCircumference * (1 - stabilityPct / 100);
 
-  const levelPct = Math.min(100, Math.max(18, Math.round(((snap.realGdp % 5000) / 5000) * 100) || 64));
+  const levelPct = levelInfo.isMaxLevel
+    ? 100
+    : Math.max(4, Math.min(100, Math.round(levelInfo.progressPct)));
+
+  const friendSet = useMemo(() => new Set(friendUids || []), [friendUids]);
 
   const topPodium = useMemo(() => {
     const base = [...leaderboard];
@@ -100,8 +107,10 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = memo(({
       if (same.length > 0) return same.slice(0, 3);
     }
     if (lbFilter === 'friends') {
-      const active = base.filter((p) => (p.stats?.completedTrades || 0) > 0);
-      if (active.length > 0) return active.slice(0, 3);
+      const friendsOnly = friendSet.size > 0
+        ? base.filter((p) => friendSet.has(p.id) || p.id === uid)
+        : base.filter((p) => (p.stats?.completedTrades || 0) > 0);
+      if (friendsOnly.length > 0) return friendsOnly.slice(0, 3);
     }
     if (base.length > 0) return base.slice(0, 3);
     return [
@@ -126,7 +135,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = memo(({
         },
       },
     ];
-  }, [leaderboard, lbFilter, countryCode, countryName, uid, displayName, state, level]);
+  }, [leaderboard, lbFilter, countryCode, countryName, friendSet, uid, displayName, state, level]);
 
   const first = topPodium[0];
   const second = topPodium[1];
@@ -148,6 +157,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = memo(({
               uid={uid}
               username={displayName}
               countryCode={countryCode}
+              avatarUrl={pubProfile?.avatarUrl}
               size={54}
               frameId={state.cosEq?.frame}
               animEnabled={Boolean(state.set.anim)}
@@ -465,6 +475,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = memo(({
                     uid={second.id}
                     username={second.username}
                     countryCode={second.countryCode}
+                    avatarUrl={second.avatarUrl}
                     size={42}
                     frameId={second.cosFrame}
                     animEnabled={Boolean(state.set.anim)}
@@ -486,6 +497,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = memo(({
                     uid={first.id}
                     username={first.username}
                     countryCode={first.countryCode}
+                    avatarUrl={first.avatarUrl}
                     size={50}
                     frameId={first.cosFrame}
                     animEnabled={Boolean(state.set.anim)}
@@ -507,6 +519,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = memo(({
                     uid={third.id}
                     username={third.username}
                     countryCode={third.countryCode}
+                    avatarUrl={third.avatarUrl}
                     size={40}
                     frameId={third.cosFrame}
                     animEnabled={Boolean(state.set.anim)}

@@ -21,10 +21,11 @@ import {
 } from 'firebase/firestore';
 import { AvatarCropModal } from './components/AvatarCropModal';
 import { UnlockCelebrationModal, type UnlockCelebrationInfo } from './components/CosmeticIdentity';
-import { AlertTriangle, CashCoinIcon, Landmark, StickerArt, TabIcon } from './components/GameIcons';
+import { AlertTriangle, BuddyCoinIcon, CashCoinIcon, GemDiamondIcon, Landmark, StickerArt, TabIcon } from './components/GameIcons';
 import { HeroPanel } from './components/HeroPanel';
 import { HomeDashboard } from './components/HomeDashboard';
 import { LoginGate } from './components/LoginGate';
+import { SocialToastStack } from './components/social/SocialToastStack';
 import {
   DialogModal,
   ErrorLogModal,
@@ -59,6 +60,7 @@ const GiftsTab = lazy(() =>
 const GovtTab = lazy(() =>
   import('./components/tabs/GovtTab').then((m) => ({ default: m.GovtTab })),
 );
+import type { DmThreadSummary } from './components/tabs/PlayersTab';
 const PlayersTab = lazy(() =>
   import('./components/tabs/PlayersTab').then((m) => ({ default: m.PlayersTab })),
 );
@@ -84,8 +86,11 @@ import {
 } from './firebase/accountSession';
 import {
   acceptGiftOffer,
+  blockPlayerOnline,
   buildQueryHelpers,
+  capBuddyCoins,
   capValue,
+  checkBuddyStreaksOnline,
   checkUsernameAvailability,
   claimGovProject,
   claimRewardOnline,
@@ -96,6 +101,7 @@ import {
   endSenderOffer,
   fetchPlayerProfile,
   finishGovProject,
+  markDmThreadReadOnline,
   markNotificationsRead,
   normalizeProject,
   payGovProjectStage,
@@ -103,12 +109,15 @@ import {
   purchaseBoosterOnline,
   purchaseBundleOnline,
   purchaseCosmeticOnline,
+  purchaseQueueSubscriptionOnline,
   purchaseStickerOnline,
   purchaseSubscriptionOnline,
   rejectGiftOffer,
+  removeFriendOnline,
+  reportPlayerOnline,
   searchPlayersByUsername,
-  sendDirectMessage,
-  sendGlobalChatMessage,
+  sendDirectMessageOnline,
+  sendFriendRequestActionOnline,
   sendHeartbeat,
   settleExpiredTrades,
   syncPublicProfileMetrics,
@@ -176,6 +185,7 @@ import {
   HEARTBEAT_MS,
   NATIONAL_DECISIONS,
   PROJECT_STAGES,
+  QUEUE_SUBSCRIPTIONS,
   RANKS,
   STICKERS,
   SUBSCRIPTIONS,
@@ -197,6 +207,7 @@ import {
   applyBuyBuilding,
   applyBuyCosmeticBundle,
   applyBuyCosmeticItem,
+  applyBuyQueueSubscription,
   applyBuyRank,
   applyBuyStickerWithDiamonds,
   applyBuySubscription,
@@ -229,6 +240,7 @@ import {
   calculateIncome,
   calculateOfflineRank,
   calculateOnlineRank,
+  canBuyQueueSubscription,
   canBuySubscription,
   claimChallenge,
   claimLocalMegaProject,
@@ -238,22 +250,25 @@ import {
   cleanStickersMap,
   computeDailyAndOfflineChecks,
   computeEconomySnapshot,
+  formatBuddyCoins,
   formatCoinsCompact,
   formatNumber,
   freshState,
   fuseSticker,
+  getActiveQueueSubscription,
   getActiveSubscription,
   getActiveThemeId,
   getCosmeticDef,
   getEquippedCosmetics,
   getExecDecisionQuote,
   getInfraDecayMult,
+  getPlayerLevelInfo,
   getProjectSpeedMult,
   getSubscriptionPrice,
   getTaxPoolCapSeconds,
   getUnclaimedRewardsSummary,
+  MAX_PLAYER_LEVEL,
   migrateState,
-  playerLevel,
   resolveEffectiveCosmeticPreview,
   resolveExecutiveDecision,
   rollDynamicEventIfDue,
@@ -287,15 +302,18 @@ import {
 } from './game/versionCheck';
 import { playSfx, triggerBuzz } from './game/sound';
 import type {
+  BuddyStreakInfo,
   BuildingPolicyId,
-  ChatMessage,
   CityTimeMode,
   CityWeatherMode,
   CosmeticItemDef,
   CountryTuple,
   DiamondAssetDef,
+  DmMessageExtended,
   DmRecipient,
   EquippedCosmetics,
+  FriendRequestItem,
+  FriendshipItem,
   GameState,
   GameThemeId,
   GiftsSubTab,
@@ -307,8 +325,10 @@ import type {
   PlayersSubTab,
   PolicyCategoryId,
   ProjectType,
+  QueueSubscriptionTierId,
   RuntimePerfStats,
   ShopSubTab,
+  SocialToastNotification,
   SubscriptionTierId,
   TabId,
   TradeOffer,
@@ -367,7 +387,7 @@ function areNotificationsEqual(a: NotificationItem[], b: NotificationItem[]): bo
   return true;
 }
 
-function areChatListsEqual(a: ChatMessage[], b: ChatMessage[]): boolean {
+function areDmMessagesEqual(a: DmMessageExtended[], b: DmMessageExtended[]): boolean {
   if (a === b) return true;
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i += 1) {
@@ -376,14 +396,10 @@ function areChatListsEqual(a: ChatMessage[], b: ChatMessage[]): boolean {
     if (
       x.id !== y.id ||
       x.text !== y.text ||
-      x.name !== y.name ||
-      x.cc !== y.cc ||
-      x.rank !== y.rank ||
-      x.cosFrame !== y.cosFrame ||
-      x.cosNameFx !== y.cosNameFx ||
-      x.cosBadge !== y.cosBadge ||
-      x.cosAnim !== y.cosAnim ||
-      x.eqStk !== y.eqStk
+      x.from !== y.from ||
+      x.fromName !== y.fromName ||
+      x.status !== y.status ||
+      Boolean(x.readBy?.[x.to]) !== Boolean(y.readBy?.[y.to])
     ) {
       return false;
     }
@@ -443,13 +459,17 @@ export default function App() {
   const [sentToday, setSentToday] = useState(0);
   const [projects, setProjects] = useState<GovProject[]>([]);
   const [liveProjectProgress, setLiveProjectProgress] = useState<Record<string, number>>({});
-  const [globalChat, setGlobalChat] = useState<ChatMessage[]>([]);
-  const [dmMessages, setDmMessages] = useState<ChatMessage[]>([]);
+  const [friendships, setFriendships] = useState<FriendshipItem[]>([]);
+  const [friendRequests, setFriendRequests] = useState<FriendRequestItem[]>([]);
+  const [blockedUids, setBlockedUids] = useState<string[]>([]);
+  const [blockedProfiles, setBlockedProfiles] = useState<Record<string, PlayerProfile>>({});
+  const [buddyStreaks, setBuddyStreaks] = useState<BuddyStreakInfo[]>([]);
+  const [dmThreads, setDmThreads] = useState<DmThreadSummary[]>([]);
+  const [dmMessages, setDmMessages] = useState<DmMessageExtended[]>([]);
   const [dmRecipient, setDmRecipient] = useState<DmRecipient | null>(null);
   const dmRecipientRef = useRef<DmRecipient | null>(null);
   dmRecipientRef.current = dmRecipient;
-  const [recentDms, setRecentDms] = useState<DmRecipient[]>([]);
-  const [sentDmContacts, setSentDmContacts] = useState<DmRecipient[]>([]);
+  const [socialToasts, setSocialToasts] = useState<SocialToastNotification[]>([]);
 
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [floats, setFloats] = useState<FloatPop[]>([]);
@@ -583,10 +603,15 @@ export default function App() {
   const projPrevTickMsRef = useRef<Record<string, number>>({});
   const settlingTradesRef = useRef<boolean>(false);
   const markingNotifIdsRef = useRef<Set<string>>(new Set());
+  const seenNotifIdsRef = useRef<Set<string>>(new Set());
+  const notifsInitializedRef = useRef<boolean>(false);
+  const socialToastTimersRef = useRef<Map<string, number>>(new Map());
+  const lastStreakCheckKeyRef = useRef<string>('');
   const tradesRef = useRef<TradeOffer[]>([]);
   tradesRef.current = trades;
   const lastSettledTradeCheckRef = useRef<number>(0);
   const subBuyBusyRef = useRef<boolean>(false);
+  const queueSubBuyBusyRef = useRef<boolean>(false);
   const cosmeticBuyBusyRef = useRef<boolean>(false);
   const rewardClaimBusyRef = useRef<Set<string>>(new Set());
   const lastExpiredSubKeyRef = useRef<string>('');
@@ -1398,7 +1423,13 @@ export default function App() {
       projLastSyncRef.current = {};
       projPrevTickMsRef.current = {};
       markingNotifIdsRef.current.clear();
+      seenNotifIdsRef.current.clear();
+      notifsInitializedRef.current = false;
+      socialToastTimersRef.current.forEach((tId) => window.clearTimeout(tId));
+      socialToastTimersRef.current.clear();
+      lastStreakCheckKeyRef.current = '';
       subBuyBusyRef.current = false;
+      queueSubBuyBusyRef.current = false;
       lastExpiredSubKeyRef.current = '';
       cloudReadyRef.current = false;
       needsOnboardingRef.current = false;
@@ -1414,11 +1445,15 @@ export default function App() {
       setLbLoaded(false);
       setSentToday(0);
       setLiveProjectProgress({});
-      setGlobalChat([]);
+      setFriendships([]);
+      setFriendRequests([]);
+      setBlockedUids([]);
+      setBlockedProfiles({});
+      setBuddyStreaks([]);
+      setDmThreads([]);
       setDmMessages([]);
       setDmRecipient(null);
-      setRecentDms([]);
-      setSentDmContacts([]);
+      setSocialToasts([]);
       setDialog(null);
       setGiftModal(null);
       setProfileView(null);
@@ -1513,6 +1548,9 @@ export default function App() {
           walletRevRef.current = Number.isFinite(rawRev) ? Math.max(0, Math.floor(rawRev)) : 0;
           loaded.cash = capValue(w.cash, 1e13);
           loaded.gems = capValue(w.gems, 1e9);
+          if (w.buddyCoins !== undefined) {
+            loaded.buddyCoins = capBuddyCoins(w.buddyCoins);
+          }
           loaded.stk = cleanStickersMap(w.stk);
         } else {
           walletRevRef.current = 0;
@@ -1835,11 +1873,15 @@ export default function App() {
             if (!isOwnInFlightEcho) {
               const cash = capValue(w.cash, 1e13);
               const gems = capValue(w.gems, 1e9);
+              const buddyCoins =
+                w.buddyCoins !== undefined
+                  ? capBuddyCoins(w.buddyCoins)
+                  : capBuddyCoins(stateRef.current.buddyCoins);
               const stk = cleanStickersMap(w.stk);
-              const next: GameState = { ...stateRef.current, cash, gems, stk };
+              const next: GameState = { ...stateRef.current, cash, gems, buddyCoins, stk };
               stateRef.current = next;
               saveLocal(next);
-              setState((prev) => ({ ...prev, cash, gems, stk }));
+              setState((prev) => ({ ...prev, cash, gems, buddyCoins, stk }));
             }
           }
         },
@@ -1937,7 +1979,7 @@ export default function App() {
 
     // 6. Daily gift limit listener handled in dedicated dayKey effect below
 
-    // 7. Notifications listener
+    // 7. Notifications listener + Discord-style social popups
     unsubs.push(
       onSnapshot(
         queries.notifsQuery(uid),
@@ -1953,9 +1995,69 @@ export default function App() {
               from: String(x.from || ''),
               fromName: x.fromName ? String(x.fromName) : undefined,
               fromCc: x.fromCc ? String(x.fromCc) : undefined,
+              fromAvatarUrl: x.fromAvatarUrl ? String(x.fromAvatarUrl) : undefined,
+              linkTab: x.linkTab ? (String(x.linkTab) as TabId) : undefined,
+              linkSubTab: x.linkSubTab ? (String(x.linkSubTab) as PlayersSubTab) : undefined,
+              linkUid: x.linkUid ? String(x.linkUid) : undefined,
               ms: timestampToMs(x.createdAt),
             };
           });
+
+          if (!notifsInitializedRef.current) {
+            notifsInitializedRef.current = true;
+            for (const n of items) seenNotifIdsRef.current.add(n.id);
+          } else {
+            const freshSocial: SocialToastNotification[] = [];
+            for (const n of items) {
+              if (seenNotifIdsRef.current.has(n.id)) continue;
+              seenNotifIdsRef.current.add(n.id);
+              if (n.read) continue;
+              const isInActiveDm =
+                n.type === 'dm' &&
+                dmRecipientRef.current?.uid === n.from;
+              if (isInActiveDm) continue;
+              const title =
+                n.type === 'dm'
+                  ? n.fromName || 'Direct Message'
+                  : n.type === 'friend_request'
+                    ? 'Friend Request'
+                    : n.type === 'friend_accepted'
+                      ? 'Friend Accepted'
+                      : n.type === 'buddy_coin_reward'
+                        ? 'Buddy Coin Earned!'
+                        : n.type === 'streak_maintained'
+                          ? 'Buddy Streak Maintained'
+                          : n.type === 'streak_at_risk'
+                            ? 'Buddy Streak At Risk'
+                            : n.type === 'new_offer'
+                              ? 'New Gift Offer'
+                              : 'Update';
+              freshSocial.push({
+                id: n.id,
+                type: n.type,
+                title,
+                preview: n.text,
+                fromUid: n.from,
+                fromName: n.fromName || 'Player',
+                fromCc: n.fromCc,
+                fromAvatarUrl: n.fromAvatarUrl,
+                ms: n.ms || Date.now(),
+                unread: !n.read,
+                linkSubTab: n.linkSubTab,
+              });
+            }
+            if (freshSocial.length > 0) {
+              setSocialToasts((prev) => [...freshSocial, ...prev].slice(0, 4));
+              for (const st of freshSocial) {
+                const timerId = window.setTimeout(() => {
+                  socialToastTimersRef.current.delete(st.id);
+                  setSocialToasts((prev) => prev.filter((item) => item.id !== st.id));
+                }, 7000);
+                socialToastTimersRef.current.set(st.id, timerId);
+              }
+            }
+          }
+
           setNotifications((prev) => (areNotificationsEqual(prev, items) ? prev : items));
         },
         (err) => handleSnapshotError(`players/${uid}/notifications`, err),
@@ -2031,33 +2133,170 @@ export default function App() {
       ),
     );
 
-    // 9. Global chat listener
+    // 9. Friendships listener
     unsubs.push(
       onSnapshot(
-        queries.globalChatQuery(),
+        queries.friendshipsQuery(uid),
         (snap) => {
-          const msgs: ChatMessage[] = snap.docs
+          const list: FriendshipItem[] = snap.docs
             .map((d) => {
-              const x = d.data({ serverTimestamps: 'estimate' });
+              const x = d.data();
+              const users = Array.isArray(x.users) ? (x.users as string[]) : [];
+              const friendUid = users.find((u) => u && u !== uid) || '';
+              if (!friendUid) return null;
+              const profiles = (x.profiles && typeof x.profiles === 'object'
+                ? x.profiles
+                : {}) as Record<string, { username?: string; countryCode?: string; avatarUrl?: string }>;
+              const peerProf = profiles[friendUid] || {};
               return {
-                id: d.id,
-                uid: String(x.uid || ''),
-                name: String(x.name || ''),
-                cc: String(x.cc || ''),
-                rank: Number(x.rank) || 0,
-                cosFrame: sanitizeCosmeticIdField(x.cosFrame),
-                cosNameFx: sanitizeCosmeticIdField(x.cosNameFx),
-                cosBadge: sanitizeCosmeticIdField(x.cosBadge),
-                cosAnim: sanitizeCosmeticIdField(x.cosAnim),
-                eqStk: sanitizeCosmeticIdField(x.eqStk),
-                text: String(x.text || ''),
-                ms: timestampToMs(x.createdAt),
-              };
+                pairId: String(x.pairId || d.id),
+                friendUid,
+                friendName: String(peerProf.username || 'Player'),
+                friendCc: String(peerProf.countryCode || 'PK'),
+                friendAvatarUrl: typeof peerProf.avatarUrl === 'string' && peerProf.avatarUrl ? peerProf.avatarUrl : undefined,
+                createdMs: Number(x.createdMs) || timestampToMs(x.createdAt),
+              } as FriendshipItem;
             })
-            .reverse();
-          setGlobalChat((prev) => (areChatListsEqual(prev, msgs) ? prev : msgs));
+            .filter((item): item is FriendshipItem => item !== null)
+            .sort((a, b) => a.friendName.localeCompare(b.friendName));
+          setFriendships(list);
         },
-        (err) => handleSnapshotError('globalChat', err),
+        (err) => handleSnapshotError('friendships', err),
+      ),
+    );
+
+    // 10. Friend requests listener
+    unsubs.push(
+      onSnapshot(
+        queries.friendRequestsQuery(uid),
+        (snap) => {
+          const list: FriendRequestItem[] = snap.docs.map((d) => {
+            const x = d.data();
+            return {
+              id: d.id,
+              fromUid: String(x.fromUid || ''),
+              toUid: String(x.toUid || ''),
+              fromName: String(x.fromName || 'Player'),
+              fromCc: String(x.fromCc || 'PK'),
+              fromAvatarUrl: typeof x.fromAvatarUrl === 'string' && x.fromAvatarUrl ? x.fromAvatarUrl : undefined,
+              toName: String(x.toName || 'Player'),
+              toCc: String(x.toCc || 'PK'),
+              toAvatarUrl: typeof x.toAvatarUrl === 'string' && x.toAvatarUrl ? x.toAvatarUrl : undefined,
+              participants: Array.isArray(x.participants) ? (x.participants as string[]) : [],
+              status: (x.status as FriendRequestItem['status']) || 'pending',
+              createdMs: Number(x.createdMs) || 0,
+              updatedMs: Number(x.updatedMs) || 0,
+            };
+          });
+          setFriendRequests(list.sort((a, b) => b.updatedMs - a.updatedMs));
+        },
+        (err) => handleSnapshotError('friendRequests', err),
+      ),
+    );
+
+    // 11. Blocked players listener
+    unsubs.push(
+      onSnapshot(
+        queries.blockedQuery(uid),
+        (snap) => {
+          const ids: string[] = [];
+          const profMap: Record<string, PlayerProfile> = {};
+          for (const d of snap.docs) {
+            ids.push(d.id);
+            const x = d.data();
+            if (x.username) {
+              profMap[d.id] = {
+                id: d.id,
+                username: String(x.username || 'Player'),
+                usernameLower: String(x.username || 'player').toLowerCase(),
+                countryCode: String(x.countryCode || 'PK'),
+                countryName: String(x.countryName || ''),
+                gdp: 0,
+                cash: 0,
+                gems: 0,
+                level: 1,
+                rank: 1,
+                avatarUrl: typeof x.avatarUrl === 'string' ? x.avatarUrl : undefined,
+                stats: {
+                  buildings: 0,
+                  completedTrades: 0,
+                  tradesSent: 0,
+                  tradesReceived: 0,
+                  cashTraded: 0,
+                  gemsTraded: 0,
+                },
+              };
+            }
+          }
+          setBlockedUids(ids);
+          setBlockedProfiles(profMap);
+        },
+        (err) => handleSnapshotError(`players/${uid}/blocked`, err),
+      ),
+    );
+
+    // 12. Buddy streaks listener
+    unsubs.push(
+      onSnapshot(
+        queries.buddyStreaksQuery(uid),
+        (snap) => {
+          const list: BuddyStreakInfo[] = snap.docs.map((d) => {
+            const x = d.data();
+            const users = Array.isArray(x.users) && x.users.length >= 2
+              ? ([String(x.users[0]), String(x.users[1])] as [string, string])
+              : ([uid, ''] as [string, string]);
+            return {
+              pairId: String(x.pairId || d.id),
+              users,
+              streakCount: Math.max(0, Math.floor(Number(x.streakCount) || 0)),
+              lastCompletedDay: String(x.lastCompletedDay || ''),
+              dayActivityDay: String(x.dayActivityDay || ''),
+              sentTodayByUser: (x.sentTodayByUser && typeof x.sentTodayByUser === 'object'
+                ? x.sentTodayByUser
+                : {}) as Record<string, boolean>,
+              updatedMs: Number(x.updatedMs) || 0,
+            };
+          });
+          setBuddyStreaks(list);
+        },
+        (err) => handleSnapshotError('buddyStreaks', err),
+      ),
+    );
+
+    // 13. DM threads listener
+    unsubs.push(
+      onSnapshot(
+        queries.dmThreadsQuery(uid),
+        (snap) => {
+          const list: DmThreadSummary[] = snap.docs
+            .map((d) => {
+              const x = d.data();
+              const users = Array.isArray(x.users) ? (x.users as string[]) : [];
+              const otherUid = users.find((u) => u && u !== uid) || '';
+              if (!otherUid) return null;
+              const unreadBy = (x.unreadBy && typeof x.unreadBy === 'object'
+                ? x.unreadBy
+                : {}) as Record<string, unknown>;
+              const lastSenderUid = String(x.lastSenderUid || '');
+              return {
+                pairId: String(x.pairId || d.id),
+                otherUid,
+                otherName:
+                  lastSenderUid === otherUid && x.lastSenderName
+                    ? String(x.lastSenderName)
+                    : 'Friend',
+                otherCc: 'PK',
+                lastText: String(x.lastMessage || ''),
+                lastFrom: lastSenderUid,
+                lastMs: Number(x.lastMs) || timestampToMs(x.updatedAt),
+                unreadCount: Math.max(0, Math.floor(Number(unreadBy[uid]) || 0)),
+              } as DmThreadSummary;
+            })
+            .filter((item): item is DmThreadSummary => item !== null)
+            .sort((a, b) => b.lastMs - a.lastMs);
+          setDmThreads(list);
+        },
+        (err) => handleSnapshotError('dmThreads', err),
       ),
     );
 
@@ -2154,41 +2393,56 @@ export default function App() {
         const curRec = dmRecipientRef.current;
         const peerName = curRec?.name || 'Player';
         const peerCc = curRec?.cc || '';
-        const msgs = snap.docs
+        const msgs: DmMessageExtended[] = snap.docs
           .map((d) => {
             const x = d.data({ serverTimestamps: 'estimate' });
-            const isMe = x.from === uid;
+            const senderUid = String(x.from || '');
+            const isMe = senderUid === uid;
             return {
               id: d.id,
-              uid: String(x.from || ''),
-              name: isMe ? pubProfileRef.current?.username || 'You' : peerName,
-              cc: isMe ? stateRef.current.country[0] : peerCc,
-              rank: 0,
+              from: senderUid,
+              fromName: isMe ? pubProfileRef.current?.username || 'You' : String(x.fromName || peerName),
+              fromCc: isMe ? stateRef.current.country[0] : String(x.fromCc || peerCc),
+              fromAvatarUrl: typeof x.fromAvatarUrl === 'string' && x.fromAvatarUrl ? x.fromAvatarUrl : undefined,
+              to: String(x.to || (isMe ? dmUid : uid)),
               text: String(x.text || ''),
-              ms: timestampToMs(x.createdAt),
+              readBy: (x.readBy && typeof x.readBy === 'object' ? x.readBy : undefined) as Record<string, boolean> | undefined,
+              status: (x.status as DmMessageExtended['status']) || undefined,
+              ms: Number(x.ms) || timestampToMs(x.createdAt),
             };
           })
           .reverse();
-        setDmMessages((prev) => (areChatListsEqual(prev, msgs) ? prev : msgs));
+        setDmMessages((prev) => (areDmMessagesEqual(prev, msgs) ? prev : msgs));
       },
       (err) => handleSnapshotError(`dms/${dmUid}`, err),
     );
     return () => unsub();
   }, [uid, cloudReady, dmUid, handleSnapshotError]);
 
-  // Collect recent DM contacts from both incoming DM notifications and initiated DMs
+  // Sync Buddy Streaks & daily Buddy Coin reward when friends or streaks change
   useEffect(() => {
-    const map = new Map<string, DmRecipient>();
-    for (const c of sentDmContacts) {
-      if (c.uid && c.name) map.set(c.uid, c);
-    }
-    for (const n of notifications) {
-      if (n.type === 'dm' && n.from && n.fromName && !map.has(n.from)) {
-        map.set(n.from, { uid: n.from, name: n.fromName, cc: n.fromCc || '' });
+    if (!uid || !cloudReady || needsOnboarding || kicked || !isOnlineRef.current) return;
+    if (friendships.length === 0) return;
+    const key = `${uid}:${dayKeyFor(Date.now() + serverOffsetMs)}:${friendships.length}:${buddyStreaks.map((s) => `${s.pairId}:${s.lastCompletedDay}`).join(',')}`;
+    if (lastStreakCheckKeyRef.current === key) return;
+    lastStreakCheckKeyRef.current = key;
+    const friendIds = friendships.map((f) => f.friendUid);
+    void checkBuddyStreaksOnline(friendIds).then((res) => {
+      if (!res.usedServer || res.rejected) return;
+      if (typeof res.buddyCoins === 'number') {
+        const nextBc = capBuddyCoins(res.buddyCoins);
+        if (nextBc !== capBuddyCoins(stateRef.current.buddyCoins)) {
+          const patched = { ...stateRef.current, buddyCoins: nextBc };
+          stateRef.current = patched;
+          saveLocal(patched, uid);
+          setState((prev) => ({ ...prev, buddyCoins: nextBc }));
+        }
       }
-    }
-    setRecentDms(Array.from(map.values()));
-  }, [notifications, sentDmContacts]);
+      if (res.awardedToday) {
+        addToast('+1 Buddy Coin earned from today’s Buddy Streak!');
+      }
+    });
+  }, [uid, cloudReady, needsOnboarding, kicked, friendships, buddyStreaks, serverOffsetMs, saveLocal, addToast]);
 
   const tradeTier = useMemo(
     () => tierOfCompletedTrades(pubProfile?.stats?.completedTrades),
@@ -4905,10 +5159,10 @@ export default function App() {
         return;
       }
       const price = getSubscriptionPrice(stateRef.current, subDef, nowSrv);
-      const currentCash = Number.isFinite(stateRef.current.cash)
-        ? Math.max(0, Math.floor(stateRef.current.cash))
+      const currentBuddyCoins = Number.isFinite(stateRef.current.buddyCoins)
+        ? Math.max(0, Math.round((stateRef.current.buddyCoins || 0) * 10) / 10)
         : 0;
-      const afterCash = Math.max(0, currentCash - price.finalCost);
+      const afterBuddyCoins = Math.max(0, Math.round((currentBuddyCoins - price.finalCost) * 10) / 10);
       const anchorRect = e.currentTarget.getBoundingClientRect();
       const isUpgrade = Boolean(getActiveSubscription(stateRef.current, nowSrv));
 
@@ -4920,10 +5174,10 @@ export default function App() {
             <p>
               Duration: <b>{subDef.durationLabel}</b>
             </p>
-            <p style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, fontSize: 16, color: '#ffe082' }}>
+            <p style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, fontSize: 16, color: '#2dd4bf' }}>
               <span>Price:</span>
-              <CashCoinIcon size={16} />
-              <b>{formatNumber(price.finalCost)} Coins</b>
+              <BuddyCoinIcon size={16} />
+              <b>{formatBuddyCoins(price.finalCost)} Buddy Coins</b>
               {price.promoActive && (
                 <span className="dim" style={{ fontSize: 12 }}>
                   (−{price.discountPct}% Weekly Deal)
@@ -4931,15 +5185,15 @@ export default function App() {
               )}
             </p>
             <p className="dim" style={{ fontSize: 13 }}>
-              Balance: {formatNumber(currentCash)} → {formatNumber(afterCash)} Coins
+              Balance: {formatBuddyCoins(currentBuddyCoins)} → {formatBuddyCoins(afterBuddyCoins)} Buddy Coins
             </p>
           </div>
         ),
         actions: [
           {
-            label: `Confirm (${formatCoinsCompact(price.finalCost)} Coins)`,
+            label: `Confirm (${formatBuddyCoins(price.finalCost)} Buddy Coins)`,
             variant: 'gold',
-              onClick: () => {
+            onClick: () => {
               if (confirmed || subBuyBusyRef.current) return;
               confirmed = true;
               subBuyBusyRef.current = true;
@@ -4957,17 +5211,17 @@ export default function App() {
               triggerBuzz(20, !!res.state.set.vib);
               const paidCost = res.paidCost ?? price.finalCost;
               spawnFloat(
-                `−${formatCoinsCompact(paidCost)} Coins`,
+                `−${formatBuddyCoins(paidCost)} Buddy Coins`,
                 anchorRect.left + anchorRect.width / 2,
                 anchorRect.top,
-                '#ffc23d',
+                '#2dd4bf',
               );
               setState((prev) => {
                 const recheck = applyBuySubscription(prev, subDef, execNow);
                 return recheck.ok ? recheck.state : prev;
               });
               addToast(
-                `${subDef.n} (${subDef.durationLabel}) activated for ${formatCoinsCompact(paidCost)} Coins!`,
+                `${subDef.n} (${subDef.durationLabel}) activated for ${formatBuddyCoins(paidCost)} Buddy Coins!`,
               );
               const currentUid = uidRef.current;
               const capturedSeq = authSeqRef.current;
@@ -4995,6 +5249,9 @@ export default function App() {
                         ...stateRef.current,
                         ...(typeof srv.nextCash === 'number' ? { cash: capValue(srv.nextCash, 1e13) } : {}),
                         ...(typeof srv.nextGems === 'number' ? { gems: capValue(srv.nextGems, 1e9) } : {}),
+                        ...(typeof srv.nextBuddyCoins === 'number'
+                          ? { buddyCoins: capBuddyCoins(srv.nextBuddyCoins) }
+                          : {}),
                         ...(srv.nextSub ? { sub: srv.nextSub } : {}),
                       };
                       stateRef.current = patched;
@@ -5003,6 +5260,9 @@ export default function App() {
                         ...prev,
                         ...(typeof srv.nextCash === 'number' ? { cash: capValue(srv.nextCash, 1e13) } : {}),
                         ...(typeof srv.nextGems === 'number' ? { gems: capValue(srv.nextGems, 1e9) } : {}),
+                        ...(typeof srv.nextBuddyCoins === 'number'
+                          ? { buddyCoins: capBuddyCoins(srv.nextBuddyCoins) }
+                          : {}),
                         ...(srv.nextSub ? { sub: srv.nextSub } : {}),
                       }));
                       const nowAfter = Date.now() + serverOffsetMsRef.current;
@@ -5048,6 +5308,175 @@ export default function App() {
                 pendingDirtyRef.current = true;
                 scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
                 subBuyBusyRef.current = false;
+              }
+            },
+          },
+          {
+            label: 'Cancel',
+            onClick: () => setDialog(null),
+          },
+        ],
+      });
+    },
+    [
+      addToast,
+      getWriteQueue,
+      isGameplayBlocked,
+      loadCloudSession,
+      performCloudSync,
+      refreshCloudStatus,
+      saveLocal,
+      scheduleCloudSync,
+      spawnFloat,
+    ],
+  );
+
+  const handleBuyQueueSubscription = useCallback(
+    (tierId: QueueSubscriptionTierId, e: React.MouseEvent<HTMLButtonElement>) => {
+      if (isGameplayBlocked() || queueSubBuyBusyRef.current) return;
+      const qDef = QUEUE_SUBSCRIPTIONS.find((x) => x.id === tierId);
+      if (!qDef) return;
+      const nowSrv = Date.now() + serverOffsetMsRef.current;
+      const preCheck = canBuyQueueSubscription(stateRef.current, qDef, nowSrv);
+      if (!preCheck.ok) {
+        addToast(preCheck.reason || 'Unable to unlock Construction Queue Pass');
+        return;
+      }
+      const currentGems = Number.isFinite(stateRef.current.gems)
+        ? Math.max(0, Math.floor(stateRef.current.gems))
+        : 0;
+      const afterGems = Math.max(0, currentGems - qDef.cost);
+      const anchorRect = e.currentTarget.getBoundingClientRect();
+      const isUpgrade = Boolean(getActiveQueueSubscription(stateRef.current, nowSrv));
+
+      let confirmed = false;
+      setDialog({
+        title: `${isUpgrade ? 'Upgrade to' : 'Unlock'} ${qDef.n}`,
+        body: (
+          <div>
+            <p>
+              Capacity: <b>{5 + qDef.slotsBonus} simultaneous build slots</b> ({qDef.durationLabel})
+            </p>
+            <p style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, fontSize: 16, color: '#38bdf8' }}>
+              <span>Price:</span>
+              <GemDiamondIcon size={16} />
+              <b>{formatNumber(qDef.cost)} Diamonds</b>
+            </p>
+            <p className="dim" style={{ fontSize: 13 }}>
+              Balance: {formatNumber(currentGems)} → {formatNumber(afterGems)} Diamonds
+            </p>
+          </div>
+        ),
+        actions: [
+          {
+            label: `Unlock (${formatNumber(qDef.cost)} Diamonds)`,
+            variant: 'gold',
+            onClick: () => {
+              if (confirmed || queueSubBuyBusyRef.current) return;
+              confirmed = true;
+              queueSubBuyBusyRef.current = true;
+              setDialog(null);
+              const execNow = Date.now() + serverOffsetMsRef.current;
+              const res = applyBuyQueueSubscription(stateRef.current, qDef, execNow);
+              if (!res.ok) {
+                if (res.reason) addToast(res.reason);
+                queueSubBuyBusyRef.current = false;
+                return;
+              }
+              stateRef.current = res.state;
+              saveLocal(res.state);
+              playSfx('win', !!res.state.set.sfx);
+              triggerBuzz(20, !!res.state.set.vib);
+              spawnFloat(
+                `−${formatNumber(qDef.cost)} Diamonds`,
+                anchorRect.left + anchorRect.width / 2,
+                anchorRect.top,
+                '#38bdf8',
+              );
+              setState((prev) => {
+                const recheck = applyBuyQueueSubscription(prev, qDef, execNow);
+                return recheck.ok ? recheck.state : prev;
+              });
+              addToast(
+                `${qDef.n} activated! Build queue expanded to ${5 + qDef.slotsBonus} slots.`,
+              );
+              const currentUid = uidRef.current;
+              const capturedSeq = authSeqRef.current;
+              if (currentUid && cloudReadyRef.current && isOnlineRef.current) {
+                mutationSeqRef.current += 1;
+                pendingDirtyRef.current = true;
+                refreshCloudStatus();
+                void getWriteQueue(currentUid, capturedSeq)
+                  .enqueue(async () => {
+                    if (!isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
+                      return 'aborted' as const;
+                    }
+                    const srv = await purchaseQueueSubscriptionOnline({
+                      tierId: qDef.id,
+                      sid: sidRef.current,
+                    });
+                    if (!isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
+                      return 'aborted' as const;
+                    }
+                    if (srv.usedServer && !srv.rejected) {
+                      if (typeof srv.walletRev === 'number') {
+                        walletRevRef.current = Math.max(walletRevRef.current, srv.walletRev);
+                      }
+                      const patched: GameState = {
+                        ...stateRef.current,
+                        ...(typeof srv.nextGems === 'number' ? { gems: capValue(srv.nextGems, 1e9) } : {}),
+                        ...(srv.nextQueueSub ? { queueSub: srv.nextQueueSub } : {}),
+                      };
+                      stateRef.current = patched;
+                      saveLocal(patched, currentUid);
+                      setState((prev) => ({
+                        ...prev,
+                        ...(typeof srv.nextGems === 'number' ? { gems: capValue(srv.nextGems, 1e9) } : {}),
+                        ...(srv.nextQueueSub ? { queueSub: srv.nextQueueSub } : {}),
+                      }));
+                      const nowAfter = Date.now() + serverOffsetMsRef.current;
+                      lastSyncedAtRef.current = Date.now();
+                      lastSavedSaveHashRef.current = buildMeaningfulSaveFingerprint(stateRef.current, nowAfter);
+                      lastPubMetricsHashRef.current = buildPublicMetricsFingerprint(
+                        stateRef.current,
+                        pubProfileRef.current?.stats,
+                        completedTradesRef.current,
+                        nowAfter,
+                      );
+                      pendingDirtyRef.current = false;
+                      refreshCloudStatus();
+                      return 'server-ok' as const;
+                    }
+                    if (srv.usedServer && srv.rejected) {
+                      addToast(srv.error || 'Queue Pass purchase rejected by server.');
+                      if (userRef.current) {
+                        void loadCloudSession(userRef.current, authSeqRef.current);
+                      }
+                      return 'rejected' as const;
+                    }
+                    return 'fallback' as const;
+                  })
+                  .then((outcome) => {
+                    if (
+                      outcome === 'fallback' &&
+                      isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)
+                    ) {
+                      void performCloudSync(true);
+                    }
+                  })
+                  .catch(() => {
+                    if (isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
+                      void performCloudSync(true);
+                    }
+                  })
+                  .finally(() => {
+                    queueSubBuyBusyRef.current = false;
+                  });
+              } else {
+                mutationSeqRef.current += 1;
+                pendingDirtyRef.current = true;
+                scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
+                queueSubBuyBusyRef.current = false;
               }
             },
           },
@@ -5472,9 +5901,11 @@ export default function App() {
     const liveSubTier = activeSub ? activeSub.def.id : '';
     const liveSubExp = activeSub ? activeSub.exp : 0;
 
+    const boundedLevel = getPlayerLevelInfo(cur).level;
     if (uidRef.current && pubProfileRef.current) {
       setProfileView({
         ...pubProfileRef.current,
+        level: boundedLevel,
         subTier: liveSubTier,
         subExp: liveSubExp,
       });
@@ -5488,7 +5919,7 @@ export default function App() {
         gdp: calculateGdp(cur),
         cash: cur.cash,
         gems: cur.gems,
-        level: playerLevel(cur),
+        level: boundedLevel,
         rank: cur.rank,
         eqStk: cur.eqStk || '',
         subTier: liveSubTier,
@@ -5577,9 +6008,12 @@ export default function App() {
     setShopSubTab('diamond');
     setTab('shop');
   }, []);
-  const handleOpenSubscriptions = useCallback(() => {
+  const handleOpenQueueStore = useCallback(() => {
     setShopSubTab('sub');
     setTab('shop');
+    window.setTimeout(() => {
+      document.getElementById('queue-passes')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 80);
   }, []);
   const handleOpenWhatsNew = useCallback(() => {
     setSettingsOpen(false);
@@ -5672,68 +6106,133 @@ export default function App() {
     (targetUid: string) => void openGiftComposer(targetUid),
     [openGiftComposer],
   );
-  const handleOpenDm = useCallback((targetUid: string, name: string, cc: string) => {
-    const rec = { uid: targetUid, name, cc };
-    setSentDmContacts((prev) => (prev.some((x) => x.uid === targetUid) ? prev : [rec, ...prev]));
-    setDmRecipient(rec);
-    setPlayersSubTab('dm');
-  }, []);
+  const handleOpenDm = useCallback(
+    (targetUid: string, name: string, cc: string, avatarUrl?: string) => {
+      const rec: DmRecipient = { uid: targetUid, name, cc, avatarUrl };
+      setDmRecipient(rec);
+      setTab('rivals');
+      setPlayersSubTab('dm');
+    },
+    [],
+  );
   const handleBackDm = useCallback(() => setDmRecipient(null), []);
-  const handleSendGlobalChat = useCallback(
-    async (text: string) => {
-      const currentUid = uidRef.current;
-      const profile = pubProfileRef.current;
-      const cur = stateRef.current;
-      if (!currentUid || !profile) return false;
-      const eq = getEquippedCosmetics(cur);
-      try {
-        await sendGlobalChatMessage({
-          uid: currentUid,
-          username: profile.username,
-          countryCode: cur.country[0],
-          rank: cur.rank,
-          text,
-          cosFrame: eq.frame,
-          cosNameFx: eq.nameEffect,
-          cosBadge: eq.badge,
-          cosAnim: eq.anim,
-          eqStk: cur.eqStk || '',
-        });
+  const handleMarkDmRead = useCallback((targetUid: string) => {
+    if (!uidRef.current || !targetUid) return;
+    void markDmThreadReadOnline(targetUid);
+  }, []);
+  const handleSendFriendRequest = useCallback(
+    async (targetUid: string): Promise<boolean> => {
+      if (!uidRef.current) return false;
+      const res = await sendFriendRequestActionOnline({ action: 'send', targetUid });
+      if (res.usedServer && !res.rejected) {
+        if (res.autoAccepted) {
+          addToast('Friend request accepted! You are now friends.');
+        } else if (res.status === 'already_friends') {
+          addToast('You are already friends.');
+        } else {
+          addToast('Friend request sent!');
+        }
         return true;
-      } catch (err) {
-        recordFirestoreError(err, OperationType.CREATE, 'globalChat');
-        addToast(formatFirebaseError(err));
-        return false;
       }
+      addToast((res.usedServer && res.error) || 'Could not send friend request.');
+      return false;
+    },
+    [addToast],
+  );
+  const handleRespondFriendRequest = useCallback(
+    async (requestId: string, action: 'accept' | 'reject' | 'cancel'): Promise<boolean> => {
+      if (!uidRef.current) return false;
+      const res = await sendFriendRequestActionOnline({ action, requestId });
+      if (res.usedServer && !res.rejected) {
+        addToast(
+          action === 'accept'
+            ? 'Friend request accepted!'
+            : action === 'reject'
+              ? 'Friend request declined.'
+              : 'Friend request cancelled.',
+        );
+        return true;
+      }
+      addToast((res.usedServer && res.error) || 'Could not update friend request.');
+      return false;
+    },
+    [addToast],
+  );
+  const handleRemoveFriend = useCallback(
+    async (targetUid: string): Promise<boolean> => {
+      if (!uidRef.current) return false;
+      const res = await removeFriendOnline(targetUid);
+      if (res.usedServer && !res.rejected) {
+        if (dmRecipientRef.current?.uid === targetUid) {
+          setDmRecipient(null);
+        }
+        addToast('Friend removed.');
+        return true;
+      }
+      addToast((res.usedServer && res.error) || 'Could not remove friend.');
+      return false;
+    },
+    [addToast],
+  );
+  const handleBlockPlayer = useCallback(
+    async (targetUid: string, action: 'block' | 'unblock'): Promise<boolean> => {
+      if (!uidRef.current) return false;
+      const res = await blockPlayerOnline(targetUid, action);
+      if (res.usedServer && !res.rejected) {
+        if (action === 'block' && dmRecipientRef.current?.uid === targetUid) {
+          setDmRecipient(null);
+        }
+        addToast(action === 'block' ? 'Player blocked.' : 'Player unblocked.');
+        return true;
+      }
+      addToast((res.usedServer && res.error) || 'Could not update block status.');
+      return false;
+    },
+    [addToast],
+  );
+  const handleReportPlayer = useCallback(
+    async (targetUid: string, reason: string, details?: string): Promise<boolean> => {
+      if (!uidRef.current) return false;
+      const res = await reportPlayerOnline({ targetUid, reason, details });
+      if (res.usedServer && !res.rejected) {
+        addToast('Report submitted. Thank you for keeping the community safe.');
+        return true;
+      }
+      addToast((res.usedServer && res.error) || 'Could not submit report.');
+      return false;
     },
     [addToast],
   );
   const handleSendDm = useCallback(
     async (text: string) => {
       const currentUid = uidRef.current;
-      const profile = pubProfileRef.current;
-      const cur = stateRef.current;
-      if (!currentUid || !profile || !dmRecipient) return false;
-      try {
-        await sendDirectMessage({
-          fromUid: currentUid,
-          fromName: profile.username,
-          fromCc: cur.country[0],
-          toUid: dmRecipient.uid,
-          text,
-          notify: true,
-        });
-        setSentDmContacts((prev) =>
-          prev.some((x) => x.uid === dmRecipient.uid) ? prev : [dmRecipient, ...prev],
-        );
+      const curRec = dmRecipientRef.current;
+      if (!currentUid || !curRec) return false;
+      const clientMsgId = `m_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      const res = await sendDirectMessageOnline({
+        toUid: curRec.uid,
+        text,
+        clientMsgId,
+      });
+      if (res.usedServer && !res.rejected) {
+        if (typeof res.nextBuddyCoins === 'number') {
+          const nextBc = capBuddyCoins(res.nextBuddyCoins);
+          const patched = { ...stateRef.current, buddyCoins: nextBc };
+          stateRef.current = patched;
+          saveLocal(patched, currentUid);
+          setState((prev) => ({ ...prev, buddyCoins: nextBc }));
+        }
+        if (res.buddyCoinAwardedToSender) {
+          addToast('🔥 Mutual Buddy Streak! +1 Buddy Coin awarded.');
+        } else if (res.streakMaintainedNow && res.streak) {
+          addToast(`🔥 ${res.streak.streakCount}-day Buddy Streak maintained!`);
+        }
         return true;
-      } catch (err) {
-        recordFirestoreError(err, OperationType.CREATE, `dms/${dmRecipient.uid}`);
-        addToast(formatFirebaseError(err));
-        return false;
       }
+      addToast((res.usedServer && res.error) || 'Message could not be sent.');
+      return false;
     },
-    [addToast, dmRecipient],
+    [addToast, saveLocal],
   );
   const handleOpenGiftCompose = useCallback(
     (target: PlayerProfile) => setGiftModal({ mode: 'compose', target, trade: null }),
@@ -5884,22 +6383,78 @@ export default function App() {
   const handleSelectNotification = useCallback((n: NotificationItem) => {
     setNotifsOpen(false);
     if (n.type === 'dm' && n.from) {
-      setDmRecipient({ uid: n.from, name: n.fromName || 'Player', cc: n.fromCc || '' });
+      setDmRecipient({
+        uid: n.from,
+        name: n.fromName || 'Player',
+        cc: n.fromCc || '',
+        avatarUrl: n.fromAvatarUrl,
+      });
       setTab('rivals');
       setPlayersSubTab('dm');
+    } else if (
+      n.type === 'friend_request' ||
+      n.type === 'friend_accepted' ||
+      n.type === 'streak_maintained' ||
+      n.type === 'streak_at_risk' ||
+      n.type === 'buddy_coin_reward'
+    ) {
+      setTab('rivals');
+      setPlayersSubTab(n.linkSubTab || 'friends');
     } else {
       setTab('trade');
       setGiftsSubTab(n.type === 'new_offer' ? 'in' : 'hist');
     }
   }, []);
+  const handleDismissSocialToast = useCallback((id: string) => {
+    const timer = socialToastTimersRef.current.get(id);
+    if (timer) {
+      window.clearTimeout(timer);
+      socialToastTimersRef.current.delete(id);
+    }
+    setSocialToasts((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+  const handleSelectSocialToast = useCallback(
+    (toast: SocialToastNotification) => {
+      handleDismissSocialToast(toast.id);
+      const currentUid = uidRef.current;
+      if (currentUid && !markingNotifIdsRef.current.has(toast.id)) {
+        markingNotifIdsRef.current.add(toast.id);
+        void markNotificationsRead(currentUid, [toast.id])
+          .catch(() => null)
+          .finally(() => markingNotifIdsRef.current.delete(toast.id));
+      }
+      if (toast.type === 'dm' && toast.fromUid) {
+        setDmRecipient({
+          uid: toast.fromUid,
+          name: toast.fromName || 'Player',
+          cc: toast.fromCc || '',
+          avatarUrl: toast.fromAvatarUrl,
+        });
+        setTab('rivals');
+        setPlayersSubTab('dm');
+      } else if (
+        toast.type === 'friend_request' ||
+        toast.type === 'friend_accepted' ||
+        toast.type === 'streak_maintained' ||
+        toast.type === 'streak_at_risk' ||
+        toast.type === 'buddy_coin_reward'
+      ) {
+        setTab('rivals');
+        setPlayersSubTab(toast.linkSubTab || 'friends');
+      } else {
+        setTab('trade');
+        setGiftsSubTab(toast.type === 'new_offer' ? 'in' : 'hist');
+      }
+    },
+    [handleDismissSocialToast],
+  );
   const handleGiftFromProfile = useCallback((p: PlayerProfile) => {
     setProfileView(null);
     setGiftModal({ mode: 'compose', target: p, trade: null });
   }, []);
   const handleMessageFromProfile = useCallback((p: PlayerProfile) => {
     setProfileView(null);
-    const rec = { uid: p.id, name: p.username, cc: p.countryCode };
-    setSentDmContacts((prev) => (prev.some((x) => x.uid === rec.uid) ? prev : [rec, ...prev]));
+    const rec: DmRecipient = { uid: p.id, name: p.username, cc: p.countryCode, avatarUrl: p.avatarUrl };
     setDmRecipient(rec);
     setTab('rivals');
     setPlayersSubTab('dm');
@@ -6230,6 +6785,7 @@ export default function App() {
               uid={uid}
               pubProfile={pubProfile}
               leaderboard={leaderboard}
+              friendUids={friendships.map((f) => f.friendUid)}
               rankPosition={rankPosition}
               serverOffsetMs={serverOffsetMs}
               heroSlot={
@@ -6322,7 +6878,7 @@ export default function App() {
                   onUpgradeBuilding={handleUpgradeBuilding}
                   onDemolishBuilding={handleDemolishBuilding}
                   onFocusBuilding={handleFocusBuilding}
-                  onOpenSubscriptions={handleOpenSubscriptions}
+                  onOpenQueueStore={handleOpenQueueStore}
                 />
               )}
               {tab === 'gov' && (
@@ -6413,18 +6969,28 @@ export default function App() {
                     leaderboard={leaderboard}
                     lbLoaded={lbLoaded}
                     serverOffsetMs={serverOffsetMs}
-                    globalChat={globalChat}
+                    friendships={friendships}
+                    friendRequests={friendRequests}
+                    blockedUids={blockedUids}
+                    blockedProfiles={blockedProfiles}
+                    buddyStreaks={buddyStreaks}
+                    dmThreads={dmThreads}
                     dmMessages={dmMessages}
                     dmRecipient={dmRecipient}
-                    recentDms={recentDms}
                     onChangeSubTab={setPlayersSubTab}
                     onOpenLogin={handleOpenLoginGate}
                     onOpenProfile={handleOpenPlayerProfileCb}
                     onStartGift={handleStartGiftCb}
                     onOpenDm={handleOpenDm}
                     onBackDm={handleBackDm}
-                    onSendGlobalChat={handleSendGlobalChat}
                     onSendDm={handleSendDm}
+                    onMarkDmRead={handleMarkDmRead}
+                    onSearchPlayers={handleSearchPlayers}
+                    onSendFriendRequest={handleSendFriendRequest}
+                    onRespondFriendRequest={handleRespondFriendRequest}
+                    onRemoveFriend={handleRemoveFriend}
+                    onBlockPlayer={handleBlockPlayer}
+                    onReportPlayer={handleReportPlayer}
                   />
                 </Suspense>
               )}
@@ -6526,6 +7092,8 @@ export default function App() {
                 >
                   <ShopTab
                     state={state}
+                    uid={uid}
+                    avatarUrl={ownAvatarUrl || pubProfile?.avatarUrl || undefined}
                     subTab={shopSubTab}
                     dayKey={dayKey}
                     serverOffsetMs={serverOffsetMs}
@@ -6535,6 +7103,7 @@ export default function App() {
                     onChangeSubTab={setShopSubTab}
                     onBuyRank={handleBuyRank}
                     onBuySubscription={handleBuySubscription}
+                    onBuyQueueSubscription={handleBuyQueueSubscription}
                     onClaimSubDaily={handleClaimSubDaily}
                     onBuyBooster={handleBuyBooster}
                     onTogglePreviewCosmetic={handleTogglePreviewCosmetic}
@@ -6614,10 +7183,17 @@ export default function App() {
         ownCosmetics={equippedCosmetics}
         ownEqStk={state.eqStk || ''}
         animationsEnabled={Boolean(state.set.anim)}
+        isFriend={Boolean(profileView && friendships.some((f) => f.friendUid === profileView.id))}
+        isBlocked={Boolean(profileView && blockedUids.includes(profileView.id))}
         onClose={handleCloseProfile}
         onOpenAvatarEditor={handleOpenAvatarEditor}
         onGift={handleGiftFromProfile}
         onMessage={handleMessageFromProfile}
+        onAddFriend={(p) => void handleSendFriendRequest(p.id)}
+        onBlockPlayer={(p) =>
+          void handleBlockPlayer(p.id, blockedUids.includes(p.id) ? 'unblock' : 'block')
+        }
+        onReportPlayer={(p) => void handleReportPlayer(p.id, 'Reported from profile')}
         onSignOut={handleSignOutCb}
       />
 
@@ -6707,6 +7283,9 @@ export default function App() {
                 ...merged,
                 cash: res.wallet.cash,
                 gems: res.wallet.gems,
+                ...(res.wallet.buddyCoins !== undefined
+                  ? { buddyCoins: capBuddyCoins(res.wallet.buddyCoins) }
+                  : {}),
                 stk: res.wallet.stk,
               };
             }
@@ -6749,6 +7328,15 @@ export default function App() {
             myCountryCode={state.country[0]}
             target={giftModal.target}
             trade={giftModal.trade}
+            peerAvatarUrl={
+              giftModal.trade
+                ? leaderboard.find(
+                    (p) =>
+                      p.id ===
+                      (giftModal.trade?.from === uid ? giftModal.trade?.to : giftModal.trade?.from),
+                  )?.avatarUrl
+                : undefined
+            }
             serverOffsetMs={serverOffsetMs}
             onClose={handleCloseGiftModal}
             onSendGift={async (payload) => {
@@ -6801,6 +7389,11 @@ export default function App() {
         </Suspense>
       )}
 
+      <SocialToastStack
+        toasts={socialToasts}
+        onSelectToast={handleSelectSocialToast}
+        onDismiss={handleDismissSocialToast}
+      />
       <DialogModal dialog={dialog} onClose={handleCloseDialog} />
       <UnlockCelebrationModal
         info={unlockModal}

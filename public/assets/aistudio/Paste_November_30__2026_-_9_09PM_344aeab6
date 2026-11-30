@@ -1,0 +1,971 @@
+# COUNTRY ECONOMY TYCOON — UPDATE 2.1
+# COMPLETE GAME AUDIT, BUG FIXES, SUBSCRIPTION CURRENCY UPDATE, PROFILE & STORE FIXES
+
+## 1. PROJECT INSTRUCTIONS — READ FIRST
+
+Update the existing Country Economy Tycoon game.
+
+This is an update to an existing game, NOT a request to create a new game.
+
+Before changing anything:
+- Analyze the complete existing project.
+- Understand its frontend, backend, database, APIs, authentication, and game logic.
+- Identify all existing features and dependencies.
+- Inspect the current subscription, currency, building, profile, store, and social systems.
+- Find the root causes of existing bugs.
+- Prepare safe changes that do not destroy existing functionality.
+
+**Do not rebuild the game from scratch. Do not remove working features. Do not reset the database.**
+
+Preserve all existing player accounts, balances, buildings, construction progress, XP, levels, friends, messages, profile pictures, subscriptions, inventory, and leaderboard data.
+
+---
+
+# 2. COMPLETE GAME BUG AUDIT & FIXES
+
+Perform a complete audit of the entire game, not just the newly updated features.
+
+Find and fix:
+- React errors.
+- JavaScript errors.
+- Backend errors.
+- API failures.
+- Database query errors.
+- Incorrect calculations.
+- Broken buttons.
+- Broken navigation.
+- Incorrect UI states.
+- Missing player information.
+- Incorrect currency balances.
+- Duplicate transactions.
+- Infinite loading.
+- Unresponsive screens.
+- Incorrect timers.
+- Construction bugs.
+- Store purchase bugs.
+- Profile bugs.
+- Leaderboard bugs.
+- Subscription bugs.
+- Data synchronization problems.
+- Mobile responsiveness problems.
+
+Investigate actual root causes.
+
+Do not hide errors using empty catch blocks, fake fallback data, or superficial UI changes.
+
+Fix the underlying logic.
+
+---
+
+# 3. PERFORMANCE, LAG & OPTIMIZATION
+
+Optimize the entire game for smooth performance.
+
+Audit:
+- React component rendering.
+- Unnecessary re-renders.
+- Large component trees.
+- API request frequency.
+- Database query efficiency.
+- Repeated polling.
+- Realtime subscriptions.
+- Memory usage.
+- Image loading.
+- Profile picture caching.
+- Leaderboard loading.
+- Construction queue timers.
+- Store loading.
+- Background calculations.
+- Unnecessary event listeners.
+- Duplicate network requests.
+
+Requirements:
+- Smooth mobile gameplay.
+- Fast page transitions.
+- Efficient data fetching.
+- Proper caching and invalidation.
+- Lazy loading where appropriate.
+- Pagination or virtualization for large lists.
+- Cleanup of timers and listeners.
+- No unnecessary full-page refreshes.
+- No excessive backend requests.
+
+Do not sacrifice game accuracy or realtime functionality for performance.
+
+---
+
+# 4. EXPLOIT, LOOPHOLE & SECURITY AUDIT
+
+Inspect the complete game for exploits and loopholes.
+
+Check for:
+- Client-side currency manipulation.
+- Fake purchase requests.
+- Building cost manipulation.
+- Income manipulation.
+- XP and level manipulation.
+- Subscription manipulation.
+- Construction queue manipulation.
+- Duplicate reward claims.
+- Duplicate purchases.
+- Replay attacks.
+- Race conditions.
+- Unauthorized database access.
+- Player data exposure.
+- Authentication bypass.
+- API abuse.
+- Invalid ownership checks.
+
+All important game operations must be validated by the backend.
+
+The client must never be trusted for:
+- Currency balances.
+- Purchase prices.
+- Construction costs.
+- Income calculations.
+- Rewards.
+- XP.
+- Levels.
+- Subscription status.
+- Queue capacity.
+- Transaction results.
+
+Use server-authoritative calculations, authentication, authorization, rate limits, atomic transactions, and idempotency where appropriate.
+
+---
+
+# 5. CURRENCY ARCHITECTURE — THREE SEPARATE CURRENCIES
+
+The game has three separate currencies with different purposes.
+
+| Currency | Purpose |
+|---|---|
+| Sovereign Coins | Main game economy, building, repairs, income and normal game activities |
+| Buddy Coins | Premium Benefits subscriptions |
+| Diamonds | Construction Queue subscriptions and existing Diamond Store purchases |
+
+Never mix these currencies.
+
+Do not convert prices automatically.
+
+Do not introduce new payment currencies.
+
+## Buddy Coin earning
+
+Players earn Buddy Coins through qualifying Friends Buddy Streak activity.
+
+**Reward: +1 Buddy Coin per eligible player per day.**
+
+Rules:
+- Both friends must send at least one qualifying private message to each other within the same server-defined daily window.
+- Both players must complete their part.
+- Each eligible player can receive only one daily Buddy Coin reward.
+- Additional messages do not grant additional rewards.
+- Multiple friends cannot multiply the daily reward.
+- One-sided messaging does not qualify.
+- Self-messaging does not qualify.
+- Validate eligibility on the backend.
+- Use server timestamps, not device clocks.
+- Prevent duplicate reward transactions.
+
+Buddy Coins must be earned through this reward system, not directly purchased using Sovereign Coins or Diamonds.
+
+---
+
+# 6. PREMIUM BENEFITS SUBSCRIPTION — BUDDY COINS
+
+## Critical currency correction
+
+The existing Premium Benefits subscription system must now use **Buddy Coins instead of Sovereign Coins**.
+
+Do not remove the Premium Benefits feature.
+
+Keep its existing functionality, plan durations, benefits, daily rewards, active subscription information, and leaderboard crests.
+
+Only change its payment currency and prices according to this specification.
+
+## Basic Plan
+
+- Price: **2 Buddy Coins**
+- Duration: 2 Hours
+- +4% Tax & Economy Income
+- -3% Build & Repair Costs
+- 25K Sovereign Coins Stipend
+- 2 Hours Leaderboard Crest
+
+## Pro Plan
+
+- Price: **5 Buddy Coins**
+- Duration: 3 Days
+- +8% Tax & Economy Income
+- -6% Build & Repair Costs
+- 150K Sovereign Coins + 1 Diamond per day
+- 3 Days Leaderboard Crest
+
+## Ultimate Plan
+
+- Price: **12 Buddy Coins**
+- Duration: 7 Days
+- +12% Tax & Economy Income
+- -10% Build & Repair Costs
+- 750K Sovereign Coins + 2 Diamonds per day
+- 7 Days Leaderboard Crest
+
+## Premium Benefits interface
+
+Heading:
+
+**Unlock Premium Benefits**
+
+Description:
+
+Get the most out of your game with Buddy Coin subscriptions!
+
+Display:
+- Current Buddy Coin balance.
+- Basic Plan.
+- Pro Plan.
+- Ultimate Plan.
+- Plan duration.
+- Buddy Coin price.
+- All benefits.
+- Active subscription.
+- Remaining time.
+- Daily reward claim status.
+- Purchase history where supported.
+
+Example balance:
+
+**Your Balance: 15 Buddy Coins**
+
+Purchase prices:
+- Basic: 2 Buddy Coins.
+- Pro: 5 Buddy Coins.
+- Ultimate: 12 Buddy Coins.
+
+### Weekly Flash Deal
+
+Keep the existing Weekly Flash Deal presentation if supported by the current game.
+
+- 15% OFF.
+- Weekly offer countdown.
+- Offer applies to the Ultimate Plan.
+- Original price: 12 Buddy Coins.
+- Discounted price must be calculated using the configured pricing rules.
+
+Important: Do not invent a new discounted Buddy Coin price or silently change the confirmed 12 Buddy Coin Ultimate price. Implement a clear, backend-authoritative discount rule and verify its final displayed price before release.
+
+### Purchase rules
+
+- Deduct Buddy Coins only.
+- Check balance on the backend.
+- Prevent negative balances.
+- Prevent duplicate purchases.
+- Use atomic transactions.
+- Validate plan price server-side.
+- Apply subscription bonuses correctly.
+- Use server-authoritative expiry timestamps.
+- Prevent duplicate daily stipend claims.
+- Preserve valid active subscriptions.
+
+Never deduct Sovereign Coins for Premium Benefits purchases.
+
+---
+
+# 7. CONSTRUCTION QUEUE SUBSCRIPTIONS — DIAMONDS
+
+This subscription system is independent of Premium Benefits.
+
+Construction Queue subscriptions must use **Diamonds exclusively**.
+
+## Plans
+
+### 2 Hours
+- +2 active construction queue slots.
+- Price: 25 Diamonds.
+
+### 3 Days
+- +5 active construction queue slots.
+- Price: 150 Diamonds.
+
+### Weekly
+- +15 active construction queue slots.
+- Duration: 7 Days.
+- Price: 350 Diamonds.
+
+## Construction rules
+
+- Preserve the existing normal construction queue capacity.
+- Additional slots apply while the subscription is active.
+- Deduct Diamonds only after backend confirmation.
+- Prevent duplicate purchases.
+- Validate prices and capacity on the backend.
+- Use server-authoritative timers.
+- Prevent client-side queue manipulation.
+
+### Subscription expiry
+
+When the subscription expires:
+- Remove only the additional queue capacity.
+- Do not delete existing construction projects.
+- Do not cancel active construction.
+- Do not reset construction progress.
+- Do not remove buildings already completed.
+- Prevent new projects from exceeding the normal queue capacity until sufficient slots become available.
+
+Never use Buddy Coins or Sovereign Coins for these subscriptions.
+
+---
+
+# 8. FRIENDS & BUDDY STREAK SYSTEM
+
+Improve the existing Friends system and implement a reliable Snapchat-inspired Buddy Streak experience.
+
+## Friends functionality
+
+- Search players by username.
+- Send friend requests.
+- Accept requests.
+- Reject requests.
+- Cancel outgoing requests.
+- Remove friends.
+- Block players.
+- Report players.
+- Display online/offline status according to privacy settings.
+- Display correct player avatars.
+- Display current Buddy Streak.
+
+Use actual player records.
+
+Never generate fake players, fake online statuses, or fake conversations.
+
+## Buddy Streak mechanics
+
+- Both friends must message each other every qualifying day.
+- Each friend must send at least one qualifying message.
+- When both requirements are completed, advance the streak by one day.
+- Display a fire icon and current streak count.
+- Show streak status in the Friends list.
+- Show streak status in the DM conversation header.
+- Indicate whether the player has sent a message.
+- Indicate whether the friend has replied.
+- Display the daily Buddy Coin reward status.
+
+## Streak protection
+
+- One-sided messages do not maintain a streak.
+- Repeated messages cannot artificially increase streaks.
+- One daily reward per player.
+- Multiple friends cannot generate multiple daily rewards.
+- Use one consistent server-defined timezone policy.
+- Do not trust device clocks.
+- Prevent duplicate streak increments.
+- Prevent duplicate Buddy Coin rewards.
+- Preserve valid streak history.
+
+Page refreshes, browser restarts, logout/login, and temporary network errors must not accidentally reset valid streaks.
+
+---
+
+# 9. PRIVATE DIRECT MESSAGES
+
+Keep messaging private and limited to accepted friends.
+
+Implement and verify:
+- One-to-one conversations.
+- Correct sender and receiver avatars.
+- Message timestamps.
+- Unread counts.
+- Conversation list.
+- Reliable message delivery.
+- Correct message ordering.
+- Conversation loading.
+- Read/delivery status where supported.
+- Proper error and empty states.
+
+Security:
+- Only accepted friends can message each other.
+- Blocked players cannot send messages.
+- Users cannot access unauthorized conversations.
+- Validate sender identity on the backend.
+- Prevent message spoofing.
+- Prevent duplicate messages.
+- Sanitize message content.
+- Apply appropriate rate limits.
+
+---
+
+# 10. FRIEND AND MESSAGE NOTIFICATIONS
+
+Implement clean, non-intrusive notifications for:
+- New friend requests.
+- Accepted friend requests.
+- New private messages.
+- Buddy Streak maintained.
+- Buddy Streak at risk.
+- +1 Buddy Coin reward received.
+
+Use a Discord-like popup design.
+
+Each popup should display:
+- Correct player avatar.
+- Username.
+- Message preview or notification description.
+- Timestamp.
+- Unread indicator.
+
+Clicking a notification must open the correct friend profile or conversation.
+
+Prevent duplicate notifications.
+
+Notifications must not block normal gameplay.
+
+---
+
+# 11. REMOVE GLOBAL CHAT COMPLETELY
+
+Remove Global Chat from the entire game.
+
+Remove:
+- Global Chat navigation.
+- Global Chat page.
+- Public messaging components.
+- Unused global chat endpoints.
+- Unused listeners and subscriptions.
+- Related frontend components that are no longer needed.
+
+Keep:
+- Friends.
+- Private DMs.
+- Friend requests.
+- Buddy Streaks.
+- Private message notifications.
+
+Inspect backend dependencies before deleting resources.
+
+Do not break unrelated social features.
+
+---
+
+# 12. RECOMMENDED BUILDINGS SYSTEM
+
+Inside the existing Buildings section, add a **Recommended Buildings** option.
+
+This section must recommend real buildings from the existing game database.
+
+Do not invent buildings, prices, incomes, or profitability data.
+
+## Recommended categories
+
+- Most Profitable.
+- Best ROI.
+- Best for Beginners.
+- Best Long-Term Investment.
+- Affordable Buildings.
+- Highest Income Potential.
+
+## Building information
+
+Display:
+- Building name.
+- Building image or existing icon.
+- Purchase/construction cost.
+- Income.
+- Maintenance.
+- Net profit.
+- ROI.
+- Payback period.
+- Unlock requirements.
+- Affordability status.
+- Ownership/capacity status.
+
+Calculate net profit using the actual game economy formulas.
+
+Calculate ROI and payback only when the underlying values make the calculation valid.
+
+Do not recommend a building as profitable when its net profit is zero or negative.
+
+## Recommended actions
+
+- Allow players to open the actual building detail page.
+- Allow building only when unlocked and eligible.
+- Use the same secure construction backend as the normal Buildings section.
+- Display clear reasons when a player cannot build.
+- Update recommendations when the player's economy or unlock status changes.
+
+The recommendation system must be data-driven, not static fake content.
+
+---
+
+# 13. PROFILE PICTURE SYSTEM — COMPLETE GAME-WIDE FIX
+
+This is a previously reported critical bug.
+
+Perform a full audit of profile picture loading, saving, mapping, and display across the entire game.
+
+## Previously reported problems
+
+- Other players' profile pictures were missing.
+- Diamond Premium Store displayed country flags instead of player avatars.
+- Live View displayed country flags instead of player avatars.
+- Some player cards displayed incorrect avatars.
+- Profile picture changes did not appear everywhere.
+
+Fix all these issues at their root cause.
+
+## Avatar display requirements
+
+Every player must display their actual saved profile picture wherever player information appears.
+
+Verify:
+- Player profile.
+- Other players' profiles.
+- Leaderboard.
+- Live View.
+- Diamond Premium Store.
+- Friends list.
+- Private DMs.
+- Friend requests.
+- Notifications.
+- Player cards.
+- Any other screen displaying a player.
+
+**Country flags must never replace profile pictures.**
+
+Country flags may appear separately as country information.
+
+If a player has no uploaded picture, use one consistent default avatar.
+
+Never use a country flag as an avatar fallback.
+
+## Profile picture upload and management
+
+Fix and verify:
+- Upload.
+- Preview.
+- Crop.
+- Zoom.
+- Reposition.
+- Save.
+- Change existing picture.
+- Remove picture.
+- Persist after refresh.
+- Persist after logout/login.
+
+## Technical audit
+
+Inspect:
+- Avatar database fields.
+- Player ID mapping.
+- Image storage paths.
+- Storage permissions.
+- Public/private image access.
+- Signed URL expiry where applicable.
+- Image URL generation.
+- Caching.
+- CDN behaviour.
+- API response mapping.
+- Frontend avatar components.
+- Loading and error fallbacks.
+
+Use the same authoritative saved profile picture across every component.
+
+When a player changes their avatar, all screens must display the updated image after appropriate cache invalidation.
+
+Ensure players cannot change another player's avatar.
+
+---
+
+# 14. DIAMOND PREMIUM STORE — COMPLETE BUG FIX
+
+Audit the entire Diamond Premium Store.
+
+Fix the previously reported profile picture issue and all other discovered problems.
+
+## Player information
+
+Verify:
+- Correct player avatar.
+- Correct username.
+- Correct player ID mapping.
+- Correct Diamond balance.
+- Correct player information.
+
+Never display country flags instead of avatars.
+
+## Store functionality
+
+Verify:
+- Product information.
+- Product prices.
+- Diamond balance.
+- Purchase buttons.
+- Purchase validation.
+- Purchase confirmation.
+- Transaction history.
+- Inventory or entitlement updates.
+- Loading states.
+- Error messages.
+- Failed purchase handling.
+
+## Transaction safety
+
+- Validate purchases on the backend.
+- Use server-authoritative prices.
+- Prevent duplicate purchases.
+- Prevent negative Diamond balances.
+- Do not deduct Diamonds twice.
+- Do not deduct Diamonds if a purchase fails.
+- Ensure successful purchases grant the correct item or entitlement.
+- Keep transaction records consistent.
+
+Do not remove existing store products or change their prices without a verified reason.
+
+---
+
+# 15. LIVE VIEW — COMPLETE BUG FIX
+
+Audit the complete Live View system.
+
+Previously, Live View displayed country flags instead of player profile pictures.
+
+Fix the actual avatar mapping problem.
+
+Verify:
+- Correct player avatar.
+- Correct username.
+- Correct country information.
+- Correct level.
+- Correct live economic statistics.
+- Correct building information where shown.
+- Correct player ID.
+- Reliable loading.
+- Reliable refreshing.
+- Correct data synchronization.
+
+Keep the profile picture and country flag as separate pieces of information.
+
+Do not use the country flag as a profile picture fallback.
+
+---
+
+# 16. ALL OTHER STORES — COMPLETE AUDIT
+
+Audit every existing Store and Shop screen.
+
+Do not focus only on the Diamond Premium Store.
+
+Check:
+- Correct player information.
+- Correct avatar.
+- Correct currency.
+- Correct balance.
+- Correct product prices.
+- Correct purchase validation.
+- Correct inventory updates.
+- Correct entitlement updates.
+- Correct purchase history.
+- Correct transaction records.
+- Loading states.
+- Empty states.
+- Error states.
+- Purchase confirmation.
+- Duplicate purchase prevention.
+
+No fake or non-functional purchase buttons.
+
+Do not change working products or prices unnecessarily.
+
+All purchases must use the correct existing game currency and backend transaction logic.
+
+---
+
+# 17. PLAYER LEVEL & XP SYSTEM AUDIT
+
+Investigate the existing player level and XP system.
+
+A previously observed displayed level was **Level 14309**.
+
+Do not assume this level is correct or incorrect without investigating the underlying data.
+
+Audit:
+- XP calculation.
+- XP awarding.
+- Duplicate XP events.
+- Level progression formula.
+- XP thresholds.
+- Overflow.
+- Frontend display.
+- Backend calculation.
+- Database consistency.
+- Leaderboard level mapping.
+
+Requirements:
+- Find the actual root cause of any incorrect level.
+- Preserve legitimate XP.
+- Do not arbitrarily reset levels.
+- Do not blindly reduce player levels.
+- Use a safe migration only if corruption is confirmed.
+- Ensure all screens display the same authoritative level.
+
+---
+
+# 18. PROFILE, PLAYER DATA & LEADERBOARD CONSISTENCY
+
+Audit the mapping of player information across the complete game.
+
+Verify that:
+- Username is correct.
+- Player ID is correct.
+- Profile picture is correct.
+- Country is correct.
+- Level is correct.
+- XP is correct.
+- Economic statistics are correct.
+- Leaderboard position is correct.
+
+Avoid mixing data from different player records.
+
+Prevent one player's profile image or information from appearing on another player's card.
+
+---
+
+# 19. UI/UX REQUIREMENTS
+
+Keep the existing game's established visual identity.
+
+The updated interface should feel like a professionally developed mobile game.
+
+Requirements:
+- Modern mobile-first UI.
+- Consistent typography.
+- Consistent spacing.
+- Consistent cards and buttons.
+- Consistent icon system.
+- Clean layouts.
+- Smooth lightweight animations.
+- Clear loading states.
+- Clear empty states.
+- Clear success and error states.
+- Responsive mobile and desktop layouts.
+
+Premium Benefits must clearly show Buddy Coin prices.
+
+Construction Queue must clearly show Diamond prices.
+
+Stores must display the correct currency.
+
+Profile pictures must be consistent across the entire game.
+
+Do not create generic AI-looking dashboards.
+
+Do not use random emoji as replacements for the existing icon system.
+
+Do not redesign unrelated screens unnecessarily.
+
+---
+
+# 20. DATABASE MIGRATIONS & EXISTING DATA PRESERVATION
+
+Inspect the complete database before applying migrations.
+
+Preserve:
+- Player accounts.
+- Sovereign Coin balances.
+- Diamond balances.
+- Buddy Coin balances.
+- XP and levels.
+- Buildings.
+- Construction progress.
+- Player profile pictures.
+- Friends.
+- Friend requests.
+- Private messages.
+- Buddy Streak records.
+- Premium Benefits subscriptions.
+- Construction Queue subscriptions.
+- Store inventory.
+- Purchase history.
+- Leaderboard records.
+- Other unrelated game progress.
+
+Use safe, reversible migrations where practical.
+
+Do not reset the database.
+
+Do not delete existing player data to simplify implementation.
+
+## Existing subscription migration
+
+If existing Premium Benefits subscriptions were purchased using Sovereign Coins:
+- Preserve their active status.
+- Preserve remaining duration.
+- Preserve existing benefits.
+- Do not charge players again.
+- Do not terminate valid subscriptions because the payment currency is changing.
+
+Apply the new Buddy Coin payment rules to new purchases.
+
+Existing Construction Queue subscriptions must also preserve their valid remaining duration and active construction projects.
+
+---
+
+# 21. TESTING — COMPLETE GAME-WIDE VERIFICATION
+
+Test the actual game using real backend responses and multiple player accounts.
+
+## Currency and subscriptions
+
+1. Buddy Coins are earned through qualifying Friends Buddy Streaks.
+2. Each eligible player receives exactly +1 Buddy Coin per daily reward window.
+3. One-sided messages do not grant rewards.
+4. Repeated messages cannot duplicate rewards.
+5. Multiple friends cannot multiply the daily reward.
+6. Basic Premium Benefits costs exactly 2 Buddy Coins.
+7. Pro Premium Benefits costs exactly 5 Buddy Coins.
+8. Ultimate Premium Benefits costs exactly 12 Buddy Coins.
+9. Premium Benefits deduct Buddy Coins only.
+10. Construction Queue deducts Diamonds only.
+11. Construction Queue prices are 25, 150 and 350 Diamonds.
+12. Insufficient balances prevent purchases.
+13. Failed transactions do not deduct currency.
+14. Duplicate requests cannot duplicate purchases.
+15. Subscription timers and expiry work correctly.
+16. Existing active subscriptions remain intact.
+17. Existing construction projects survive queue subscription expiry.
+
+## Profile and avatars
+
+18. Own profile picture loads correctly.
+19. Other players' pictures load correctly.
+20. Diamond Premium Store displays correct avatars.
+21. Live View displays correct avatars.
+22. Leaderboard displays correct avatars.
+23. Friends list displays correct avatars.
+24. DMs display correct avatars.
+25. Notifications display correct avatars.
+26. Changing a profile picture updates all relevant screens.
+27. Country flags remain separate from profile pictures.
+28. Default avatar works when no picture exists.
+
+## Stores
+
+29. Diamond Premium Store loads correctly.
+30. All other stores load correctly.
+31. Product prices and balances are correct.
+32. Successful purchases grant the correct entitlement.
+33. Failed purchases do not deduct currency.
+34. Duplicate purchase requests are rejected.
+
+## Social features
+
+35. Friend requests work.
+36. Private DMs work.
+37. Blocked players cannot message.
+38. Unauthorized conversation access is rejected.
+39. Buddy Streaks increment correctly.
+40. Global Chat is removed without breaking DMs.
+
+## Entire game
+
+41. Recommended Buildings use real game data.
+42. Building profit calculations are accurate.
+43. Level and XP calculations are consistent.
+44. Leaderboard information is correct.
+45. No critical browser errors.
+46. No critical backend errors.
+47. No broken navigation.
+48. No new performance regressions.
+
+Run:
+- Production build.
+- Type checking.
+- Linting if configured.
+- Unit tests.
+- Integration tests.
+- End-to-end tests where available.
+- Browser console inspection.
+- Backend log inspection.
+- Database migration verification.
+
+Do not claim tests passed unless they were actually executed.
+
+---
+
+# 22. FINAL IMPLEMENTATION REPORT
+
+After completing the work, provide a detailed report.
+
+Include:
+
+### Bugs
+- All discovered bugs.
+- Their actual root causes.
+- The fixes implemented.
+
+### Subscriptions
+- Premium Benefits Buddy Coin pricing verification.
+- Construction Queue Diamond pricing verification.
+- Existing subscription preservation.
+
+### Profile and Stores
+- Avatar loading and mapping fixes.
+- Diamond Premium Store fixes.
+- Live View fixes.
+- Other Store fixes.
+- Purchase validation results.
+
+### Friends
+- Buddy Streak functionality.
+- Daily Buddy Coin reward validation.
+- Private DM security.
+- Global Chat removal.
+
+### Game
+- Recommended Buildings.
+- Performance improvements.
+- Security and exploit fixes.
+- Level and XP audit.
+- Database migrations.
+
+### Testing
+- Tests actually executed.
+- Results.
+- Remaining bugs.
+- Known limitations.
+
+Never report an unimplemented feature as completed.
+
+---
+
+# FINAL NON-NEGOTIABLE CURRENCY RULES
+
+**PREMIUM BENEFITS**
+- Basic: 2 Buddy Coins.
+- Pro: 5 Buddy Coins.
+- Ultimate: 12 Buddy Coins.
+
+**CONSTRUCTION QUEUE**
+- 2 Hours: +2 slots — 25 Diamonds.
+- 3 Days: +5 slots — 150 Diamonds.
+- Weekly: +15 slots — 350 Diamonds.
+
+**BUDDY STREAK REWARD**
+- +1 Buddy Coin per eligible player per day.
+- Requires qualifying mutual messaging with a friend.
+
+**SOVEREIGN COINS**
+- Remain the main game economy currency.
+- Continue to be used for existing game activities and Premium Benefits stipends.
+
+Never mix currencies.
+
+Never replace Buddy Coin Premium Benefits with Sovereign Coin payments again.
+
+Never replace Diamond Construction Queue payments with Buddy Coins.
+
+Never substitute country flags for player profile pictures.
+
+Preserve all existing player data and working game features.
+
+Implement, test, and verify everything inside the existing Country Economy Tycoon project.

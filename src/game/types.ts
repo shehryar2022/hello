@@ -10,7 +10,7 @@ export type TabId =
   | 'shop'
   | 'whatsnew';
 
-export type PlayersSubTab = 'lb' | 'chat' | 'dm';
+export type PlayersSubTab = 'lb' | 'friends' | 'dm';
 export type GiftsSubTab = 'in' | 'out' | 'hist' | 'find';
 export type ShopSubTab = 'rank' | 'sub' | 'boost' | 'diamond';
 export type ShopWing = 'regular' | 'exclusives';
@@ -518,7 +518,7 @@ export interface SubscriptionDef {
   e: string;
   periodLabel: '2 Hours' | '3 Days' | '7 Days';
   durationLabel: string;
-  currency: 'coins';
+  currency: 'buddyCoins';
   cost: number;
   durMs: number;
   incomeMult: number;
@@ -533,6 +533,27 @@ export interface SubscriptionState {
   tier?: SubscriptionTierId;
   exp?: number;
   lastClaimDay?: string;
+}
+
+export type QueueSubscriptionTierId = 'q_2h' | 'q_3d' | 'q_7d';
+
+export interface QueueSubscriptionDef {
+  id: QueueSubscriptionTierId;
+  n: string;
+  e: string;
+  periodLabel: '2 Hours' | '3 Days' | 'Weekly';
+  durationLabel: string;
+  slotsBonus: number;
+  currency: 'diamonds';
+  cost: number;
+  durMs: number;
+  d: string;
+}
+
+export interface QueueSubscriptionState {
+  tier?: QueueSubscriptionTierId;
+  exp?: number;
+  slotsBonus?: number;
 }
 
 export interface SubPromoState {
@@ -628,6 +649,7 @@ export interface LocalMegaProjectSlot {
 export interface GameState {
   cash: number;
   gems: number;
+  buddyCoins?: number;
   taxPool: number;
   day: number;
   b: Record<string, number>;
@@ -672,6 +694,7 @@ export interface GameState {
   govT: number;
   gx: GovExtensionState;
   sub?: SubscriptionState;
+  queueSub?: QueueSubscriptionState;
   subPromo?: SubPromoState;
   tech?: Record<string, number>;
   // Extended national simulation fields (round-tripped cleanly via localStorage & provBudgetLog cloud pack)
@@ -775,6 +798,7 @@ export type LeaderboardMode =
 export interface WalletData {
   cash: number;
   gems: number;
+  buddyCoins?: number;
   stk: Record<string, number>;
   rev: number;
   sid?: string;
@@ -805,16 +829,127 @@ export interface TradeOffer {
   resMs: number;
 }
 
+export type NotificationType =
+  | 'dm'
+  | 'new_offer'
+  | 'accepted'
+  | 'rejected'
+  | 'cancelled'
+  | 'expired'
+  | 'friend_request'
+  | 'friend_accepted'
+  | 'streak_maintained'
+  | 'streak_at_risk'
+  | 'buddy_coin_reward';
+
 export interface NotificationItem {
   id: string;
-  type: 'dm' | 'new_offer' | 'accepted' | 'rejected' | 'cancelled' | 'expired';
+  type: NotificationType;
   text: string;
   tradeId?: string | null;
   read: boolean;
   from: string;
   fromName?: string;
   fromCc?: string;
+  fromAvatarUrl?: string;
+  linkTab?: TabId;
+  linkSubTab?: PlayersSubTab;
+  linkUid?: string;
   ms: number;
+}
+
+export interface FriendRequestItem {
+  id: string;
+  fromUid: string;
+  toUid: string;
+  fromName: string;
+  fromCc: string;
+  fromAvatarUrl?: string;
+  toName: string;
+  toCc: string;
+  toAvatarUrl?: string;
+  participants: string[];
+  status: 'pending' | 'accepted' | 'rejected' | 'cancelled';
+  createdMs: number;
+  updatedMs: number;
+}
+
+export interface FriendshipItem {
+  pairId: string;
+  friendUid: string;
+  friendName: string;
+  friendCc: string;
+  friendAvatarUrl?: string;
+  friendLevel?: number;
+  friendRank?: number;
+  friendSeen?: number;
+  createdMs: number;
+}
+
+export interface BuddyStreakInfo {
+  pairId: string;
+  users: [string, string];
+  streakCount: number;
+  lastCompletedDay: string;
+  dayActivityDay: string;
+  sentTodayByUser: Record<string, boolean>;
+  streakAtRisk?: boolean;
+  updatedMs: number;
+}
+
+export interface DmMessageExtended {
+  id: string;
+  from: string;
+  fromName: string;
+  fromCc: string;
+  fromAvatarUrl?: string;
+  to: string;
+  text: string;
+  clientMsgId?: string;
+  readBy?: Record<string, boolean>;
+  status?: 'sent' | 'delivered' | 'read';
+  ms: number;
+}
+
+export interface SocialToastNotification {
+  id: string;
+  type: NotificationType;
+  title: string;
+  preview: string;
+  fromUid: string;
+  fromName: string;
+  fromCc?: string;
+  fromAvatarUrl?: string;
+  ms: number;
+  unread?: boolean;
+  linkSubTab?: PlayersSubTab;
+}
+
+export type RecommendedCategoryKey =
+  | 'most_profitable'
+  | 'best_roi'
+  | 'best_for_beginners'
+  | 'best_long_term'
+  | 'affordable'
+  | 'highest_income';
+
+export interface RecommendedBuildingEntry {
+  def: BuildingDef;
+  ownedCount: number;
+  cost: number;
+  grossIncomePerSec: number;
+  upkeepPerSec: number;
+  netProfitPerSec: number;
+  roiPctPerMin: number;
+  paybackSec: number | null;
+  energyDelta: number;
+  hapDelta: number;
+  unlocked: boolean;
+  affordable: boolean;
+  buildable: boolean;
+  blockReason: string;
+  badgeText: string;
+  categoryReasons: Partial<Record<RecommendedCategoryKey, string>>;
 }
 
 export type ProjectType =
@@ -879,6 +1014,7 @@ export interface ChatMessage {
   uid: string;
   name: string;
   cc: string;
+  avatarUrl?: string;
   rank: number;
   cosFrame?: string;
   cosNameFx?: string;
@@ -893,6 +1029,7 @@ export interface DmRecipient {
   uid: string;
   name: string;
   cc: string;
+  avatarUrl?: string;
 }
 
 export interface QuestDef {

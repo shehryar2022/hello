@@ -106,6 +106,13 @@ export const GiftsTab: React.FC<GiftsTabProps> = memo(({
         .sort((a, b) => (b.resMs || b.createdMs) - (a.resMs || a.createdMs)),
     [trades, nowSrvMs],
   );
+  const avatarByUid = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const p of leaderboard) {
+      if (p.avatarUrl) map.set(p.id, p.avatarUrl);
+    }
+    return map;
+  }, [leaderboard]);
 
   if (!uid) {
     return (
@@ -203,7 +210,13 @@ export const GiftsTab: React.FC<GiftsTabProps> = memo(({
                     onClick={() => onOpenGiftReview(t)}
                   >
                     <div className="em">
-                      <PlayerAvatar uid={t.from} name={t.fromName} countryCode={t.fromCountry} size="sm" />
+                      <PlayerAvatar
+                        uid={t.from}
+                        name={t.fromName}
+                        countryCode={t.fromCountry}
+                        avatarUrl={avatarByUid.get(t.from)}
+                        size="sm"
+                      />
                     </div>
                     <div style={{ minWidth: 0 }}>
                       <h2>
@@ -270,7 +283,13 @@ export const GiftsTab: React.FC<GiftsTabProps> = memo(({
                     onClick={() => onOpenGiftReview(t)}
                   >
                     <div className="em">
-                      <PlayerAvatar uid={t.to} name={t.toName} countryCode={t.toCountry} size="sm" />
+                      <PlayerAvatar
+                        uid={t.to}
+                        name={t.toName}
+                        countryCode={t.toCountry}
+                        avatarUrl={avatarByUid.get(t.to)}
+                        size="sm"
+                      />
                     </div>
                     <div style={{ minWidth: 0 }}>
                       <h2>
@@ -327,6 +346,7 @@ export const GiftsTab: React.FC<GiftsTabProps> = memo(({
                         uid={isSender ? t.to : t.from}
                         name={isSender ? t.toName : t.fromName}
                         countryCode={peerCc}
+                        avatarUrl={avatarByUid.get(isSender ? t.to : t.from)}
                         size="sm"
                       />
                     </div>

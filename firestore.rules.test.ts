@@ -27,10 +27,16 @@ test('firestore.rules covers every collection declared in firebase-blueprint.jso
     'match /rewardClaims/{claimId}',
     'match /cosmeticReceipts/{itemId}',
     'match /economyReceipts/{txId}',
+    'match /blocked/{targetUid}',
+    'match /buddyCoinClaims/{dayKey}',
     'match /saves/{uid}',
     'match /trades/{tradeId}',
     'match /dailyLimits/{limitId}',
-    'match /globalChat/{messageId}',
+    'match /friendRequests/{reqId}',
+    'match /friendships/{pairId}',
+    'match /buddyStreaks/{pairId}',
+    'match /dmThreads/{pairId}',
+    'match /playerReports/{reportId}',
     'match /dms/{pairId}/messages/{messageId}',
     'match /provinceLeaderboard/{entryId}',
   ];
@@ -38,6 +44,7 @@ test('firestore.rules covers every collection declared in firebase-blueprint.jso
   for (const m of expectedMatchers) {
     assert.ok(rules.includes(m), `Missing match block: ${m}`);
   }
+  assert.equal(rules.includes('globalChat'), false, 'globalChat must be completely removed from firestore.rules');
 });
 
 test('Dirty Dozen security invariants are enforced in firestore.rules', () => {
@@ -52,7 +59,12 @@ test('Dirty Dozen security invariants are enforced in firestore.rules', () => {
     'isValidProject',
     'isValidTrade',
     'isValidDailyLimit',
-    'isValidGlobalChat',
+    'isValidFriendRequest',
+    'isValidFriendship',
+    'isValidBuddyStreak',
+    'isValidDmThread',
+    'isValidBuddyCoinClaim',
+    'isValidPlayerReport',
     'isValidDmMessage',
     'isValidProvinceTx',
     'isValidProvinceLeaderboardEntry',
@@ -93,7 +105,7 @@ test('Dirty Dozen security invariants are enforced in firestore.rules', () => {
   // 8. Legacy player updates, heartbeat-only updates, and atomic project completion/failure
   assert.match(rules, /'createdAt' in incoming\(\)/);
   assert.match(rules, /affectedOnly\(\['lastSeen'\]\)/);
-  assert.match(rules, /affectedOnly\(\['gdp', 'cash', 'gems', 'level', 'rank', 'lastSeen', 'stats', 'subTier', 'subExp', 'cosFrame', 'cosNameFx', 'cosBadge', 'cosAnim', 'cosLbAnim', 'eqStk'\]\)/);
+  assert.match(rules, /affectedOnly\(\['gdp', 'cash', 'gems', 'level', 'rank', 'lastSeen', 'stats', 'subTier', 'subExp', 'cosFrame', 'cosNameFx', 'cosBadge', 'cosAnim', 'cosLbAnim', 'eqStk', 'avatarUrl'\]\)/);
   assert.match(rules, /affectedOnly\(\['progressMs', 'lastTickAt', 'status', 'resolvedAt'\]\)[\s\S]*incoming\(\)\.status in \['done', 'failed'\]/);
   assert.match(rules, /\(!\('rev' in existing\(\)\) \|\| !\(existing\(\)\.rev is number\) \|\| incoming\(\)\.rev >= existing\(\)\.rev\)/);
 
@@ -113,7 +125,7 @@ test('Dirty Dozen security invariants are enforced in firestore.rules', () => {
   assert.match(rules, /data\.offerStk\.size\(\) <= 75/);
   assert.match(rules, /data\.save\.wealth >= 0 && data\.save\.wealth <= 20/);
   assert.match(rules, /data\.save\.transitSub >= 0 && data\.save\.transitSub <= 25/);
-  assert.match(rules, /data\.save\.milestones\.size\(\) <= 40/);
+  assert.match(rules, /data\.save\.milestones\.size\(\) <= 80/);
   assert.match(rules, /data\.save\.crateCd >= 0/);
   assert.match(rules, /data\.save\.rank <= 25/);
   assert.match(rules, /data\.rank <= 25/);
@@ -141,7 +153,7 @@ test('Dirty Dozen security invariants are enforced in firestore.rules', () => {
   assert.match(rules, /data\.save\.set is map\s+&&\s+data\.save\.set\.size\(\) <= 10/);
   assert.match(rules, /!existing\(\)\.keys\(\)\.hasOnly\(\['sid', 't'\]\)/);
   assert.match(rules, /\^' \+ request\.auth\.uid \+ '_\[A-Za-z0-9_\\\\-\]\+\$/);
-  assert.match(rules, /affectedOnly\(\['gdp', 'cash', 'gems', 'level', 'rank', 'lastSeen', 'stats', 'subTier', 'subExp', 'cosFrame', 'cosNameFx', 'cosBadge', 'cosAnim', 'cosLbAnim', 'eqStk'\]\)[\s\S]*isValidPlayerProfile\(incoming\(\)\)/);
+  assert.match(rules, /affectedOnly\(\['gdp', 'cash', 'gems', 'level', 'rank', 'lastSeen', 'stats', 'subTier', 'subExp', 'cosFrame', 'cosNameFx', 'cosBadge', 'cosAnim', 'cosLbAnim', 'eqStk', 'avatarUrl'\]\)[\s\S]*isValidPlayerProfile\(incoming\(\)\)/);
   assert.match(rules, /affectedOnly\(\['read'\]\)[\s\S]*existing\(\)\.read is bool[\s\S]*incoming\(\)\.read == true/);
 
   // 10. Strict nested key whitelists on save, gx, gx.exp, set, activeFx, sub, subPromo; no fragile `is int` checks on JS numbers
@@ -223,12 +235,12 @@ function isValidSaveGx(gx: unknown): boolean {
 }
 
 const RULE_SAVE_KEYS = [
-  'cash', 'gems', 'taxPool', 'day', 'b', 'tax', 'wel', 'hap', 'appr', 'pop',
+  'cash', 'gems', 'buddyCoins', 'taxPool', 'day', 'b', 'tax', 'wel', 'hap', 'appr', 'pop',
   'boost', 'claimed', 'milestones', 'crateCd', 't', 'ev', 'edu', 'hist', 'stk',
   'streak', 'lastDaily', 'set', 'fuel', 'carbon', 'luxury', 'corp', 'gst', 'prop',
   'duty', 'tourism', 'digital', 'wealth', 'rd', 'green', 'transitSub', 'questDay',
   'questIds', 'rank', 'activeFx', 'boosterCd', 'fused', 'gov', 'govT', 'gx',
-  'sub', 'subPromo', 'tech', 'provinces', 'provBudgetLog', 'provTxs',
+  'sub', 'queueSub', 'subPromo', 'tech', 'provinces', 'provBudgetLog', 'provTxs',
 ];
 
 function isValidProvinceItem(p: unknown): boolean {
@@ -275,6 +287,7 @@ function isValidSave(data: unknown): boolean {
   if (
     !numRange('cash', 0, 1e13) ||
     !numRange('gems', 0, 1e9) ||
+    !numRange('buddyCoins', 0, 1e6) ||
     !numRange('taxPool', 0, 1e13) ||
     !numRange('rank', 0, 25) ||
     !numRange('boost', 0, 30) ||
@@ -352,6 +365,14 @@ function isValidSave(data: unknown): boolean {
     if ('lastClaimDay' in sub && !(typeof sub.lastClaimDay === 'string' && sub.lastClaimDay.length <= 16)) return false;
   }
 
+  if ('queueSub' in s) {
+    const qs = s.queueSub;
+    if (!isObjMap(qs) || Object.keys(qs).length > 6 || !hasOnly(qs, ['tier', 'exp', 'slotsBonus'])) return false;
+    if ('tier' in qs && !['q_2h', 'q_3d', 'q_7d'].includes(String(qs.tier))) return false;
+    if ('exp' in qs && !(isNum(qs.exp) && qs.exp >= 0 && qs.exp <= 1e13)) return false;
+    if ('slotsBonus' in qs && !(isNum(qs.slotsBonus) && qs.slotsBonus >= 0 && qs.slotsBonus <= 20)) return false;
+  }
+
   if ('subPromo' in s) {
     const sp = s.subPromo;
     if (!isObjMap(sp) || Object.keys(sp).length > 8 || !hasOnly(sp, ['weekKey', 'tier', 'pct', 'exp'])) return false;
@@ -408,7 +429,7 @@ function isValidPlayerProfile(data: unknown): boolean {
   ];
   const allowed = [
     ...req, 'createdAt', 'subTier', 'subExp', 'cosFrame', 'cosNameFx', 'cosBadge',
-    'cosAnim', 'cosLbAnim', 'eqStk', 'natDev', 'pop', 'techCount', 'megaCount', 'tradeScore', 'stability',
+    'cosAnim', 'cosLbAnim', 'eqStk', 'avatarUrl', 'natDev', 'pop', 'techCount', 'megaCount', 'tradeScore', 'stability',
   ];
   if (!hasAll(data, req) || !hasOnly(data, allowed)) return false;
   if (typeof data.username !== 'string' || !/^[A-Za-z0-9_]{3,16}$/.test(data.username)) return false;
@@ -454,7 +475,7 @@ function evalPlayerUpdate(
   if (changed.every((k) => k === 'lastSeen')) return true;
   const baseAllowed = [
     'gdp', 'cash', 'gems', 'level', 'rank', 'lastSeen', 'stats', 'subTier', 'subExp',
-    'cosFrame', 'cosNameFx', 'cosBadge', 'cosAnim', 'cosLbAnim', 'eqStk',
+    'cosFrame', 'cosNameFx', 'cosBadge', 'cosAnim', 'cosLbAnim', 'eqStk', 'avatarUrl',
   ];
   const extendedAllowed = [
     ...baseAllowed,
@@ -518,6 +539,7 @@ test('saves/{uid} rules allow create & update for unverified-email owner with fr
   let rich = freshState();
   rich.cash = 5_000_000_000;
   rich.gems = 25_000;
+  rich.buddyCoins = 20;
   rich.b = Object.fromEntries(Object.keys(rich.b).map((k) => [k, 25]));
   rich.stk = Object.fromEntries(STICKERS.map((s) => [s.id, 3]));
   rich = applyBuyRank(rich, 2).state;
@@ -759,9 +781,9 @@ test('players/{uid} heartbeat & leaderboard rules match client payloads and bloc
     ),
     false,
   );
-  assert.match(rules, /isValidGlobalChat\(data\)[\s\S]*cosFrame/);
-  assert.match(rules, /isValidGlobalChat\(data\)[\s\S]*cosAnim/);
-  assert.match(rules, /isValidGlobalChat\(data\)[\s\S]*eqStk/);
+  assert.match(rules, /isValidPlayerProfile\(data\)[\s\S]*cosFrame/);
+  assert.match(rules, /isValidPlayerProfile\(data\)[\s\S]*cosAnim/);
+  assert.match(rules, /isValidPlayerProfile\(data\)[\s\S]*eqStk/);
   // Leaderboard list limit enforced at <= 100 (app queries 25 active & 10 search)
   assert.equal(25 <= 100 && 10 <= 100, true);
 });
@@ -1073,23 +1095,24 @@ test('Part 16 security & legacy-profile regression suite passes (>= 12 rule chec
 
 void SERVER_TIME;
 
-test('AI chatbot rules removed and receipt/notification/project/chat/leaderboard hardening enforced', () => {
-  // Zero AI assistant/chatbot rules or schema entries remain
+test('AI chatbot and Global Chat rules removed; social/DM/receipt/notification/project/leaderboard hardening enforced', () => {
+  // Zero AI assistant/chatbot or Global Chat rules or schema entries remain
   assert.equal(/(aiAssistant|aiTransactions|aiConversations|isValidAi)/i.test(rules), false);
+  assert.equal(/(globalChat|isValidGlobalChat)/i.test(rules), false);
   const blueprintStr = JSON.stringify(blueprint);
-  assert.equal(/(aiAssistant|aiTransactions|aiConversations|AiMessage)/i.test(blueprintStr), false);
+  assert.equal(/(aiAssistant|aiTransactions|aiConversations|AiMessage|globalChat)/i.test(blueprintStr), false);
 
-  // Immutable economy/reward/cosmetic receipts forbid client updates & deletes
-  for (const coll of ['rewardClaims', 'cosmeticReceipts', 'economyReceipts']) {
+  // Immutable economy/reward/cosmetic/buddyCoin receipts forbid client updates & deletes
+  for (const coll of ['rewardClaims', 'cosmeticReceipts', 'economyReceipts', 'buddyCoinClaims']) {
     assert.match(rules, new RegExp(`match /${coll}/[\\s\\S]*allow update, delete: if false;`));
   }
 
-  // Hardened globalChat author binding
-  assert.match(rules, /incoming\(\)\.name == get\(\/databases\/\$\(database\)\/documents\/players\/\$\(request\.auth\.uid\)\)\.data\.username/);
-  assert.match(rules, /incoming\(\)\.cc == get\(\/databases\/\$\(database\)\/documents\/players\/\$\(request\.auth\.uid\)\)\.data\.countryCode/);
+  // Friend-only DM security: requires accepted friendship and rejects blocked users
+  assert.match(rules, /match \/dms\/\{pairId\}\/messages\/\{messageId\}[\s\S]*exists\(\/databases\/\$\(database\)\/documents\/friendships\/\$\(pairId\)\)/);
+  assert.match(rules, /match \/dms\/\{pairId\}\/messages\/\{messageId\}[\s\S]*\/blocked\//);
 
   // Hardened notification DM fromName & trade participant checks
-  assert.match(rules, /incoming\(\)\.type == 'dm'[\s\S]*incoming\(\)\.fromName == get\(/);
+  assert.match(rules, /incoming\(\)\.type in \['dm', 'friend_request', 'friend_accepted', 'streak_maintained', 'streak_at_risk', 'buddy_coin_reward'\][\s\S]*incoming\(\)\.fromName == get\(/);
   assert.match(rules, /request\.auth\.uid in getAfter\(\/databases\/\$\(database\)\/documents\/trades\/\$\(incoming\(\)\.tradeId\)\)\.data\.participants/);
   assert.match(rules, /uid in getAfter\(\/databases\/\$\(database\)\/documents\/trades\/\$\(incoming\(\)\.tradeId\)\)\.data\.participants/);
 

@@ -13,6 +13,7 @@ import type {
   ProjectType,
   ProjectTypeDef,
   QuestDef,
+  QueueSubscriptionDef,
   RankDef,
   StickerDef,
   SubscriptionDef,
@@ -82,6 +83,7 @@ export const POLICY_CATEGORY_CD_MS = 300_000; // 5 minutes per category
 export const FISCAL_COMMIT_CD_MS = 45_000; // 45s cooldown between tax/spending commits
 export const FISCAL_COMMIT_BASE_COST = 500;
 export const MAX_CONSTRUCTION_QUEUE = 5;
+export const MAX_CONSTRUCTION_QUEUE_CAP = 20;
 export const MAX_UPGRADE_QUEUE = 3;
 export const PROJECT_STAGES = 3;
 
@@ -1960,15 +1962,15 @@ export const SUBSCRIPTIONS: SubscriptionDef[] = [
     e: '⏱️',
     periodLabel: '2 Hours',
     durationLabel: '2 Hours',
-    currency: 'coins',
-    cost: 5_000_000,
+    currency: 'buddyCoins',
+    cost: 2,
     durMs: 2 * 3_600_000,
     incomeMult: 1.04,
     discountRate: 0.03,
     projectSpeedMult: 1.05,
     dailyCash: 25_000,
     dailyGems: 0,
-    d: '2 Hours · +4% income, 3% build/upgrade discount, +5% project speed, 25K Coins stipend',
+    d: '2 Hours · +4% income, 3% build/upgrade discount, +5% project speed, 25K Sovereign Coins stipend',
   },
   {
     id: 'weekly',
@@ -1976,8 +1978,8 @@ export const SUBSCRIPTIONS: SubscriptionDef[] = [
     e: '📅',
     periodLabel: '3 Days',
     durationLabel: '3 Days',
-    currency: 'coins',
-    cost: 300_000_000,
+    currency: 'buddyCoins',
+    cost: 5,
     durMs: 3 * 86_400_000,
     incomeMult: 1.08,
     discountRate: 0.06,
@@ -1992,8 +1994,8 @@ export const SUBSCRIPTIONS: SubscriptionDef[] = [
     e: '💳',
     periodLabel: '7 Days',
     durationLabel: '7 Days',
-    currency: 'coins',
-    cost: 1_000_000_000,
+    currency: 'buddyCoins',
+    cost: 12,
     durMs: 7 * 86_400_000,
     incomeMult: 1.12,
     discountRate: 0.1,
@@ -2001,6 +2003,45 @@ export const SUBSCRIPTIONS: SubscriptionDef[] = [
     dailyCash: 750_000,
     dailyGems: 2,
     d: '7 Days · +12% income, 10% build/upgrade discount, +15% project speed, 750K Coins + 2 Diamonds/day',
+  },
+];
+
+export const QUEUE_SUBSCRIPTIONS: QueueSubscriptionDef[] = [
+  {
+    id: 'q_2h',
+    n: '2-Hour Express Queue',
+    e: '⚡',
+    periodLabel: '2 Hours',
+    durationLabel: '2 Hours',
+    slotsBonus: 2,
+    currency: 'diamonds',
+    cost: 25,
+    durMs: 2 * 3_600_000,
+    d: '+2 extra active building queue slots for 2 Hours (5 → 7 active builds)',
+  },
+  {
+    id: 'q_3d',
+    n: '3-Day Builder Pass',
+    e: '🏗️',
+    periodLabel: '3 Days',
+    durationLabel: '3 Days',
+    slotsBonus: 5,
+    currency: 'diamonds',
+    cost: 150,
+    durMs: 3 * 86_400_000,
+    d: '+5 extra active building queue slots for 3 Days (5 → 10 active builds)',
+  },
+  {
+    id: 'q_7d',
+    n: 'Weekly Mega Queue',
+    e: '🏛️',
+    periodLabel: 'Weekly',
+    durationLabel: '7 Days',
+    slotsBonus: 15,
+    currency: 'diamonds',
+    cost: 350,
+    durMs: 7 * 86_400_000,
+    d: '+15 extra active building queue slots for 7 Days (5 → 20 active builds)',
   },
 ];
 
@@ -2314,10 +2355,10 @@ export const TAB_META: Record<
   build: { emoji: '🏗️', label: 'Buildings', subtitle: 'National infrastructure, upgrades & production' },
   gov: { emoji: '📈', label: 'Economy', subtitle: 'Overview, statistics, projects, research & finance' },
   policy: { emoji: '📌', label: 'Policies', subtitle: 'Fiscal strategy, taxation & executive cabinet' },
-  rivals: { emoji: '🏆', label: 'Leaderboard', subtitle: 'Global rankings, social chat & rivals' },
+  rivals: { emoji: '🏆', label: 'Leaderboard', subtitle: 'Rankings, Friends, Buddy Streaks & Private DMs' },
   stickers: { emoji: '✨', label: 'Stickers', subtitle: 'Collect, fuse, crates & prestige' },
   trade: { emoji: '🎁', label: 'Gifts', subtitle: 'Send and receive treasury gifts' },
   quest: { emoji: '🎯', label: 'Rewards', subtitle: 'Daily check-ins, missions & milestones' },
-  shop: { emoji: '💎', label: 'Diamond Store', subtitle: 'Diamonds, subscription plans, Weekly UI & cosmetics' },
+  shop: { emoji: '💎', label: 'Diamond Store', subtitle: 'Diamonds, Buddy Coin Plans, Queue Slots & Cosmetics' },
   whatsnew: { emoji: '📣', label: "What's New", subtitle: 'Release notes, new features & update history' },
 };

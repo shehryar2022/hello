@@ -1,4 +1,11 @@
 import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  emptyBuddyStreak,
+  getEffectiveBuddyStreakCount,
+  isBuddyStreakAtRisk,
+  karachiDayKey,
+  pairIdFor,
+} from '../../game/buddyStreak';
 import { MAX_RANK, RANKS, SUBSCRIPTIONS } from '../../game/constants';
 import { isPlayerOnline } from '../../firebase/presence';
 import {
@@ -9,8 +16,11 @@ import {
   sortLeaderboardProfiles,
 } from '../../game/rules';
 import type {
-  ChatMessage,
+  BuddyStreakInfo,
+  DmMessageExtended,
   DmRecipient,
+  FriendRequestItem,
+  FriendshipItem,
   GameState,
   LeaderboardMode,
   PlayerProfile,
@@ -18,24 +28,45 @@ import type {
 } from '../../game/types';
 import {
   ArrowLeft,
+  Ban,
+  Check,
+  CheckCheck,
   ChevronLeft,
   ChevronRight,
+  CountryFlag,
   Crown,
+  Flag,
+  Flame,
   Gift,
   Globe,
   IdCard,
   Lock,
   Mail,
-  MessageSquare,
   RankEmblem,
   Search,
   StickerArt,
   SubIcon,
   TrendingUp,
+  UserCheck,
+  UserPlus,
+  Users,
 } from '../GameIcons';
 import { CosmeticBadgeChip, CosmeticName } from '../CosmeticIdentity';
 import { GdpChart } from '../GdpChart';
 import { PlayerAvatar } from '../PlayerAvatar';
+import { FriendsPanel } from '../social/FriendsPanel';
+
+export interface DmThreadSummary {
+  pairId: string;
+  otherUid: string;
+  otherName: string;
+  otherCc: string;
+  otherAvatarUrl?: string;
+  lastText: string;
+  lastFrom: string;
+  lastMs: number;
+  unreadCount: number;
+}
 
 interface PlayersTabProps {
   state: GameState;
@@ -45,18 +76,31 @@ interface PlayersTabProps {
   leaderboard: PlayerProfile[];
   lbLoaded: boolean;
   serverOffsetMs?: number;
-  globalChat: ChatMessage[];
-  dmMessages: ChatMessage[];
+  friendships: FriendshipItem[];
+  friendRequests: FriendRequestItem[];
+  blockedUids: string[];
+  blockedProfiles?: Record<string, PlayerProfile>;
+  buddyStreaks: BuddyStreakInfo[];
+  dmThreads: DmThreadSummary[];
+  dmMessages: DmMessageExtended[];
   dmRecipient: DmRecipient | null;
-  recentDms: DmRecipient[];
   onChangeSubTab: (sub: PlayersSubTab) => void;
   onOpenLogin: () => void;
   onOpenProfile: (uid: string) => void;
   onStartGift: (uid: string) => void;
-  onOpenDm: (uid: string, name: string, cc: string) => void;
+  onOpenDm: (uid: string, name: string, cc: string, avatarUrl?: string) => void;
   onBackDm: () => void;
-  onSendGlobalChat: (text: string) => Promise<boolean>;
   onSendDm: (text: string) => Promise<boolean>;
+  onMarkDmRead: (targetUid: string) => void;
+  onSearchPlayers: (q: string) => Promise<PlayerProfile[]>;
+  onSendFriendRequest: (targetUid: string) => Promise<boolean>;
+  onRespondFriendRequest: (
+    requestId: string,
+    action: 'accept' | 'reject' | 'cancel',
+  ) => Promise<boolean>;
+  onRemoveFriend: (targetUid: string) => Promise<boolean>;
+  onBlockPlayer: (targetUid: string, action: 'block' | 'unblock') => Promise<boolean>;
+  onReportPlayer: (targetUid: string, reason: string, details?: string) => Promise<boolean>;
 }
 
 const LB_MODES: Array<{ id: LeaderboardMode; label: string; unit: string }> = [
@@ -92,12 +136,18 @@ interface LeaderboardRowProps {
   rankIndex: number;
   me: boolean;
   isOnline: boolean;
+  isFriend: boolean;
+  isPendingOut: boolean;
+  isPendingIn: boolean;
+  isBlocked: boolean;
   subTier: '' | 'daily' | 'weekly' | 'monthly';
   lbMode: LeaderboardMode;
   unitLabel: string;
   onOpenProfile: (uid: string) => void;
   onStartGift: (uid: string) => void;
-  onOpenDm: (uid: string, name: string, cc: string) => void;
+  onOpenDm: (uid: string, name: string, cc: string, avatarUrl?: string) => void;
+  onSendFriendRequest: (targetUid: string) => Promise<boolean>;
+  onOpenFriendsTab: () => void;
 }
 
 const LeaderboardRow: React.FC<LeaderboardRowProps> = memo(({
@@ -105,12 +155,18 @@ const LeaderboardRow: React.FC<LeaderboardRowProps> = memo(({
   rankIndex,
   me,
   isOnline,
+  isFriend,
+  isPendingOut,
+  isPendingIn,
+  isBlocked,
   subTier,
   lbMode,
   unitLabel,
   onOpenProfile,
   onStartGift,
   onOpenDm,
+  onSendFriendRequest,
+  onOpenFriendsTab,
 }) => {
   const rk = RANKS[Math.max(1, Math.min(MAX_RANK, p.rank || 1))] || RANKS[1];
   const subLabel = subTier
@@ -126,7 +182,7 @@ const LeaderboardRow: React.FC<LeaderboardRowProps> = memo(({
     >
       <div className={`medal m${rankIndex + 1}`}>{rankIndex + 1}</div>
       <div style={{ minWidth: 0 }}>
-        <h2 style={{ display: 'flex', gap: 7, alignItems: 'center' }}>
+        <h2 style={{ display: 'flex', gap: 7, alignItems: 'center', flexWrap: 'wrap' }}>
           <PlayerAvatar
             uid={p.id}
             name={p.username}
@@ -134,11 +190,13 @@ const LeaderboardRow: React.FC<LeaderboardRowProps> = memo(({
             frameId={p.cosFrame}
             avatarUrl={p.avatarUrl}
             size="xs"
+            showCountryBadge={false}
           />
           {!me && <i className={`onl${isOnline ? '' : ' off'}`} aria-hidden="true" />}
           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             <CosmeticName name={p.username} nameEffectId={p.cosNameFx} />
           </span>
+          <CountryFlag code={p.countryCode} alt={p.countryName} className="flagimg-inline" />
           {p.cosBadge && <CosmeticBadgeChip badgeId={p.cosBadge} />}
           {p.eqStk && (
             <span className="lb-stk-badge" title="Equipped Sticker">
@@ -199,16 +257,62 @@ const LeaderboardRow: React.FC<LeaderboardRowProps> = memo(({
             >
               <Gift size={15} />
             </button>
-            <button
-              type="button"
-              className="btn sm"
-              style={{ minWidth: 0 }}
-              title="Message"
-              aria-label={`Message ${p.username}`}
-              onClick={() => onOpenDm(p.id, p.username, p.countryCode)}
-            >
-              <Mail size={15} />
-            </button>
+            {isFriend ? (
+              <button
+                type="button"
+                className="btn sm"
+                style={{ minWidth: 0 }}
+                title="Direct Message"
+                aria-label={`Message ${p.username}`}
+                onClick={() => onOpenDm(p.id, p.username, p.countryCode, p.avatarUrl)}
+              >
+                <Mail size={15} />
+              </button>
+            ) : isBlocked ? (
+              <button
+                type="button"
+                className="btn sm"
+                style={{ minWidth: 0 }}
+                title="Blocked player — manage in Friends"
+                aria-label={`Manage block for ${p.username}`}
+                onClick={onOpenFriendsTab}
+              >
+                <Ban size={15} />
+              </button>
+            ) : isPendingOut ? (
+              <button
+                type="button"
+                className="btn sm"
+                style={{ minWidth: 0 }}
+                title="Friend request pending"
+                aria-label={`Friend request sent to ${p.username}`}
+                onClick={onOpenFriendsTab}
+              >
+                <UserCheck size={15} />
+              </button>
+            ) : isPendingIn ? (
+              <button
+                type="button"
+                className="btn sm gold"
+                style={{ minWidth: 0 }}
+                title="Incoming friend request — open Friends"
+                aria-label={`Review friend request from ${p.username}`}
+                onClick={onOpenFriendsTab}
+              >
+                <UserPlus size={15} />
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn sm gold"
+                style={{ minWidth: 0 }}
+                title="Add Friend to unlock private DMs & Buddy Streaks"
+                aria-label={`Add ${p.username} as friend`}
+                onClick={() => void onSendFriendRequest(p.id)}
+              >
+                <UserPlus size={15} />
+              </button>
+            )}
           </>
         )}
       </div>
@@ -224,41 +328,136 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
   leaderboard,
   lbLoaded,
   serverOffsetMs = 0,
-  globalChat,
+  friendships,
+  friendRequests,
+  blockedUids,
+  blockedProfiles = {},
+  buddyStreaks,
+  dmThreads,
   dmMessages,
   dmRecipient,
-  recentDms,
   onChangeSubTab,
   onOpenLogin,
   onOpenProfile,
   onStartGift,
   onOpenDm,
   onBackDm,
-  onSendGlobalChat,
   onSendDm,
+  onMarkDmRead,
+  onSearchPlayers,
+  onSendFriendRequest,
+  onRespondFriendRequest,
+  onRemoveFriend,
+  onBlockPlayer,
+  onReportPlayer,
 }) => {
-  const [chatInput, setChatInput] = useState('');
   const [dmInput, setDmInput] = useState('');
+  const [dmSending, setDmSending] = useState(false);
   const [lbScope, setLbScope] = useState<'global' | 'friends' | 'country'>('global');
   const [lbMode, setLbMode] = useState<LeaderboardMode>('overall');
   const [lbSearch, setLbSearch] = useState('');
   const [lbPage, setLbPage] = useState(1);
+  const [threadReportOpen, setThreadReportOpen] = useState(false);
+  const [threadReportReason, setThreadReportReason] = useState('Harassment or abuse');
   const listRef = useRef<HTMLDivElement>(null);
 
   const currentGdp = useMemo(() => calculateGdp(state), [state]);
   const sortedLb = useMemo(() => sortLeaderboardProfiles(leaderboard, lbMode), [leaderboard, lbMode]);
-  const friendUids = useMemo(() => {
-    const set = new Set<string>(recentDms.map((d) => d.uid));
+
+  const friendUidSet = useMemo(() => {
+    const set = new Set<string>(friendships.map((f) => f.friendUid));
     if (uid) set.add(uid);
     return set;
-  }, [recentDms, uid]);
+  }, [friendships, uid]);
+
+  const acceptedFriendOnlySet = useMemo(
+    () => new Set<string>(friendships.map((f) => f.friendUid)),
+    [friendships],
+  );
+
+  const blockedSet = useMemo(() => new Set<string>(blockedUids), [blockedUids]);
+
+  const pendingOutUids = useMemo(
+    () => new Set(friendRequests.filter((r) => r.status === 'pending' && r.fromUid === uid).map((r) => r.toUid)),
+    [friendRequests, uid],
+  );
+  const pendingInUids = useMemo(
+    () => new Set(friendRequests.filter((r) => r.status === 'pending' && r.toUid === uid).map((r) => r.fromUid)),
+    [friendRequests, uid],
+  );
+  const pendingInCount = pendingInUids.size;
+
+  const leaderboardByUid = useMemo(() => {
+    const map = new Map<string, PlayerProfile>();
+    for (const p of leaderboard) map.set(p.id, p);
+    return map;
+  }, [leaderboard]);
+
+  const streakByPairId = useMemo(() => {
+    const map = new Map<string, BuddyStreakInfo>();
+    for (const s of buddyStreaks) map.set(s.pairId, s);
+    return map;
+  }, [buddyStreaks]);
+
+  const unreadDmTotal = useMemo(
+    () => dmThreads.reduce((sum, t) => sum + Math.max(0, t.unreadCount || 0), 0),
+    [dmThreads],
+  );
+
+  const mergedDmContacts = useMemo(() => {
+    const byPeer = new Map<
+      string,
+      {
+        uid: string;
+        name: string;
+        cc: string;
+        avatarUrl?: string;
+        lastText: string;
+        lastMs: number;
+        unreadCount: number;
+        isFriend: boolean;
+      }
+    >();
+    for (const t of dmThreads) {
+      if (!t.otherUid || blockedSet.has(t.otherUid)) continue;
+      const live = leaderboardByUid.get(t.otherUid);
+      byPeer.set(t.otherUid, {
+        uid: t.otherUid,
+        name: live?.username || t.otherName || 'Player',
+        cc: live?.countryCode || t.otherCc || 'PK',
+        avatarUrl: live?.avatarUrl || t.otherAvatarUrl,
+        lastText: t.lastText,
+        lastMs: t.lastMs,
+        unreadCount: t.unreadCount || 0,
+        isFriend: acceptedFriendOnlySet.has(t.otherUid),
+      });
+    }
+    for (const f of friendships) {
+      if (blockedSet.has(f.friendUid)) continue;
+      if (!byPeer.has(f.friendUid)) {
+        const live = leaderboardByUid.get(f.friendUid);
+        byPeer.set(f.friendUid, {
+          uid: f.friendUid,
+          name: live?.username || f.friendName || 'Player',
+          cc: live?.countryCode || f.friendCc || 'PK',
+          avatarUrl: live?.avatarUrl || f.friendAvatarUrl,
+          lastText: 'Friends — start chatting for Buddy Streak!',
+          lastMs: f.createdMs || 0,
+          unreadCount: 0,
+          isFriend: true,
+        });
+      }
+    }
+    return Array.from(byPeer.values()).sort((a, b) => b.lastMs - a.lastMs);
+  }, [dmThreads, friendships, blockedSet, leaderboardByUid, acceptedFriendOnlySet]);
+
   const filteredLb = useMemo(() => {
     const myCountryCode = state.country?.[0] || 'PK';
     const scoped =
       lbScope === 'country'
         ? sortedLb.filter((p) => p.countryCode === myCountryCode)
         : lbScope === 'friends'
-          ? sortedLb.filter((p) => friendUids.has(p.id))
+          ? sortedLb.filter((p) => friendUidSet.has(p.id))
           : sortedLb;
     const q = lbSearch.trim().toLowerCase();
     if (!q) return scoped;
@@ -268,7 +467,8 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
         p.countryName.toLowerCase().includes(q) ||
         p.countryCode.toLowerCase().includes(q),
     );
-  }, [sortedLb, lbScope, state.country, friendUids, lbSearch]);
+  }, [sortedLb, lbScope, state.country, friendUidSet, lbSearch]);
+
   const podiumPlayers = useMemo(() => filteredLb.slice(0, 3), [filteredLb]);
   const totalPages = Math.max(1, Math.ceil(filteredLb.length / PAGE_SIZE));
   const safePage = Math.min(lbPage, totalPages);
@@ -286,7 +486,23 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
     if (listRef.current) {
       listRef.current.scrollTop = listRef.current.scrollHeight;
     }
-  }, [globalChat.length, dmMessages.length, subTab, dmRecipient?.uid]);
+  }, [dmMessages.length, subTab, dmRecipient?.uid]);
+
+  useEffect(() => {
+    setThreadReportOpen(false);
+  }, [dmRecipient?.uid]);
+
+  // Mark thread read automatically whenever active conversation has unread incoming messages
+  useEffect(() => {
+    if (!uid || subTab !== 'dm' || !dmRecipient?.uid) return;
+    const thread = dmThreads.find((t) => t.otherUid === dmRecipient.uid);
+    const hasUnread =
+      (thread?.unreadCount || 0) > 0 ||
+      dmMessages.some((m) => m.from === dmRecipient.uid && !m.readBy?.[uid]);
+    if (hasUnread) {
+      onMarkDmRead(dmRecipient.uid);
+    }
+  }, [uid, subTab, dmRecipient?.uid, dmThreads, dmMessages, onMarkDmRead]);
 
   if (!uid) {
     return (
@@ -300,7 +516,7 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
           <div className="big">
             <Lock size={28} />
           </div>
-          <p className="dim">Sign in to see active players and chat.</p>
+          <p className="dim">Sign in to see rankings, add friends, and send private messages.</p>
           <button type="button" className="btn gold" onClick={onOpenLogin}>
             Sign in
           </button>
@@ -311,35 +527,64 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
   }
 
   const nowSrv = (state.t || Date.now()) + serverOffsetMs;
-
-  const handleSendChat = async () => {
-    const trimmed = chatInput.trim();
-    if (!trimmed) return;
-    const ok = await onSendGlobalChat(trimmed);
-    if (ok) setChatInput('');
-  };
+  const todayKey = karachiDayKey(nowSrv);
 
   const handleSendDm = async () => {
     const trimmed = dmInput.trim();
-    if (!trimmed) return;
-    const ok = await onSendDm(trimmed);
-    if (ok) setDmInput('');
+    if (!trimmed || dmSending) return;
+    setDmSending(true);
+    try {
+      const ok = await onSendDm(trimmed);
+      if (ok) setDmInput('');
+    } finally {
+      setDmSending(false);
+    }
   };
+
+  const peerIsFriend = dmRecipient ? acceptedFriendOnlySet.has(dmRecipient.uid) : false;
+  const peerIsBlocked = dmRecipient ? blockedSet.has(dmRecipient.uid) : false;
+  const activeStreak =
+    dmRecipient && uid
+      ? streakByPairId.get(pairIdFor(uid, dmRecipient.uid)) ||
+        emptyBuddyStreak(uid, dmRecipient.uid, nowSrv)
+      : null;
+  const activeStreakCount = activeStreak ? getEffectiveBuddyStreakCount(activeStreak, nowSrv) : 0;
+  const activeStreakAtRisk = activeStreak ? isBuddyStreakAtRisk(activeStreak, nowSrv) : false;
+  const activeStreakDoneToday = activeStreak?.lastCompletedDay === todayKey;
+  const activeSentByMeToday =
+    Boolean(activeStreak && activeStreak.dayActivityDay === todayKey && activeStreak.sentTodayByUser?.[uid]);
 
   return (
     <div>
-      <div className="subtabs">
-        <button type="button" className={subTab === 'lb' ? 'on' : ''} onClick={() => onChangeSubTab('lb')}>
+      <div className="subtabs" role="tablist" aria-label="Players navigation">
+        <button
+          type="button"
+          className={subTab === 'lb' ? 'on' : ''}
+          data-testid="players-subtab-lb"
+          onClick={() => onChangeSubTab('lb')}
+        >
           <TrendingUp size={14} />
           <span>Rankings</span>
         </button>
-        <button type="button" className={subTab === 'chat' ? 'on' : ''} onClick={() => onChangeSubTab('chat')}>
-          <MessageSquare size={14} />
-          <span>Chat</span>
+        <button
+          type="button"
+          className={subTab === 'friends' ? 'on' : ''}
+          data-testid="players-subtab-friends"
+          onClick={() => onChangeSubTab('friends')}
+        >
+          <Users size={14} />
+          <span>Friends</span>
+          {pendingInCount > 0 && <span className="subtab-badge">{pendingInCount}</span>}
         </button>
-        <button type="button" className={subTab === 'dm' ? 'on' : ''} onClick={() => onChangeSubTab('dm')}>
+        <button
+          type="button"
+          className={subTab === 'dm' ? 'on' : ''}
+          data-testid="players-subtab-dm"
+          onClick={() => onChangeSubTab('dm')}
+        >
           <Mail size={14} />
-          <span>Private</span>
+          <span>Messages</span>
+          {unreadDmTotal > 0 && <span className="subtab-badge">{unreadDmTotal}</span>}
         </button>
       </div>
 
@@ -429,6 +674,7 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
                           frameId={p.cosFrame}
                           avatarUrl={p.avatarUrl}
                           size={place === 1 ? 'md' : 'sm'}
+                          showCountryBadge={false}
                         />
                         <span className="lb-pod-rank">#{place}</span>
                         <strong className="lb-pod-val">
@@ -438,7 +684,10 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
                               ? `${Math.round(val)}%`
                               : formatNumber(val)}
                         </strong>
-                        <small className="lb-pod-name">{p.username}</small>
+                        <small className="lb-pod-name">
+                          <CountryFlag code={p.countryCode} className="flagimg-inline" />
+                          <span>{p.username}</span>
+                        </small>
                       </button>
                     );
                   })}
@@ -458,12 +707,18 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
                       rankIndex={globalIdx}
                       me={me}
                       isOnline={isOnline}
+                      isFriend={acceptedFriendOnlySet.has(p.id)}
+                      isPendingOut={pendingOutUids.has(p.id)}
+                      isPendingIn={pendingInUids.has(p.id)}
+                      isBlocked={blockedSet.has(p.id)}
                       subTier={subTier}
                       lbMode={lbMode}
                       unitLabel={activeModeMeta.unit}
                       onOpenProfile={onOpenProfile}
                       onStartGift={onStartGift}
                       onOpenDm={onOpenDm}
+                      onSendFriendRequest={onSendFriendRequest}
+                      onOpenFriendsTab={() => onChangeSubTab('friends')}
                     />
                   );
                 })}
@@ -499,52 +754,282 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
           )}
           <GdpChart history={state.hist} currentGdp={currentGdp} />
         </>
-      ) : subTab === 'chat' ? (
-        <div className="chbox">
-          <div className="chhd">
-            <Globe size={16} color="var(--cy)" />
-            <span>Global chat</span>
-            <small>be kind · max 200 chars</small>
+      ) : subTab === 'friends' ? (
+        <FriendsPanel
+          uid={uid}
+          nowSrvMs={nowSrv}
+          leaderboard={leaderboard}
+          friendships={friendships}
+          friendRequests={friendRequests}
+          blockedUids={blockedUids}
+          blockedProfiles={blockedProfiles}
+          buddyStreaks={buddyStreaks}
+          onSearchPlayers={onSearchPlayers}
+          onSendFriendRequest={onSendFriendRequest}
+          onRespondFriendRequest={onRespondFriendRequest}
+          onRemoveFriend={onRemoveFriend}
+          onBlockPlayer={onBlockPlayer}
+          onReportPlayer={onReportPlayer}
+          onOpenDm={onOpenDm}
+          onStartGift={onStartGift}
+          onOpenProfile={onOpenProfile}
+        />
+      ) : !dmRecipient ? (
+        <div className="dm-inbox" data-testid="dm-inbox">
+          <div className="friends-section-head" style={{ marginBottom: 10 }}>
+            <h3 className="f">
+              <Mail size={16} color="var(--cy)" />
+              <span>Private Friend Messages</span>
+            </h3>
+            <button
+              type="button"
+              className="btn sm"
+              onClick={() => onChangeSubTab('friends')}
+            >
+              <UserPlus size={13} /> Manage Friends
+            </button>
           </div>
-          <div className="chlist" ref={listRef}>
-            {globalChat.length ? (
-              globalChat.map((m) => {
-                const rk = RANKS[Math.max(1, Math.min(MAX_RANK, m.rank || 1))] || RANKS[1];
-                const senderProfile = leaderboard.find((p) => p.id === m.uid);
-                const subTier = isProfileSubActive(senderProfile, nowSrv);
-                const frameId = m.cosFrame || senderProfile?.cosFrame;
-                const nameFxId = m.cosNameFx || senderProfile?.cosNameFx;
-                const badgeId = m.cosBadge || senderProfile?.cosBadge;
-                const stkId = m.eqStk || senderProfile?.eqStk;
+          {mergedDmContacts.length ? (
+            <div className="list">
+              {mergedDmContacts.map((c) => {
+                const st = streakByPairId.get(pairIdFor(uid, c.uid));
+                const streakCount = getEffectiveBuddyStreakCount(st, nowSrv);
+                const doneToday = st?.lastCompletedDay === todayKey;
+                const atRisk = isBuddyStreakAtRisk(st, nowSrv);
+                const live = leaderboardByUid.get(c.uid);
+                const online = isPlayerOnline(live?.seen, nowSrv);
                 return (
-                  <div key={m.id} className={`cm ${m.uid === uid ? 'me' : ''} ${subTier ? `sub-card sub-card--${subTier}` : ''}`}>
+                  <div
+                    key={c.uid}
+                    className={`row friend-row dm-thread-row ${c.unreadCount > 0 ? 'is-unread' : ''}`}
+                    data-testid={`dm-thread-${c.uid}`}
+                  >
+                    <PlayerAvatar
+                      uid={c.uid}
+                      name={c.name}
+                      countryCode={c.cc}
+                      avatarUrl={c.avatarUrl}
+                      size="sm"
+                      showCountryBadge={false}
+                    />
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <h2 className="friend-row-title">
+                        <i className={`onl${online ? '' : ' off'}`} aria-hidden="true" />
+                        <span className="truncate">{c.name}</span>
+                        <CountryFlag code={c.cc} className="flagimg-inline" />
+                        {(streakCount > 0 || doneToday) && (
+                          <span
+                            className={`streak-pill ${
+                              doneToday ? 'streak-pill--done' : atRisk ? 'streak-pill--risk' : 'streak-pill--fire'
+                            }`}
+                          >
+                            <Flame size={11} />
+                            <span>{streakCount}d</span>
+                          </span>
+                        )}
+                        {c.unreadCount > 0 && (
+                          <span className="dm-unread-count">{c.unreadCount} new</span>
+                        )}
+                      </h2>
+                      <p className="truncate">{c.lastText}</p>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn sm mint"
+                      onClick={() => onOpenDm(c.uid, c.name, c.cc, c.avatarUrl)}
+                    >
+                      <Mail size={14} />
+                      <span>Open</span>
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="empty">
+              <div className="big">
+                <Mail size={28} />
+              </div>
+              <p className="dim">
+                No private conversations yet. Add friends in the Friends tab to chat privately and earn daily Buddy Coins.
+              </p>
+              <button
+                type="button"
+                className="btn gold"
+                onClick={() => onChangeSubTab('friends')}
+              >
+                <UserPlus size={14} /> Find Friends
+              </button>
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="chbox" data-testid="dm-thread-view">
+          <div className="chhd chhd--dm">
+            <button
+              type="button"
+              className="btn sm"
+              style={{ minWidth: 0 }}
+              onClick={onBackDm}
+              aria-label="Back to DM list"
+            >
+              <ArrowLeft size={14} />
+            </button>
+            <PlayerAvatar
+              uid={dmRecipient.uid}
+              name={dmRecipient.name}
+              countryCode={dmRecipient.cc}
+              avatarUrl={dmRecipient.avatarUrl || leaderboardByUid.get(dmRecipient.uid)?.avatarUrl}
+              size="xs"
+              showCountryBadge={false}
+            />
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div className="friend-row-title">
+                <button
+                  type="button"
+                  className="cmn"
+                  onClick={() => onOpenProfile(dmRecipient.uid)}
+                >
+                  {dmRecipient.name}
+                </button>
+                {dmRecipient.cc && <CountryFlag code={dmRecipient.cc} className="flagimg-inline" />}
+                {peerIsFriend && (
+                  <span
+                    className={`streak-pill ${
+                      activeStreakDoneToday
+                        ? 'streak-pill--done'
+                        : activeStreakAtRisk
+                          ? 'streak-pill--risk'
+                          : activeStreakCount > 0
+                            ? 'streak-pill--fire'
+                            : 'streak-pill--idle'
+                    }`}
+                    data-testid="dm-streak-pill"
+                  >
+                    <Flame size={11} />
+                    <span>{activeStreakCount}d</span>
+                  </span>
+                )}
+              </div>
+              <small style={{ display: 'block', fontSize: 11, color: 'var(--mu)' }}>
+                {peerIsBlocked
+                  ? 'Blocked player'
+                  : !peerIsFriend
+                    ? 'Friends-only messaging'
+                    : activeStreakDoneToday
+                      ? 'Buddy Streak synced today (+1 Buddy Coin eligible)'
+                      : activeStreakAtRisk
+                        ? 'Streak at risk — reply mutually today!'
+                        : activeSentByMeToday
+                          ? 'You messaged today · awaiting reply for streak'
+                          : 'Send a message today to start/keep your Buddy Streak'}
+              </small>
+            </div>
+            <div className="friend-row-actions">
+              <button
+                type="button"
+                className="btn sm"
+                style={{ minWidth: 0 }}
+                title="Gift"
+                aria-label={`Gift ${dmRecipient.name}`}
+                onClick={() => onStartGift(dmRecipient.uid)}
+              >
+                <Gift size={13} />
+              </button>
+              <button
+                type="button"
+                className="btn sm"
+                style={{ minWidth: 0 }}
+                title={peerIsBlocked ? 'Unblock' : 'Block'}
+                aria-label={peerIsBlocked ? `Unblock ${dmRecipient.name}` : `Block ${dmRecipient.name}`}
+                onClick={() =>
+                  void onBlockPlayer(dmRecipient.uid, peerIsBlocked ? 'unblock' : 'block')
+                }
+              >
+                <Ban size={13} />
+              </button>
+              <button
+                type="button"
+                className="btn sm"
+                style={{ minWidth: 0 }}
+                title="Report"
+                aria-label={`Report ${dmRecipient.name}`}
+                onClick={() => setThreadReportOpen((v) => !v)}
+              >
+                <Flag size={13} />
+              </button>
+            </div>
+          </div>
+
+          {threadReportOpen && (
+            <div className="friend-report-form" style={{ margin: '8px 12px 0' }}>
+              <div className="friend-report-head">
+                <strong>Report {dmRecipient.name}</strong>
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <select
+                  className="inp"
+                  style={{ flex: 1, minWidth: 160 }}
+                  value={threadReportReason}
+                  onChange={(e) => setThreadReportReason(e.target.value)}
+                >
+                  <option value="Harassment or abuse">Harassment or abuse</option>
+                  <option value="Spam or scam">Spam or scam</option>
+                  <option value="Impersonation">Impersonation</option>
+                  <option value="Other">Other</option>
+                </select>
+                <button
+                  type="button"
+                  className="btn sm red"
+                  onClick={async () => {
+                    const ok = await onReportPlayer(dmRecipient.uid, threadReportReason);
+                    if (ok) setThreadReportOpen(false);
+                  }}
+                >
+                  Submit
+                </button>
+                <button type="button" className="btn sm" onClick={() => setThreadReportOpen(false)}>
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="chlist" ref={listRef}>
+            {dmMessages.length ? (
+              dmMessages.map((m) => {
+                const isMine = m.from === uid;
+                const isReadByPeer = Boolean(m.readBy?.[dmRecipient.uid]) || m.status === 'read';
+                const senderAvatar =
+                  m.fromAvatarUrl ||
+                  (isMine
+                    ? undefined
+                    : dmRecipient.avatarUrl || leaderboardByUid.get(m.from)?.avatarUrl);
+                return (
+                  <div key={m.id} className={`cm ${isMine ? 'me' : ''}`}>
                     <div className="cmh">
                       <PlayerAvatar
-                        uid={m.uid}
-                        name={m.name || 'Player'}
-                        countryCode={m.cc}
-                        frameId={frameId}
-                        avatarUrl={senderProfile?.avatarUrl}
+                        uid={m.from}
+                        name={m.fromName || (isMine ? 'You' : dmRecipient.name)}
+                        countryCode={m.fromCc}
+                        avatarUrl={senderAvatar}
                         size="xs"
+                        showCountryBadge={false}
                       />
-                      <button type="button" className="cmn" onClick={() => onOpenProfile(m.uid)}>
-                        <CosmeticName name={m.name || 'Player'} nameEffectId={nameFxId} />
+                      <button type="button" className="cmn" onClick={() => onOpenProfile(m.from)}>
+                        {isMine ? 'You' : m.fromName || dmRecipient.name}
                       </button>
-                      {badgeId && <CosmeticBadgeChip badgeId={badgeId} />}
-                      {stkId && (
-                        <span className="lb-stk-badge" title="Equipped Sticker">
-                          <StickerArt id={stkId} size={14} />
-                        </span>
-                      )}
-                      {rk.id > 0 && <RankEmblem rank={rk.id} size={15} />}
-                      {subTier && (
-                        <span className={`sub-crest sub-crest--${subTier}`}>
-                          <span className="sub-crest-ic">
-                            <SubIcon tier={subTier} size={10} />
+                      <small style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <span>{formatWhen(m.ms)}</span>
+                        {isMine && (
+                          <span
+                            className={`dm-receipt ${isReadByPeer ? 'is-read' : ''}`}
+                            title={isReadByPeer ? 'Read' : 'Delivered'}
+                          >
+                            {isReadByPeer ? <CheckCheck size={12} /> : <Check size={12} />}
                           </span>
-                        </span>
-                      )}
-                      <small>{formatWhen(m.ms)}</small>
+                        )}
+                      </small>
                     </div>
                     <div className="cmt">{m.text}</div>
                   </div>
@@ -556,107 +1041,58 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
               </p>
             )}
           </div>
-          <div className="chin">
-            <input
-              className="inp"
-              maxLength={200}
-              placeholder="Say something…"
-              value={chatInput}
-              onChange={(e) => setChatInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  void handleSendChat();
-                }
-              }}
-            />
-            <button type="button" className="btn sm mint" onClick={() => void handleSendChat()}>
-              Send
-            </button>
-          </div>
-        </div>
-      ) : !dmRecipient ? (
-        <>
-          <p className="dim" style={{ marginBottom: 8 }}>
-            Private chats. Tap the mail icon next to any player to start one.
-          </p>
-          {recentDms.length ? (
-            <div className="list">
-              {recentDms.map((r) => (
-                <div key={r.uid} className="row">
-                  <div className="em">
-                    <PlayerAvatar uid={r.uid} name={r.name} countryCode={r.cc} size="sm" />
-                  </div>
-                  <div>
-                    <h2>{r.name}</h2>
-                  </div>
-                  <button
-                    type="button"
-                    className="btn sm mint"
-                    onClick={() => onOpenDm(r.uid, r.name, r.cc)}
-                  >
-                    <Mail size={14} />
-                    <span>Open</span>
-                  </button>
-                </div>
-              ))}
+
+          {peerIsBlocked ? (
+            <div className="dm-locked-bar">
+              <span>You blocked {dmRecipient.name}. Unblock to message again.</span>
+              <button
+                type="button"
+                className="btn sm"
+                onClick={() => void onBlockPlayer(dmRecipient.uid, 'unblock')}
+              >
+                Unblock
+              </button>
+            </div>
+          ) : !peerIsFriend ? (
+            <div className="dm-locked-bar" data-testid="dm-friends-only-guard">
+              <span>Private DMs are friends-only. Add {dmRecipient.name} as a friend to send messages.</span>
+              {pendingOutUids.has(dmRecipient.uid) ? (
+                <span className="friend-status-chip">Request Sent</span>
+              ) : (
+                <button
+                  type="button"
+                  className="btn sm gold"
+                  onClick={() => void onSendFriendRequest(dmRecipient.uid)}
+                >
+                  <UserPlus size={13} /> Add Friend
+                </button>
+              )}
             </div>
           ) : (
-            <div className="empty">
-              <div className="big">
-                <Mail size={28} />
-              </div>
-              <p className="dim">No private chats yet.</p>
+            <div className="chin">
+              <input
+                className="inp"
+                maxLength={300}
+                placeholder={`Message ${dmRecipient.name}…`}
+                value={dmInput}
+                onChange={(e) => setDmInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    void handleSendDm();
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="btn sm mint"
+                disabled={dmSending || !dmInput.trim()}
+                onClick={() => void handleSendDm()}
+              >
+                {dmSending ? 'Sending…' : 'Send'}
+              </button>
             </div>
           )}
-        </>
-      ) : (
-        <div className="chbox">
-          <div className="chhd">
-            <button type="button" className="btn sm" style={{ minWidth: 0 }} onClick={onBackDm} aria-label="Back to DM list">
-              <ArrowLeft size={14} />
-            </button>
-            <PlayerAvatar uid={dmRecipient.uid} name={dmRecipient.name} countryCode={dmRecipient.cc} size="xs" />
-            <span>{dmRecipient.name}</span>
-          </div>
-          <div className="chlist" ref={listRef}>
-            {dmMessages.length ? (
-              dmMessages.map((m) => (
-                <div key={m.id} className={`cm ${m.uid === uid ? 'me' : ''}`}>
-                  <div className="cmh">
-                    <PlayerAvatar uid={m.uid} name={m.name || 'Player'} countryCode={m.cc} size="xs" />
-                    <button type="button" className="cmn" onClick={() => onOpenProfile(m.uid)}>
-                      {m.name || 'Player'}
-                    </button>
-                    <small>{formatWhen(m.ms)}</small>
-                  </div>
-                  <div className="cmt">{m.text}</div>
-                </div>
-              ))
-            ) : (
-              <p className="dim" style={{ textAlign: 'center', margin: '16px 0' }}>
-                No messages yet — say hello!
-              </p>
-            )}
-          </div>
-          <div className="chin">
-            <input
-              className="inp"
-              maxLength={300}
-              placeholder={`Message ${dmRecipient.name}…`}
-              value={dmInput}
-              onChange={(e) => setDmInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  void handleSendDm();
-                }
-              }}
-            />
-            <button type="button" className="btn sm mint" onClick={() => void handleSendDm()}>
-              Send
-            </button>
-          </div>
         </div>
       )}
     </div>
@@ -669,18 +1105,28 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
     prev.subTab !== next.subTab ||
     prev.leaderboard !== next.leaderboard ||
     prev.lbLoaded !== next.lbLoaded ||
-    prev.globalChat !== next.globalChat ||
+    prev.friendships !== next.friendships ||
+    prev.friendRequests !== next.friendRequests ||
+    prev.blockedUids !== next.blockedUids ||
+    prev.blockedProfiles !== next.blockedProfiles ||
+    prev.buddyStreaks !== next.buddyStreaks ||
+    prev.dmThreads !== next.dmThreads ||
     prev.dmMessages !== next.dmMessages ||
     prev.dmRecipient !== next.dmRecipient ||
-    prev.recentDms !== next.recentDms ||
     prev.onChangeSubTab !== next.onChangeSubTab ||
     prev.onOpenLogin !== next.onOpenLogin ||
     prev.onOpenProfile !== next.onOpenProfile ||
     prev.onStartGift !== next.onStartGift ||
     prev.onOpenDm !== next.onOpenDm ||
     prev.onBackDm !== next.onBackDm ||
-    prev.onSendGlobalChat !== next.onSendGlobalChat ||
-    prev.onSendDm !== next.onSendDm
+    prev.onSendDm !== next.onSendDm ||
+    prev.onMarkDmRead !== next.onMarkDmRead ||
+    prev.onSearchPlayers !== next.onSearchPlayers ||
+    prev.onSendFriendRequest !== next.onSendFriendRequest ||
+    prev.onRespondFriendRequest !== next.onRespondFriendRequest ||
+    prev.onRemoveFriend !== next.onRemoveFriend ||
+    prev.onBlockPlayer !== next.onBlockPlayer ||
+    prev.onReportPlayer !== next.onReportPlayer
   ) {
     return false;
   }
@@ -700,7 +1146,8 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
     Math.round(p.hap) !== Math.round(n.hap) ||
     p.gx?.lvl !== n.gx?.lvl ||
     p.sub !== n.sub ||
-    p.eqStk !== n.eqStk
+    p.eqStk !== n.eqStk ||
+    (p.buddyCoins || 0) !== (n.buddyCoins || 0)
   ) {
     return false;
   }

@@ -1,13 +1,25 @@
 import React, { memo, useMemo } from 'react';
-import { BOOSTERS, MAX_RANK, RANKS, SUBSCRIPTIONS } from '../../game/constants';
+import {
+  BOOSTERS,
+  MAX_CONSTRUCTION_QUEUE,
+  MAX_CONSTRUCTION_QUEUE_CAP,
+  MAX_RANK,
+  QUEUE_SUBSCRIPTIONS,
+  RANKS,
+  SUBSCRIPTIONS,
+} from '../../game/constants';
 import {
   canBuyBooster,
+  canBuyQueueSubscription,
   canBuySubscription,
+  formatBuddyCoins,
   formatCoinsCompact,
   formatNumber,
+  getActiveQueueSubscription,
   getActiveShopIncomeBooster,
   getActiveSubscription,
   getBoosterActivationInfo,
+  getMaxConstructionQueueSlots,
   getRankEligibility,
   getRecommendedBoosters,
   getRecommendedShopItems,
@@ -20,6 +32,7 @@ import type {
   EquippedCosmetics,
   GameState,
   GameThemeId,
+  QueueSubscriptionTierId,
   ShopSubTab,
   SubscriptionTierId,
 } from '../../game/types';
@@ -27,13 +40,16 @@ import {
   ArrowRight,
   Award,
   BoosterIcon,
+  BuddyCoinIcon,
   Calendar,
   CashCoinIcon,
   Check,
   CheckCircle2,
+  Clock,
   Coins,
   Crown,
   GemDiamondIcon,
+  Hammer,
   RankEmblem,
   Sparkles,
   SubIcon,
@@ -66,15 +82,18 @@ function formatSubTimestamp(ms: number): string {
 
 interface ShopTabProps {
   state: GameState;
+  uid?: string | null;
   subTab: ShopSubTab;
   dayKey: string;
   serverOffsetMs?: number;
   username?: string;
   countryCode?: string;
+  avatarUrl?: string | null;
   previewLoadout: CosmeticPreviewLoadout;
   onChangeSubTab: (sub: ShopSubTab) => void;
   onBuyRank: (rankId: number, e: React.MouseEvent<HTMLButtonElement>) => void;
   onBuySubscription: (tierId: SubscriptionTierId, e: React.MouseEvent<HTMLButtonElement>) => void;
+  onBuyQueueSubscription?: (tierId: QueueSubscriptionTierId, e: React.MouseEvent<HTMLButtonElement>) => void;
   onClaimSubDaily: (e: React.MouseEvent<HTMLButtonElement>) => void;
   onBuyBooster: (boosterId: string, e: React.MouseEvent<HTMLButtonElement>) => void;
   onTogglePreviewCosmetic?: (item: CosmeticItemDef) => void;
@@ -89,15 +108,18 @@ interface ShopTabProps {
 
 export const ShopTab: React.FC<ShopTabProps> = memo(({
   state,
+  uid = null,
   subTab,
   dayKey,
   serverOffsetMs = 0,
   username = 'Governor',
   countryCode = 'PK',
+  avatarUrl = null,
   previewLoadout,
   onChangeSubTab,
   onBuyRank,
   onBuySubscription,
+  onBuyQueueSubscription,
   onClaimSubDaily,
   onBuyBooster,
   onTogglePreviewCosmetic,
@@ -114,6 +136,8 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
   const currentRank = RANKS[currentRankNum] || RANKS[1];
   const activeIncomeBoost = useMemo(() => getActiveShopIncomeBooster(state, nowMs), [state, nowMs]);
   const activeSub = useMemo(() => getActiveSubscription(state, nowMs), [state, nowMs]);
+  const activeQueueSub = useMemo(() => getActiveQueueSubscription(state, nowMs), [state, nowMs]);
+  const maxQueueSlots = useMemo(() => getMaxConstructionQueueSlots(state, nowMs), [state, nowMs]);
   const canClaimDaily = !!activeSub && activeSub.lastClaimDay !== dayKey;
 
   const shopRec = useMemo(() => getRecommendedShopItems(state, nowMs), [state, nowMs]);
@@ -130,28 +154,34 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
 
   const safeGems = Math.max(0, Math.floor(Number.isFinite(state.gems) ? state.gems : 0));
   const safeCash = Math.max(0, Math.floor(Number.isFinite(state.cash) ? state.cash : 0));
+  const safeBuddyCoins = Number.isFinite(state.buddyCoins) ? Math.max(0, Number(state.buddyCoins)) : 0;
   const isRegularWing = subTab !== 'diamond';
 
   return (
     <div className="store-shell" data-testid="shop-marketplace">
-      {/* Ref 1 Store Bar: STORE title + clean Coin & Diamond balance counters */}
+      {/* Store Bar: STORE title + clean 3-currency balance counters */}
       <div className="store-topbar">
         <div className="store-topbar-title">
           <span className="store-wordmark">STORE</span>
           <span className="store-wing-tag">
-            {isRegularWing ? 'Regular Coin Store' : 'Diamond Marketplace'}
+            {isRegularWing ? 'Regular Store & Subscriptions' : 'Diamond Marketplace'}
           </span>
         </div>
-        <div className="store-balances">
-          <span className="store-bal-chip store-bal-chip--dia" title="Diamond Balance">
+        <div className="store-balances" data-testid="store-currency-bar">
+          <span className="store-bal-chip store-bal-chip--dia" title="Diamond Balance (Queue Passes, Exclusives & Crates)">
             <GemDiamondIcon size={15} />
             <b>{safeGems.toLocaleString('en-US')}</b>
             <small>Diamonds</small>
           </span>
-          <span className="store-bal-chip store-bal-chip--coin" title="Coin Balance">
+          <span className="store-bal-chip store-bal-chip--buddy" title="Buddy Coins (Earned via mutual Friends Buddy Streak DMs)">
+            <BuddyCoinIcon size={15} />
+            <b data-testid="store-buddy-balance">{formatBuddyCoins(safeBuddyCoins)}</b>
+            <small>Buddy Coins</small>
+          </span>
+          <span className="store-bal-chip store-bal-chip--coin" title="Sovereign Coins Balance">
             <CashCoinIcon size={15} />
             <b>{formatNumber(safeCash)}</b>
-            <small>Coins</small>
+            <small>Sovereign Coins</small>
           </span>
         </div>
       </div>
@@ -170,7 +200,7 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
             <CashCoinIcon size={16} />
             <span>Regular Shop</span>
           </b>
-          <small>Ranks, Subscriptions, National Boosters &amp; Economy Items</small>
+          <small>Ranks, Buddy Coin Subscriptions, Queue Passes &amp; Boosters</small>
         </button>
 
         <button
@@ -190,14 +220,14 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
       {!isRegularWing && (
         <div className="store-dia-promo" data-testid="diamond-store-banner">
           <div>
-            <h3>Get More Diamonds</h3>
-            <p>Unlock premium features, signature collections &amp; 3D capital monuments!</p>
+            <h3>Expand Queue Slots &amp; Collectibles</h3>
+            <p>Use Diamonds for Construction Queue Passes (up to 20 slots), signature collections &amp; 3D capital monuments!</p>
             <button
               type="button"
               className="store-dia-cta"
               onClick={() => onChangeSubTab('sub')}
             >
-              <span>View Plans</span>
+              <span>View Queue &amp; Sub Plans</span>
               <ArrowRight size={14} />
             </button>
           </div>
@@ -216,7 +246,7 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
           </button>
           <button type="button" className={subTab === 'sub' ? 'on' : ''} onClick={() => onChangeSubTab('sub')}>
             <Crown size={14} />
-            <span>Subscription</span>
+            <span>Subscriptions</span>
             {activePromoPrice?.promoActive && <em>−{activePromoPrice.discountPct}%</em>}
           </button>
           <button type="button" className={subTab === 'boost' ? 'on' : ''} onClick={() => onChangeSubTab('boost')}>
@@ -229,8 +259,10 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
       {!isRegularWing ? (
         <DiamondExclusivesShop
           state={state}
+          uid={uid}
           username={username}
           countryCode={countryCode}
+          avatarUrl={avatarUrl}
           previewLoadout={previewLoadout}
           onTogglePreviewItem={(item) => onTogglePreviewCosmetic?.(item)}
           onCancelPreview={() => onCancelCosmeticPreview?.()}
@@ -362,8 +394,10 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
         <div data-testid="subscription-panel">
           <div className="sub-hero-head">
             <div>
-              <h2>Unlock Premium Benefits</h2>
-              <p>Get the most out of your game with sovereign Coin subscriptions!</p>
+              <h2>Buddy Coin Subscriptions</h2>
+              <p>
+                Earn <b>+1 Buddy Coin/day</b> via mutual Friends Buddy Streak DMs (Asia/Karachi calendar day) and unlock Premium Benefits!
+              </p>
             </div>
             <div className="sub-hero-crown" aria-hidden="true">
               <Crown size={34} />
@@ -384,12 +418,12 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
               <p style={{ margin: '6px 0 0', fontSize: 13, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 5 }}>
                 <span>Weekly offer unlocked on <b>{activePromoSub.n}</b>:</span>
                 <span className="price-strike" style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
-                  <CashCoinIcon size={12} />
-                  {formatCoinsCompact(activePromoPrice.baseCost)} Coins
+                  <BuddyCoinIcon size={12} />
+                  {formatBuddyCoins(activePromoPrice.baseCost)} Buddy Coins
                 </span>
                 <b className="ok" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                  <CashCoinIcon size={13} />
-                  {formatCoinsCompact(activePromoPrice.finalCost)} Coins
+                  <BuddyCoinIcon size={13} />
+                  {formatBuddyCoins(activePromoPrice.finalCost)} Buddy Coins
                 </b>
               </p>
             </div>
@@ -399,11 +433,11 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', justifyContent: 'space-between' }}>
               <p style={{ display: 'flex', alignItems: 'center', gap: 6, margin: 0 }}>
                 <Calendar size={15} color="var(--vio)" />
-                <b>{activeSub ? 'Active Subscription' : 'Choose Your Subscription Plan'}</b>
+                <b>{activeSub ? 'Active Premium Benefits Plan' : 'Choose Your Buddy Coin Plan'}</b>
               </p>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12.5, fontWeight: 700, color: 'var(--gold)' }}>
-                <CashCoinIcon size={14} />
-                <span>{formatNumber(safeCash)} Coins</span>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12.5, fontWeight: 700, color: '#0f766e' }}>
+                <BuddyCoinIcon size={14} />
+                <span>{formatBuddyCoins(safeBuddyCoins)} Buddy Coins</span>
               </span>
             </div>
             {activeSub ? (
@@ -448,7 +482,7 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
               </div>
             ) : (
               <p className="dim" style={{ marginTop: 6 }}>
-                Basic Plan ({formatCoinsCompact(SUBSCRIPTIONS[0].cost)} Coins · {SUBSCRIPTIONS[0].durationLabel}), Pro Plan ({formatCoinsCompact(SUBSCRIPTIONS[1].cost)} Coins · {SUBSCRIPTIONS[1].durationLabel}), or Ultimate Plan ({formatCoinsCompact(SUBSCRIPTIONS[2].cost)} Coins · {SUBSCRIPTIONS[2].durationLabel}).
+                Basic Plan ({formatBuddyCoins(SUBSCRIPTIONS[0].cost)} Buddy Coins · {SUBSCRIPTIONS[0].durationLabel}), Pro Plan ({formatBuddyCoins(SUBSCRIPTIONS[1].cost)} Buddy Coins · {SUBSCRIPTIONS[1].durationLabel}), or Ultimate Plan ({formatBuddyCoins(SUBSCRIPTIONS[2].cost)} Buddy Coins · {SUBSCRIPTIONS[2].durationLabel}). Sovereign Coins &amp; Diamonds never pay for these plans.
               </p>
             )}
           </div>
@@ -471,7 +505,7 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
                 `+${incomePct}% Tax & Economy Income`,
                 `-${discPct}% Build & Repair Costs`,
                 sub.dailyGems > 0
-                  ? `${formatCoinsCompact(sub.dailyCash)} Coins + ${sub.dailyGems} Diamonds/day`
+                  ? `${formatCoinsCompact(sub.dailyCash)} Coins + ${sub.dailyGems} Diamond${sub.dailyGems === 1 ? '' : 's'}/day`
                   : `${formatCoinsCompact(sub.dailyCash)} Coins Stipend`,
                 `${sub.periodLabel} Leaderboard Crest`,
               ];
@@ -492,12 +526,13 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
                   <h3>{sub.n}</h3>
                   <span className="sub-plan-dur">{sub.durationLabel}</span>
                   <div className="sub-plan-price">
-                    <CashCoinIcon size={18} />
-                    <strong>{formatCoinsCompact(price.finalCost)}</strong>
+                    <BuddyCoinIcon size={18} />
+                    <strong>{formatBuddyCoins(price.finalCost)}</strong>
+                    <span className="sub-plan-unit">Buddy Coins</span>
                   </div>
                   {price.promoActive && (
                     <div className="sub-plan-strike">
-                      {formatCoinsCompact(price.baseCost)} Coins
+                      {formatBuddyCoins(price.baseCost)} Buddy Coins
                     </div>
                   )}
                   <ul className="sub-plan-perks">
@@ -510,7 +545,7 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
                   </ul>
                   {shortfall > 0 && (
                     <p className="sub-plan-shortfall">
-                      Need {formatCoinsCompact(shortfall)} more Coins
+                      Need {formatBuddyCoins(shortfall)} more Buddy Coins
                     </p>
                   )}
                   {isCurrent ? (
@@ -539,13 +574,139 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
             })}
           </div>
 
+          {/* Construction Queue Subscriptions (Diamonds ONLY) */}
+          <section
+            id="queue-passes"
+            className="qsub-section"
+            data-testid="queue-subscriptions-panel"
+          >
+            <div className="sub-hero-head sub-hero-head--dia">
+              <div>
+                <h2>Construction Queue Passes</h2>
+                <p>
+                  Expand parallel building capacity from <b>{MAX_CONSTRUCTION_QUEUE}</b> up to <b>{MAX_CONSTRUCTION_QUEUE_CAP} slots</b> using <b>Diamonds</b>. Active queued builds always finish safely if a pass expires.
+                </p>
+              </div>
+              <div className="sub-hero-crown sub-hero-crown--dia" aria-hidden="true">
+                <Hammer size={32} />
+              </div>
+            </div>
+
+            <div className="gxc" style={{ marginBottom: 14 }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', justifyContent: 'space-between' }}>
+                <p style={{ display: 'flex', alignItems: 'center', gap: 6, margin: 0 }}>
+                  <Clock size={15} color="var(--cy)" />
+                  <b>
+                    Current Capacity: {maxQueueSlots} / {MAX_CONSTRUCTION_QUEUE_CAP} Active Queue Slots
+                  </b>
+                </p>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12.5, fontWeight: 700, color: 'var(--cy)' }}>
+                  <GemDiamondIcon size={14} />
+                  <span>{safeGems.toLocaleString('en-US')} Diamonds</span>
+                </span>
+              </div>
+              {activeQueueSub ? (
+                <div style={{ marginTop: 8 }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', justifyContent: 'space-between' }}>
+                    <span className="qsub-active-pill">
+                      <Hammer size={13} />
+                      <span>
+                        {activeQueueSub.def.n} (+{activeQueueSub.slotsBonus} slots) · {formatSubRemaining(activeQueueSub.leftMs)} left
+                      </span>
+                    </span>
+                  </div>
+                  <p className="dim" style={{ marginTop: 6, fontSize: 11.5 }}>
+                    Started: {formatSubTimestamp(activeQueueSub.startedAt)} · Expires: {formatSubTimestamp(activeQueueSub.exp)}
+                  </p>
+                </div>
+              ) : (
+                <p className="dim" style={{ marginTop: 6 }}>
+                  Base queue includes {MAX_CONSTRUCTION_QUEUE} active slots. Activate a Diamond Queue Pass to run 7, 10, or 20 builds in parallel.
+                </p>
+              )}
+            </div>
+
+            <div className="sub-plan-grid">
+              {QUEUE_SUBSCRIPTIONS.map((q) => {
+                const isCurrent = activeQueueSub?.def.id === q.id;
+                const qCheck = canBuyQueueSubscription(state, q, nowMs);
+                const isHigher = activeQueueSub ? q.slotsBonus > activeQueueSub.slotsBonus : false;
+                const isLowerOrSameBlocked = Boolean(activeQueueSub && !isHigher && !isCurrent);
+                const totalSlots = Math.min(MAX_CONSTRUCTION_QUEUE_CAP, MAX_CONSTRUCTION_QUEUE + q.slotsBonus);
+                const shortfall = !isCurrent && !isLowerOrSameBlocked && qCheck.shortfall ? qCheck.shortfall : 0;
+
+                return (
+                  <article
+                    key={q.id}
+                    data-testid={`queue-plan-${q.id}`}
+                    className={`sub-plan-card sub-card sub-card--queue${q.id === 'q_7d' ? ' is-featured' : ''}${isCurrent ? ' is-active' : ''}`}
+                  >
+                    {q.id === 'q_7d' && <span className="sub-best-badge">Max Capacity</span>}
+                    <div className="sub-plan-emblem sub-plan-emblem--dia">
+                      <GemDiamondIcon size={22} />
+                    </div>
+                    <h3>{q.n}</h3>
+                    <span className="sub-plan-dur">{q.durationLabel}</span>
+                    <div className="sub-plan-price">
+                      <GemDiamondIcon size={18} />
+                      <strong>{q.cost.toLocaleString('en-US')}</strong>
+                      <span className="sub-plan-unit">Diamonds</span>
+                    </div>
+                    <ul className="sub-plan-perks">
+                      <li>
+                        <Check size={13} color="var(--cy)" strokeWidth={2.8} />
+                        <span>+{q.slotsBonus} extra queue slots ({totalSlots} total)</span>
+                      </li>
+                      <li>
+                        <Check size={13} color="var(--cy)" strokeWidth={2.8} />
+                        <span>Runs in parallel across all sectors</span>
+                      </li>
+                      <li>
+                        <Check size={13} color="var(--cy)" strokeWidth={2.8} />
+                        <span>Queued builds finish safely after expiry</span>
+                      </li>
+                    </ul>
+                    {shortfall > 0 && (
+                      <p className="sub-plan-shortfall">
+                        Need {shortfall.toLocaleString('en-US')} more Diamonds
+                      </p>
+                    )}
+                    {isCurrent ? (
+                      <span className="sub-plan-active-pill">
+                        <CheckCircle2 size={14} />
+                        <span>Active Pass</span>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        className={`sub-plan-cta ${qCheck.ok ? 'is-ready' : 'is-disabled'}`}
+                        disabled={isLowerOrSameBlocked}
+                        aria-disabled={!qCheck.ok}
+                        title={qCheck.reason}
+                        onClick={(e) => onBuyQueueSubscription?.(q.id, e)}
+                      >
+                        {isLowerOrSameBlocked
+                          ? 'Active Tier Higher'
+                          : isHigher
+                            ? 'Upgrade Queue Pass'
+                            : 'Unlock Slots'}
+                      </button>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          </section>
+
           {(() => {
-            const subLogs = (state.gx?.log || []).filter((entry) => entry.startsWith('Subscription:'));
+            const subLogs = (state.gx?.log || []).filter(
+              (entry) => entry.startsWith('Subscription:') || entry.startsWith('Queue Pass:'),
+            );
             if (!subLogs.length) return null;
             return (
               <div className="gxc" style={{ marginTop: 12 }}>
                 <p style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 4 }}>
-                  Recent Subscription Transactions
+                  Recent Subscription &amp; Queue Pass Transactions
                 </p>
                 {subLogs.map((entry, idx) => (
                   <p key={`${idx}-${entry}`} className="dim" style={{ fontSize: 12 }}>
@@ -649,15 +810,18 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
   );
 }, (prev, next) => {
   if (
+    prev.uid !== next.uid ||
     prev.subTab !== next.subTab ||
     prev.dayKey !== next.dayKey ||
     prev.serverOffsetMs !== next.serverOffsetMs ||
     prev.username !== next.username ||
     prev.countryCode !== next.countryCode ||
+    prev.avatarUrl !== next.avatarUrl ||
     prev.previewLoadout !== next.previewLoadout ||
     prev.onChangeSubTab !== next.onChangeSubTab ||
     prev.onBuyRank !== next.onBuyRank ||
     prev.onBuySubscription !== next.onBuySubscription ||
+    prev.onBuyQueueSubscription !== next.onBuyQueueSubscription ||
     prev.onClaimSubDaily !== next.onClaimSubDaily ||
     prev.onBuyBooster !== next.onBuyBooster ||
     prev.onTogglePreviewCosmetic !== next.onTogglePreviewCosmetic ||
@@ -676,12 +840,14 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
   if (
     p.cash !== n.cash ||
     p.gems !== n.gems ||
+    (p.buddyCoins || 0) !== (n.buddyCoins || 0) ||
     p.rank !== n.rank ||
     p.b !== n.b ||
     p.tech !== n.tech ||
     p.gx?.lvl !== n.gx?.lvl ||
     p.gx?.log !== n.gx?.log ||
     p.sub !== n.sub ||
+    p.queueSub !== n.queueSub ||
     p.subPromo !== n.subPromo ||
     p.activeFx !== n.activeFx ||
     p.boosterCd !== n.boosterCd ||
@@ -699,6 +865,9 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
   const pSubActive = !!getActiveSubscription(p, pNow);
   const nSubActive = !!getActiveSubscription(n, nNow);
   if (pSubActive !== nSubActive) return false;
+  const pQSubActive = !!getActiveQueueSubscription(p, pNow);
+  const nQSubActive = !!getActiveQueueSubscription(n, nNow);
+  if (pQSubActive !== nQSubActive) return false;
   const pPromoActive = (p.subPromo?.exp || 0) > pNow;
   const nPromoActive = (n.subPromo?.exp || 0) > nNow;
   if (pPromoActive !== nPromoActive) return false;
@@ -706,7 +875,7 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
     return Math.round(p.hap) === Math.round(n.hap) && Math.round(p.pop) === Math.round(n.pop);
   }
   if (prev.subTab === 'sub') {
-    if (pSubActive || nSubActive || pPromoActive || nPromoActive) {
+    if (pSubActive || nSubActive || pQSubActive || nQSubActive || pPromoActive || nPromoActive) {
       return Math.floor(pNow / 1000) === Math.floor(nNow / 1000);
     }
     return true;
