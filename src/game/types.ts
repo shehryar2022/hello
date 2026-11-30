@@ -1,4 +1,5 @@
 export type TabId =
+  | 'home'
   | 'build'
   | 'gov'
   | 'policy'
@@ -6,7 +7,8 @@ export type TabId =
   | 'stickers'
   | 'trade'
   | 'quest'
-  | 'shop';
+  | 'shop'
+  | 'whatsnew';
 
 export type PlayersSubTab = 'lb' | 'chat' | 'dm';
 export type GiftsSubTab = 'in' | 'out' | 'hist' | 'find';
@@ -713,6 +715,7 @@ export interface GameState {
   };
   dynEvent?: { id: string; expiresAt: number; resolved?: boolean } | null;
   techLvls?: Record<string, number>;
+  viewedChangelogVersion?: string;
 }
 
 export interface PlayerStats {
@@ -750,6 +753,7 @@ export interface PlayerProfile {
   techCount?: number;
   megaCount?: number;
   stability?: number;
+  avatarUrl?: string;
   stats: PlayerStats;
   createdAt?: unknown;
 }

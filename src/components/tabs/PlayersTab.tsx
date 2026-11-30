@@ -17,9 +17,10 @@ import type {
   PlayersSubTab,
 } from '../../game/types';
 import {
+  ArrowLeft,
   ChevronLeft,
   ChevronRight,
-  CountryFlag,
+  Crown,
   Gift,
   Globe,
   IdCard,
@@ -32,8 +33,9 @@ import {
   SubIcon,
   TrendingUp,
 } from '../GameIcons';
-import { CosmeticAvatar, CosmeticBadgeChip, CosmeticName } from '../CosmeticIdentity';
+import { CosmeticBadgeChip, CosmeticName } from '../CosmeticIdentity';
 import { GdpChart } from '../GdpChart';
+import { PlayerAvatar } from '../PlayerAvatar';
 
 interface PlayersTabProps {
   state: GameState;
@@ -125,13 +127,14 @@ const LeaderboardRow: React.FC<LeaderboardRowProps> = memo(({
       <div className={`medal m${rankIndex + 1}`}>{rankIndex + 1}</div>
       <div style={{ minWidth: 0 }}>
         <h2 style={{ display: 'flex', gap: 7, alignItems: 'center' }}>
-          {p.cosFrame ? (
-            <CosmeticAvatar countryCode={p.countryCode} frameId={p.cosFrame} size="xs" />
-          ) : (
-            <span style={{ width: 24, height: 17, flex: 'none', display: 'inline-block' }}>
-              <CountryFlag code={p.countryCode} alt={p.countryCode} />
-            </span>
-          )}
+          <PlayerAvatar
+            uid={p.id}
+            name={p.username}
+            countryCode={p.countryCode}
+            frameId={p.cosFrame}
+            avatarUrl={p.avatarUrl}
+            size="xs"
+          />
           {!me && <i className={`onl${isOnline ? '' : ' off'}`} aria-hidden="true" />}
           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             <CosmeticName name={p.username} nameEffectId={p.cosNameFx} />
@@ -236,6 +239,7 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
 }) => {
   const [chatInput, setChatInput] = useState('');
   const [dmInput, setDmInput] = useState('');
+  const [lbScope, setLbScope] = useState<'global' | 'friends' | 'country'>('global');
   const [lbMode, setLbMode] = useState<LeaderboardMode>('overall');
   const [lbSearch, setLbSearch] = useState('');
   const [lbPage, setLbPage] = useState(1);
@@ -243,16 +247,29 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
 
   const currentGdp = useMemo(() => calculateGdp(state), [state]);
   const sortedLb = useMemo(() => sortLeaderboardProfiles(leaderboard, lbMode), [leaderboard, lbMode]);
+  const friendUids = useMemo(() => {
+    const set = new Set<string>(recentDms.map((d) => d.uid));
+    if (uid) set.add(uid);
+    return set;
+  }, [recentDms, uid]);
   const filteredLb = useMemo(() => {
+    const myCountryCode = state.country?.[0] || 'PK';
+    const scoped =
+      lbScope === 'country'
+        ? sortedLb.filter((p) => p.countryCode === myCountryCode)
+        : lbScope === 'friends'
+          ? sortedLb.filter((p) => friendUids.has(p.id))
+          : sortedLb;
     const q = lbSearch.trim().toLowerCase();
-    if (!q) return sortedLb;
-    return sortedLb.filter(
+    if (!q) return scoped;
+    return scoped.filter(
       (p) =>
         p.username.toLowerCase().includes(q) ||
         p.countryName.toLowerCase().includes(q) ||
         p.countryCode.toLowerCase().includes(q),
     );
-  }, [sortedLb, lbSearch]);
+  }, [sortedLb, lbScope, state.country, friendUids, lbSearch]);
+  const podiumPlayers = useMemo(() => filteredLb.slice(0, 3), [filteredLb]);
   const totalPages = Math.max(1, Math.ceil(filteredLb.length / PAGE_SIZE));
   const safePage = Math.min(lbPage, totalPages);
   const pagedLb = useMemo(
@@ -263,7 +280,7 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
 
   useEffect(() => {
     setLbPage(1);
-  }, [lbMode, lbSearch]);
+  }, [lbMode, lbSearch, lbScope]);
 
   useEffect(() => {
     if (listRef.current) {
@@ -331,10 +348,29 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
       ) : subTab === 'lb' ? (
         <>
           <h2 className="f sec">
-            <Globe size={18} color="var(--mint)" />
-            <span>Global Rankings</span>
+            <Crown size={18} color="var(--gold)" />
+            <span>Leaderboard</span>
             <span className="lv" style={{ background: 'var(--mint-soft)', color: 'var(--mint-ink)' }}>LIVE</span>
           </h2>
+
+          <div className="lb-scope-pills" role="tablist" aria-label="Leaderboard scope">
+            {([
+              { id: 'global', label: 'Global' },
+              { id: 'friends', label: 'Friends' },
+              { id: 'country', label: 'Country' },
+            ] as const).map((sc) => (
+              <button
+                key={sc.id}
+                type="button"
+                role="tab"
+                aria-selected={lbScope === sc.id}
+                className={`lb-scope-pill${lbScope === sc.id ? ' on' : ''}`}
+                onClick={() => setLbScope(sc.id)}
+              >
+                {sc.label}
+              </button>
+            ))}
+          </div>
 
           <div className="lb-modes" role="group" aria-label="Leaderboard ranking mode">
             {LB_MODES.map((m) => (
@@ -365,6 +401,50 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
             <p className="dim">Loading players…</p>
           ) : (
             <>
+              {safePage === 1 && !lbSearch.trim() && podiumPlayers.length > 0 && (
+                <div className="lb-podium-stage" data-testid="leaderboard-podium">
+                  {[
+                    { p: podiumPlayers[1], place: 2 },
+                    { p: podiumPlayers[0], place: 1 },
+                    { p: podiumPlayers[2], place: 3 },
+                  ].map(({ p, place }) => {
+                    if (!p) {
+                      return <div key={`empty-${place}`} className={`lb-pod lb-pod--${place} is-empty`} />;
+                    }
+                    const val = computeLeaderboardMetrics(p)[lbMode];
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        className={`lb-pod lb-pod--${place}`}
+                        onClick={() => onOpenProfile(p.id)}
+                      >
+                        <span className="lb-pod-crown" aria-hidden="true">
+                          <Crown size={place === 1 ? 20 : 16} />
+                        </span>
+                        <PlayerAvatar
+                          uid={p.id}
+                          name={p.username}
+                          countryCode={p.countryCode}
+                          frameId={p.cosFrame}
+                          avatarUrl={p.avatarUrl}
+                          size={place === 1 ? 'md' : 'sm'}
+                        />
+                        <span className="lb-pod-rank">#{place}</span>
+                        <strong className="lb-pod-val">
+                          {lbMode === 'population'
+                            ? `${formatNumber(val)}M`
+                            : lbMode === 'stability'
+                              ? `${Math.round(val)}%`
+                              : formatNumber(val)}
+                        </strong>
+                        <small className="lb-pod-name">{p.username}</small>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
               <div className="list">
                 {pagedLb.map((p, idx) => {
                   const globalIdx = (safePage - 1) * PAGE_SIZE + idx;
@@ -439,13 +519,14 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
                 return (
                   <div key={m.id} className={`cm ${m.uid === uid ? 'me' : ''} ${subTier ? `sub-card sub-card--${subTier}` : ''}`}>
                     <div className="cmh">
-                      {frameId ? (
-                        <CosmeticAvatar countryCode={m.cc} frameId={frameId} size="xs" />
-                      ) : (
-                        <span className="cmf">
-                          <CountryFlag code={m.cc} alt={m.cc} className="" />
-                        </span>
-                      )}
+                      <PlayerAvatar
+                        uid={m.uid}
+                        name={m.name || 'Player'}
+                        countryCode={m.cc}
+                        frameId={frameId}
+                        avatarUrl={senderProfile?.avatarUrl}
+                        size="xs"
+                      />
                       <button type="button" className="cmn" onClick={() => onOpenProfile(m.uid)}>
                         <CosmeticName name={m.name || 'Player'} nameEffectId={nameFxId} />
                       </button>
@@ -504,7 +585,7 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
               {recentDms.map((r) => (
                 <div key={r.uid} className="row">
                   <div className="em">
-                    <CountryFlag code={r.cc} alt={r.cc} />
+                    <PlayerAvatar uid={r.uid} name={r.name} countryCode={r.cc} size="sm" />
                   </div>
                   <div>
                     <h2>{r.name}</h2>
@@ -533,11 +614,9 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
         <div className="chbox">
           <div className="chhd">
             <button type="button" className="btn sm" style={{ minWidth: 0 }} onClick={onBackDm} aria-label="Back to DM list">
-              ←
+              <ArrowLeft size={14} />
             </button>
-            <span className="cmf">
-              <CountryFlag code={dmRecipient.cc} alt={dmRecipient.cc} className="" />
-            </span>
+            <PlayerAvatar uid={dmRecipient.uid} name={dmRecipient.name} countryCode={dmRecipient.cc} size="xs" />
             <span>{dmRecipient.name}</span>
           </div>
           <div className="chlist" ref={listRef}>
@@ -545,9 +624,7 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
               dmMessages.map((m) => (
                 <div key={m.id} className={`cm ${m.uid === uid ? 'me' : ''}`}>
                   <div className="cmh">
-                    <span className="cmf">
-                      <CountryFlag code={m.cc} alt={m.cc} className="" />
-                    </span>
+                    <PlayerAvatar uid={m.uid} name={m.name || 'Player'} countryCode={m.cc} size="xs" />
                     <button type="button" className="cmn" onClick={() => onOpenProfile(m.uid)}>
                       {m.name || 'Player'}
                     </button>

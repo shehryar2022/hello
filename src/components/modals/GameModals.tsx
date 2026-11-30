@@ -2,19 +2,33 @@ import React, { memo, useEffect, useState } from 'react';
 import { AlertTriangle, Copy, Trash2 } from 'lucide-react';
 import { FIREBASE_CONFIG, isFirebaseConfigured } from '../../firebase/config';
 import { formatErrorLogReport, type AppErrorEntry } from '../../firebase/errorLog';
+import {
+  CURRENT_APP_VERSION,
+  hasUnreadChangelog,
+  resolveViewedChangelogVersion,
+} from '../../game/changelog';
 import { COUNTRIES, MAX_RANK, RANKS, SUBSCRIPTIONS } from '../../game/constants';
 import { formatNumber, isProfileSubActive } from '../../game/rules';
 import type { EquippedCosmetics, GameState, GraphicsSettings, NotificationItem, PlayerProfile, RuntimePerfStats } from '../../game/types';
-import { CosmeticAvatar, CosmeticBadgeChip, CosmeticCardWrap, CosmeticName } from '../CosmeticIdentity';
+import { CosmeticBadgeChip, CosmeticCardWrap, CosmeticName } from '../CosmeticIdentity';
 import { GraphicsSettingsPanel } from '../GraphicsSettingsPanel';
+import { PlayerAvatar } from '../PlayerAvatar';
 import {
+  ArrowLeft,
+  BadgeCheck,
   Bell,
+  Camera,
+  ChevronRight,
   Cloud,
   CountryFlag,
   GemDiamondIcon,
   Gift,
+  Globe,
+  HelpCircle,
+  Info,
   Landmark,
   Lock,
+  LogOut,
   Mail,
   NotifIcon,
   RankEmblem,
@@ -24,6 +38,7 @@ import {
   Sparkles,
   StickerArt,
   SubIcon,
+  User,
   Volume2,
 } from '../GameIcons';
 
@@ -35,6 +50,7 @@ interface ProfileModalProps {
   ownEqStk?: string;
   animationsEnabled?: boolean;
   onClose: () => void;
+  onOpenAvatarEditor?: () => void;
   onGift: (profile: PlayerProfile) => void;
   onMessage: (profile: PlayerProfile) => void;
   onSignOut: () => void;
@@ -64,6 +80,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = memo(({
   ownEqStk,
   animationsEnabled = true,
   onClose,
+  onOpenAvatarEditor,
   onGift,
   onMessage,
   onSignOut,
@@ -85,23 +102,42 @@ export const ProfileModal: React.FC<ProfileModalProps> = memo(({
         animId={animId}
         premiumVfxId={isMe ? ownCosmetics?.premiumVfx : undefined}
         animationsEnabled={animationsEnabled}
-        className={`card ${subTier ? `sub-card sub-card--${subTier}` : ''}`}
+        className={`card profile-modal-card ${subTier ? `sub-card sub-card--${subTier}` : ''}`}
       >
         <div onClick={(e) => e.stopPropagation()} style={{ position: 'relative', zIndex: 1 }}>
-          {frameId ? (
-            <CosmeticAvatar countryCode={profile.countryCode} frameId={frameId} size="lg" />
-          ) : (
-            <div className="bigflag">
-              <CountryFlag code={profile.countryCode} alt={profile.countryCode} large className="" />
-            </div>
-          )}
+          <div className="profile-modal-avatar-wrap">
+            <PlayerAvatar
+              uid={isMe ? uid : profile.id}
+              username={profile.username}
+              countryCode={profile.countryCode}
+              size={84}
+              frameId={frameId}
+              animEnabled={animationsEnabled}
+              avatarUrlOverride={!isMe ? profile.avatarUrl : undefined}
+            />
+            {isMe && onOpenAvatarEditor && (
+              <button
+                type="button"
+                className="btn sm ghost profile-change-photo-btn"
+                data-testid="profile-change-photo-btn"
+                onClick={() => {
+                  onClose();
+                  onOpenAvatarEditor();
+                }}
+              >
+                <Camera size={14} />
+                <span>Change Photo</span>
+              </button>
+            )}
+          </div>
           {rk.id > 0 && (
             <div className="rank-badge big" style={{ '--c': rk.c } as React.CSSProperties} title={rk.n}>
-              <RankEmblem rank={rk.id} size={30} />
+              <RankEmblem rank={rk.id} size={26} />
             </div>
           )}
-          <h2 style={{ flexWrap: 'wrap', gap: 6 }}>
+          <h2 style={{ flexWrap: 'wrap', gap: 6, justifyContent: 'center' }}>
             <CosmeticName name={profile.username} nameEffectId={nameFxId} />
+            <BadgeCheck size={17} color="#2563eb" />
           </h2>
           {(badgeId || eqStkId) && (
             <div style={{ marginTop: 4, display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
@@ -164,7 +200,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = memo(({
           </div>
         </div>
 
-        {uid && <div className="pid">UID: {profile.id}</div>}
+        <div className="pid">Player ID: #{String(profile.id || 'offline').slice(0, 10)}</div>
 
         <div className="acts" style={{ marginTop: 14 }}>
           {!isMe && uid && (
@@ -181,10 +217,11 @@ export const ProfileModal: React.FC<ProfileModalProps> = memo(({
           )}
           {isMe && uid && (
             <button type="button" className="btn red" onClick={onSignOut}>
-              Sign out
+              <LogOut size={14} />
+              <span>Sign out</span>
             </button>
           )}
-          <button type="button" className="btn sm" onClick={onClose}>
+          <button type="button" className="btn sm primary" onClick={onClose}>
             Close
           </button>
         </div>
@@ -201,12 +238,18 @@ interface SettingsModalProps {
   perfStats: RuntimePerfStats;
   uid: string | null;
   email: string | null;
+  username: string;
+  countryCode: string;
+  viewedChangelogVersion?: string;
   errorCount: number;
   onToggleSetting: (key: 'sfx' | 'vib' | 'anim') => void;
   onApplyGraphics: (next: GraphicsSettings) => void;
   onOpenAuth: () => void;
+  onOpenAvatarEditor: () => void;
+  onOpenWhatsNew: () => void;
   onOpenErrorLog: () => void;
   onRequestReset: () => void;
+  onSignOut: () => void;
   onClose: () => void;
 }
 
@@ -217,103 +260,290 @@ export const SettingsModal: React.FC<SettingsModalProps> = memo(({
   perfStats,
   uid,
   email,
+  username,
+  countryCode,
+  viewedChangelogVersion,
   errorCount,
   onToggleSetting,
   onApplyGraphics,
   onOpenAuth,
+  onOpenAvatarEditor,
+  onOpenWhatsNew,
   onOpenErrorLog,
   onRequestReset,
+  onSignOut,
   onClose,
 }) => {
-  const [section, setSection] = useState<'general' | 'graphics'>('general');
+  const [section, setSection] = useState<'general' | 'graphics' | 'about' | 'help'>('general');
   useEscapeClose(open, onClose);
+  useEffect(() => {
+    if (open) setSection('general');
+  }, [open]);
   if (!open) return null;
 
-  const rows: Array<{ key: 'sfx' | 'vib' | 'anim'; icon: React.ReactNode; label: string }> = [
-    { key: 'sfx', icon: <Volume2 size={17} color="var(--cy)" />, label: 'Sound effects' },
-    { key: 'vib', icon: <Smartphone size={17} color="var(--mint)" />, label: 'Haptic vibration' },
-    { key: 'anim', icon: <Sparkles size={17} color="var(--gold)" />, label: 'UI Animations' },
-  ];
+  const hasUnread = hasUnreadChangelog(
+    resolveViewedChangelogVersion(viewedChangelogVersion, uid),
+  );
+  const playerIdDisplay = uid ? `#${uid.slice(0, 8).toUpperCase()}` : '#OFFLINE';
+  const qualityLabel = graphics.preset
+    ? `${graphics.preset[0].toUpperCase()}${graphics.preset.slice(1)}`
+    : 'Balanced';
 
   return (
     <div className="modal" role="dialog" aria-modal="true" aria-label="Settings" onClick={onClose}>
-      <div className={`card${section === 'graphics' ? ' settings-wide' : ''}`} onClick={(e) => e.stopPropagation()}>
-        <h2>
-          <SlidersHorizontal size={20} color="var(--cy)" />
-          <span>Settings</span>
-        </h2>
-        <p style={{ marginBottom: 10 }}>{uid ? `Cloud account: ${email || 'Signed in'}` : 'Playing in offline mode'}</p>
-
-        <div className="subtabs" style={{ marginBottom: 12 }}>
-          <button
-            type="button"
-            className={section === 'general' ? 'on' : ''}
-            onClick={() => setSection('general')}
-          >
-            <span>Audio &amp; Account</span>
-          </button>
-          <button
-            type="button"
-            className={section === 'graphics' ? 'on' : ''}
-            onClick={() => setSection('graphics')}
-          >
-            <span>Graphics &amp; FPS</span>
+      <div
+        className={`card settings-modal-card${section === 'graphics' ? ' settings-wide' : ''}`}
+        data-testid="settings-modal"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="settings-hdr">
+          {section !== 'general' ? (
+            <button
+              type="button"
+              className="ref-back-btn"
+              aria-label="Back to Settings"
+              onClick={() => setSection('general')}
+            >
+              <ArrowLeft size={16} />
+            </button>
+          ) : (
+            <span className="settings-hdr-ic" aria-hidden="true">
+              <SlidersHorizontal size={18} color="#2563eb" />
+            </span>
+          )}
+          <h2>
+            {section === 'graphics'
+              ? 'Graphics Quality'
+              : section === 'about'
+                ? 'About Game'
+                : section === 'help'
+                  ? 'Help & Support'
+                  : 'Settings'}
+          </h2>
+          <button type="button" className="btn sm ghost" onClick={onClose} style={{ marginLeft: 'auto' }}>
+            Done
           </button>
         </div>
 
         {section === 'general' ? (
-          <>
-            {rows.map((r) => {
-              const on = !!state.set[r.key];
-              return (
-                <div key={r.key} className="setrow">
-                  <span>
-                    {r.icon} {r.label}
-                  </span>
-                  <button
-                    type="button"
-                    aria-label={r.label}
-                    aria-pressed={on}
-                    className={`btn ${on ? 'mint' : ''}`}
-                    onClick={() => onToggleSetting(r.key)}
-                  >
-                    {on ? 'On' : 'Off'}
-                  </button>
-                </div>
-              );
-            })}
-
-            <div className="acts" style={{ marginTop: 14 }}>
-              <button type="button" className="btn" onClick={onOpenAuth}>
-                {uid ? <Cloud size={15} /> : <Lock size={15} />}
-                <span>{uid ? 'Account' : 'Sign in / Link Cloud'}</span>
-              </button>
+          <div className="settings-body">
+            {/* Profile Banner matching Reference */}
+            <div className="settings-profile-card">
               <button
                 type="button"
-                className={`btn ${errorCount > 0 ? 'red' : ''}`}
-                onClick={onOpenErrorLog}
+                className="home-avatar-edit-btn"
+                onClick={() => {
+                  onClose();
+                  onOpenAvatarEditor();
+                }}
+                title="Change profile photo"
+                aria-label="Change profile photo"
               >
-                <AlertTriangle size={15} />
-                <span>{errorCount > 0 ? `Error Log (${errorCount})` : 'Error Log'}</span>
+                <PlayerAvatar
+                  uid={uid}
+                  username={username}
+                  countryCode={countryCode}
+                  size={56}
+                  frameId={state.cosEq?.frame}
+                  animEnabled={Boolean(state.set.anim)}
+                />
+                <span className="home-avatar-cam" aria-hidden="true">
+                  <Camera size={11} />
+                </span>
               </button>
-              {!uid && (
-                <button type="button" className="btn red" onClick={onRequestReset}>
-                  <RefreshCw size={15} />
-                  <span>New Game</span>
+              <div className="settings-profile-copy">
+                <div className="settings-profile-name">
+                  <b>{username || state.country?.[1] || 'National Leader'}</b>
+                  <BadgeCheck size={16} color="#2563eb" />
+                </div>
+                <small>Player ID: {playerIdDisplay}</small>
+                <button
+                  type="button"
+                  className="settings-photo-link"
+                  data-testid="settings-change-photo-btn"
+                  onClick={() => {
+                    onClose();
+                    onOpenAvatarEditor();
+                  }}
+                >
+                  Change Profile Photo
                 </button>
-              )}
-              <button type="button" className="btn gold" onClick={onClose}>
-                Done
+              </div>
+            </div>
+
+            {/* Clean Rounded Grouped List */}
+            <div className="settings-group">
+              <button type="button" className="settings-row-btn" onClick={onOpenAuth}>
+                <span className="settings-row-ic settings-row-ic--slate"><User size={16} /></span>
+                <span className="settings-row-copy">
+                  <b>Account Settings</b>
+                  <small>{uid ? email || 'Cloud sync enabled' : 'Offline — Sign in to link cloud save'}</small>
+                </span>
+                <ChevronRight size={16} color="var(--mu)" />
+              </button>
+
+              <div className="settings-row-item">
+                <span className="settings-row-ic settings-row-ic--blue"><Volume2 size={16} /></span>
+                <span className="settings-row-copy">
+                  <b>Sound Effects</b>
+                </span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-label="Sound effects"
+                  aria-checked={!!state.set.sfx}
+                  className={`ref-switch ${state.set.sfx ? 'on' : ''}`}
+                  onClick={() => onToggleSetting('sfx')}
+                >
+                  <span />
+                </button>
+              </div>
+
+              <div className="settings-row-item">
+                <span className="settings-row-ic settings-row-ic--indigo"><Sparkles size={16} /></span>
+                <span className="settings-row-copy">
+                  <b>UI Animations</b>
+                </span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-label="UI Animations"
+                  aria-checked={!!state.set.anim}
+                  className={`ref-switch ${state.set.anim ? 'on' : ''}`}
+                  onClick={() => onToggleSetting('anim')}
+                >
+                  <span />
+                </button>
+              </div>
+
+              <div className="settings-row-item">
+                <span className="settings-row-ic settings-row-ic--mint"><Smartphone size={16} /></span>
+                <span className="settings-row-copy">
+                  <b>Haptic Vibration</b>
+                </span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-label="Haptic vibration"
+                  aria-checked={!!state.set.vib}
+                  className={`ref-switch ${state.set.vib ? 'on' : ''}`}
+                  onClick={() => onToggleSetting('vib')}
+                >
+                  <span />
+                </button>
+              </div>
+
+              <div className="settings-row-item">
+                <span className="settings-row-ic settings-row-ic--slate"><Globe size={16} /></span>
+                <span className="settings-row-copy">
+                  <b>Language</b>
+                </span>
+                <span className="settings-row-val">English</span>
+              </div>
+
+              <button type="button" className="settings-row-btn" onClick={() => setSection('graphics')}>
+                <span className="settings-row-ic settings-row-ic--sky"><SlidersHorizontal size={16} /></span>
+                <span className="settings-row-copy">
+                  <b>Graphics Quality</b>
+                </span>
+                <span className="settings-row-val">{qualityLabel}</span>
+                <ChevronRight size={16} color="var(--mu)" />
+              </button>
+
+              <button
+                type="button"
+                className="settings-row-btn"
+                data-testid="settings-update-info-btn"
+                onClick={onOpenWhatsNew}
+              >
+                <span className="settings-row-ic settings-row-ic--purple"><RefreshCw size={16} /></span>
+                <span className="settings-row-copy">
+                  <b>Update Information</b>
+                </span>
+                {hasUnread && <span className="settings-unread-dot">1</span>}
+                <ChevronRight size={16} color="var(--mu)" />
+              </button>
+
+              <button type="button" className="settings-row-btn" onClick={() => setSection('help')}>
+                <span className="settings-row-ic settings-row-ic--amber"><HelpCircle size={16} /></span>
+                <span className="settings-row-copy">
+                  <b>Help &amp; Support</b>
+                </span>
+                {errorCount > 0 && <span className="settings-unread-dot">{errorCount}</span>}
+                <ChevronRight size={16} color="var(--mu)" />
+              </button>
+
+              <button type="button" className="settings-row-btn" onClick={() => setSection('about')}>
+                <span className="settings-row-ic settings-row-ic--slate"><Info size={16} /></span>
+                <span className="settings-row-copy">
+                  <b>About Game</b>
+                </span>
+                <span className="settings-row-val">v{CURRENT_APP_VERSION}</span>
+                <ChevronRight size={16} color="var(--mu)" />
               </button>
             </div>
-          </>
-        ) : (
+
+            <div className="settings-bottom-acts">
+              {!uid && (
+                <button type="button" className="btn sm" onClick={onRequestReset}>
+                  <RefreshCw size={14} />
+                  <span>New Offline Game</span>
+                </button>
+              )}
+              {uid ? (
+                <button type="button" className="settings-logout-btn" onClick={onSignOut}>
+                  <LogOut size={16} />
+                  <span>Logout</span>
+                </button>
+              ) : (
+                <button type="button" className="btn primary" onClick={onOpenAuth}>
+                  <Cloud size={15} />
+                  <span>Sign in / Link Cloud</span>
+                </button>
+              )}
+            </div>
+          </div>
+        ) : section === 'graphics' ? (
           <GraphicsSettingsPanel
             settings={graphics}
             perfStats={perfStats}
             onApply={(next) => onApplyGraphics(next)}
-            onCancel={onClose}
+            onCancel={() => setSection('general')}
           />
+        ) : section === 'help' ? (
+          <div className="settings-subpanel">
+            <div className="gxc" style={{ marginBottom: 12 }}>
+              <b>Quick Gameplay Tips</b>
+              <p className="dim" style={{ marginTop: 6 }}>
+                Construct balanced Residential, Power, and Industrial assets to raise Real GDP while keeping power supply above 100% and public approval high.
+              </p>
+            </div>
+            <button
+              type="button"
+              className={`btn sm ${errorCount > 0 ? 'red' : ''}`}
+              onClick={onOpenErrorLog}
+            >
+              <AlertTriangle size={15} />
+              <span>{errorCount > 0 ? `Inspect Error Log (${errorCount})` : 'Open Diagnostics Log'}</span>
+            </button>
+          </div>
+        ) : (
+          <div className="settings-subpanel">
+            <div className="gxc">
+              <b>Country Economy Tycoon · v{CURRENT_APP_VERSION}</b>
+              <p className="dim" style={{ marginTop: 6 }}>
+                Build and manage a modern digital nation across 3D urban infrastructure, supply chains, international treaties, and live global rankings.
+              </p>
+              <button
+                type="button"
+                className="btn sm primary"
+                style={{ marginTop: 10 }}
+                onClick={onOpenWhatsNew}
+              >
+                View Changelog
+              </button>
+            </div>
+          </div>
         )}
       </div>
     </div>
@@ -323,16 +553,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = memo(({
   return (
     prev.open === next.open &&
     prev.state.set === next.state.set &&
+    prev.state.cosEq === next.state.cosEq &&
     prev.graphics === next.graphics &&
     prev.perfStats === next.perfStats &&
     prev.uid === next.uid &&
     prev.email === next.email &&
+    prev.username === next.username &&
+    prev.countryCode === next.countryCode &&
+    prev.viewedChangelogVersion === next.viewedChangelogVersion &&
     prev.errorCount === next.errorCount &&
     prev.onToggleSetting === next.onToggleSetting &&
     prev.onApplyGraphics === next.onApplyGraphics &&
     prev.onOpenAuth === next.onOpenAuth &&
+    prev.onOpenAvatarEditor === next.onOpenAvatarEditor &&
+    prev.onOpenWhatsNew === next.onOpenWhatsNew &&
     prev.onOpenErrorLog === next.onOpenErrorLog &&
     prev.onRequestReset === next.onRequestReset &&
+    prev.onSignOut === next.onSignOut &&
     prev.onClose === next.onClose
   );
 });

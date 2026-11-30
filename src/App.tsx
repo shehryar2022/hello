@@ -19,9 +19,11 @@ import {
   setDoc,
   type Unsubscribe,
 } from 'firebase/firestore';
+import { AvatarCropModal } from './components/AvatarCropModal';
 import { UnlockCelebrationModal, type UnlockCelebrationInfo } from './components/CosmeticIdentity';
-import { CashCoinIcon, Landmark, StickerArt, TabIcon } from './components/GameIcons';
+import { AlertTriangle, CashCoinIcon, Landmark, StickerArt, TabIcon } from './components/GameIcons';
 import { HeroPanel } from './components/HeroPanel';
+import { HomeDashboard } from './components/HomeDashboard';
 import { LoginGate } from './components/LoginGate';
 import {
   DialogModal,
@@ -33,8 +35,20 @@ import {
   type DialogConfig,
 } from './components/modals/GameModals';
 import { UpdateRequiredModal } from './components/modals/UpdateRequiredModal';
-import { NavBar, TopBar } from './components/TopBar';
+import { TopBar, NavBar } from './components/TopBar';
+import { WhatsNewPanel } from './components/WhatsNewPanel';
 import { BuildTab } from './components/tabs/BuildTab';
+import {
+  resolveViewedChangelogVersion,
+  writeLocalViewedChangelogVersion,
+} from './game/changelog';
+import {
+  loadPlayerAvatar,
+  normalizeUidKey,
+  removePlayerAvatar,
+  savePlayerAvatar,
+  subscribeAvatarUpdates,
+} from './services/avatarService';
 
 const GiftTableModal = lazy(() =>
   import('./components/modals/GiftTableModal').then((m) => ({ default: m.GiftTableModal })),
@@ -385,7 +399,7 @@ export default function App() {
   const stateRef = useRef<GameState>(state);
   stateRef.current = state;
 
-  const [tab, setTab] = useState<TabId>('build');
+  const [tab, setTab] = useState<TabId>('home');
   const [govtSubTab, setGovtSubTab] = useState<GovtSubTab>('infra');
   const [playersSubTab, setPlayersSubTab] = useState<PlayersSubTab>('lb');
   const [giftsSubTab, setGiftsSubTab] = useState<GiftsSubTab>('in');
@@ -462,7 +476,24 @@ export default function App() {
   }, []);
   const [errorLogOpen, setErrorLogOpen] = useState(false);
   const [notifsOpen, setNotifsOpen] = useState(false);
+  const [avatarModalOpen, setAvatarModalOpen] = useState(false);
+  const [ownAvatarUrl, setOwnAvatarUrl] = useState<string | null>(null);
   const [profileView, setProfileView] = useState<PlayerProfile | null>(null);
+
+  useEffect(() => {
+    const key = normalizeUidKey(uid);
+    let mounted = true;
+    void loadPlayerAvatar(uid).then((url) => {
+      if (mounted) setOwnAvatarUrl(url);
+    });
+    const unsub = subscribeAvatarUpdates(key, (nextUrl) => {
+      if (mounted) setOwnAvatarUrl(nextUrl);
+    });
+    return () => {
+      mounted = false;
+      unsub();
+    };
+  }, [uid]);
   const [giftModal, setGiftModal] = useState<{
     mode: 'compose' | 'review';
     target: PlayerProfile | null;
@@ -5541,6 +5572,54 @@ export default function App() {
     }
   }, [saveLocal]);
   const handleOpenLoginGate = useCallback(() => setGateOpen(true), []);
+  const handleNavigateHome = useCallback(() => setTab('home'), []);
+  const handleOpenDiamondStore = useCallback(() => {
+    setShopSubTab('diamond');
+    setTab('shop');
+  }, []);
+  const handleOpenSubscriptions = useCallback(() => {
+    setShopSubTab('sub');
+    setTab('shop');
+  }, []);
+  const handleOpenWhatsNew = useCallback(() => {
+    setSettingsOpen(false);
+    setTab('whatsnew');
+  }, []);
+  const handleOpenAvatarEditor = useCallback(() => setAvatarModalOpen(true), []);
+  const handleCloseAvatarEditor = useCallback(() => setAvatarModalOpen(false), []);
+  const handleMarkChangelogViewed = useCallback(
+    (version: string) => {
+      const curUid = uidRef.current;
+      writeLocalViewedChangelogVersion(curUid, version);
+      setState((prev) => {
+        if (prev.viewedChangelogVersion === version) return prev;
+        const next = { ...prev, viewedChangelogVersion: version };
+        saveLocal(next, curUid);
+        return next;
+      });
+      if (curUid && cloudReadyRef.current && !needsOnboardingRef.current && !kickedRef.current) {
+        scheduleCloudSync(SYNC_COALESCE_DEBOUNCE_MS);
+      }
+    },
+    [saveLocal, scheduleCloudSync],
+  );
+  const handleSaveAvatar = useCallback(
+    async (dataUrl: string) => {
+      const curUid = uidRef.current;
+      const idToken = userRef.current ? await userRef.current.getIdToken().catch(() => null) : null;
+      await savePlayerAvatar(curUid, dataUrl, idToken);
+      setOwnAvatarUrl(dataUrl);
+      addToast('Profile photo updated!');
+    },
+    [addToast],
+  );
+  const handleRemoveAvatar = useCallback(async () => {
+    const curUid = uidRef.current;
+    const idToken = userRef.current ? await userRef.current.getIdToken().catch(() => null) : null;
+    await removePlayerAvatar(curUid, idToken);
+    setOwnAvatarUrl(null);
+    addToast('Profile photo removed.');
+  }, [addToast]);
   const handleOpenSettings = useCallback(() => {
     setPerfStats(perfStatsRef.current);
     setSettingsOpen(true);
@@ -6136,51 +6215,105 @@ export default function App() {
           unreadNotifs={unreadNotifs}
           previewFrameId={previewFrameId}
           previewNameEffectId={previewNameEffectId}
+          onNavigateHome={handleNavigateHome}
           onOpenProfile={openOwnProfile}
           onOpenSettings={handleOpenSettings}
           onOpenNotifications={handleOpenNotifications}
           onOpenAuth={handleOpenAuth}
+          onOpenDiamondStore={handleOpenDiamondStore}
         />
 
+        {tab === 'home' ? (
+          <div className="main main--home">
+            <HomeDashboard
+              state={state}
+              uid={uid}
+              pubProfile={pubProfile}
+              leaderboard={leaderboard}
+              rankPosition={rankPosition}
+              serverOffsetMs={serverOffsetMs}
+              heroSlot={
+                <HeroPanel
+                  state={state}
+                  graphics={graphicsSettings}
+                  tradeTier={tradeTier}
+                  rankPosition={rankPosition}
+                  serverOffsetMs={serverOffsetMs}
+                  showCity
+                  selectedBuildingId={selectedBuildingId}
+                  focusRequest={focusRequest}
+                  previewAnimId={previewAnimId}
+                  previewLandmarkId={previewLandmarkId}
+                  landmarkFocusRequest={landmarkFocusRequest}
+                  onCollectTax={handleCollectTax}
+                  onActivateGemBoost={handleActivateGemBoost}
+                  onNavigateTab={setTab}
+                  onSelectBuilding={handleSelectBuilding}
+                  onBuyBuilding={handleBuyBuilding}
+                  onUpgradeBuilding={handleUpgradeBuilding}
+                  onDemolishBuilding={handleDemolishBuilding}
+                  onSetBuildingPolicy={handleSetBuildingPolicy}
+                  onChangeTimeMode={handleChangeTimeMode}
+                  onChangeWeather={handleChangeWeather}
+                  onPerfStats={handlePerfStats}
+                />
+              }
+              onNavigateTab={setTab}
+              onNavigateShopSub={setShopSubTab}
+              onOpenAvatarEditor={handleOpenAvatarEditor}
+              onOpenPlayerProfile={handleOpenPlayerProfileCb}
+            />
+          </div>
+        ) : (
         <div className={`main ${tab === 'build' ? 'main--build' : 'main--full'}`}>
-          <HeroPanel
-            state={state}
-            graphics={graphicsSettings}
-            tradeTier={tradeTier}
-            rankPosition={rankPosition}
-            serverOffsetMs={serverOffsetMs}
-            showCity={tab === 'build'}
-            hidden={tab !== 'build'}
-            selectedBuildingId={selectedBuildingId}
-            focusRequest={focusRequest}
-            previewAnimId={previewAnimId}
-            previewLandmarkId={previewLandmarkId}
-            landmarkFocusRequest={landmarkFocusRequest}
-            onCollectTax={handleCollectTax}
-            onActivateGemBoost={handleActivateGemBoost}
-            onNavigateTab={setTab}
-            onSelectBuilding={handleSelectBuilding}
-            onBuyBuilding={handleBuyBuilding}
-            onUpgradeBuilding={handleUpgradeBuilding}
-            onDemolishBuilding={handleDemolishBuilding}
-            onSetBuildingPolicy={handleSetBuildingPolicy}
-            onChangeTimeMode={handleChangeTimeMode}
-            onChangeWeather={handleChangeWeather}
-            onPerfStats={handlePerfStats}
-          />
+          {tab === 'build' && (
+            <HeroPanel
+              state={state}
+              graphics={graphicsSettings}
+              tradeTier={tradeTier}
+              rankPosition={rankPosition}
+              serverOffsetMs={serverOffsetMs}
+              showCity
+              selectedBuildingId={selectedBuildingId}
+              focusRequest={focusRequest}
+              previewAnimId={previewAnimId}
+              previewLandmarkId={previewLandmarkId}
+              landmarkFocusRequest={landmarkFocusRequest}
+              onCollectTax={handleCollectTax}
+              onActivateGemBoost={handleActivateGemBoost}
+              onNavigateTab={setTab}
+              onSelectBuilding={handleSelectBuilding}
+              onBuyBuilding={handleBuyBuilding}
+              onUpgradeBuilding={handleUpgradeBuilding}
+              onDemolishBuilding={handleDemolishBuilding}
+              onSetBuildingPolicy={handleSetBuildingPolicy}
+              onChangeTimeMode={handleChangeTimeMode}
+              onChangeWeather={handleChangeWeather}
+              onPerfStats={handlePerfStats}
+            />
+          )}
 
           <div className="card">
-            <div className="tabs">
-              <div className="ttl-ic">
-                <TabIcon tab={tab} size={20} />
+            {tab !== 'whatsnew' && (
+              <div className="tabs">
+                <div className="ttl-ic">
+                  <TabIcon tab={tab} size={20} />
+                </div>
+                <div>
+                  <b>{currentTabMeta.label}</b>
+                  <small>{currentTabMeta.subtitle}</small>
+                </div>
               </div>
-              <div>
-                <b>{currentTabMeta.label}</b>
-                <small>{currentTabMeta.subtitle}</small>
-              </div>
-            </div>
+            )}
 
             <div key={tab} className="tab-panel-enter">
+              {tab === 'whatsnew' && (
+                <WhatsNewPanel
+                  viewedVersion={resolveViewedChangelogVersion(state.viewedChangelogVersion, uid)}
+                  onMarkViewed={handleMarkChangelogViewed}
+                  onBack={handleNavigateHome}
+                />
+              )}
               {tab === 'build' && (
                 <BuildTab
                   state={state}
@@ -6189,6 +6322,7 @@ export default function App() {
                   onUpgradeBuilding={handleUpgradeBuilding}
                   onDemolishBuilding={handleDemolishBuilding}
                   onFocusBuilding={handleFocusBuilding}
+                  onOpenSubscriptions={handleOpenSubscriptions}
                 />
               )}
               {tab === 'gov' && (
@@ -6417,13 +6551,21 @@ export default function App() {
             </div>
           </div>
         </div>
+        )}
       </div>
 
       <NavBar
         activeTab={tab}
+        shopSubTab={shopSubTab}
+        govtSubTab={govtSubTab}
         pendingIncomingGifts={pendingIncomingGifts}
         unclaimedRewardsCount={unclaimedSummary.total}
+        viewedChangelogVersion={state.viewedChangelogVersion}
+        uid={uid}
         onSelectTab={setTab}
+        onOpenShopSub={setShopSubTab}
+        onOpenGovtSub={setGovtSubTab}
+        onOpenSettings={handleOpenSettings}
       />
 
       {appErrors.length > 0 && (
@@ -6432,7 +6574,7 @@ export default function App() {
           id="errPill"
           onClick={handleOpenErrorLog}
         >
-          ⚠️ {appErrors.length} {appErrors.length === 1 ? 'Error' : 'Errors'}
+          <AlertTriangle size={14} /> {appErrors.length} {appErrors.length === 1 ? 'Error' : 'Errors'}
         </button>
       )}
 
@@ -6473,6 +6615,7 @@ export default function App() {
         ownEqStk={state.eqStk || ''}
         animationsEnabled={Boolean(state.set.anim)}
         onClose={handleCloseProfile}
+        onOpenAvatarEditor={handleOpenAvatarEditor}
         onGift={handleGiftFromProfile}
         onMessage={handleMessageFromProfile}
         onSignOut={handleSignOutCb}
@@ -6485,13 +6628,28 @@ export default function App() {
         perfStats={perfStats}
         uid={uid}
         email={user?.email || null}
+        username={pubProfile?.username || state.country?.[1] || 'National Leader'}
+        countryCode={state.country?.[0] || 'PK'}
+        viewedChangelogVersion={state.viewedChangelogVersion}
         errorCount={appErrors.length}
         onToggleSetting={handleToggleSetting}
         onApplyGraphics={handleApplyGraphics}
         onOpenAuth={handleOpenAuthFromSettings}
+        onOpenAvatarEditor={handleOpenAvatarEditor}
+        onOpenWhatsNew={handleOpenWhatsNew}
         onOpenErrorLog={handleOpenErrorLogFromSettings}
         onRequestReset={handleResetGame}
+        onSignOut={handleSignOutCb}
         onClose={handleCloseSettings}
+      />
+
+      <AvatarCropModal
+        open={avatarModalOpen}
+        currentAvatarUrl={ownAvatarUrl}
+        username={pubProfile?.username || state.country?.[1] || 'National Leader'}
+        onSave={handleSaveAvatar}
+        onRemove={handleRemoveAvatar}
+        onClose={handleCloseAvatarEditor}
       />
 
       <ErrorLogModal

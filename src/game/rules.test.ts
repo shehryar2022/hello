@@ -339,40 +339,40 @@ test('normalizeProject never sets a 1970 deadline when startedAt is null/pending
   assert.ok(pendingProj.dl > fallbackNow);
 });
 
-test('subscriptions use Coins (100K/1M/10M for 2h/3d/7d), never touch Diamonds, track start & expiry, prevent duplicates & expire cleanly', () => {
+test('subscriptions use Coins (5M/300M/1B for Basic 2h/Pro 3d/Ultimate 7d), never touch Diamonds, track start & expiry, prevent duplicates & expire cleanly', () => {
   const now = 1_750_000_000_000;
   const sub2h = SUBSCRIPTIONS.find((s) => s.id === 'daily')!;
   const sub3d = SUBSCRIPTIONS.find((s) => s.id === 'weekly')!;
   const sub7d = SUBSCRIPTIONS.find((s) => s.id === 'monthly')!;
 
   assert.equal(sub2h.currency, 'coins');
-  assert.equal(sub2h.cost, 100_000);
+  assert.equal(sub2h.cost, 5_000_000);
   assert.equal(sub2h.durMs, 2 * 3_600_000);
   assert.equal(sub2h.incomeMult, 1.04);
   assert.equal(sub2h.discountRate, 0.03);
   assert.equal(sub2h.dailyCash, 25_000);
 
   assert.equal(sub3d.currency, 'coins');
-  assert.equal(sub3d.cost, 1_000_000);
+  assert.equal(sub3d.cost, 300_000_000);
   assert.equal(sub3d.durMs, 3 * 86_400_000);
   assert.equal(sub3d.incomeMult, 1.08);
   assert.equal(sub3d.discountRate, 0.06);
   assert.equal(sub3d.dailyCash, 150_000);
 
   assert.equal(sub7d.currency, 'coins');
-  assert.equal(sub7d.cost, 10_000_000);
+  assert.equal(sub7d.cost, 1_000_000_000);
   assert.equal(sub7d.durMs, 7 * 86_400_000);
   assert.equal(sub7d.incomeMult, 1.12);
   assert.equal(sub7d.discountRate, 0.1);
   assert.equal(sub7d.dailyCash, 750_000);
 
   const poorCashRichGems = freshState();
-  poorCashRichGems.cash = 99_999;
+  poorCashRichGems.cash = 4_999_999;
   poorCashRichGems.gems = 9999;
   const denied2h = applyBuySubscription(poorCashRichGems, sub2h, now);
   assert.equal(denied2h.ok, false);
   assert.match(denied2h.reason || '', /Not enough Coins/i);
-  assert.equal(denied2h.state.cash, 99_999);
+  assert.equal(denied2h.state.cash, 4_999_999);
   assert.equal(denied2h.state.gems, 9999);
 
   const nanCash = { ...freshState(), cash: Number.NaN, gems: 500 };
@@ -380,7 +380,7 @@ test('subscriptions use Coins (100K/1M/10M for 2h/3d/7d), never touch Diamonds, 
   assert.equal(applyBuySubscription({ ...freshState(), cash: -100, gems: 500 }, sub2h, now).ok, false);
 
   let state = freshState();
-  state.cash = 15_000_000;
+  state.cash = 1_500_000_000;
   state.gems = 7;
   state.b.farms = 10;
   state.b.solar_plants = 2;
@@ -396,15 +396,15 @@ test('subscriptions use Coins (100K/1M/10M for 2h/3d/7d), never touch Diamonds, 
 
   const sub1 = applyBuySubscription(state, sub2h, now);
   assert.equal(sub1.ok, true);
-  assert.equal(sub1.paidCost, 100_000);
+  assert.equal(sub1.paidCost, 5_000_000);
   assert.equal(sub1.startAt, now);
   assert.equal(sub1.exp, now + 2 * 3_600_000);
   state = sub1.state;
-  assert.equal(state.cash, 14_900_000);
+  assert.equal(state.cash, 1_495_000_000);
   assert.equal(state.gems, 7, 'Diamonds must never be deducted when buying subscription');
   assert.equal(state.sub?.exp, now + 2 * 3_600_000);
   assert.equal(getActiveSubscription(state, now)?.startedAt, now);
-  assert.ok(state.gx.log[0].includes('2 Hours Pass') && state.gx.log[0].includes('100.0K'));
+  assert.ok(state.gx.log[0].includes('Basic Plan') && state.gx.log[0].includes('5.00M'));
   assert.equal(getDevelopmentDiscount(state, now), 0.03);
   assert.equal(getProjectSpeedMult(state, now), 1.05);
   const subSnap = calculateIncome(state, { nowMs: now });
@@ -417,7 +417,7 @@ test('subscriptions use Coins (100K/1M/10M for 2h/3d/7d), never touch Diamonds, 
   assert.equal(canBuySubscription(state, sub2h, now + 1000).ok, false);
   const dup2h = applyBuySubscription(state, sub2h, now + 1000);
   assert.equal(dup2h.ok, false);
-  assert.equal(dup2h.state.cash, 14_900_000);
+  assert.equal(dup2h.state.cash, 1_495_000_000);
 
   const c1 = claimSubscriptionDaily(state, '2026-11-25', now + 2000);
   assert.equal(c1.ok, true);
@@ -432,7 +432,7 @@ test('subscriptions use Coins (100K/1M/10M for 2h/3d/7d), never touch Diamonds, 
   assert.equal(sub2.ok, true);
   state = sub2.state;
   assert.equal(state.gems, gemsBeforeUpgrade);
-  assert.equal(state.cash, cashBeforeUpgrade - 1_000_000);
+  assert.equal(state.cash, cashBeforeUpgrade - 300_000_000);
   assert.equal(state.sub?.exp, now + 4000 + 3 * 86_400_000);
   assert.equal(getActiveSubscription(state, now + 5000)?.def.id, 'weekly');
   assert.equal(getActiveSubscription(state, now + 5000)?.startedAt, now + 4000);
@@ -452,9 +452,9 @@ test('subscriptions use Coins (100K/1M/10M for 2h/3d/7d), never touch Diamonds, 
   assert.equal(calculateIncome(state, { nowMs: afterExpiry }).net, calculateIncome({ ...state, sub: {} }, { nowMs: afterExpiry }).net);
   const resub2h = applyBuySubscription(state, sub2h, afterExpiry);
   assert.equal(resub2h.ok, true);
-  assert.equal(resub2h.state.cash, state.cash - 100_000);
+  assert.equal(resub2h.state.cash, state.cash - 5_000_000);
 
-  const weeklyBuy = applyBuySubscription({ ...freshState(), cash: 10_000_000, gems: 3 }, sub7d, now);
+  const weeklyBuy = applyBuySubscription({ ...freshState(), cash: 1_000_000_000, gems: 3 }, sub7d, now);
   assert.equal(weeklyBuy.ok, true);
   assert.equal(weeklyBuy.state.cash, 0);
   assert.equal(weeklyBuy.state.gems, 3);
@@ -645,20 +645,20 @@ test('weekly random subscription discount locks per weekKey, expires after 72h, 
   const pActive = getSubscriptionPrice(state, monthly, week1Now + 1000);
   assert.equal(pActive.promoActive, true);
   assert.equal(pActive.discountPct, 35);
-  assert.equal(pActive.finalCost, 6_500_000);
+  assert.equal(pActive.finalCost, 650_000_000);
 
-  state.cash = 7_000_000;
+  state.cash = 700_000_000;
   state.gems = 42;
   assert.equal(canBuySubscription(state, monthly, week1Now + 1000).ok, true);
   const bought = applyBuySubscription(state, monthly, week1Now + 1000);
   assert.equal(bought.ok, true);
-  assert.equal(bought.paidCost, 6_500_000);
-  assert.equal(bought.state.cash, 500_000);
+  assert.equal(bought.paidCost, 650_000_000);
+  assert.equal(bought.state.cash, 50_000_000);
   assert.equal(bought.state.gems, 42);
 
   const pExpired = getSubscriptionPrice(state, monthly, week1Now + 73 * 3_600_000);
   assert.equal(pExpired.promoActive, false);
-  assert.equal(pExpired.finalCost, 10_000_000);
+  assert.equal(pExpired.finalCost, 1_000_000_000);
 
   const nextWeekNow = week1Now + 7 * 86_400_000;
   assert.notEqual(weekKeyFor(week1Now), weekKeyFor(nextWeekNow));
@@ -1096,7 +1096,7 @@ test('subscriptions cannot generate positive coin ROI even with max 35% flash de
   const wk = weekKeyFor(startNow);
   for (const sub of SUBSCRIPTIONS) {
     let s = freshState();
-    s.cash = 20_000_000;
+    s.cash = 2_000_000_000;
     s.subPromo = { weekKey: wk, tier: sub.id, pct: 35, exp: startNow + 60_000 };
     const buy = applyBuySubscription(s, sub, startNow);
     assert.equal(buy.ok, true);

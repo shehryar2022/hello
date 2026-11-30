@@ -2,7 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { STICKERS } from '../../game/constants';
 import { formatNumber } from '../../game/rules';
 import type { GameState, PlayerProfile, TradeOffer } from '../../game/types';
-import { CashCoinIcon, CountryFlag, GemDiamondIcon, Gift, StickerArt } from '../GameIcons';
+import { CashCoinIcon, GemDiamondIcon, Gift, StickerArt, X } from '../GameIcons';
+import { PlayerAvatar } from '../PlayerAvatar';
 
 interface GiftTableModalProps {
   mode: 'compose' | 'review';
@@ -225,14 +226,19 @@ export const GiftTableModal: React.FC<GiftTableModalProps> = ({
             </span>
           )}
           <button type="button" className="btn sm" onClick={onClose}>
-            ✕ Close
+            <X size={14} />
+            <span>Close</span>
           </button>
         </div>
 
         <div className="ttrcpt">
-          <div className="tr-flag">
-            <CountryFlag code={peerCc} alt={peerCc} className="" />
-          </div>
+          <PlayerAvatar
+            uid={mode === 'compose' ? target?.id : trade?.from === uid ? trade?.to : trade?.from}
+            username={peerName}
+            countryCode={peerCc}
+            size={44}
+            avatarUrlOverride={mode === 'compose' ? target?.avatarUrl : undefined}
+          />
           <div className="tr-info">
             <div className="tr-label">{mode === 'compose' ? 'Recipient' : trade?.from === uid ? 'To' : 'From'}</div>
             <div className="tr-name">{peerName}</div>
@@ -242,9 +248,14 @@ export const GiftTableModal: React.FC<GiftTableModalProps> = ({
 
         {mode === 'compose' && (
           <div className="ttyou">
-            <div className="ty-flag">
-              <CountryFlag code={myCountryCode} alt={myCountryCode} className="" />
-            </div>
+            <PlayerAvatar
+              uid={uid}
+              username={myName || 'You'}
+              countryCode={myCountryCode}
+              size={38}
+              frameId={state.cosEq?.frame}
+              animEnabled={Boolean(state.set.anim)}
+            />
             <div className="ty-meta">
               <div className="ty-nm">{myName || 'You'}</div>
               <div className="ty-bal">

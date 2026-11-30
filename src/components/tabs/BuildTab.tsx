@@ -36,6 +36,7 @@ import {
   CashCoinIcon,
   Clock,
   Compass,
+  Crown,
   Eye,
   Lock,
   Search,
@@ -54,6 +55,7 @@ interface BuildTabProps {
   onUpgradeBuilding?: (id: string) => void;
   onDemolishBuilding?: (id: string, qty: 1 | 5) => void;
   onFocusBuilding?: (id: string) => void;
+  onOpenSubscriptions?: () => void;
 }
 
 function formatBuildSec(sec: number): string {
@@ -109,6 +111,7 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
   onUpgradeBuilding,
   onDemolishBuilding,
   onFocusBuilding,
+  onOpenSubscriptions,
 }) => {
   const [cat, setCat] = useState<'all' | BuildingCategory>('all');
   const [tierFilter, setTierFilter] = useState<'all' | BuildingTier>('all');
@@ -705,6 +708,27 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
           })}
         </div>
       )}
+
+      {onOpenSubscriptions && (
+        <div className="build-premium-banner" data-testid="build-premium-banner">
+          <div className="build-premium-left">
+            <span className="build-premium-crown" aria-hidden="true">
+              <Crown size={22} />
+            </span>
+            <div>
+              <strong>Premium Builder</strong>
+              <p>Unlock lower construction costs &amp; sovereign subscription perks!</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="build-premium-cta"
+            onClick={onOpenSubscriptions}
+          >
+            Get
+          </button>
+        </div>
+      )}
     </div>
   );
 }, (prev, next) => {
@@ -714,6 +738,7 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
     prev.onUpgradeBuilding !== next.onUpgradeBuilding ||
     prev.onDemolishBuilding !== next.onDemolishBuilding ||
     prev.onFocusBuilding !== next.onFocusBuilding ||
+    prev.onOpenSubscriptions !== next.onOpenSubscriptions ||
     prev.state.cash !== next.state.cash ||
     prev.state.rank !== next.state.rank
   ) {

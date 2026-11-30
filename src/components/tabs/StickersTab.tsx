@@ -14,6 +14,7 @@ import {
   Package,
   Search,
   Sparkles,
+  Star,
   StickerArt,
 } from '../GameIcons';
 
@@ -139,7 +140,10 @@ export const StickersTab: React.FC<StickersTabProps> = memo(({
           onClick={() => setCollectionFilter('all')}
         >
           <div className="stk-col-top">
-            <span>🌟 All Collections</span>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+              <Star size={14} color="var(--gold)" />
+              <span>All Collections</span>
+            </span>
             <b>{unique}/{STICKERS.length}</b>
           </div>
           <div className="stk-col-bar">

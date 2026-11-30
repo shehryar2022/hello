@@ -39,14 +39,18 @@ import type {
 } from '../../game/types';
 import {
   Award,
+  BadgeCheck,
   CashCoinIcon,
   CheckCircle2,
+  Crown,
   Eye,
+  FileText,
   GemDiamondIcon,
   Landmark,
   Layers,
   Palette,
   Search,
+  ShieldCheck,
   Sparkles,
   Zap,
 } from '../GameIcons';
@@ -57,14 +61,14 @@ import { LivePreviewStudio } from './LivePreviewStudio';
 const DX_CATEGORY_TABS: Array<{ id: DxCategoryFilter; label: string; icon: React.ReactNode }> = [
   { id: 'all', label: 'All Exclusives', icon: <Sparkles size={14} /> },
   { id: 'bundle', label: 'Collections', icon: <Layers size={14} /> },
-  { id: 'name_effect', label: 'Typography FX', icon: <span style={{ fontSize: 13 }}>🖋️</span> },
-  { id: 'leaderboard_anim', label: 'Leaderboard FX', icon: <span style={{ fontSize: 13 }}>🏆</span> },
+  { id: 'name_effect', label: 'Typography FX', icon: <FileText size={14} /> },
+  { id: 'leaderboard_anim', label: 'Leaderboard FX', icon: <Crown size={14} /> },
   { id: 'animation', label: 'UI Effects', icon: <Zap size={14} /> },
   { id: 'theme', label: 'Themes', icon: <Palette size={14} /> },
-  { id: 'badge', label: 'Badges', icon: <span style={{ fontSize: 13 }}>🏅</span> },
+  { id: 'badge', label: 'Badges', icon: <BadgeCheck size={14} /> },
   { id: 'achievement_fx', label: 'Achievement FX', icon: <Award size={14} /> },
   { id: 'premium_vfx', label: 'Premium VFX', icon: <Sparkles size={14} /> },
-  { id: 'profile_effect', label: 'Static Borders', icon: <span style={{ fontSize: 13 }}>🖼️</span> },
+  { id: 'profile_effect', label: 'Static Borders', icon: <ShieldCheck size={14} /> },
   { id: 'diamond_asset', label: '3D Landmarks', icon: <Landmark size={14} /> },
 ];
 
@@ -226,7 +230,10 @@ export const DiamondExclusivesShop = memo(function DiamondExclusivesShop({
         <div className="dx-hero-top">
           <div>
             <span className="dx-kicker">CURATED LUXURY VAULT</span>
-            <h3>💎 DIAMOND EXCLUSIVES</h3>
+            <h3 style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+              <GemDiamondIcon size={20} />
+              <span>DIAMOND EXCLUSIVES</span>
+            </h3>
             <p>
               Curated premium cosmetics, interactive themes, signature collections &amp; 3D capital monuments.
             </p>
@@ -474,8 +481,8 @@ export const DiamondExclusivesShop = memo(function DiamondExclusivesShop({
                               {val.individualCoinsTotal > 0 ? ` + ${formatCoinPrice(val.individualCoinsTotal)}` : ''}
                             </span>
                             {val.savedDiamonds > 0 && (
-                              <span className="dx-save-pill">
-                                Save {val.savedDiamonds} 💎 ({val.savingsPct}% Off)
+                              <span className="dx-save-pill" style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                                Save {val.savedDiamonds} <GemDiamondIcon size={11} /> ({val.savingsPct}% Off)
                               </span>
                             )}
                           </div>
@@ -591,9 +598,15 @@ export const DiamondExclusivesShop = memo(function DiamondExclusivesShop({
                                 title={ck.reason}
                                 onClick={() => requestBuyItem(inspectedLandmark)}
                               >
-                                {ck.ok
-                                  ? `Unlock · ${inspectedLandmark.diamondsCost} 💎${inspectedLandmark.coinsCost ? ` + ${formatCoinPrice(inspectedLandmark.coinsCost)}` : ''}`
-                                  : ck.reason || 'Locked'}
+                                {ck.ok ? (
+                                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                                    <span>Unlock · {inspectedLandmark.diamondsCost}</span>
+                                    <GemDiamondIcon size={12} />
+                                    {inspectedLandmark.coinsCost ? <span>+ {formatCoinPrice(inspectedLandmark.coinsCost)}</span> : null}
+                                  </span>
+                                ) : (
+                                  ck.reason || 'Locked'
+                                )}
                               </button>
                             );
                           })()

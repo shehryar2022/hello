@@ -24,12 +24,15 @@ import type {
   SubscriptionTierId,
 } from '../../game/types';
 import {
+  ArrowRight,
   Award,
   BoosterIcon,
   Calendar,
   CashCoinIcon,
+  Check,
   CheckCircle2,
   Coins,
+  Crown,
   GemDiamondIcon,
   RankEmblem,
   Sparkles,
@@ -164,10 +167,10 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
           }}
         >
           <b>
-            <span aria-hidden="true">🪙</span>
+            <CashCoinIcon size={16} />
             <span>Regular Shop</span>
           </b>
-          <small>Ranks, Charters, National Boosters &amp; Economy Items</small>
+          <small>Ranks, Subscriptions, National Boosters &amp; Economy Items</small>
         </button>
 
         <button
@@ -177,12 +180,33 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
           onClick={() => onChangeSubTab('diamond')}
         >
           <b>
-            <span aria-hidden="true">💎</span>
-            <span>Diamond Exclusives</span>
+            <GemDiamondIcon size={16} />
+            <span>Diamond Store</span>
           </b>
           <small>Profile FX, Themes, Badges, Animations &amp; 3D Landmarks</small>
         </button>
       </div>
+
+      {!isRegularWing && (
+        <div className="store-dia-promo" data-testid="diamond-store-banner">
+          <div>
+            <h3>Get More Diamonds</h3>
+            <p>Unlock premium features, signature collections &amp; 3D capital monuments!</p>
+            <button
+              type="button"
+              className="store-dia-cta"
+              onClick={() => onChangeSubTab('sub')}
+            >
+              <span>View Plans</span>
+              <ArrowRight size={14} />
+            </button>
+          </div>
+          <div className="store-dia-visual" aria-hidden="true">
+            <GemDiamondIcon size={44} />
+            <GemDiamondIcon size={28} />
+          </div>
+        </div>
+      )}
 
       {isRegularWing && (
         <div className="subtabs">
@@ -191,8 +215,8 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
             <span>Ranks</span>
           </button>
           <button type="button" className={subTab === 'sub' ? 'on' : ''} onClick={() => onChangeSubTab('sub')}>
-            <Calendar size={14} />
-            <span>Charters</span>
+            <Crown size={14} />
+            <span>Subscription</span>
             {activePromoPrice?.promoActive && <em>−{activePromoPrice.discountPct}%</em>}
           </button>
           <button type="button" className={subTab === 'boost' ? 'on' : ''} onClick={() => onChangeSubTab('boost')}>
@@ -267,8 +291,8 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
                         </span>
                       )}
                       {r.id > 1 && (r.rewardGems ?? 0) > 0 && (
-                        <span className="lv" style={{ borderColor: 'rgba(92,203,255,0.45)', color: 'var(--cy)' }}>
-                          +{r.rewardGems ?? 0} 💎
+                        <span className="lv" style={{ borderColor: 'rgba(2,132,199,0.3)', color: 'var(--cy)', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                          +{r.rewardGems ?? 0} <GemDiamondIcon size={11} />
                         </span>
                       )}
                     </h2>
@@ -335,7 +359,17 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
           </div>
         </div>
       ) : subTab === 'sub' ? (
-        <div>
+        <div data-testid="subscription-panel">
+          <div className="sub-hero-head">
+            <div>
+              <h2>Unlock Premium Benefits</h2>
+              <p>Get the most out of your game with sovereign Coin subscriptions!</p>
+            </div>
+            <div className="sub-hero-crown" aria-hidden="true">
+              <Crown size={34} />
+            </div>
+          </div>
+
           {activePromoSub && activePromoPrice?.promoActive && (
             <div className="promo-banner" data-testid="weekly-sub-promo">
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', justifyContent: 'space-between' }}>
@@ -348,7 +382,7 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
                 </span>
               </div>
               <p style={{ margin: '6px 0 0', fontSize: 13, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 5 }}>
-                <span>Random weekly offer unlocked on <b>{activePromoSub.n}</b>:</span>
+                <span>Weekly offer unlocked on <b>{activePromoSub.n}</b>:</span>
                 <span className="price-strike" style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
                   <CashCoinIcon size={12} />
                   {formatCoinsCompact(activePromoPrice.baseCost)} Coins
@@ -361,20 +395,17 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
             </div>
           )}
 
-          <div className={`gxc ${activeSub ? `sub-card sub-card--${activeSub.def.id}` : ''}`} style={{ marginBottom: 10 }}>
+          <div className={`gxc ${activeSub ? `sub-card sub-card--${activeSub.def.id}` : ''}`} style={{ marginBottom: 14 }}>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', justifyContent: 'space-between' }}>
               <p style={{ display: 'flex', alignItems: 'center', gap: 6, margin: 0 }}>
-                <Calendar size={15} color="var(--cy)" />
-                <b>National Coin Charters</b>
+                <Calendar size={15} color="var(--vio)" />
+                <b>{activeSub ? 'Active Subscription' : 'Choose Your Subscription Plan'}</b>
               </p>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12.5, fontWeight: 700, color: 'var(--gold)' }}>
                 <CashCoinIcon size={14} />
                 <span>{formatNumber(safeCash)} Coins</span>
               </span>
             </div>
-            <p className="dim" style={{ marginTop: 4 }}>
-              Three Coin-funded national charters: 2 Hours (100K Coins), 3 Days (1M Coins), or 7 Days (10M Coins). No duplicate deductions or stacking exploits.
-            </p>
             {activeSub ? (
               <div style={{ marginTop: 8 }}>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', justifyContent: 'space-between' }}>
@@ -417,12 +448,12 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
               </div>
             ) : (
               <p className="dim" style={{ marginTop: 6 }}>
-                No active charter — choose 2 Hours (100K Coins), 3 Days (1M Coins), or 7 Days (10M Coins) below.
+                Basic Plan ({formatCoinsCompact(SUBSCRIPTIONS[0].cost)} Coins · {SUBSCRIPTIONS[0].durationLabel}), Pro Plan ({formatCoinsCompact(SUBSCRIPTIONS[1].cost)} Coins · {SUBSCRIPTIONS[1].durationLabel}), or Ultimate Plan ({formatCoinsCompact(SUBSCRIPTIONS[2].cost)} Coins · {SUBSCRIPTIONS[2].durationLabel}).
               </p>
             )}
           </div>
 
-          <div className="list">
+          <div className="sub-plan-grid">
             {SUBSCRIPTIONS.map((sub) => {
               const isCurrent = activeSub?.def.id === sub.id;
               const check = canBuySubscription(state, sub, nowMs);
@@ -432,78 +463,78 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
                   SUBSCRIPTIONS.findIndex((x) => x.id === activeSub.def.id)
                 : false;
               const isLowerTierBlocked = Boolean(activeSub && !isHigherTier && !isCurrent);
-              const isRec = !isCurrent && shopRec.subTier === sub.id;
+              const isBestValue = sub.id === 'daily';
               const shortfall = !isCurrent && !isLowerTierBlocked && check.shortfall ? check.shortfall : 0;
+              const incomePct = Math.round((sub.incomeMult - 1) * 100);
+              const discPct = Math.round(sub.discountRate * 100);
+              const perks = [
+                `+${incomePct}% Tax & Economy Income`,
+                `-${discPct}% Build & Repair Costs`,
+                sub.dailyGems > 0
+                  ? `${formatCoinsCompact(sub.dailyCash)} Coins + ${sub.dailyGems} Diamonds/day`
+                  : `${formatCoinsCompact(sub.dailyCash)} Coins Stipend`,
+                `${sub.periodLabel} Leaderboard Crest`,
+              ];
 
               return (
-                <div
+                <article
                   key={sub.id}
-                  className={`row sub-card sub-card--${sub.id}${isCurrent ? ' me' : ''}${isRec ? ' rec-card' : ''}`}
-                  style={{ '--c': sub.id === 'monthly' ? '#ffc23d' : sub.id === 'weekly' ? '#3fe0b0' : '#5ccbff' } as React.CSSProperties}
+                  data-testid={`sub-plan-${sub.id}`}
+                  className={`sub-plan-card sub-card sub-card--${sub.id}${isBestValue ? ' is-featured' : ''}${isCurrent ? ' is-active' : ''}`}
                 >
-                  <div className="em">
-                    <span className="sub-crest-ic">
-                      <SubIcon tier={sub.id} size={23} />
-                    </span>
+                  {isBestValue && <span className="sub-best-badge">Best Value</span>}
+                  {price.promoActive && (
+                    <span className="sub-deal-badge">−{price.discountPct}% Off</span>
+                  )}
+                  <div className="sub-plan-emblem">
+                    <SubIcon tier={sub.id} size={22} />
                   </div>
-                  <div>
-                    <h2>
-                      <span>{sub.n}</span>
-                      <span className={`sub-crest sub-crest--${sub.id}`}>{sub.durationLabel}</span>
-                      {price.promoActive && (
-                        <span className="rec-badge">
-                          <Sparkles size={10} />
-                          <span>−{price.discountPct}% Weekly Deal</span>
-                        </span>
-                      )}
-                      {isRec && !price.promoActive && (
-                        <span className="rec-badge">
-                          <Sparkles size={10} />
-                          <span>{shopRec.subReason}</span>
-                        </span>
-                      )}
-                    </h2>
-                    <p>
-                      {sub.d} · Leaderboard Crest
-                      {price.promoActive && ` · Deal ends in ${formatSubRemaining(price.msLeft)}`}
+                  <h3>{sub.n}</h3>
+                  <span className="sub-plan-dur">{sub.durationLabel}</span>
+                  <div className="sub-plan-price">
+                    <CashCoinIcon size={18} />
+                    <strong>{formatCoinsCompact(price.finalCost)}</strong>
+                  </div>
+                  {price.promoActive && (
+                    <div className="sub-plan-strike">
+                      {formatCoinsCompact(price.baseCost)} Coins
+                    </div>
+                  )}
+                  <ul className="sub-plan-perks">
+                    {perks.map((perk) => (
+                      <li key={perk}>
+                        <Check size={13} color="var(--mint)" strokeWidth={2.8} />
+                        <span>{perk}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  {shortfall > 0 && (
+                    <p className="sub-plan-shortfall">
+                      Need {formatCoinsCompact(shortfall)} more Coins
                     </p>
-                    {shortfall > 0 && (
-                      <p style={{ marginTop: 3, fontSize: 11.5, color: 'var(--pink)' }}>
-                        Need {formatNumber(shortfall)} more Coins
-                      </p>
-                    )}
-                  </div>
+                  )}
                   {isCurrent ? (
-                    <span className="lv" style={{ borderColor: 'var(--mint)', color: 'var(--mint)', background: 'rgba(63,224,176,0.14)' }}>
-                      Active
+                    <span className="sub-plan-active-pill">
+                      <CheckCircle2 size={14} />
+                      <span>Active Plan</span>
                     </span>
                   ) : (
                     <button
                       type="button"
-                      className={`btn sm ${check.ok ? (sub.id === 'monthly' || price.promoActive ? 'gold' : 'mint') : 'no'}`}
+                      className={`sub-plan-cta ${check.ok ? 'is-ready' : 'is-disabled'}`}
                       disabled={isLowerTierBlocked}
                       aria-disabled={!check.ok}
                       title={check.reason}
                       onClick={(e) => onBuySubscription(sub.id, e)}
                     >
-                      {isLowerTierBlocked ? (
-                        'Lower tier'
-                      ) : (
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                          <span>{isHigherTier ? 'Upgrade' : 'Subscribe'} ·</span>
-                          {price.promoActive && (
-                            <span className="price-strike" style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
-                              <CashCoinIcon size={11} />
-                              {formatCoinsCompact(price.baseCost)} Coins
-                            </span>
-                          )}
-                          <CashCoinIcon size={13} />
-                          <span>{formatCoinsCompact(price.finalCost)} Coins</span>
-                        </span>
-                      )}
+                      {isLowerTierBlocked
+                        ? 'Lower Tier'
+                        : isHigherTier
+                          ? 'Upgrade'
+                          : 'Subscribe'}
                     </button>
                   )}
-                </div>
+                </article>
               );
             })}
           </div>
@@ -512,9 +543,9 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
             const subLogs = (state.gx?.log || []).filter((entry) => entry.startsWith('Subscription:'));
             if (!subLogs.length) return null;
             return (
-              <div className="gxc" style={{ marginTop: 10 }}>
+              <div className="gxc" style={{ marginTop: 12 }}>
                 <p style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 4 }}>
-                  Recent Charter Transactions
+                  Recent Subscription Transactions
                 </p>
                 {subLogs.map((entry, idx) => (
                   <p key={`${idx}-${entry}`} className="dim" style={{ fontSize: 12 }}>

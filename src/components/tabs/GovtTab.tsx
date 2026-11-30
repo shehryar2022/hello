@@ -67,6 +67,7 @@ import {
   CheckCircle2,
   Clock,
   Coins,
+  CountryFlag,
   FlaskConical,
   GemDiamondIcon,
   Globe,
@@ -587,7 +588,7 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
                           >
                             <Sparkles size={13} />
                             <span>
-                              Claim Stage {msCheck.stage} Milestone (+₨ {formatNumber(msCheck.coinsAdded)} &amp; +{msCheck.gemsAdded} 💎)
+                              Claim Stage {msCheck.stage} Milestone (+₨ {formatNumber(msCheck.coinsAdded)} &amp; +{msCheck.gemsAdded} Diamonds)
                             </span>
                           </button>
                         )}
@@ -938,7 +939,7 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
                   style={{ '--c': mastered ? 'var(--mint)' : catColor } as React.CSSProperties}
                 >
                   <div className="em">
-                    {mastered ? <CheckCircle2 size={22} color="var(--mint)" /> : <span style={{ fontSize: 20 }}>{meta?.icon || '🧪'}</span>}
+                    {mastered ? <CheckCircle2 size={22} color="var(--mint)" /> : <FlaskConical size={20} color={catColor} />}
                   </div>
                   <div style={{ minWidth: 0 }}>
                     <h2>
@@ -1292,7 +1293,9 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
                 const canAfford = (state.cash || 0) >= envoyCost && rel < 100;
                 return (
                   <div key={dp.code} className="row" style={{ '--c': 'var(--cy)' } as React.CSSProperties}>
-                    <div className="em" style={{ fontSize: 22 }}>{dp.flag}</div>
+                    <div className="em">
+                      <CountryFlag code={dp.code} alt={dp.name} />
+                    </div>
                     <div style={{ minWidth: 0 }}>
                       <h2>
                         <span>{dp.name}</span>
@@ -1361,8 +1364,102 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
         );
       })()}
 
-      {subTab === 'stats' && econSnap && (
+      {subTab === 'stats' && econSnap && (() => {
+        const growthPct = Math.max(
+          0,
+          Math.min(
+            100,
+            Math.round(
+              (econSnap.stabilityScore ??
+                computeNationalStability(state, econSnap.energyRatio, econSnap.inflationRate, econSnap.realGdp)),
+            ),
+          ),
+        );
+        const radius = 34;
+        const circumference = 2 * Math.PI * radius;
+        const dashOffset = circumference * (1 - growthPct / 100);
+        const expensesPerMin = (econSnap.maintCost + econSnap.salaryCost + econSnap.welfareCost) * 60;
+        const incomePerMin = econSnap.buildingGross * 60;
+        const netProfitPerMin = econSnap.net * 60;
+        const tradePerMin = incomePerMin * Math.max(0, econSnap.tradeExportBonus);
+        return (
         <div data-testid="economy-stats-view">
+          <div className="home-card econ-overview-hero" style={{ marginBottom: 12 }}>
+            <div className="home-card-head">
+              <div>
+                <span className="home-muted-kicker">Total Economy</span>
+                <div className="home-gdp-figure" style={{ marginTop: 2 }}>
+                  <strong>₨ {formatNumber(econSnap.realGdp)}</strong>
+                  <span className={netProfitPerMin >= 0 ? 'home-delta up' : 'home-delta down'}>
+                    {netProfitPerMin >= 0 ? '▲' : '▼'} ₨ {formatNumber(Math.abs(netProfitPerMin))}/m
+                  </span>
+                </div>
+              </div>
+              <span className="home-range-chip">Live Macro</span>
+            </div>
+
+            <GdpChart history={state.hist} currentGdp={econSnap.realGdp} />
+
+            <div className="home-kpi-2x2" style={{ marginTop: 10 }}>
+              <div className="home-kpi-tile">
+                <small>Gross Income / min</small>
+                <b style={{ color: 'var(--mint)' }}>₨ {formatNumber(incomePerMin)}</b>
+                <span>Tax &amp; industry flow</span>
+              </div>
+              <div className="home-kpi-tile">
+                <small>Expenses / min</small>
+                <b style={{ color: 'var(--pink)' }}>−₨ {formatNumber(expensesPerMin)}</b>
+                <span>Maint &amp; public payroll</span>
+              </div>
+              <div className="home-kpi-tile">
+                <small>Trade Output / min</small>
+                <b style={{ color: 'var(--cy)' }}>₨ {formatNumber(tradePerMin)}</b>
+                <span>+{Math.round(econSnap.tradeExportBonus * 100)}% export lift</span>
+              </div>
+              <div className="home-kpi-tile">
+                <small>Net Profit / min</small>
+                <b style={{ color: netProfitPerMin >= 0 ? 'var(--mint)' : 'var(--pink)' }}>
+                  ₨ {formatNumber(netProfitPerMin)}
+                </b>
+                <span>{econSnap.inflationRate.toFixed(1)}% CPI inflation</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="home-card home-growth-card" style={{ marginBottom: 12 }}>
+            <div className="home-growth-body">
+              <div className="home-ring-wrap" aria-label={`Economic Stability ${growthPct}%`}>
+                <svg viewBox="0 0 88 88" width="84" height="84">
+                  <circle cx="44" cy="44" r={radius} stroke="var(--well-deep)" strokeWidth="10" fill="none" />
+                  <circle
+                    cx="44"
+                    cy="44"
+                    r={radius}
+                    stroke="#10b981"
+                    strokeWidth="10"
+                    strokeLinecap="round"
+                    fill="none"
+                    strokeDasharray={circumference}
+                    strokeDashoffset={dashOffset}
+                    transform="rotate(-90 44 44)"
+                  />
+                </svg>
+                <span>{growthPct}%</span>
+              </div>
+              <div className="home-growth-copy">
+                <span className="home-growth-pill">
+                  <CheckCircle2 size={15} color="#10b981" />
+                  <span>{growthPct >= 55 ? 'On Track' : 'Needs Stabilization'}</span>
+                </span>
+                <p>
+                  Grid {econSnap.energySupply}/{econSnap.energyDemand} MW · Jobs{' '}
+                  {Math.round(econSnap.employmentRate * 100)}% · Housing{' '}
+                  {Math.round(econSnap.housingRatio * 100)}%
+                </p>
+              </div>
+            </div>
+          </div>
+
           <div className="econ-stats">
             <div className="econ-tile">
               <small>Real National GDP</small>
@@ -1419,8 +1516,6 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
             </div>
           </div>
 
-          <GdpChart history={state.hist} currentGdp={econSnap.realGdp} />
-
           <div className="gxc" style={{ marginTop: 12 }}>
             <p style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
               <BarChart3 size={15} color="var(--cy)" />
@@ -1467,7 +1562,7 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
             </div>
           </div>
         </div>
-      )}
+      )})()}
     </div>
   );
 }, (prev, next) => {

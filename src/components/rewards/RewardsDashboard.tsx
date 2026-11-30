@@ -21,10 +21,14 @@ import {
   CashCoinIcon,
   CheckCircle2,
   Compass,
+  Crown,
   GemDiamondIcon,
   Gift,
+  Landmark,
   Sparkles,
+  Sun,
   Trophy,
+  Zap,
 } from '../GameIcons';
 
 const DailyResetCountdown = memo(function DailyResetCountdown({
@@ -147,8 +151,18 @@ export const RewardsDashboard = memo(function RewardsDashboard({
             return (
               <div key={slot.day} className={`rw-slot ${slot.status}`} data-testid={`daily-slot-${slot.day}`}>
                 <span className="rw-slot-day">Day {slot.day}</span>
-                <span style={{ fontSize: 24 }} aria-hidden="true">
-                  {slot.icon}
+                <span className="rw-slot-ic" aria-hidden="true">
+                  {slot.day === 1 ? (
+                    <Sun size={24} color="#f59e0b" />
+                  ) : slot.day === 2 ? (
+                    <CashCoinIcon size={24} />
+                  ) : slot.day === 3 ? (
+                    <Landmark size={23} color="#2563eb" />
+                  ) : slot.day === 4 ? (
+                    <Zap size={23} color="#7c3aed" />
+                  ) : (
+                    <Crown size={24} color="#d97706" />
+                  )}
                 </span>
                 <b style={{ fontSize: 12.5, fontFamily: 'var(--d)' }}>{slot.title}</b>
                 <div className="rw-slot-rewards">
@@ -261,7 +275,14 @@ export const RewardsDashboard = memo(function RewardsDashboard({
                     disabled={!ready || !onClaimDailyQuest}
                     onClick={(e) => onClaimDailyQuest?.(def.id, e)}
                   >
-                    {ready ? `Claim +${def.r}💎` : `${Math.floor(pct)}%`}
+                    {ready ? (
+                      <>
+                        <span>Claim +{def.r}</span>
+                        <GemDiamondIcon size={12} />
+                      </>
+                    ) : (
+                      `${Math.floor(pct)}%`
+                    )}
                   </button>
                 )}
               </div>

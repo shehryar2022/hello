@@ -445,6 +445,7 @@ interface PackedV2Extension {
   fn?: { d: number; i: number; b: number };
   dp?: { r: Record<string, number>; t: string[]; rep: number; j?: string[]; s?: string };
   ev16?: { id: string; exp: number; res?: boolean };
+  vcv?: string;
 }
 
 function unpackV2FromProvBudgetLog(rawLog: unknown): PackedV2Extension | null {
@@ -1074,6 +1075,13 @@ export function migrateState(
     s.dynEvent = null;
   }
 
+  const rawVcv = typeof raw?.viewedChangelogVersion === 'string'
+    ? raw.viewedChangelogVersion
+    : (typeof v2Pack?.vcv === 'string' ? v2Pack.vcv : '');
+  if (rawVcv) {
+    s.viewedChangelogVersion = rawVcv.slice(0, 32);
+  }
+
   const migrated = migrateLegacySaveToNational(raw || {}, s);
   delete (migrated as unknown as Record<string, unknown>).provinces;
   delete (migrated as unknown as Record<string, unknown>).provBudgetLog;
@@ -1288,6 +1296,9 @@ export function cleanSavePayload(s: GameState, nowMs = Date.now()): Record<strin
       exp: normalized.dynEvent.expiresAt,
       ...(normalized.dynEvent.resolved ? { res: true } : {}),
     };
+  }
+  if (normalized.viewedChangelogVersion) {
+    pack.vcv = String(normalized.viewedChangelogVersion).slice(0, 32);
   }
 
   normalized.b = primaryB;

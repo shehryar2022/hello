@@ -1,0 +1,279 @@
+export const ALLOWED_AVATAR_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const;
+export const MAX_AVATAR_FILE_BYTES = 5 * 1024 * 1024;
+export const MAX_AVATAR_DATA_URL_LENGTH = 110_000;
+export const AVATAR_OUTPUT_SIZE = 192;
+
+export interface AvatarCropTransform {
+  zoom: number;
+  offsetX: number; // -1 .. 1 normalized pan offset
+  offsetY: number; // -1 .. 1 normalized pan offset
+}
+
+export function normalizeUidKey(uid: string | null | undefined): string {
+  const clean = String(uid || 'offline').trim();
+  return /^[A-Za-z0-9_-]{1,128}$/.test(clean) ? clean : 'offline';
+}
+
+export function validateAvatarFile(file: { type?: string; size?: number; name?: string } | null | undefined): {
+  ok: boolean;
+  reason?: string;
+} {
+  if (!file) return { ok: false, reason: 'Please choose an image file.' };
+  const type = String(file.type || '').toLowerCase();
+  const isAllowed = (ALLOWED_AVATAR_MIME_TYPES as readonly string[]).includes(type);
+  if (!isAllowed) {
+    return { ok: false, reason: 'Unsupported file format. Please upload a JPG, PNG, or WEBP image.' };
+  }
+  const size = Number(file.size || 0);
+  if (!Number.isFinite(size) || size <= 0) {
+    return { ok: false, reason: 'Selected image file is empty.' };
+  }
+  if (size > MAX_AVATAR_FILE_BYTES) {
+    return { ok: false, reason: 'Image exceeds 5 MB limit. Please pick a smaller photo.' };
+  }
+  return { ok: true };
+}
+
+export function validateAvatarDataUrl(dataUrl: unknown): { ok: boolean; reason?: string } {
+  if (typeof dataUrl !== 'string') {
+    return { ok: false, reason: 'Invalid image payload.' };
+  }
+  const trimmed = dataUrl.trim();
+  if (!/^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(trimmed)) {
+    return { ok: false, reason: 'Profile photo must be a valid encoded JPG, PNG, or WEBP image.' };
+  }
+  if (trimmed.length > MAX_AVATAR_DATA_URL_LENGTH) {
+    return { ok: false, reason: 'Cropped photo is too large. Please zoom cleanly and try again.' };
+  }
+  return { ok: true };
+}
+
+export function clampCropTransform(crop: AvatarCropTransform): AvatarCropTransform {
+  const zoom = Number.isFinite(crop.zoom) ? Math.min(3, Math.max(1, crop.zoom)) : 1;
+  const maxOffset = Math.max(0.15, (zoom - 1) * 0.65 + 0.35);
+  const offsetX = Number.isFinite(crop.offsetX) ? Math.min(maxOffset, Math.max(-maxOffset, crop.offsetX)) : 0;
+  const offsetY = Number.isFinite(crop.offsetY) ? Math.min(maxOffset, Math.max(-maxOffset, crop.offsetY)) : 0;
+  return { zoom, offsetX, offsetY };
+}
+
+export function renderCroppedAvatarDataUrl(
+  img: CanvasImageSource & { width: number; height: number },
+  rawCrop: AvatarCropTransform,
+  size = AVATAR_OUTPUT_SIZE,
+): string {
+  const crop = clampCropTransform(rawCrop);
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas 2D context unavailable');
+
+  ctx.clearRect(0, 0, size, size);
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(size / 2, size / 2, size / 2, 0, Math.PI * 2);
+  ctx.closePath();
+  ctx.clip();
+
+  const iw = Math.max(1, img.width || 1);
+  const ih = Math.max(1, img.height || 1);
+  const baseScale = Math.max(size / iw, size / ih);
+  const drawW = iw * baseScale * crop.zoom;
+  const drawH = ih * baseScale * crop.zoom;
+  const dx = (size - drawW) / 2 + crop.offsetX * (size * 0.48);
+  const dy = (size - drawH) / 2 + crop.offsetY * (size * 0.48);
+
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, dx, dy, drawW, drawH);
+  ctx.restore();
+
+  const webp = canvas.toDataURL('image/webp', 0.86);
+  if (webp.startsWith('data:image/webp') && webp.length <= MAX_AVATAR_DATA_URL_LENGTH) {
+    return webp;
+  }
+  const jpg = canvas.toDataURL('image/jpeg', 0.84);
+  if (jpg.length <= MAX_AVATAR_DATA_URL_LENGTH) {
+    return jpg;
+  }
+  return canvas.toDataURL('image/jpeg', 0.68);
+}
+
+// ==================== PERSISTENCE (IndexedDB + Server API + Memory Cache) ====================
+
+const DB_NAME = 'cet_media_store';
+const STORE_NAME = 'avatars';
+const AVATAR_EVENT = 'cet-avatar-updated';
+
+const memoryCache = new Map<string, string | null>();
+const inflightLoads = new Map<string, Promise<string | null>>();
+
+function openAvatarDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') {
+      reject(new Error('IndexedDB unavailable'));
+      return;
+    }
+    const req = indexedDB.open(DB_NAME, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(STORE_NAME)) {
+        db.createObjectStore(STORE_NAME);
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error || new Error('IndexedDB error'));
+  });
+}
+
+async function idbGetAvatar(uidKey: string): Promise<string | null> {
+  try {
+    const db = await openAvatarDb();
+    return await new Promise<string | null>((resolve) => {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const store = tx.objectStore(STORE_NAME);
+      const req = store.get(uidKey);
+      req.onsuccess = () => resolve(typeof req.result === 'string' ? req.result : null);
+      req.onerror = () => resolve(null);
+    });
+  } catch {
+    return null;
+  }
+}
+
+async function idbSetAvatar(uidKey: string, dataUrl: string | null): Promise<void> {
+  try {
+    const db = await openAvatarDb();
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      if (dataUrl === null) {
+        store.delete(uidKey);
+      } else {
+        store.put(dataUrl, uidKey);
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+  } catch {
+    // Ignore storage restriction in incognito/sandbox
+  }
+}
+
+export function emitAvatarChange(uidKey: string, dataUrl: string | null): void {
+  const key = normalizeUidKey(uidKey);
+  memoryCache.set(key, dataUrl);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(AVATAR_EVENT, { detail: { uid: key, dataUrl } }));
+  }
+}
+
+export function subscribeAvatarUpdates(
+  uid: string | null | undefined,
+  listener: (dataUrl: string | null) => void,
+): () => void {
+  const key = normalizeUidKey(uid);
+  if (typeof window === 'undefined') return () => undefined;
+  const handler = (ev: Event) => {
+    const custom = ev as CustomEvent<{ uid: string; dataUrl: string | null }>;
+    if (custom.detail?.uid === key) {
+      listener(custom.detail.dataUrl);
+    }
+  };
+  window.addEventListener(AVATAR_EVENT, handler);
+  return () => window.removeEventListener(AVATAR_EVENT, handler);
+}
+
+export async function loadPlayerAvatar(uid: string | null | undefined): Promise<string | null> {
+  const key = normalizeUidKey(uid);
+  if (memoryCache.has(key)) {
+    return memoryCache.get(key) ?? null;
+  }
+  const existing = inflightLoads.get(key);
+  if (existing) return existing;
+
+  const task = (async () => {
+    const local = await idbGetAvatar(key);
+    if (local && validateAvatarDataUrl(local).ok) {
+      memoryCache.set(key, local);
+      return local;
+    }
+
+    if (key !== 'offline' && typeof fetch === 'function') {
+      try {
+        const resp = await fetch(`/api/profile/avatar/${encodeURIComponent(key)}`);
+        if (resp.ok) {
+          const payload = (await resp.json()) as { ok?: boolean; dataUrl?: string | null };
+          if (payload?.dataUrl && validateAvatarDataUrl(payload.dataUrl).ok) {
+            memoryCache.set(key, payload.dataUrl);
+            await idbSetAvatar(key, payload.dataUrl);
+            return payload.dataUrl;
+          }
+        }
+      } catch {
+        // Offline or server unavailable; treat gracefully
+      }
+    }
+
+    memoryCache.set(key, null);
+    return null;
+  })().finally(() => {
+    inflightLoads.delete(key);
+  });
+
+  inflightLoads.set(key, task);
+  return task;
+}
+
+export async function savePlayerAvatar(
+  uid: string | null | undefined,
+  dataUrl: string,
+  idToken?: string | null,
+): Promise<{ ok: boolean; reason?: string; syncedCloud?: boolean }> {
+  const check = validateAvatarDataUrl(dataUrl);
+  if (!check.ok) return { ok: false, reason: check.reason };
+
+  const key = normalizeUidKey(uid);
+  await idbSetAvatar(key, dataUrl);
+  emitAvatarChange(key, dataUrl);
+
+  let syncedCloud = false;
+  if (key !== 'offline' && idToken && typeof fetch === 'function') {
+    try {
+      const resp = await fetch('/api/profile/avatar', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ dataUrl }),
+      });
+      syncedCloud = resp.ok;
+    } catch {
+      syncedCloud = false;
+    }
+  }
+  return { ok: true, syncedCloud };
+}
+
+export async function removePlayerAvatar(
+  uid: string | null | undefined,
+  idToken?: string | null,
+): Promise<void> {
+  const key = normalizeUidKey(uid);
+  await idbSetAvatar(key, null);
+  emitAvatarChange(key, null);
+
+  if (key !== 'offline' && idToken && typeof fetch === 'function') {
+    try {
+      await fetch('/api/profile/avatar', {
+        method: 'DELETE',
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+        },
+      });
+    } catch {
+      // Ignore network errors on delete
+    }
+  }
+}

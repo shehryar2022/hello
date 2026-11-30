@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
+import { handleGetAvatar, handleUpsertAvatar } from './server/avatarRoutes';
 import {
   handleClaimReward,
   handlePromoteRank,
@@ -20,6 +21,18 @@ async function startServer(): Promise<void> {
   const app = express();
   app.disable('x-powered-by');
   app.use(express.json({ limit: '256kb' }));
+
+  app.get('/api/profile/avatar/:uid', (req, res) => {
+    void handleGetAvatar(
+      String(req.params?.uid || ''),
+      req as unknown as ApiRequest,
+      res as unknown as ApiResponse,
+    );
+  });
+
+  app.all('/api/profile/avatar', (req, res) => {
+    void handleUpsertAvatar(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
 
   app.all('/api/economy/promote-rank', (req, res) => {
     void handlePromoteRank(req as unknown as ApiRequest, res as unknown as ApiResponse);

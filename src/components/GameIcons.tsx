@@ -1,9 +1,13 @@
 import React, { memo, useId, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   Anchor,
+  ArrowLeft,
+  ArrowRight,
   Atom,
   Award,
+  BadgeCheck,
   Banknote,
   BarChart3,
   BatteryCharging,
@@ -16,9 +20,13 @@ import {
   Bus,
   Calendar,
   CalendarDays,
+  Camera,
+  Check,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Clock,
   Cloud,
   Coins,
@@ -31,6 +39,7 @@ import {
   Eye,
   Factory,
   Feather,
+  FileText,
   Fish,
   Flame,
   FlaskConical,
@@ -39,22 +48,30 @@ import {
   Globe,
   GraduationCap,
   Hammer,
+  Heart,
   HeartHandshake,
   HeartPulse,
+  HelpCircle,
   Home,
   Hospital,
   IdCard,
+  Info,
   Landmark,
   Layers,
   Leaf,
   Lock,
+  LogOut,
   Mail,
+  Megaphone,
   MessageSquare,
+  MoreHorizontal,
   Orbit,
   Package,
   Palette,
+  PieChart,
   Plane,
   PlaneTakeoff,
+  Play,
   Rabbit,
   Radio,
   RefreshCw,
@@ -63,7 +80,9 @@ import {
   School,
   Search,
   Server,
+  Settings,
   Shield,
+  ShieldAlert,
   ShieldCheck,
   Ship,
   ShoppingBag,
@@ -86,9 +105,12 @@ import {
   Trophy,
   Truck,
   Turtle,
+  Upload,
+  User,
   Users,
   Volume2,
   Vote,
+  Wallet,
   Warehouse,
   Waves,
   Wheat,
@@ -96,6 +118,8 @@ import {
   Wrench,
   X,
   Zap,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { MAX_RANK, RANKS, RARITY_META, STICKERS } from '../game/constants';
 import { flagLargeUrl, flagUrl, sanitizeCountryCode } from '../game/rules';
@@ -189,22 +213,26 @@ export const GemDiamondIcon: React.FC<{ size?: number; className?: string }> = m
 
 export const TabIcon: React.FC<{ tab: TabId; size?: number }> = ({ tab, size = 18 }) => {
   switch (tab) {
+    case 'home':
+      return <Home size={size} strokeWidth={2.1} />;
     case 'build':
-      return <Hammer size={size} strokeWidth={2.2} />;
+      return <Building2 size={size} strokeWidth={2.1} />;
     case 'gov':
-      return <Landmark size={size} strokeWidth={2.2} />;
+      return <TrendingUp size={size} strokeWidth={2.1} />;
     case 'policy':
-      return <SlidersHorizontal size={size} strokeWidth={2.2} />;
+      return <SlidersHorizontal size={size} strokeWidth={2.1} />;
     case 'rivals':
-      return <Users size={size} strokeWidth={2.2} />;
+      return <Trophy size={size} strokeWidth={2.1} />;
     case 'stickers':
-      return <Sparkles size={size} strokeWidth={2.2} />;
+      return <Sparkles size={size} strokeWidth={2.1} />;
     case 'trade':
-      return <Gift size={size} strokeWidth={2.2} />;
+      return <Gift size={size} strokeWidth={2.1} />;
     case 'quest':
-      return <Trophy size={size} strokeWidth={2.2} />;
+      return <Award size={size} strokeWidth={2.1} />;
     case 'shop':
-      return <ShoppingBag size={size} strokeWidth={2.2} />;
+      return <Gem size={size} strokeWidth={2.1} />;
+    case 'whatsnew':
+      return <Megaphone size={size} strokeWidth={2.1} />;
   }
 };
 
@@ -851,15 +879,24 @@ export const NotifIcon: React.FC<{ type: NotificationItem['type']; size?: number
 
 export {
   Activity,
+  AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
   Award,
+  BadgeCheck,
   Banknote,
   BarChart3,
   Bell,
   Briefcase,
+  Building2,
   Calendar,
+  Camera,
+  Check,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Clock,
   Cloud,
   Coins,
@@ -868,40 +905,60 @@ export {
   Crown,
   Eye,
   Factory,
+  FileText,
   Flame,
   FlaskConical,
   Gem,
   Gift,
   Globe,
   Hammer,
+  Heart,
   HeartPulse,
+  HelpCircle,
   Home,
   IdCard,
+  Info,
   Landmark,
   Layers,
   Lock,
+  LogOut,
   Mail,
+  Megaphone,
   MessageSquare,
+  MoreHorizontal,
   Package,
   Palette,
+  PieChart,
+  Play,
   RefreshCw,
   Rocket,
   Search,
+  Settings,
   Shield,
+  ShieldAlert,
+  ShieldCheck,
+  ShoppingBag,
   SlidersHorizontal,
   Smartphone,
   Smile,
   Sparkles,
+  Star,
+  Sun,
   Target,
   Trash2,
   TrendingUp,
   Trophy,
+  Upload,
+  User,
   Users,
   Volume2,
   Vote,
+  Wallet,
   Waves,
   Wheat,
   Wrench,
   X,
   Zap,
+  ZoomIn,
+  ZoomOut,
 };

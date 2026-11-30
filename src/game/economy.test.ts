@@ -358,17 +358,17 @@ test('6. Multi-factor Rank 1..25 progression gates, promotion rewards, & Real GD
   assert.ok(sPowered.net > sStarved.net);
 });
 
-test('7. Coin subscriptions (2h=100K, 3d=1M, 7d=10M) preserve exact expiry and block duplicates', () => {
+test('7. Coin subscriptions (Basic=5M, Pro=300M, Ultimate=1B) preserve exact expiry and block duplicates', () => {
   const now = 1_750_000_000_000;
-  assert.equal(SUBSCRIPTIONS[0].cost, 100_000);
+  assert.equal(SUBSCRIPTIONS[0].cost, 5_000_000);
   assert.equal(SUBSCRIPTIONS[0].durMs, 2 * 3_600_000);
-  assert.equal(SUBSCRIPTIONS[1].cost, 1_000_000);
+  assert.equal(SUBSCRIPTIONS[1].cost, 300_000_000);
   assert.equal(SUBSCRIPTIONS[1].durMs, 3 * 86_400_000);
-  assert.equal(SUBSCRIPTIONS[2].cost, 10_000_000);
+  assert.equal(SUBSCRIPTIONS[2].cost, 1_000_000_000);
   assert.equal(SUBSCRIPTIONS[2].durMs, 7 * 86_400_000);
 
   let s = freshState();
-  s.cash = 1_500_000;
+  s.cash = 10_000_000;
   const r1 = applyBuySubscription(s, SUBSCRIPTIONS[0], now);
   assert.equal(r1.ok, true);
   assert.equal(r1.exp, now + 2 * 3_600_000);

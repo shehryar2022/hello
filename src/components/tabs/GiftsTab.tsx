@@ -4,7 +4,6 @@ import { formatNumber } from '../../game/rules';
 import type { GiftsSubTab, PlayerProfile, TradeOffer } from '../../game/types';
 import {
   Clock,
-  CountryFlag,
   Gift,
   Lock,
   Mail,
@@ -12,6 +11,7 @@ import {
   Search,
   Sparkles,
 } from '../GameIcons';
+import { PlayerAvatar } from '../PlayerAvatar';
 
 interface GiftsTabProps {
   uid: string | null;
@@ -203,7 +203,7 @@ export const GiftsTab: React.FC<GiftsTabProps> = memo(({
                     onClick={() => onOpenGiftReview(t)}
                   >
                     <div className="em">
-                      <CountryFlag code={t.fromCountry} alt={t.fromCountry} />
+                      <PlayerAvatar uid={t.from} name={t.fromName} countryCode={t.fromCountry} size="sm" />
                     </div>
                     <div style={{ minWidth: 0 }}>
                       <h2>
@@ -270,7 +270,7 @@ export const GiftsTab: React.FC<GiftsTabProps> = memo(({
                     onClick={() => onOpenGiftReview(t)}
                   >
                     <div className="em">
-                      <CountryFlag code={t.toCountry} alt={t.toCountry} />
+                      <PlayerAvatar uid={t.to} name={t.toName} countryCode={t.toCountry} size="sm" />
                     </div>
                     <div style={{ minWidth: 0 }}>
                       <h2>
@@ -323,7 +323,12 @@ export const GiftsTab: React.FC<GiftsTabProps> = memo(({
                 return (
                   <div key={t.id} className="row trow" onClick={() => onOpenGiftReview(t)}>
                     <div className="em">
-                      <CountryFlag code={peerCc} alt={peerCc} />
+                      <PlayerAvatar
+                        uid={isSender ? t.to : t.from}
+                        name={isSender ? t.toName : t.fromName}
+                        countryCode={peerCc}
+                        size="sm"
+                      />
                     </div>
                     <div style={{ minWidth: 0 }}>
                       <h2>
@@ -361,7 +366,14 @@ export const GiftsTab: React.FC<GiftsTabProps> = memo(({
               {candidatePlayers.map((p) => (
                 <div key={p.id} className="row pcard">
                   <div className="em">
-                    <CountryFlag code={p.countryCode} alt={p.countryCode} />
+                    <PlayerAvatar
+                      uid={p.id}
+                      name={p.username}
+                      countryCode={p.countryCode}
+                      frameId={p.cosFrame}
+                      avatarUrl={p.avatarUrl}
+                      size="sm"
+                    />
                   </div>
                   <div style={{ minWidth: 0 }}>
                     <h2>{p.username}</h2>
