@@ -4,9 +4,22 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import friendRequestHandler from '../api/social/friend-request';
+import removeFriendHandler from '../api/social/remove-friend';
+import blockHandler from '../api/social/block';
+import reportHandler from '../api/social/report';
+import sendDmHandler from '../api/social/send-dm';
+import markDmReadHandler from '../api/social/mark-dm-read';
+import checkStreaksHandler from '../api/social/check-streaks';
 import avatarUpsertHandler from '../api/profile/avatar';
 import avatarGetHandler from '../api/profile/avatar/[uid]';
 import promoteRankHandler from '../api/economy/promote-rank';
+import purchaseCosmeticHandler from '../api/economy/purchase-cosmetic';
+import purchaseBundleHandler from '../api/economy/purchase-bundle';
+import claimRewardHandler from '../api/economy/claim-reward';
+import purchaseSubscriptionHandler from '../api/economy/purchase-subscription';
+import purchaseQueueSubscriptionHandler from '../api/economy/purchase-queue-subscription';
+import purchaseBoosterHandler from '../api/economy/purchase-booster';
+import purchaseStickerHandler from '../api/economy/purchase-sticker';
 import { readJsonBody, type ApiRequest, type ApiResponse } from './httpHelpers';
 
 interface MockResponseState {
@@ -178,4 +191,45 @@ test('readJsonBody parses Buffer, string, and object bodies consistently', async
     body: JSON.stringify({ action: 'accept', requestId: 'r1' }),
   }).req;
   assert.deepEqual(await readJsonBody(strReq), { action: 'accept', requestId: 'r1' });
+});
+
+test('all 17 Vercel POST /api/* endpoints return JSON 401 unauthenticated and JSON 405 on unsupported methods', async () => {
+  const postRoutes: Array<{ url: string; handler: (req: ApiRequest, res: ApiResponse) => Promise<void> | void }> = [
+    { url: '/api/social/friend-request', handler: friendRequestHandler },
+    { url: '/api/social/remove-friend', handler: removeFriendHandler },
+    { url: '/api/social/block', handler: blockHandler },
+    { url: '/api/social/report', handler: reportHandler },
+    { url: '/api/social/send-dm', handler: sendDmHandler },
+    { url: '/api/social/mark-dm-read', handler: markDmReadHandler },
+    { url: '/api/social/check-streaks', handler: checkStreaksHandler },
+    { url: '/api/economy/promote-rank', handler: promoteRankHandler },
+    { url: '/api/economy/purchase-cosmetic', handler: purchaseCosmeticHandler },
+    { url: '/api/economy/purchase-bundle', handler: purchaseBundleHandler },
+    { url: '/api/economy/claim-reward', handler: claimRewardHandler },
+    { url: '/api/economy/purchase-subscription', handler: purchaseSubscriptionHandler },
+    { url: '/api/economy/purchase-queue-subscription', handler: purchaseQueueSubscriptionHandler },
+    { url: '/api/economy/purchase-booster', handler: purchaseBoosterHandler },
+    { url: '/api/economy/purchase-sticker', handler: purchaseStickerHandler },
+  ];
+
+  for (const route of postRoutes) {
+    const unauth = createMockReqRes({ method: 'POST', url: route.url, body: {} });
+    await route.handler(unauth.req, unauth.res);
+    assert.equal(unauth.out.statusCode, 401, `${route.url} should return 401 without Bearer token`);
+    assert.match(unauth.out.headers['content-type'] || '', /application\/json/);
+    assert.equal(JSON.parse(unauth.out.body).ok, false);
+
+    const wrongMethod = createMockReqRes({ method: 'GET', url: route.url });
+    await route.handler(wrongMethod.req, wrongMethod.res);
+    assert.equal(wrongMethod.out.statusCode, 405, `${route.url} should return 405 for GET`);
+    assert.match(wrongMethod.out.headers['content-type'] || '', /application\/json/);
+    assert.equal(JSON.parse(wrongMethod.out.body).ok, false);
+  }
+
+  const vercelCfg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'vercel.json'), 'utf8')) as {
+    rewrites?: Array<{ source?: string; destination?: string }>;
+  };
+  const spaRewrite = vercelCfg.rewrites?.find((r) => r.destination === '/index.html');
+  assert.ok(spaRewrite?.source, 'vercel.json must configure SPA fallback rewrite');
+  assert.match(spaRewrite.source, /\?!api/, 'vercel.json rewrite must exclude /api routes');
 });

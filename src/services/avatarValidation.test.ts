@@ -8,6 +8,7 @@ import {
   MAX_AVATAR_DATA_URL_LENGTH,
   MAX_AVATAR_FILE_BYTES,
   normalizeUidKey,
+  savePlayerAvatar,
   validateAvatarDataUrl,
   validateAvatarFile,
 } from './avatarService';
@@ -76,4 +77,34 @@ test('loadPlayerAvatar clears cached value and returns null immediately when kno
   assert.ok(first && first.includes('peerX'));
   const removed = await loadPlayerAvatar('peerX', '');
   assert.equal(removed, null);
+});
+
+test('savePlayerAvatar caches tokenized Firebase Storage URLs without hitting /api/profile/avatar and rejects unsafe payloads', async () => {
+  const storageUrl =
+    'https://firebasestorage.googleapis.com/v0/b/pakora-tab.firebasestorage.app/o/avatars%2FuserZ%2Fav_99.webp?alt=media&token=123';
+  const origFetch = globalThis.fetch;
+  let fetchCalled = false;
+  globalThis.fetch = (async () => {
+    fetchCalled = true;
+    throw new Error('Unexpected fetch call for Firebase Storage URL');
+  }) as unknown as typeof fetch;
+
+  try {
+    const res = await savePlayerAvatar('userZ', `  ${storageUrl}  `, 'fake-token');
+    assert.equal(res.ok, true);
+    assert.equal(res.syncedCloud, true);
+    assert.equal(fetchCalled, false);
+    assert.equal(await loadPlayerAvatar('userZ'), storageUrl);
+
+    for (const bad of [
+      'javascript:alert(1)',
+      'http://insecure.example/a.png',
+      'data:image/svg+xml;base64,PHN2Zz4=',
+    ]) {
+      const rejected = await savePlayerAvatar('userZ', bad, 'fake-token');
+      assert.equal(rejected.ok, false);
+    }
+  } finally {
+    globalThis.fetch = origFetch;
+  }
 });

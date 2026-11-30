@@ -333,9 +333,10 @@ export async function loadPlayerAvatar(
   const task = (async () => {
     if (key === 'offline') {
       const local = await idbGetAvatar(key);
-      if (local && validateAvatarDataUrl(local).ok) {
-        memoryCache.set(key, { value: local, cachedAt: Date.now() });
-        return local;
+      if (local && isAcceptableAvatarUrl(local)) {
+        const cleanLocal = local.trim();
+        memoryCache.set(key, { value: cleanLocal, cachedAt: Date.now() });
+        return cleanLocal;
       }
       memoryCache.set(key, { value: null, cachedAt: Date.now() });
       return null;
@@ -380,9 +381,10 @@ export async function loadPlayerAvatar(
     }
 
     const local = await idbGetAvatar(key);
-    if (local && validateAvatarDataUrl(local).ok) {
-      memoryCache.set(key, { value: local, cachedAt: Date.now() });
-      return local;
+    if (local && isAcceptableAvatarUrl(local)) {
+      const cleanLocal = local.trim();
+      memoryCache.set(key, { value: cleanLocal, cachedAt: Date.now() });
+      return cleanLocal;
     }
 
     memoryCache.set(key, { value: null, cachedAt: Date.now() });
@@ -400,15 +402,22 @@ export async function savePlayerAvatar(
   dataUrl: string,
   idToken?: string | null,
 ): Promise<{ ok: boolean; reason?: string; syncedCloud?: boolean }> {
-  const check = validateAvatarDataUrl(dataUrl);
-  if (!check.ok) return { ok: false, reason: check.reason };
+  const clean = typeof dataUrl === 'string' ? dataUrl.trim() : '';
+  if (!isAcceptableAvatarUrl(clean)) {
+    return { ok: false, reason: 'Unsupported avatar URL or image format.' };
+  }
+  const isDataUrl = clean.startsWith('data:image/');
+  if (isDataUrl) {
+    const check = validateAvatarDataUrl(clean);
+    if (!check.ok) return { ok: false, reason: check.reason };
+  }
 
   const key = normalizeUidKey(uid);
-  await idbSetAvatar(key, dataUrl);
-  emitAvatarChange(key, dataUrl);
+  await idbSetAvatar(key, clean);
+  emitAvatarChange(key, clean);
 
-  let syncedCloud = false;
-  if (key !== 'offline' && idToken && typeof fetch === 'function') {
+  let syncedCloud = !isDataUrl && key !== 'offline';
+  if (isDataUrl && key !== 'offline' && idToken && typeof fetch === 'function') {
     try {
       const resp = await fetch('/api/profile/avatar', {
         method: 'POST',
@@ -416,7 +425,7 @@ export async function savePlayerAvatar(
           'Content-Type': 'application/json',
           Authorization: `Bearer ${idToken}`,
         },
-        body: JSON.stringify({ dataUrl }),
+        body: JSON.stringify({ dataUrl: clean }),
       });
       syncedCloud = resp.ok;
     } catch {

@@ -1590,6 +1590,9 @@ export default function App() {
         if (typeof pData.avatarUrl === 'string' && pData.avatarUrl.trim()) {
           emitAvatarChange(u.uid, pData.avatarUrl.trim());
           setOwnAvatarUrl(pData.avatarUrl.trim());
+        } else if (pData.avatarUrl === '') {
+          invalidatePlayerAvatar(u.uid, true);
+          setOwnAvatarUrl(null);
         }
 
         // Load authoritative wallet + save strictly from saves/{uid} (never fall back to localStorage)
@@ -2084,6 +2087,7 @@ export default function App() {
             for (const n of items) seenNotifIdsRef.current.add(n.id);
           } else {
             const freshSocial: SocialToastNotification[] = [];
+            const suppressedDmNotifIds: string[] = [];
             for (const n of items) {
               if (seenNotifIdsRef.current.has(n.id)) continue;
               seenNotifIdsRef.current.add(n.id);
@@ -2097,6 +2101,9 @@ export default function App() {
                   activeDmRecipientUid: dmRecipientRef.current?.uid,
                 })
               ) {
+                if (!markingNotifIdsRef.current.has(n.id)) {
+                  suppressedDmNotifIds.push(n.id);
+                }
                 continue;
               }
               const liveSender =
@@ -2136,6 +2143,14 @@ export default function App() {
                 unread: !n.read,
                 linkSubTab: n.linkSubTab,
               });
+            }
+            if (suppressedDmNotifIds.length > 0) {
+              for (const id of suppressedDmNotifIds) markingNotifIdsRef.current.add(id);
+              void markNotificationsRead(uid, suppressedDmNotifIds)
+                .catch(() => null)
+                .finally(() => {
+                  for (const id of suppressedDmNotifIds) markingNotifIdsRef.current.delete(id);
+                });
             }
             if (freshSocial.length > 0) {
               setSocialToasts((prev) => mergeSocialToastNotifications(prev, freshSocial));
@@ -2579,11 +2594,15 @@ export default function App() {
     }
   }, [dmLoadingOlder]);
 
-  // Sync Buddy Streaks & daily Buddy Coin reward when friends or streaks change
+  const srvMinute = Math.floor((state.t + serverOffsetMs) / 60_000);
+  const dayKey = useMemo(() => dayKeyFor(srvMinute * 60_000), [srvMinute]);
+  const weekKey = useMemo(() => weekKeyFor(srvMinute * 60_000), [srvMinute]);
+
+  // Sync Buddy Streaks & daily Buddy Coin reward when friends, streaks, or Karachi day rollover change
   useEffect(() => {
     if (!uid || !cloudReady || needsOnboarding || kicked || !isOnlineRef.current) return;
     if (friendships.length === 0) return;
-    const key = `${uid}:${dayKeyFor(Date.now() + serverOffsetMs)}:${friendships.length}:${buddyStreaks.map((s) => `${s.pairId}:${s.lastCompletedDay}`).join(',')}`;
+    const key = `${uid}:${dayKey}:${friendships.length}:${buddyStreaks.map((s) => `${s.pairId}:${s.lastCompletedDay}`).join(',')}`;
     if (lastStreakCheckKeyRef.current === key) return;
     lastStreakCheckKeyRef.current = key;
     const friendIds = friendships.map((f) => f.friendUid);
@@ -2602,7 +2621,7 @@ export default function App() {
         addToast('+1 Buddy Coin earned from today’s Buddy Streak!');
       }
     });
-  }, [uid, cloudReady, needsOnboarding, kicked, friendships, buddyStreaks, serverOffsetMs, saveLocal, addToast]);
+  }, [uid, dayKey, cloudReady, needsOnboarding, kicked, friendships, buddyStreaks, saveLocal, addToast]);
 
   const tradeTier = useMemo(
     () => tierOfCompletedTrades(pubProfile?.stats?.completedTrades),
@@ -6255,6 +6274,9 @@ export default function App() {
             prev[curUid] ? { ...prev, [curUid]: { ...prev[curUid], avatarUrl: nextAvatarUrl } } : prev,
           );
         } catch (err) {
+          if (canUseStorage && curUid && nextAvatarUrl && nextAvatarUrl !== prevAvatarUrl) {
+            void deleteOwnedStorageAvatarByUrl(curUid, nextAvatarUrl);
+          }
           recordFirestoreError(err, OperationType.UPDATE, `players/${curUid}`);
           const msg = formatFirebaseError(err);
           addToast(msg);
@@ -6762,9 +6784,6 @@ export default function App() {
   const latestBannerError = appErrors.length > 0 && appErrors[0].id !== dismissedErrorId ? appErrors[0] : null;
 
   const currentTabMeta = TAB_META[tab];
-  const srvMinute = Math.floor((state.t + serverOffsetMs) / 60_000);
-  const dayKey = useMemo(() => dayKeyFor(srvMinute * 60_000), [srvMinute]);
-  const weekKey = useMemo(() => weekKeyFor(srvMinute * 60_000), [srvMinute]);
 
   const unclaimedSummary = useMemo(
     () => getUnclaimedRewardsSummary(state, state.t + serverOffsetMs, rankPosition),
@@ -6783,22 +6802,25 @@ export default function App() {
 
   const friendUids = useMemo(() => friendships.map((f) => f.friendUid), [friendships]);
   const activeSocialPeerKey = useMemo(() => {
-    const set = new Set<string>();
-    for (const f of friendships) if (f.friendUid) set.add(f.friendUid);
+    const ordered: string[] = [];
+    const seen = new Set<string>();
+    const pushPeer = (candidate: string | undefined | null) => {
+      if (!candidate || candidate === uid || candidate === 'offline' || seen.has(candidate)) return;
+      seen.add(candidate);
+      ordered.push(candidate);
+    };
+    pushPeer(profileView?.id);
+    pushPeer(dmRecipient?.uid);
+    for (const th of dmThreads) pushPeer(th.otherUid);
     for (const r of friendRequests) {
       if (r.status === 'pending') {
-        if (r.fromUid && r.fromUid !== uid) set.add(r.fromUid);
-        if (r.toUid && r.toUid !== uid) set.add(r.toUid);
+        pushPeer(r.fromUid);
+        pushPeer(r.toUid);
       }
     }
-    for (const th of dmThreads) if (th.otherUid) set.add(th.otherUid);
-    for (const b of blockedUids) if (b) set.add(b);
-    if (dmRecipient?.uid) set.add(dmRecipient.uid);
-    if (profileView?.id && profileView.id !== uid && profileView.id !== 'offline') {
-      set.add(profileView.id);
-    }
-    if (uid) set.delete(uid);
-    return Array.from(set).sort().slice(0, 30).join('|');
+    for (const f of friendships) pushPeer(f.friendUid);
+    for (const b of blockedUids) pushPeer(b);
+    return ordered.slice(0, 60).sort().join('|');
   }, [uid, friendships, friendRequests, dmThreads, blockedUids, dmRecipient?.uid, profileView?.id]);
 
   // Real-time listeners for active social peers so avatars, names, and lastSeen stay live across accounts
@@ -7136,6 +7158,7 @@ export default function App() {
           state={state}
           uid={uid}
           pubProfile={pubProfile}
+          ownAvatarUrl={ownAvatarUrl}
           rankPosition={rankPosition}
           unreadNotifs={unreadNotifs}
           previewFrameId={previewFrameId}
@@ -7189,6 +7212,7 @@ export default function App() {
               state={state}
               uid={uid}
               pubProfile={pubProfile}
+              ownAvatarUrl={ownAvatarUrl}
               leaderboard={leaderboard}
               friendUids={friendUids}
               rankPosition={rankPosition}
@@ -7692,19 +7716,22 @@ export default function App() {
             myCountryCode={state.country[0]}
             target={giftModal.target}
             trade={giftModal.trade}
-            myAvatarUrl={ownAvatarUrl || pubProfile?.avatarUrl || null}
-            peerAvatarUrl={
-              giftModal.trade
-                ? (() => {
-                    const peerId =
-                      giftModal.trade.from === uid ? giftModal.trade.to : giftModal.trade.from;
-                    if (Object.prototype.hasOwnProperty.call(liveAvatarByUid, peerId)) {
-                      return liveAvatarByUid[peerId] || undefined;
-                    }
-                    return friendships.find((f) => f.friendUid === peerId)?.friendAvatarUrl;
-                  })()
-                : undefined
-            }
+            myAvatarUrl={ownAvatarUrl || (pubProfile?.avatarUrl === '' ? '' : pubProfile?.avatarUrl) || null}
+            peerAvatarUrl={(() => {
+              const peerId = giftModal.trade
+                ? giftModal.trade.from === uid
+                  ? giftModal.trade.to
+                  : giftModal.trade.from
+                : giftModal.target?.id;
+              if (!peerId) return undefined;
+              if (Object.prototype.hasOwnProperty.call(liveAvatarByUid, peerId)) {
+                return liveAvatarByUid[peerId];
+              }
+              return (
+                friendships.find((f) => f.friendUid === peerId)?.friendAvatarUrl ??
+                giftModal.target?.avatarUrl
+              );
+            })()}
             serverOffsetMs={serverOffsetMs}
             onClose={handleCloseGiftModal}
             onSendGift={async (payload) => {

@@ -41,6 +41,7 @@ interface TopBarProps {
   state: GameState;
   uid: string | null;
   pubProfile: PlayerProfile | null;
+  ownAvatarUrl?: string | null;
   rankPosition: number;
   unreadNotifs: number;
   previewFrameId?: string;
@@ -57,6 +58,7 @@ export const TopBar = React.memo<TopBarProps>(({
   state,
   uid,
   pubProfile,
+  ownAvatarUrl,
   rankPosition,
   unreadNotifs,
   previewFrameId,
@@ -160,7 +162,7 @@ export const TopBar = React.memo<TopBarProps>(({
             uid={uid}
             username={displayName}
             countryCode={cc}
-            avatarUrl={pubProfile?.avatarUrl}
+            avatarUrl={ownAvatarUrl || (pubProfile?.avatarUrl === '' ? '' : pubProfile?.avatarUrl)}
             size={34}
             frameId={activeFrame}
             showCountryBadge={false}
@@ -190,6 +192,7 @@ export const TopBar = React.memo<TopBarProps>(({
     prev.pubProfile?.username !== next.pubProfile?.username ||
     prev.pubProfile?.id !== next.pubProfile?.id ||
     prev.pubProfile?.avatarUrl !== next.pubProfile?.avatarUrl ||
+    prev.ownAvatarUrl !== next.ownAvatarUrl ||
     prev.rankPosition !== next.rankPosition ||
     prev.unreadNotifs !== next.unreadNotifs ||
     prev.previewFrameId !== next.previewFrameId ||

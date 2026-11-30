@@ -396,7 +396,7 @@ export const GiftsTab: React.FC<GiftsTabProps> = memo(({
                       name={p.username}
                       countryCode={p.countryCode}
                       frameId={p.cosFrame}
-                      avatarUrl={p.avatarUrl}
+                      avatarUrl={avatarByUid.get(p.id) ?? p.avatarUrl}
                       size="sm"
                     />
                   </div>

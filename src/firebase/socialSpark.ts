@@ -13,6 +13,7 @@ import {
   setDoc,
   startAfter,
   Timestamp,
+  updateDoc,
   where,
   writeBatch,
 } from 'firebase/firestore';
@@ -46,6 +47,13 @@ function clampDisplayName(raw: unknown, fallback = 'Player'): string {
   return clean || fallback;
 }
 
+function exactRuleSenderName(raw: unknown): string {
+  if (typeof raw === 'string' && /^[A-Za-z0-9_]{3,16}$/.test(raw)) {
+    return raw;
+  }
+  return clampDisplayName(raw);
+}
+
 function sanitizeAvatarForRule(raw: unknown): string {
   if (typeof raw !== 'string') return '';
   const trimmed = raw.trim();
@@ -56,7 +64,7 @@ function sanitizeAvatarForRule(raw: unknown): string {
 function clampBuddyCoins(val: unknown): number {
   const n = Number(val);
   if (!Number.isFinite(n) || n < 0) return 0;
-  return Math.min(1_000_000, Math.floor(n));
+  return Math.min(1_000_000, Math.round(n * 10) / 10);
 }
 
 function timestampToMsLocal(ts: unknown): number {
@@ -142,7 +150,7 @@ export async function sendFriendRequestSpark(params: {
 
       const meData = meSnap.data();
       const toData = toSnap.data();
-      const meName = clampDisplayName(meData.username);
+      const meName = exactRuleSenderName(meData.username);
       const toName = clampDisplayName(toData.username);
       const meCc = clampCountryCode(meData.countryCode);
       const toCc = clampCountryCode(toData.countryCode);
@@ -289,7 +297,7 @@ export async function sendFriendRequestSpark(params: {
       if (fromUid !== me) {
         return { usedServer: true, rejected: true, error: 'Only the sender can cancel this request.' };
       }
-      await setDoc(reqRef, { ...reqData, status: 'cancelled', updatedMs: nowMs });
+      await updateDoc(reqRef, { status: 'cancelled', updatedMs: nowMs });
       return { usedServer: true, status: 'cancelled' };
     }
 
@@ -298,7 +306,7 @@ export async function sendFriendRequestSpark(params: {
     }
 
     if (params.action === 'reject') {
-      await setDoc(reqRef, { ...reqData, status: 'rejected', updatedMs: nowMs });
+      await updateDoc(reqRef, { status: 'rejected', updatedMs: nowMs });
       return { usedServer: true, status: 'rejected' };
     }
 
@@ -317,7 +325,7 @@ export async function sendFriendRequestSpark(params: {
 
     const meData = meSnap.data();
     const fromData = fromSnap.data();
-    const meName = clampDisplayName(meData.username);
+    const meName = exactRuleSenderName(meData.username);
     const fromName = clampDisplayName(fromData.username);
     const meCc = clampCountryCode(meData.countryCode);
     const fromCc = clampCountryCode(fromData.countryCode);
@@ -422,7 +430,13 @@ export async function blockPlayerSpark(
 
     const pairId = pairIdFor(me, cleanTarget);
     const frRef = doc(db, 'friendships', pairId);
-    const frSnap = await getDoc(frRef).catch(() => null);
+    const outReqRef = doc(db, 'friendRequests', `${me}_${cleanTarget}`);
+    const inReqRef = doc(db, 'friendRequests', `${cleanTarget}_${me}`);
+    const [frSnap, outReqSnap, inReqSnap] = await Promise.all([
+      getDoc(frRef).catch(() => null),
+      getDoc(outReqRef).catch(() => null),
+      getDoc(inReqRef).catch(() => null),
+    ]);
     const batch = writeBatch(db);
     batch.set(blockRef, {
       uid: me,
@@ -432,6 +446,12 @@ export async function blockPlayerSpark(
     });
     if (frSnap && frSnap.exists()) {
       batch.delete(frRef);
+    }
+    if (outReqSnap && outReqSnap.exists() && outReqSnap.data()?.status === 'pending') {
+      batch.update(outReqRef, { status: 'cancelled', updatedMs: nowMs });
+    }
+    if (inReqSnap && inReqSnap.exists() && inReqSnap.data()?.status === 'pending') {
+      batch.update(inReqRef, { status: 'rejected', updatedMs: nowMs });
     }
     await batch.commit();
     return { usedServer: true, action: 'block', targetUid: cleanTarget };
@@ -568,7 +588,7 @@ export async function sendDirectMessageSpark(params: {
       }
 
       const meData = meSnap.data();
-      const meName = clampDisplayName(meData.username);
+      const meName = exactRuleSenderName(meData.username);
       const meCc = clampCountryCode(meData.countryCode);
       const meAv = sanitizeAvatarForRule(meData.avatarUrl);
 
@@ -645,7 +665,7 @@ export async function sendDirectMessageSpark(params: {
       if (streakCompletedToday && !claimSnap.exists() && walletSnap.exists()) {
         const wd = walletSnap.data();
         const prevBc = clampBuddyCoins(wd.buddyCoins);
-        const nextBc = prevBc + 1;
+        const nextBc = Math.min(1_000_000, Math.round((prevBc + 1) * 10) / 10);
         const prevRev = Number.isFinite(Number(wd.rev)) ? Math.max(1, Math.floor(Number(wd.rev))) : 1;
         tx.set(claimRef, {
           uid: me,
@@ -845,7 +865,7 @@ export async function checkBuddyStreaksSpark(params: {
 
       const wd = wSnap.data();
       const prevBc = clampBuddyCoins(wd.buddyCoins);
-      const nextBc = prevBc + 1;
+      const nextBc = Math.min(1_000_000, Math.round((prevBc + 1) * 10) / 10);
       const prevRev = Number.isFinite(Number(wd.rev)) ? Math.max(1, Math.floor(Number(wd.rev))) : 1;
 
       tx.set(claimRef, {

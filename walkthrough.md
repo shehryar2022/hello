@@ -51,3 +51,25 @@ This audit covered the full **Country Economy Tycoon (`pakora-tab`)** codebaseâ€
   - Kept a single persistent `HeroPanel` / `City3D` WebGL instance mounted via React Portal (`HeroSlot` + `createPortal`) across tab transitions so switching between `Home`, `Buildings`, and other tabs never destroys or rebuilds the Three.js `WebGLRenderer`.
   - Added selective `memo` comparators across `HeroPanel`, `HomeDashboard`, `City3D`, and `GovtTab` to stop 1Hz simulation tick re-render cascades.
 
+## Version 2.3 Engineering, Spark Multiplayer, Avatar Sync & Verification
+
+### Implemented Fixes & Security Safeguards
+1. **Cross-Account Avatar Storage Caching & Live Synchronization**:
+   - Fixed `savePlayerAvatar` and offline/fallback reads in `src/services/avatarService.ts` to validate and cache tokenized `https://` Firebase Storage URLs via `isAcceptableAvatarUrl` without posting Storage URLs to the base64-only `/api/profile/avatar` endpoint.
+   - Wired explicit empty-string (`""`) avatar clearing through `TopBar`, `HomeDashboard`, `GiftTableModal` (`compose` and `review`), `loadCloudSession`, and `FriendsPanel`/`GiftsTab`, plus Storage orphan cleanup on failed `players/{uid}` profile writes in `src/App.tsx`.
+   - Prioritized active social peer listeners (`subscribeActivePeerProfiles`) for `profileView`, `dmRecipient`, DM threads, pending requests, friendships, and blocked accounts (up to 60 UIDs).
+2. **Free-Tier Firebase Spark Multiplayer & Privacy Hardening**:
+   - Hardened `firestore.rules` so accepting a `friendRequests` document or creating/updating a `friendships` document requires that neither party has blocked the other, validated cleanly with `@firebase/eslint-plugin-security-rules`.
+   - Updated `blockPlayerSpark` in `src/firebase/socialSpark.ts` to cancel/reject pending deterministic `friendRequests` alongside un-friending, switched `cancel`/`reject` to `updateDoc`, preserved exact `username` casing on notification `fromName` writes, and preserved fractional Buddy Coins (`Math.round(n * 10) / 10`).
+   - Added `/firestore.indexes.json` confirming single-field/automatic query compatibility on the Spark free tier, auto-marked active suppressed DM notifications as read in `src/App.tsx`, filtered blocked users out of pending badges/lists in `FriendsPanel.tsx` and `PlayersTab.tsx`, and added `dayKey` dependency for midnight Asia/Karachi Buddy Streak rollovers.
+3. **Vercel `/api/*` Routing & Version 2.3 Release Metadata**:
+   - Tightened `/vercel.json` SPA fallback regex (`/((?!api(?:/|$)).*)`) so bare `/api` and `/api/*` routes are never rewritten to `index.html`.
+   - Verified `CURRENT_APP_VERSION = '2.3'` in `src/game/changelog.ts`, `package.json`, Settings, and the interactive What's New v2.3 release notes.
+
+### Verification Scope (Local)
+- `npx eslint firestore.rules`: passed with zero warnings/errors.
+- `npx tsx --test firestore.rules.test.ts server/*.test.ts src/**/*.test.ts src/**/**/*.test.ts`: **148/148** unit tests passed across rules assertions, all 17 Vercel API handlers, avatar URL validation/caching, Buddy Streaks, economy invariants, and UI helpers.
+- `tsc --noEmit` (`lint_applet`) and Vite production build (`compile_applet`): succeeded cleanly.
+- Live Express dev server (`http://localhost:3000`): `curl` verified JSON responses for `/version.json`, `/api/profile/avatar/demo` (200 JSON), `POST /api/social/friend-request` unauthenticated (401 JSON), and unknown `/api/does-not-exist` (404 JSON).
+- Headless Chromium (`playwright-cli`) verified desktop (`1440x900`) and mobile (`390x844`) layouts across Home, 3D City, Buildings, Leaderboard gate, What's New v2.3, Settings, and Profile Photo modal with zero runtime console errors.
+- **Scope note**: Live multi-account Firebase Auth/Firestore/Storage rules execution and live Vercel cloud deployment were verified by unit tests, static rule/schema analysis, ESLint security rules, and local server/browser smoke tests rather than against live multi-user production accounts.

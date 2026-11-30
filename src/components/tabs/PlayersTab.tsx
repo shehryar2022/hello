@@ -407,12 +407,22 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
   const blockedSet = useMemo(() => new Set<string>(blockedUids), [blockedUids]);
 
   const pendingOutUids = useMemo(
-    () => new Set(friendRequests.filter((r) => r.status === 'pending' && r.fromUid === uid).map((r) => r.toUid)),
-    [friendRequests, uid],
+    () =>
+      new Set(
+        friendRequests
+          .filter((r) => r.status === 'pending' && r.fromUid === uid && !blockedSet.has(r.toUid))
+          .map((r) => r.toUid),
+      ),
+    [friendRequests, uid, blockedSet],
   );
   const pendingInUids = useMemo(
-    () => new Set(friendRequests.filter((r) => r.status === 'pending' && r.toUid === uid).map((r) => r.fromUid)),
-    [friendRequests, uid],
+    () =>
+      new Set(
+        friendRequests
+          .filter((r) => r.status === 'pending' && r.toUid === uid && !blockedSet.has(r.fromUid))
+          .map((r) => r.fromUid),
+      ),
+    [friendRequests, uid, blockedSet],
   );
   const pendingInCount = pendingInUids.size;
 

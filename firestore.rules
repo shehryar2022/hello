@@ -920,7 +920,14 @@ service cloud.firestore {
         && incoming().participants == existing().participants
         && incoming().createdMs == existing().createdMs
         && (
-          (existing().status == 'pending' && request.auth.uid == existing().toUid && incoming().status in ['accepted', 'rejected']) ||
+          (existing().status == 'pending' && request.auth.uid == existing().toUid && incoming().status in ['accepted', 'rejected']
+            && (
+              incoming().status == 'rejected'
+              || (
+                !exists(/databases/$(database)/documents/players/$(request.auth.uid)/blocked/$(existing().fromUid))
+                && !exists(/databases/$(database)/documents/players/$(existing().fromUid)/blocked/$(request.auth.uid))
+              )
+            )) ||
           (existing().status == 'pending' && request.auth.uid == existing().fromUid && incoming().status == 'cancelled') ||
           (existing().status in ['rejected', 'cancelled'] && request.auth.uid == existing().fromUid && incoming().status == 'pending'
             && !exists(/databases/$(database)/documents/players/$(request.auth.uid)/blocked/$(existing().toUid))
@@ -935,7 +942,9 @@ service cloud.firestore {
       allow create, update: if isDmMember(pairId)
         && isValidFriendship(incoming())
         && incoming().pairId == pairId
-        && request.auth.uid in incoming().users;
+        && request.auth.uid in incoming().users
+        && !exists(/databases/$(database)/documents/players/$(incoming().users[0])/blocked/$(incoming().users[1]))
+        && !exists(/databases/$(database)/documents/players/$(incoming().users[1])/blocked/$(incoming().users[0]));
       allow delete: if isDmMember(pairId);
     }
 

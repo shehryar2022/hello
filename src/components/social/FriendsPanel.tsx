@@ -140,12 +140,12 @@ export const FriendsPanel: React.FC<FriendsPanelProps> = memo(({
   const blockedUidSet = useMemo(() => new Set(blockedUids), [blockedUids]);
 
   const incomingRequests = useMemo(
-    () => friendRequests.filter((r) => r.status === 'pending' && r.toUid === uid),
-    [friendRequests, uid],
+    () => friendRequests.filter((r) => r.status === 'pending' && r.toUid === uid && !blockedUidSet.has(r.fromUid)),
+    [friendRequests, uid, blockedUidSet],
   );
   const outgoingRequests = useMemo(
-    () => friendRequests.filter((r) => r.status === 'pending' && r.fromUid === uid),
-    [friendRequests, uid],
+    () => friendRequests.filter((r) => r.status === 'pending' && r.fromUid === uid && !blockedUidSet.has(r.toUid)),
+    [friendRequests, uid, blockedUidSet],
   );
 
   const incomingByUid = useMemo(() => {
@@ -333,7 +333,7 @@ export const FriendsPanel: React.FC<FriendsPanelProps> = memo(({
                     name={p.username}
                     countryCode={p.countryCode}
                     frameId={p.cosFrame}
-                    avatarUrl={p.avatarUrl}
+                    avatarUrl={resolveLiveAvatar(p.id, p.avatarUrl)}
                     size="sm"
                     showCountryBadge={false}
                   />
@@ -364,7 +364,7 @@ export const FriendsPanel: React.FC<FriendsPanelProps> = memo(({
                         <button
                           type="button"
                           className="btn sm mint"
-                          onClick={() => onOpenDm(p.id, p.username, p.countryCode, p.avatarUrl)}
+                          onClick={() => onOpenDm(p.id, p.username, p.countryCode, resolveLiveAvatar(p.id, p.avatarUrl))}
                         >
                           <Mail size={13} /> DM
                         </button>
@@ -799,7 +799,7 @@ export const FriendsPanel: React.FC<FriendsPanelProps> = memo(({
                       uid={bUid}
                       name={label}
                       countryCode={prof?.countryCode}
-                      avatarUrl={prof?.avatarUrl}
+                      avatarUrl={resolveLiveAvatar(bUid, prof?.avatarUrl)}
                       size="xs"
                       showCountryBadge={false}
                     />

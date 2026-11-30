@@ -1139,10 +1139,24 @@ test('Version 2.3 storage.rules, 1024-char Firebase Storage avatar URLs, DM read
   // Expanded Storage download URL length in firestore.rules
   assert.match(rules, /function isValidAvatarUrl\(v\)[\s\S]*v\.size\(\) <= 1024/);
 
-  // Hardened friendRequests transition guards
+  // Hardened friendRequests transition guards (including mutual block guard on accept)
   assert.match(rules, /match \/friendRequests\/\{reqId\}[\s\S]*incoming\(\)\.fromUid == existing\(\)\.fromUid[\s\S]*existing\(\)\.status == 'pending' && request\.auth\.uid == existing\(\)\.toUid/);
+  assert.match(rules, /match \/friendRequests\/\{reqId\}[\s\S]*incoming\(\)\.status == 'rejected'[\s\S]*blocked\/\$\(existing\(\)\.fromUid\)/);
+
+  // Mutual block guard on friendships create/update
+  assert.match(rules, /match \/friendships\/\{pairId\}[\s\S]*blocked\/\$\(incoming\(\)\.users\[1\]\)[\s\S]*blocked\/\$\(incoming\(\)\.users\[0\]\)/);
 
   // Recipient-only DM read receipt update rule
   assert.match(rules, /match \/dms\/\{pairId\}\/messages\/\{messageId\}[\s\S]*allow update:\s*if isDmMember\(pairId\)[\s\S]*request\.auth\.uid != existing\(\)\.from[\s\S]*affectedOnly\(\['readBy', 'status'\]\)/);
+
+  // Free-tier Spark index manifest exists and parses cleanly
+  const indexesPath = path.resolve(process.cwd(), 'firestore.indexes.json');
+  assert.equal(fs.existsSync(indexesPath), true, 'firestore.indexes.json must exist');
+  const parsedIndexes = JSON.parse(fs.readFileSync(indexesPath, 'utf8')) as {
+    indexes?: unknown[];
+    fieldOverrides?: unknown[];
+  };
+  assert.ok(Array.isArray(parsedIndexes.indexes));
+  assert.ok(Array.isArray(parsedIndexes.fieldOverrides));
 });
 

@@ -41,6 +41,7 @@ interface HomeDashboardProps {
   state: GameState;
   uid: string | null;
   pubProfile: PlayerProfile | null;
+  ownAvatarUrl?: string | null;
   leaderboard: PlayerProfile[];
   friendUids?: string[];
   rankPosition: number;
@@ -56,6 +57,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = memo(({
   state,
   uid,
   pubProfile,
+  ownAvatarUrl,
   leaderboard,
   friendUids,
   rankPosition,
@@ -157,7 +159,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = memo(({
               uid={uid}
               username={displayName}
               countryCode={countryCode}
-              avatarUrl={pubProfile?.avatarUrl}
+              avatarUrl={ownAvatarUrl || (pubProfile?.avatarUrl === '' ? '' : pubProfile?.avatarUrl)}
               size={54}
               frameId={state.cosEq?.frame}
               animEnabled={Boolean(state.set.anim)}
@@ -538,6 +540,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = memo(({
   if (
     prev.uid !== next.uid ||
     prev.pubProfile !== next.pubProfile ||
+    prev.ownAvatarUrl !== next.ownAvatarUrl ||
     prev.leaderboard !== next.leaderboard ||
     prev.friendUids !== next.friendUids ||
     prev.rankPosition !== next.rankPosition ||
