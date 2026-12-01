@@ -739,7 +739,9 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
                           frameId={p.cosFrame}
                           avatarUrl={
                             p.id === uid
-                              ? ownAvatarUrl || (p.avatarUrl === '' ? '' : resolveLiveAvatar(p.id, p.avatarUrl))
+                              ? (ownAvatarUrl !== undefined
+                                ? (ownAvatarUrl ?? '')
+                                : resolveLiveAvatar(p.id, p.avatarUrl))
                               : resolveLiveAvatar(p.id, p.avatarUrl)
                           }
                           isAuthoritativeUrl
@@ -786,7 +788,9 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
                       unitLabel={activeModeMeta.unit}
                       resolvedAvatarUrl={
                         me
-                          ? ownAvatarUrl || (p.avatarUrl === '' ? '' : resolveLiveAvatar(p.id, p.avatarUrl))
+                          ? (ownAvatarUrl !== undefined
+                            ? (ownAvatarUrl ?? '')
+                            : resolveLiveAvatar(p.id, p.avatarUrl))
                           : resolveLiveAvatar(p.id, p.avatarUrl)
                       }
                       onOpenProfile={onOpenProfile}
@@ -1111,6 +1115,7 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
                         name={m.fromName || (isMine ? 'You' : dmPeerName)}
                         countryCode={m.fromCc}
                         avatarUrl={senderAvatar}
+                        isAuthoritativeUrl={(isMine && ownAvatarUrl !== undefined) || Boolean(leaderboardByUid.get(m.from))}
                         size="xs"
                         showCountryBadge={false}
                       />

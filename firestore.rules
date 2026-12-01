@@ -617,48 +617,58 @@ service cloud.firestore {
         && incoming().lastSeen == request.time
         && existsAfter(/databases/$(database)/documents/usernames/$(incoming().usernameLower))
         && existsAfter(/databases/$(database)/documents/players/$(uid)/private/wallet);
-      // Heartbeat-only update, strict full-schema metrics sync, OR legacy-compatible partial metrics update.
+      // Avatar-only update (without requiring unrelated lastSeen write), heartbeat-only update,
+      // strict full-schema metrics sync, OR legacy-compatible partial metrics update.
       // Validate only fields actually changed on legacy profiles so older harmless fields never cause PERMISSION_DENIED.
       allow update: if isOwner(uid)
         && isValidId(uid)
         && (!('username' in existing()) || incoming().username == existing().username)
         && (!('usernameLower' in existing()) || incoming().usernameLower == existing().usernameLower)
         && (!('createdAt' in existing()) || ('createdAt' in incoming() && incoming().createdAt == existing().createdAt))
-        && incoming().lastSeen == request.time
         && (
-          affectedOnly(['lastSeen'])
-          || (
-            affectedOnly(['avatarUrl', 'lastSeen'])
+          (
+            affectedOnly(['avatarUrl'])
             && 'avatarUrl' in incoming()
             && isValidAvatarUrl(incoming().avatarUrl)
           )
           || (
-            affectedOnly(['gdp', 'cash', 'gems', 'level', 'rank', 'lastSeen', 'stats', 'subTier', 'subExp', 'cosFrame', 'cosNameFx', 'cosBadge', 'cosAnim', 'cosLbAnim', 'eqStk', 'avatarUrl'])
-            && isValidPlayerProfile(incoming())
-          )
-          || (
-            affectedOnly(['gdp', 'cash', 'gems', 'level', 'rank', 'lastSeen', 'stats', 'subTier', 'subExp', 'cosFrame', 'cosNameFx', 'cosBadge', 'cosAnim', 'cosLbAnim', 'eqStk', 'avatarUrl', 'natDev', 'pop', 'techCount', 'megaCount', 'tradeScore', 'stability'])
-            && (!incoming().diff(existing()).affectedKeys().hasAny(['gdp']) || (incoming().gdp is number && incoming().gdp >= 0 && incoming().gdp <= 10000000000000))
-            && (!incoming().diff(existing()).affectedKeys().hasAny(['cash']) || (incoming().cash is number && incoming().cash >= 0 && incoming().cash <= 10000000000000))
-            && (!incoming().diff(existing()).affectedKeys().hasAny(['gems']) || (incoming().gems is number && incoming().gems >= 0 && incoming().gems <= 1000000000))
-            && (!incoming().diff(existing()).affectedKeys().hasAny(['level']) || (incoming().level is number && incoming().level >= 1 && incoming().level <= 10000000))
-            && (!incoming().diff(existing()).affectedKeys().hasAny(['rank']) || (incoming().rank is number && incoming().rank >= 0 && incoming().rank <= 25))
-            && (!incoming().diff(existing()).affectedKeys().hasAny(['subTier']) || incoming().subTier in ['', 'daily', 'weekly', 'monthly'])
-            && (!incoming().diff(existing()).affectedKeys().hasAny(['subExp']) || (incoming().subExp is number && incoming().subExp >= 0 && incoming().subExp <= 10000000000000))
-            && (!incoming().diff(existing()).affectedKeys().hasAny(['cosFrame']) || (incoming().cosFrame is string && incoming().cosFrame.matches('^[a-z0-9_]{0,36}$')))
-            && (!incoming().diff(existing()).affectedKeys().hasAny(['cosNameFx']) || (incoming().cosNameFx is string && incoming().cosNameFx.matches('^[a-z0-9_]{0,36}$')))
-            && (!incoming().diff(existing()).affectedKeys().hasAny(['cosBadge']) || (incoming().cosBadge is string && incoming().cosBadge.matches('^[a-z0-9_]{0,36}$')))
-            && (!incoming().diff(existing()).affectedKeys().hasAny(['cosAnim']) || (incoming().cosAnim is string && incoming().cosAnim.matches('^[a-z0-9_]{0,36}$')))
-            && (!incoming().diff(existing()).affectedKeys().hasAny(['cosLbAnim']) || (incoming().cosLbAnim is string && incoming().cosLbAnim.matches('^[a-z0-9_]{0,36}$')))
-            && (!incoming().diff(existing()).affectedKeys().hasAny(['eqStk']) || (incoming().eqStk is string && incoming().eqStk.matches('^[a-z0-9_]{0,36}$')))
-            && (!incoming().diff(existing()).affectedKeys().hasAny(['avatarUrl']) || isValidAvatarUrl(incoming().avatarUrl))
-            && (!incoming().diff(existing()).affectedKeys().hasAny(['natDev']) || (incoming().natDev is number && incoming().natDev >= 0 && incoming().natDev <= 1000000))
-            && (!incoming().diff(existing()).affectedKeys().hasAny(['pop']) || (incoming().pop is number && incoming().pop >= 0 && incoming().pop <= 1000000))
-            && (!incoming().diff(existing()).affectedKeys().hasAny(['techCount']) || (incoming().techCount is number && incoming().techCount >= 0 && incoming().techCount <= 1000))
-            && (!incoming().diff(existing()).affectedKeys().hasAny(['megaCount']) || (incoming().megaCount is number && incoming().megaCount >= 0 && incoming().megaCount <= 1000))
-            && (!incoming().diff(existing()).affectedKeys().hasAny(['tradeScore']) || (incoming().tradeScore is number && incoming().tradeScore >= 0 && incoming().tradeScore <= 100000000000000))
-            && (!incoming().diff(existing()).affectedKeys().hasAny(['stability']) || (incoming().stability is number && incoming().stability >= 0 && incoming().stability <= 100))
-            && (!incoming().diff(existing()).affectedKeys().hasAny(['stats']) || isValidPlayerStats(incoming().stats))
+            incoming().lastSeen == request.time
+            && (
+              affectedOnly(['lastSeen'])
+              || (
+                affectedOnly(['avatarUrl', 'lastSeen'])
+                && 'avatarUrl' in incoming()
+                && isValidAvatarUrl(incoming().avatarUrl)
+              )
+              || (
+                affectedOnly(['gdp', 'cash', 'gems', 'level', 'rank', 'lastSeen', 'stats', 'subTier', 'subExp', 'cosFrame', 'cosNameFx', 'cosBadge', 'cosAnim', 'cosLbAnim', 'eqStk', 'avatarUrl'])
+                && isValidPlayerProfile(incoming())
+              )
+              || (
+                affectedOnly(['gdp', 'cash', 'gems', 'level', 'rank', 'lastSeen', 'stats', 'subTier', 'subExp', 'cosFrame', 'cosNameFx', 'cosBadge', 'cosAnim', 'cosLbAnim', 'eqStk', 'avatarUrl', 'natDev', 'pop', 'techCount', 'megaCount', 'tradeScore', 'stability'])
+                && (!incoming().diff(existing()).affectedKeys().hasAny(['gdp']) || (incoming().gdp is number && incoming().gdp >= 0 && incoming().gdp <= 10000000000000))
+                && (!incoming().diff(existing()).affectedKeys().hasAny(['cash']) || (incoming().cash is number && incoming().cash >= 0 && incoming().cash <= 10000000000000))
+                && (!incoming().diff(existing()).affectedKeys().hasAny(['gems']) || (incoming().gems is number && incoming().gems >= 0 && incoming().gems <= 1000000000))
+                && (!incoming().diff(existing()).affectedKeys().hasAny(['level']) || (incoming().level is number && incoming().level >= 1 && incoming().level <= 10000000))
+                && (!incoming().diff(existing()).affectedKeys().hasAny(['rank']) || (incoming().rank is number && incoming().rank >= 0 && incoming().rank <= 25))
+                && (!incoming().diff(existing()).affectedKeys().hasAny(['subTier']) || incoming().subTier in ['', 'daily', 'weekly', 'monthly'])
+                && (!incoming().diff(existing()).affectedKeys().hasAny(['subExp']) || (incoming().subExp is number && incoming().subExp >= 0 && incoming().subExp <= 10000000000000))
+                && (!incoming().diff(existing()).affectedKeys().hasAny(['cosFrame']) || (incoming().cosFrame is string && incoming().cosFrame.matches('^[a-z0-9_]{0,36}$')))
+                && (!incoming().diff(existing()).affectedKeys().hasAny(['cosNameFx']) || (incoming().cosNameFx is string && incoming().cosNameFx.matches('^[a-z0-9_]{0,36}$')))
+                && (!incoming().diff(existing()).affectedKeys().hasAny(['cosBadge']) || (incoming().cosBadge is string && incoming().cosBadge.matches('^[a-z0-9_]{0,36}$')))
+                && (!incoming().diff(existing()).affectedKeys().hasAny(['cosAnim']) || (incoming().cosAnim is string && incoming().cosAnim.matches('^[a-z0-9_]{0,36}$')))
+                && (!incoming().diff(existing()).affectedKeys().hasAny(['cosLbAnim']) || (incoming().cosLbAnim is string && incoming().cosLbAnim.matches('^[a-z0-9_]{0,36}$')))
+                && (!incoming().diff(existing()).affectedKeys().hasAny(['eqStk']) || (incoming().eqStk is string && incoming().eqStk.matches('^[a-z0-9_]{0,36}$')))
+                && (!incoming().diff(existing()).affectedKeys().hasAny(['avatarUrl']) || isValidAvatarUrl(incoming().avatarUrl))
+                && (!incoming().diff(existing()).affectedKeys().hasAny(['natDev']) || (incoming().natDev is number && incoming().natDev >= 0 && incoming().natDev <= 1000000))
+                && (!incoming().diff(existing()).affectedKeys().hasAny(['pop']) || (incoming().pop is number && incoming().pop >= 0 && incoming().pop <= 1000000))
+                && (!incoming().diff(existing()).affectedKeys().hasAny(['techCount']) || (incoming().techCount is number && incoming().techCount >= 0 && incoming().techCount <= 1000))
+                && (!incoming().diff(existing()).affectedKeys().hasAny(['megaCount']) || (incoming().megaCount is number && incoming().megaCount >= 0 && incoming().megaCount <= 1000))
+                && (!incoming().diff(existing()).affectedKeys().hasAny(['tradeScore']) || (incoming().tradeScore is number && incoming().tradeScore >= 0 && incoming().tradeScore <= 100000000000000))
+                && (!incoming().diff(existing()).affectedKeys().hasAny(['stability']) || (incoming().stability is number && incoming().stability >= 0 && incoming().stability <= 100))
+                && (!incoming().diff(existing()).affectedKeys().hasAny(['stats']) || isValidPlayerStats(incoming().stats))
+              )
+            )
           )
         );
       allow delete: if false;

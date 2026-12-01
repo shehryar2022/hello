@@ -475,8 +475,15 @@ function evalPlayerUpdate(
   if ('username' in existing && incoming.username !== existing.username) return false;
   if ('usernameLower' in existing && incoming.usernameLower !== existing.usernameLower) return false;
   if ('createdAt' in existing && (!('createdAt' in incoming) || incoming.createdAt !== existing.createdAt)) return false;
-  if (incoming.lastSeen !== req.time) return false;
   const changed = affectedKeys(incoming, existing);
+  if (
+    changed.every((k) => k === 'avatarUrl') &&
+    'avatarUrl' in incoming &&
+    isValidAvatarUrl(incoming.avatarUrl)
+  ) {
+    return true;
+  }
+  if (incoming.lastSeen !== req.time) return false;
   if (changed.every((k) => k === 'lastSeen')) return true;
   if (
     changed.every((k) => k === 'avatarUrl' || k === 'lastSeen') &&
@@ -1515,15 +1522,15 @@ test('Avatar-only Firestore updates allow HTTPS Storage URLs and clearing for Go
     stats: sanitizeStats(undefined, { buildings: 3 }),
   };
 
-  const validStorageUrl =
-    'https://firebasestorage.googleapis.com/v0/b/pakora-tab.firebasestorage.app/o/avatars%2FgoogleUserUid_1%2Favatar_1.webp?alt=media&token=abc-123';
+  const validCloudinaryUrl =
+    'https://res.cloudinary.com/demo-cloud/image/upload/v1733000000/cet_avatars/googleUserUid_1_avatar_1.webp';
 
-  // Google account avatar-only update & removal pass
+  // Google account avatar-only update WITHOUT modifying lastSeen & removal pass
   assert.equal(
     evalPlayerUpdate(
       { auth: { uid: uidGoogle, emailVerified: true }, time: now },
       uidGoogle,
-      { ...baseProfile, avatarUrl: validStorageUrl, lastSeen: now },
+      { ...baseProfile, avatarUrl: validCloudinaryUrl },
       baseProfile,
     ),
     true,
@@ -1532,62 +1539,73 @@ test('Avatar-only Firestore updates allow HTTPS Storage URLs and clearing for Go
     evalPlayerUpdate(
       { auth: { uid: uidGoogle, emailVerified: true }, time: now },
       uidGoogle,
-      { ...baseProfile, avatarUrl: '', lastSeen: now },
-      { ...baseProfile, avatarUrl: validStorageUrl },
+      { ...baseProfile, avatarUrl: '' },
+      { ...baseProfile, avatarUrl: validCloudinaryUrl },
     ),
     true,
   );
 
-  // Unverified email/password account avatar-only update & removal pass
+  // Unverified email/password account avatar-only update WITHOUT modifying lastSeen
   assert.equal(
     evalPlayerUpdate(
       { auth: { uid: uidEmail, emailVerified: false }, time: now },
       uidEmail,
-      { ...baseProfile, avatarUrl: validStorageUrl, lastSeen: now },
+      { ...baseProfile, avatarUrl: validCloudinaryUrl },
       baseProfile,
     ),
     true,
   );
+
+  // Avatar-only rule exists in firestore.rules outside lastSeen requirement
+  assert.match(rules, /affectedOnly\(\['avatarUrl'\]\)\s*&&\s*'avatarUrl'\s+in\s+incoming\(\)\s*&&\s*isValidAvatarUrl\(incoming\(\)\.avatarUrl\)/);
 
   // Base64 placeholders, /api/ fallbacks, insecure http://, and >1024-char URLs are rejected
   assert.doesNotMatch(rules, /data:image\//);
   for (const badUrl of [
     'data:image/webp;base64,AAAA',
     '/api/profile/avatar/user1',
-    'http://example.com/a.png',
-    'https://firebasestorage.googleapis.com/bad url with spaces',
-    `https://firebasestorage.googleapis.com/${'x'.repeat(1020)}`,
+    'http://res.cloudinary.com/demo-cloud/image/upload/a.png',
+    'https://res.cloudinary.com/bad url with spaces',
+    `https://res.cloudinary.com/${'x'.repeat(1020)}`,
   ]) {
     assert.equal(
       evalPlayerUpdate(
         { auth: { uid: uidEmail, emailVerified: false }, time: now },
         uidEmail,
-        { ...baseProfile, avatarUrl: badUrl, lastSeen: now },
+        { ...baseProfile, avatarUrl: badUrl },
         baseProfile,
       ),
       false,
     );
   }
 
-  // Cross-user avatar hijack and unrelated field tampering blocked
+  // Cross-user avatar hijack and unrelated economy/profile field tampering during avatar update blocked
   assert.equal(
     evalPlayerUpdate(
       { auth: { uid: uidGoogle, emailVerified: true }, time: now },
       uidEmail,
-      { ...baseProfile, avatarUrl: validStorageUrl, lastSeen: now },
+      { ...baseProfile, avatarUrl: validCloudinaryUrl },
       baseProfile,
     ),
     false,
   );
-  assert.equal(
-    evalPlayerUpdate(
-      { auth: { uid: uidEmail, emailVerified: false }, time: now },
-      uidEmail,
-      { ...baseProfile, avatarUrl: validStorageUrl, username: 'Hijacked', lastSeen: now },
-      baseProfile,
-    ),
-    false,
-  );
+  for (const tampered of [
+    { ...baseProfile, avatarUrl: validCloudinaryUrl, username: 'Hijacked' },
+    { ...baseProfile, avatarUrl: validCloudinaryUrl, cash: 999_999_999 },
+    { ...baseProfile, avatarUrl: validCloudinaryUrl, gems: 50_000 },
+    { ...baseProfile, avatarUrl: validCloudinaryUrl, gdp: 999_999_999 },
+    { ...baseProfile, avatarUrl: validCloudinaryUrl, buddyCoins: 500 },
+  ]) {
+    assert.equal(
+      evalPlayerUpdate(
+        { auth: { uid: uidEmail, emailVerified: false }, time: now },
+        uidEmail,
+        tampered,
+        baseProfile,
+      ),
+      false,
+    );
+  }
 });
 
 

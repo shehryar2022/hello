@@ -3,6 +3,7 @@ import {
   collection,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   limit,
   orderBy,
@@ -1083,7 +1084,8 @@ export async function searchPlayersByUsername(
 }
 
 export async function fetchPlayerProfile(uid: string): Promise<PlayerProfile | null> {
-  const snap = await getDoc(doc(db, 'players', uid));
+  const ref = doc(db, 'players', uid);
+  const snap = await getDocFromServer(ref).catch(() => getDoc(ref));
   if (!snap.exists()) return null;
   const d = snap.data() as Omit<PlayerProfile, 'id'>;
   return { ...d, id: snap.id, seen: timestampToMs(d.lastSeen) };
@@ -1098,13 +1100,12 @@ export async function syncOwnAvatarToProfile(uid: string, avatarUrl: string): Pr
   const activeUid = requireUid(uid);
   const clean = avatarUrl.trim();
   if (clean && (!/^https:\/\/[^\s"<>]+$/.test(clean) || clean.length > 1024)) {
-    throw new Error('Profile photo must be a valid Firebase Storage HTTPS URL.');
+    throw new Error('Profile photo must be a valid HTTPS image URL.');
   }
   const ref = doc(db, 'players', activeUid);
   try {
     await updateDoc(ref, {
       avatarUrl: clean,
-      lastSeen: serverTimestamp(),
     });
   } catch (err) {
     const code = (err as { code?: string })?.code || '';
@@ -1119,7 +1120,6 @@ export async function syncOwnAvatarToProfile(uid: string, avatarUrl: string): Pr
       requireUid(activeUid);
       await updateDoc(ref, {
         avatarUrl: clean,
-        lastSeen: serverTimestamp(),
       });
       return;
     }
@@ -1132,7 +1132,8 @@ export async function fetchPlayerAvatarUrl(uid: string): Promise<string | null> 
   if (!cleanUid || cleanUid === 'offline' || !db || !/^[A-Za-z0-9_-]{1,128}$/.test(cleanUid)) {
     return null;
   }
-  const snap = await getDoc(doc(db, 'players', cleanUid));
+  const ref = doc(db, 'players', cleanUid);
+  const snap = await getDocFromServer(ref).catch(() => getDoc(ref));
   if (!snap.exists()) return null;
   const raw = snap.data()?.avatarUrl;
   return typeof raw === 'string' && raw.trim() ? raw.trim() : null;

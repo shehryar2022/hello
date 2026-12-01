@@ -72,7 +72,8 @@ export const CosmeticItemArtwork = memo(function CosmeticItemArtwork({
         <CosmeticAvatar
           uid={uid}
           username={username}
-          avatarUrl={avatarUrl || undefined}
+          avatarUrl={avatarUrl ?? undefined}
+          isAuthoritativeUrl={avatarUrl !== undefined}
           countryCode={countryCode}
           frameId={item.id}
           size={compact ? 'md' : 'lg'}
@@ -296,7 +297,8 @@ export const CollectionArtwork = memo(function CollectionArtwork({
         <CosmeticAvatar
           uid={uid}
           username={username}
-          avatarUrl={avatarUrl || undefined}
+          avatarUrl={avatarUrl ?? undefined}
+          isAuthoritativeUrl={avatarUrl !== undefined}
           countryCode={countryCode}
           frameId={frameId}
           size="lg"

@@ -113,8 +113,8 @@ export const ProfileModal: React.FC<ProfileModalProps> = memo(({
   const animId = (isMe ? ownCosmetics?.anim : undefined) || profile.cosAnim;
   const eqStkId = (isMe ? ownEqStk : undefined) || profile.eqStk;
   const resolvedProfileAvatar = isMe
-    ? (ownAvatarUrl !== undefined ? (ownAvatarUrl ?? undefined) : profile.avatarUrl)
-    : profile.avatarUrl;
+    ? (ownAvatarUrl !== undefined ? (ownAvatarUrl ?? '') : profile.avatarUrl)
+    : (typeof profile.avatarUrl === 'string' ? profile.avatarUrl : '');
 
   return (
     <div className="modal" role="dialog" aria-modal="true" aria-label="Player Profile" onClick={onClose}>
@@ -134,7 +134,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = memo(({
               frameId={frameId}
               animEnabled={animationsEnabled}
               avatarUrlOverride={resolvedProfileAvatar}
-              isAuthoritativeUrl
+              isAuthoritativeUrl={!isMe || ownAvatarUrl !== undefined || typeof profile.avatarUrl === 'string'}
             />
             {isMe && onOpenAvatarEditor && (
               <button

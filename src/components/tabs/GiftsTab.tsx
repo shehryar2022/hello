@@ -222,6 +222,7 @@ export const GiftsTab: React.FC<GiftsTabProps> = memo(({
                         name={t.fromName}
                         countryCode={t.fromCountry}
                         avatarUrl={avatarByUid.get(t.from)}
+                        isAuthoritativeUrl={avatarByUid.has(t.from)}
                         size="sm"
                       />
                     </div>
@@ -295,6 +296,7 @@ export const GiftsTab: React.FC<GiftsTabProps> = memo(({
                         name={t.toName}
                         countryCode={t.toCountry}
                         avatarUrl={avatarByUid.get(t.to)}
+                        isAuthoritativeUrl={avatarByUid.has(t.to)}
                         size="sm"
                       />
                     </div>
@@ -354,6 +356,7 @@ export const GiftsTab: React.FC<GiftsTabProps> = memo(({
                         name={isSender ? t.toName : t.fromName}
                         countryCode={peerCc}
                         avatarUrl={avatarByUid.get(isSender ? t.to : t.from)}
+                        isAuthoritativeUrl={avatarByUid.has(isSender ? t.to : t.from)}
                         size="sm"
                       />
                     </div>
@@ -398,7 +401,8 @@ export const GiftsTab: React.FC<GiftsTabProps> = memo(({
                       name={p.username}
                       countryCode={p.countryCode}
                       frameId={p.cosFrame}
-                      avatarUrl={avatarByUid.get(p.id) ?? p.avatarUrl}
+                      avatarUrl={avatarByUid.get(p.id) ?? (typeof p.avatarUrl === 'string' ? p.avatarUrl : '')}
+                      isAuthoritativeUrl
                       size="sm"
                     />
                   </div>

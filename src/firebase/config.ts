@@ -1,7 +1,6 @@
 import { getApp, getApps, initializeApp, type FirebaseApp } from 'firebase/app';
 import { getAuth, type Auth } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore, type Firestore } from 'firebase/firestore';
-import { getStorage, type FirebaseStorage } from 'firebase/storage';
 import firebaseAppletConfig from '../../firebase-applet-config.json';
 import { extractErrorCode, recordAppError } from './errorLog';
 
@@ -23,7 +22,6 @@ const rawAppletConfig = firebaseAppletConfig as {
   authDomain?: string;
   databaseURL?: string;
   projectId?: string;
-  storageBucket?: string;
   messagingSenderId?: string;
   appId?: string;
   measurementId?: string;
@@ -42,10 +40,6 @@ export const FIREBASE_CONFIG = {
   projectId: readConfigValue(
     import.meta.env?.VITE_FIREBASE_PROJECT_ID,
     rawAppletConfig.projectId,
-  ),
-  storageBucket: readConfigValue(
-    import.meta.env?.VITE_FIREBASE_STORAGE_BUCKET,
-    rawAppletConfig.storageBucket,
   ),
   messagingSenderId: readConfigValue(
     import.meta.env?.VITE_FIREBASE_MESSAGING_SENDER_ID,
@@ -70,40 +64,24 @@ const hasRequiredFirebaseConfig = Boolean(
 let initializedApp: FirebaseApp | null = null;
 let initializedAuth: Auth | null = null;
 let initializedDb: Firestore | null = null;
-let initializedStorage: FirebaseStorage | null = null;
 
 if (hasRequiredFirebaseConfig) {
   try {
     initializedApp = getApps().length > 0 ? getApp() : initializeApp(FIREBASE_CONFIG);
     initializedAuth = getAuth(initializedApp);
     initializedDb = getFirestore(initializedApp);
-    const normalizedBucketUrl = FIREBASE_CONFIG.storageBucket
-      ? FIREBASE_CONFIG.storageBucket.startsWith('gs://')
-        ? FIREBASE_CONFIG.storageBucket
-        : `gs://${FIREBASE_CONFIG.storageBucket}`
-      : '';
-    if (normalizedBucketUrl) {
-      initializedStorage = getStorage(initializedApp, normalizedBucketUrl);
-      initializedStorage.maxUploadRetryTime = 8_000;
-      initializedStorage.maxOperationRetryTime = 8_000;
-    }
   } catch (err) {
     console.error('Firebase initialization failed:', err);
     initializedApp = null;
     initializedAuth = null;
     initializedDb = null;
-    initializedStorage = null;
   }
 }
 
 export const firebaseApp = initializedApp;
 export const auth = initializedAuth as Auth;
 export const db = initializedDb as Firestore;
-export const storage = initializedStorage as FirebaseStorage;
 export const isFirebaseConfigured = Boolean(initializedApp && initializedAuth && initializedDb);
-export const isStorageConfigured = Boolean(
-  initializedApp && initializedAuth && initializedStorage && FIREBASE_CONFIG.storageBucket,
-);
 
 export enum OperationType {
   CREATE = 'create',
@@ -214,23 +192,19 @@ export function formatFirebaseError(err: unknown): string {
   if (/auth\/too-many-requests/i.test(combined)) {
     return 'Too many attempts — please wait a moment and try again.';
   }
-  if (/storage\/canceled/i.test(combined)) {
+  if (/cloudinary\/canceled/i.test(combined)) {
     return 'Photo upload cancelled.';
   }
-  if (/storage\/unconfigured|storage\/bucket-not-found|storage\/project-not-found/i.test(combined)) {
-    const bucket = FIREBASE_CONFIG.storageBucket || `${FIREBASE_CONFIG.projectId}.firebasestorage.app`;
-    return `Firebase Storage bucket (${bucket}) is not enabled or unreachable in Firebase Console.`;
+  if (/cloudinary\/unconfigured/i.test(combined)) {
+    return 'Cloudinary photo upload is not configured yet (set VITE_CLOUDINARY_CLOUD_NAME and VITE_CLOUDINARY_UPLOAD_PRESET).';
   }
-  if (/storage\/unauthorized|storage\/unauthenticated/i.test(combined)) {
-    return 'Photo upload permission denied — sign in again or publish the updated storage.rules in Firebase Console.';
-  }
-  if (/storage\/quota-exceeded/i.test(combined)) {
-    return 'Firebase Storage quota exceeded for this project.';
-  }
-  if (/storage\/(upload-timeout|stall-timeout|url-timeout|retry-limit-exceeded)/i.test(combined)) {
+  if (/cloudinary\/(stall-timeout|upload-timeout)/i.test(combined)) {
     return 'Photo upload timed out — check your internet connection and tap Retry Upload.';
   }
-  if (/storage\/invalid-url|storage\/unknown/i.test(combined) && raw) {
+  if (/cloudinary\/network-error/i.test(combined)) {
+    return 'Network error while uploading photo — check your connection and tap Retry Upload.';
+  }
+  if (/cloudinary\//i.test(combined) && raw) {
     return raw;
   }
   if (/unavailable|network|offline/i.test(code + raw)) {

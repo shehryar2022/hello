@@ -6,6 +6,7 @@ interface CosmeticAvatarProps {
   uid?: string | null;
   username?: string;
   avatarUrl?: string;
+  isAuthoritativeUrl?: boolean;
   countryCode: string;
   frameId?: string;
   size?: 'xs' | 'sm' | 'md' | 'lg';
@@ -23,6 +24,7 @@ export const CosmeticAvatar = memo(function CosmeticAvatar({
   uid,
   username,
   avatarUrl,
+  isAuthoritativeUrl,
   countryCode,
   frameId,
   size = 'md',
@@ -38,6 +40,7 @@ export const CosmeticAvatar = memo(function CosmeticAvatar({
           username={username}
           countryCode={countryCode}
           avatarUrlOverride={avatarUrl}
+          isAuthoritativeUrl={isAuthoritativeUrl ?? avatarUrl !== undefined}
           showCountryBadge={false}
           size={COS_INNER_PX[size] || 44}
         />

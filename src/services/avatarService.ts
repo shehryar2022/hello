@@ -398,14 +398,19 @@ export function normalizeUidKey(uid: string | null | undefined): string {
   return /^[A-Za-z0-9_-]{1,128}$/.test(clean) ? clean : 'offline';
 }
 
+const ALLOWED_AVATAR_EXTENSION_RE = /\.(jpe?g|png|webp)$/i;
+
 export function validateAvatarFile(file: { type?: string; size?: number; name?: string } | null | undefined): {
   ok: boolean;
   reason?: string;
 } {
   if (!file) return { ok: false, reason: 'Please choose an image file.' };
-  const type = String(file.type || '').toLowerCase();
-  const isAllowed = (ALLOWED_AVATAR_MIME_TYPES as readonly string[]).includes(type);
-  if (!isAllowed) {
+  const type = String(file.type || '').trim().toLowerCase();
+  const name = String(file.name || '').trim();
+  const normalizedType = type === 'image/jpg' ? 'image/jpeg' : type;
+  const isAllowedMime = (ALLOWED_AVATAR_MIME_TYPES as readonly string[]).includes(normalizedType);
+  const isAllowedByExtension = (!normalizedType || normalizedType === 'application/octet-stream') && ALLOWED_AVATAR_EXTENSION_RE.test(name);
+  if (!isAllowedMime && !isAllowedByExtension) {
     return { ok: false, reason: 'Unsupported file format. Please upload a JPG, PNG, or WEBP image.' };
   }
   const size = Number(file.size || 0);
@@ -592,6 +597,7 @@ interface CacheEntry {
 
 export interface LoadAvatarOptions {
   authoritative?: boolean;
+  forceRefresh?: boolean;
 }
 
 interface AvatarCloudBridge {
@@ -722,6 +728,7 @@ export async function loadPlayerAvatar(
 ): Promise<string | null> {
   const key = normalizeUidKey(uid);
   const authoritative = options?.authoritative !== false;
+  const forceRefresh = Boolean(options?.forceRefresh);
   const existingEntry = memoryCache.get(key);
 
   if (knownAvatarUrl === '') {
@@ -753,6 +760,9 @@ export async function loadPlayerAvatar(
       cachedAt: Date.now(),
       source: authoritative ? 'live' : 'hint',
     });
+    if (authoritative && key !== 'offline' && prev !== clean) {
+      void idbSetAvatar(key, clean);
+    }
     if (authoritative && prev !== clean && typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent(AVATAR_EVENT, { detail: { uid: key, dataUrl: clean } }));
     }
@@ -760,7 +770,7 @@ export async function loadPlayerAvatar(
   }
 
   const cached = memoryCache.get(key);
-  if (cached && (key === 'offline' || cached.source === 'live')) {
+  if (!forceRefresh && cached && (key === 'offline' || cached.source === 'live')) {
     if (cached.value !== null) {
       if (key === 'offline' || Date.now() - cached.cachedAt < REMOTE_CACHE_TTL_MS) {
         return cached.value;

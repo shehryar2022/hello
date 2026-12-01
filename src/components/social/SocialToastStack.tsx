@@ -93,6 +93,9 @@ export const SocialToastStack: React.FC<SocialToastStackProps> = memo(({
                     name={t.fromName || 'Player'}
                     countryCode={t.fromCc}
                     avatarUrl={resolveAvatar(t)}
+                    isAuthoritativeUrl={Boolean(
+                      t.fromUid && liveAvatarByUid && Object.prototype.hasOwnProperty.call(liveAvatarByUid, t.fromUid),
+                    )}
                     size="sm"
                     showCountryBadge={false}
                   />
@@ -146,6 +149,9 @@ export const SocialToastStack: React.FC<SocialToastStackProps> = memo(({
                   name={t.fromName || 'Player'}
                   countryCode={t.fromCc}
                   avatarUrl={resolveAvatar(t)}
+                  isAuthoritativeUrl={Boolean(
+                    t.fromUid && liveAvatarByUid && Object.prototype.hasOwnProperty.call(liveAvatarByUid, t.fromUid),
+                  )}
                   size="sm"
                   showCountryBadge={false}
                 />

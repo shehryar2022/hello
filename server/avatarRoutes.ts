@@ -210,11 +210,7 @@ export async function handleUpsertAvatar(req: ApiRequest, res: ApiResponse): Pro
     let syncedCloud = false;
     try {
       const db = getServerFirestoreAdapter(auth.idToken);
-      await db.updateDoc(
-        `players/${auth.uid}`,
-        { avatarUrl: '', lastSeen: new Date() },
-        { serverTimestampFields: ['lastSeen'] },
-      );
+      await db.updateDoc(`players/${auth.uid}`, { avatarUrl: '' });
       syncedCloud = true;
     } catch {
       // Best-effort sync (e.g., if player profile hasn't been created yet)

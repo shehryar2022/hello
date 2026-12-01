@@ -194,9 +194,11 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = memo(({
   const normalizedKey = normalizeUidKey(uid);
   const loadedUrl = usePlayerAvatar(uid, avatarUrlOverride ?? avatarUrl, isAuthoritativeUrl);
   const [imgFailed, setImgFailed] = useState(false);
+  const failedRefreshUrlRef = React.useRef<string | null>(null);
 
   useEffect(() => {
     setImgFailed(false);
+    failedRefreshUrlRef.current = null;
   }, [loadedUrl]);
 
   const inner = (
@@ -206,14 +208,16 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = memo(({
     >
       {loadedUrl && !imgFailed ? (
         <img
+          key={loadedUrl}
           src={loadedUrl}
           alt={`${resolvedName} profile photo`}
           className="pa-img"
           referrerPolicy="no-referrer"
           onError={() => {
             setImgFailed(true);
-            if (normalizedKey !== 'offline') {
-              void loadPlayerAvatar(normalizedKey);
+            if (normalizedKey !== 'offline' && failedRefreshUrlRef.current !== loadedUrl) {
+              failedRefreshUrlRef.current = loadedUrl;
+              void loadPlayerAvatar(normalizedKey, undefined, { forceRefresh: true });
             }
           }}
         />

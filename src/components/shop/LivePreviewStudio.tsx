@@ -266,7 +266,8 @@ export const LivePreviewStudio = memo(function LivePreviewStudio({
             <CosmeticAvatar
               uid={uid}
               username={username}
-              avatarUrl={avatarUrl || undefined}
+              avatarUrl={avatarUrl ?? undefined}
+              isAuthoritativeUrl={avatarUrl !== undefined}
               countryCode={countryCode}
               frameId={resolved.frame}
               size="lg"
@@ -346,7 +347,8 @@ export const LivePreviewStudio = memo(function LivePreviewStudio({
                 <CosmeticAvatar
                   uid={uid}
                   username={username}
-                  avatarUrl={avatarUrl || undefined}
+                  avatarUrl={avatarUrl ?? undefined}
+                  isAuthoritativeUrl={avatarUrl !== undefined}
                   countryCode={countryCode}
                   frameId={resolved.frame}
                   size="lg"
@@ -429,7 +431,8 @@ export const LivePreviewStudio = memo(function LivePreviewStudio({
                       <CosmeticAvatar
                         uid={uid}
                         username={username}
-                        avatarUrl={avatarUrl || undefined}
+                        avatarUrl={avatarUrl ?? undefined}
+                        isAuthoritativeUrl={avatarUrl !== undefined}
                         countryCode={countryCode}
                         frameId={resolved.frame}
                         size="xs"

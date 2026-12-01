@@ -391,6 +391,7 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
                 src={currentAvatarUrl}
                 alt={`${username} current photo`}
                 className="avatar-crop-current"
+                referrerPolicy="no-referrer"
               />
             ) : (
               <DefaultPlayerAvatar size={stageSize - 8} label={username} />
@@ -401,7 +402,7 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
           <input
             ref={fileInputRef}
             type="file"
-            accept="image/jpeg,image/png,image/webp"
+            accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
             data-testid="avatar-file-input"
             className="sr-only"
             onChange={(e) => {

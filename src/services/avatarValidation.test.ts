@@ -23,23 +23,29 @@ import {
   validateAvatarFile,
 } from './avatarService';
 import {
-  extractOwnedAvatarStoragePath,
-  isRetryableStorageUploadError,
-  isStorageTransportFallbackError,
-  isTerminalStorageUploadError,
-  isUserCancelledStorageError,
-  uploadAvatarBlobToFirebaseStorage,
-} from '../firebase/avatarStorage';
+  formatCloudinaryUploadError,
+  getCloudinaryUploadEndpoint,
+  isCloudinaryAvatarConfigured,
+  isRetryableCloudinaryUploadError,
+  isTerminalCloudinaryUploadError,
+  isUserCancelledCloudinaryError,
+  isValidHttpsAvatarUrl,
+  uploadAvatarToCloudinary,
+} from './cloudinaryAvatar';
 
-test('validateAvatarFile accepts valid JPEG, PNG, and WEBP under 5 MB', () => {
+test('validateAvatarFile accepts valid JPEG, PNG, WEBP, and mobile gallery fallbacks under 5 MB', () => {
   assert.equal(validateAvatarFile({ type: 'image/jpeg', size: 120_000 }).ok, true);
+  assert.equal(validateAvatarFile({ type: 'image/jpg', size: 120_000 }).ok, true);
   assert.equal(validateAvatarFile({ type: 'image/png', size: 250_000 }).ok, true);
   assert.equal(validateAvatarFile({ type: 'image/webp', size: 42_000 }).ok, true);
+  assert.equal(validateAvatarFile({ type: '', name: 'IMG_2026.JPG', size: 95_000 }).ok, true);
+  assert.equal(validateAvatarFile({ type: 'application/octet-stream', name: 'photo.webp', size: 95_000 }).ok, true);
 });
 
 test('validateAvatarFile rejects invalid MIME types, empty files, and oversized uploads', () => {
   assert.equal(validateAvatarFile({ type: 'image/svg+xml', size: 1024 }).ok, false);
   assert.equal(validateAvatarFile({ type: 'application/pdf', size: 1024 }).ok, false);
+  assert.equal(validateAvatarFile({ type: '', name: 'notes.txt', size: 1024 }).ok, false);
   assert.equal(validateAvatarFile({ type: 'image/png', size: 0 }).ok, false);
   assert.equal(validateAvatarFile({ type: 'image/jpeg', size: MAX_AVATAR_FILE_BYTES + 1 }).ok, false);
 });
@@ -83,28 +89,31 @@ test('normalizeUidKey blocks path traversal characters', () => {
   assert.equal(normalizeUidKey('user_123-abc'), 'user_123-abc');
 });
 
-test('isAcceptableAvatarUrl accepts tokenized Firebase Storage URLs up to 1024 chars and rejects invalid hosts/lengths', () => {
-  const storageUrl =
-    'https://firebasestorage.googleapis.com/v0/b/pakora-tab.firebasestorage.app/o/avatars%2Fuser123%2Fav_123.webp?alt=media&token=9a1b2c3d-4e5f-6789-0123-456789abcdef';
-  assert.equal(isAcceptableAvatarUrl(storageUrl), true);
-  assert.equal(isAcceptableAvatarUrl(`https://firebasestorage.googleapis.com/${'a'.repeat(1020)}`), false);
+test('isAcceptableAvatarUrl accepts Cloudinary HTTPS URLs up to 1024 chars and rejects invalid hosts/lengths', () => {
+  const cloudinaryUrl =
+    'https://res.cloudinary.com/demo-cloud/image/upload/v1733000000/cet_avatars/user123_av.webp';
+  assert.equal(isAcceptableAvatarUrl(cloudinaryUrl), true);
+  assert.equal(isValidHttpsAvatarUrl(cloudinaryUrl), true);
+  assert.equal(isAcceptableAvatarUrl(`https://res.cloudinary.com/${'a'.repeat(1020)}`), false);
   assert.equal(isAcceptableAvatarUrl('javascript:alert(1)'), false);
+  assert.equal(isValidHttpsAvatarUrl('http://res.cloudinary.com/demo/a.webp'), false);
 });
 
-test('extractOwnedAvatarStoragePath only returns paths owned by the active uid', () => {
-  const ownUrl =
-    'https://firebasestorage.googleapis.com/v0/b/pakora-tab.firebasestorage.app/o/avatars%2FuA%2Fav_1.webp?alt=media&token=abc';
-  const peerUrl =
-    'https://firebasestorage.googleapis.com/v0/b/pakora-tab.firebasestorage.app/o/avatars%2FuB%2Fav_1.webp?alt=media&token=abc';
-  assert.equal(extractOwnedAvatarStoragePath(ownUrl, 'uA'), 'avatars/uA/av_1.webp');
-  assert.equal(extractOwnedAvatarStoragePath(peerUrl, 'uA'), null);
+test('Cloudinary configuration and endpoint construction use public cloudName and unsigned uploadPreset without secrets', () => {
+  assert.equal(isCloudinaryAvatarConfigured({ cloudName: 'pakora-avatars', uploadPreset: 'cet_unsigned' }), true);
+  assert.equal(isCloudinaryAvatarConfigured({ cloudName: '', uploadPreset: 'cet_unsigned' }), false);
+  assert.equal(isCloudinaryAvatarConfigured({ cloudName: 'pakora-avatars', uploadPreset: '' }), false);
+  assert.equal(
+    getCloudinaryUploadEndpoint('pakora-avatars'),
+    'https://api.cloudinary.com/v1_1/pakora-avatars/image/upload',
+  );
 });
 
 test('loadPlayerAvatar clears cached value and returns null immediately when knownAvatarUrl is explicit empty string', async () => {
   invalidatePlayerAvatar('peerX', true);
   const first = await loadPlayerAvatar(
     'peerX',
-    'https://firebasestorage.googleapis.com/v0/b/pakora-tab.firebasestorage.app/o/avatars%2FpeerX%2Fav.webp?alt=media&token=1',
+    'https://res.cloudinary.com/demo-cloud/image/upload/v1733000001/peerX.webp',
   );
   assert.ok(first && first.includes('peerX'));
   const removed = await loadPlayerAvatar('peerX', '');
@@ -113,9 +122,9 @@ test('loadPlayerAvatar clears cached value and returns null immediately when kno
 
 test('non-authoritative hint props never overwrite or clear live cached avatars', async () => {
   const liveUrl =
-    'https://firebasestorage.googleapis.com/v0/b/pakora-tab.firebasestorage.app/o/avatars%2FpeerLive%2Fnew.webp?alt=media&token=2';
+    'https://res.cloudinary.com/demo-cloud/image/upload/v1733000002/peerLive_new.webp';
   const staleUrl =
-    'https://firebasestorage.googleapis.com/v0/b/pakora-tab.firebasestorage.app/o/avatars%2FpeerLive%2Fold.webp?alt=media&token=1';
+    'https://res.cloudinary.com/demo-cloud/image/upload/v1733000001/peerLive_old.webp';
 
   emitAvatarChange('peerLive', liveUrl);
   assert.equal(await loadPlayerAvatar('peerLive', staleUrl, { authoritative: false }), liveUrl);
@@ -127,22 +136,22 @@ test('non-authoritative hint props never overwrite or clear live cached avatars'
   assert.equal(getCachedPlayerAvatar('peerLive'), null);
 });
 
-test('savePlayerAvatar caches tokenized Firebase Storage URLs without hitting /api/profile/avatar and rejects unsafe payloads', async () => {
-  const storageUrl =
-    'https://firebasestorage.googleapis.com/v0/b/pakora-tab.firebasestorage.app/o/avatars%2FuserZ%2Fav_99.webp?alt=media&token=123';
+test('savePlayerAvatar caches Cloudinary HTTPS URLs without hitting /api/profile/avatar and rejects unsafe payloads', async () => {
+  const cloudinaryUrl =
+    'https://res.cloudinary.com/demo-cloud/image/upload/v1733000099/userZ.webp';
   const origFetch = globalThis.fetch;
   let fetchCalled = false;
   globalThis.fetch = (async () => {
     fetchCalled = true;
-    throw new Error('Unexpected fetch call for Firebase Storage URL');
+    throw new Error('Unexpected fetch call for Cloudinary URL');
   }) as unknown as typeof fetch;
 
   try {
-    const res = await savePlayerAvatar('userZ', `  ${storageUrl}  `, 'fake-token');
+    const res = await savePlayerAvatar('userZ', `  ${cloudinaryUrl}  `, 'fake-token');
     assert.equal(res.ok, true);
     assert.equal(res.syncedCloud, true);
     assert.equal(fetchCalled, false);
-    assert.equal(await loadPlayerAvatar('userZ'), storageUrl);
+    assert.equal(await loadPlayerAvatar('userZ'), cloudinaryUrl);
 
     for (const bad of [
       'javascript:alert(1)',
@@ -157,60 +166,71 @@ test('savePlayerAvatar caches tokenized Firebase Storage URLs without hitting /a
   }
 });
 
-test('Storage cancel, retryable, and terminal error classification prohibit silent fallback', () => {
-  assert.equal(isUserCancelledStorageError({ code: 'storage/canceled' }), true);
-  assert.equal(isUserCancelledStorageError({ code: 'storage/retry-limit-exceeded' }, true), true);
-  assert.equal(isUserCancelledStorageError({ code: 'storage/stall-timeout' }, false), false);
+test('Cloudinary cancel, retryable, and terminal error classification provide readable errors', () => {
+  assert.equal(isUserCancelledCloudinaryError({ code: 'cloudinary/canceled' }), true);
+  assert.equal(isUserCancelledCloudinaryError({ code: 'cloudinary/network-error' }, true), true);
+  assert.equal(isUserCancelledCloudinaryError({ code: 'cloudinary/stall-timeout' }, false), false);
 
-  // No silent base64 fallback for any error
-  assert.equal(isStorageTransportFallbackError(), false);
+  assert.equal(isRetryableCloudinaryUploadError({ code: 'cloudinary/stall-timeout' }), true);
+  assert.equal(isRetryableCloudinaryUploadError({ code: 'cloudinary/upload-timeout' }), true);
+  assert.equal(isRetryableCloudinaryUploadError({ code: 'cloudinary/network-error' }), true);
+  assert.equal(isRetryableCloudinaryUploadError({ code: 'cloudinary/rate-limited', status: 429 }), true);
+  assert.equal(isRetryableCloudinaryUploadError({ code: 'cloudinary/server-error', status: 503 }), true);
 
-  // Transient errors retry; terminal config/auth/rules errors fail fast
-  assert.equal(isRetryableStorageUploadError({ code: 'storage/stall-timeout' }), true);
-  assert.equal(isRetryableStorageUploadError({ code: 'storage/retry-limit-exceeded' }), true);
-  assert.equal(isRetryableStorageUploadError({ code: 'storage/bucket-not-found' }), false);
-  assert.equal(isRetryableStorageUploadError({ code: 'storage/unauthorized' }), false);
-  assert.equal(isTerminalStorageUploadError({ code: 'storage/bucket-not-found' }), true);
-  assert.equal(isTerminalStorageUploadError({ code: 'storage/unauthorized' }), true);
-  assert.equal(isTerminalStorageUploadError(new Error('Unsupported avatar image format.')), true);
-  assert.equal(isTerminalStorageUploadError(new Error('Authentication session mismatch while uploading profile photo.')), true);
+  assert.equal(isRetryableCloudinaryUploadError({ code: 'cloudinary/unconfigured' }), false);
+  assert.equal(isRetryableCloudinaryUploadError({ code: 'cloudinary/bad-request', status: 400 }), false);
+  assert.equal(isTerminalCloudinaryUploadError({ code: 'cloudinary/unconfigured' }), true);
+  assert.equal(isTerminalCloudinaryUploadError({ code: 'cloudinary/bad-request', status: 400 }), true);
+  assert.equal(isTerminalCloudinaryUploadError({ code: 'cloudinary/invalid-file' }), true);
+  assert.match(formatCloudinaryUploadError({ code: 'cloudinary/unconfigured' }), /VITE_CLOUDINARY_CLOUD_NAME/);
+  assert.match(formatCloudinaryUploadError({ code: 'cloudinary/stall-timeout' }), /timed out/i);
 });
 
-test('uploadAvatarBlobToFirebaseStorage retries transient failures and fails fast on terminal Storage errors', async () => {
+test('uploadAvatarToCloudinary retries transient failures, fails fast on terminal errors, and preserves existing cached avatar on failure', async () => {
+  const existingAvatar = 'https://res.cloudinary.com/demo-cloud/image/upload/v1733000001/existing.webp';
+  emitAvatarChange('userUpload1', existingAvatar);
+
   const blob = new Blob([new Uint8Array([1, 2, 3, 4])], { type: 'image/webp' });
   let transientCalls = 0;
   const attempts: number[] = [];
-  const res = await uploadAvatarBlobToFirebaseStorage({
-    uid: 'userUpload1',
+  const progressValues: number[] = [];
+
+  const res = await uploadAvatarToCloudinary({
+    cloudName: 'demo-cloud',
+    uploadPreset: 'cet_avatars_unsigned',
     blob,
     contentType: 'image/webp',
     ext: 'webp',
     maxRetries: 2,
     retryDelayMs: 1,
     onAttempt: (a) => attempts.push(a),
+    onProgress: (p) => progressValues.push(p),
     uploadAttemptFn: async ({ onProgress }) => {
       transientCalls += 1;
       onProgress?.(0);
       if (transientCalls < 3) {
-        throw Object.assign(new Error('Network glitch'), { code: 'storage/retry-limit-exceeded' });
+        throw Object.assign(new Error('Network glitch'), { code: 'cloudinary/network-error' });
       }
+      onProgress?.(50);
       onProgress?.(100);
       return {
-        downloadUrl: 'https://firebasestorage.googleapis.com/v0/b/pakora-tab.firebasestorage.app/o/avatars%2FuserUpload1%2Fav.webp?alt=media&token=ok',
-        objectPath: 'avatars/userUpload1/av.webp',
+        secureUrl: 'https://res.cloudinary.com/demo-cloud/image/upload/v1733000100/userUpload1.webp',
+        publicId: 'cet_avatars/userUpload1',
       };
     },
   });
   assert.equal(transientCalls, 3);
   assert.deepEqual(attempts, [1, 2, 3]);
-  assert.match(res.downloadUrl, /^https:\/\/firebasestorage\.googleapis\.com\//);
+  assert.ok(progressValues.includes(50) && progressValues.includes(100));
+  assert.match(res.secureUrl, /^https:\/\/res\.cloudinary\.com\//);
 
-  // Terminal error (bucket-not-found / unauthorized) does NOT retry
+  // Terminal error (invalid upload preset / bad request) fails fast and leaves previous avatar intact
   let terminalCalls = 0;
   await assert.rejects(
     () =>
-      uploadAvatarBlobToFirebaseStorage({
-        uid: 'userUpload1',
+      uploadAvatarToCloudinary({
+        cloudName: 'demo-cloud',
+        uploadPreset: 'bad_preset',
         blob,
         contentType: 'image/webp',
         ext: 'webp',
@@ -218,28 +238,135 @@ test('uploadAvatarBlobToFirebaseStorage retries transient failures and fails fas
         retryDelayMs: 1,
         uploadAttemptFn: async () => {
           terminalCalls += 1;
-          throw Object.assign(new Error('Bucket not found'), { code: 'storage/bucket-not-found' });
+          throw Object.assign(new Error('Upload preset not found'), {
+            code: 'cloudinary/bad-request',
+            status: 400,
+          });
         },
       }),
-    /Bucket not found/,
+    /Upload preset not found/,
   );
   assert.equal(terminalCalls, 1);
+  assert.equal(getCachedPlayerAvatar('userUpload1'), existingAvatar);
 });
 
-test('authoritative loadPlayerAvatar updates replace older live avatars immediately for cross-account sync', async () => {
+test('runSingleCloudinaryXhrAttempt sends FormData to Cloudinary API with progress and rejects without touching Firebase Storage', async () => {
+  const origXhr = globalThis.XMLHttpRequest;
+  const requests: Array<{ method: string; url: string; fields: Array<[string, unknown]> }> = [];
+
+  class MockXMLHttpRequest {
+    status = 0;
+    responseText = '';
+    upload: { onprogress: ((ev: ProgressEvent) => void) | null } = { onprogress: null };
+    onload: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    onabort: (() => void) | null = null;
+    private currentReq: { method: string; url: string; fields: Array<[string, unknown]> } = {
+      method: '',
+      url: '',
+      fields: [],
+    };
+
+    open(method: string, url: string) {
+      this.currentReq = { method, url, fields: [] };
+      requests.push(this.currentReq);
+    }
+
+    abort() {
+      this.onabort?.();
+    }
+
+    send(body: FormData) {
+      for (const [k, v] of body.entries()) {
+        this.currentReq.fields.push([k, v]);
+      }
+      queueMicrotask(() => {
+        this.upload.onprogress?.({ lengthComputable: true, loaded: 50, total: 100 } as ProgressEvent);
+        if (this.currentReq.fields.some(([k, v]) => k === 'upload_preset' && v === 'bad_preset')) {
+          this.status = 400;
+          this.responseText = JSON.stringify({ error: { message: 'Upload preset must be whitelisted for unsigned uploads' } });
+        } else {
+          this.status = 200;
+          this.responseText = JSON.stringify({
+            secure_url: 'https://res.cloudinary.com/demo-cloud/image/upload/v1733000555/xhr_test.webp',
+            public_id: 'cet_avatars/xhr_test',
+          });
+        }
+        this.onload?.();
+      });
+    }
+  }
+
+  globalThis.XMLHttpRequest = MockXMLHttpRequest as unknown as typeof XMLHttpRequest;
+  try {
+    const progress: number[] = [];
+    const blob = new Blob([new Uint8Array([1, 2, 3, 4])], { type: 'image/webp' });
+    const ok = await uploadAvatarToCloudinary({
+      cloudName: 'demo-cloud',
+      uploadPreset: 'cet_unsigned',
+      blob,
+      contentType: 'image/webp',
+      ext: 'webp',
+      onProgress: (p) => progress.push(p),
+    });
+    assert.equal(ok.secureUrl, 'https://res.cloudinary.com/demo-cloud/image/upload/v1733000555/xhr_test.webp');
+    assert.deepEqual(progress, [0, 50, 100]);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].method, 'POST');
+    assert.equal(requests[0].url, 'https://api.cloudinary.com/v1_1/demo-cloud/image/upload');
+    assert.equal(requests[0].url.includes('firebasestorage'), false);
+    assert.equal(requests[0].fields.some(([k]) => k === 'file'), true);
+    assert.equal(requests[0].fields.some(([k, v]) => k === 'upload_preset' && v === 'cet_unsigned'), true);
+
+    await assert.rejects(
+      () =>
+        uploadAvatarToCloudinary({
+          cloudName: 'demo-cloud',
+          uploadPreset: 'bad_preset',
+          blob,
+          contentType: 'image/webp',
+          ext: 'webp',
+        }),
+      /Upload preset must be whitelisted for unsigned uploads/,
+    );
+  } finally {
+    globalThis.XMLHttpRequest = origXhr;
+  }
+});
+
+test('authoritative loadPlayerAvatar updates replace older live avatars and forceRefresh re-queries cloud without random query params', async () => {
   const urlV1 =
-    'https://firebasestorage.googleapis.com/v0/b/pakora-tab.firebasestorage.app/o/avatars%2FpeerSync%2Fv1.webp?alt=media&token=1';
+    'https://res.cloudinary.com/demo-cloud/image/upload/v1733000010/peerSync_v1.webp';
   const urlV2 =
-    'https://firebasestorage.googleapis.com/v0/b/pakora-tab.firebasestorage.app/o/avatars%2FpeerSync%2Fv2.webp?alt=media&token=2';
+    'https://res.cloudinary.com/demo-cloud/image/upload/v1733000020/peerSync_v2.webp';
+  const urlV3 =
+    'https://res.cloudinary.com/demo-cloud/image/upload/v1733000030/peerSync_v3.webp';
 
   assert.equal(await loadPlayerAvatar('peerSync', urlV1, { authoritative: true }), urlV1);
   assert.equal(getCachedPlayerAvatar('peerSync'), urlV1);
 
-  // Updated live profile URL must override previous live cache immediately
   assert.equal(await loadPlayerAvatar('peerSync', urlV2, { authoritative: true }), urlV2);
   assert.equal(getCachedPlayerAvatar('peerSync'), urlV2);
 
-  // Clearing live profile URL clears cache immediately
+  let forceCalls = 0;
+  registerAvatarCloudBridge({
+    fetchCloudAvatarUrl: async (targetUid) => {
+      if (targetUid === 'peerSync') {
+        forceCalls += 1;
+        return urlV3;
+      }
+      return null;
+    },
+  });
+  try {
+    const refreshed = await loadPlayerAvatar('peerSync', undefined, { forceRefresh: true });
+    assert.equal(refreshed, urlV3);
+    assert.equal(forceCalls, 1);
+    assert.equal(refreshed?.includes('?'), false);
+  } finally {
+    registerAvatarCloudBridge({ fetchCloudAvatarUrl: undefined });
+  }
+
   assert.equal(await loadPlayerAvatar('peerSync', '', { authoritative: true }), null);
   assert.equal(getCachedPlayerAvatar('peerSync'), null);
 });
@@ -247,11 +374,10 @@ test('authoritative loadPlayerAvatar updates replace older live avatars immediat
 test('loadPlayerAvatar upgrades non-live hint cache entries from cloud bridge', async () => {
   const uidKey = 'peerHintUpgrade_1';
   const staleHint =
-    'https://firebasestorage.googleapis.com/v0/b/pakora-tab.firebasestorage.app/o/avatars%2FpeerHintUpgrade_1%2Fold.webp?alt=media&token=1';
+    'https://res.cloudinary.com/demo-cloud/image/upload/v1733000001/peerHintUpgrade_1_old.webp';
   const freshCloud =
-    'https://firebasestorage.googleapis.com/v0/b/pakora-tab.firebasestorage.app/o/avatars%2FpeerHintUpgrade_1%2Ffresh.webp?alt=media&token=9';
+    'https://res.cloudinary.com/demo-cloud/image/upload/v1733000009/peerHintUpgrade_1_fresh.webp';
 
-  // Seed a non-authoritative hint into a cold cache slot
   const seeded = await loadPlayerAvatar(uidKey, staleHint, { authoritative: false });
   assert.equal(seeded, staleHint);
 
@@ -266,13 +392,11 @@ test('loadPlayerAvatar upgrades non-live hint cache entries from cloud bridge', 
     },
   });
 
-  // Subsequent background/authoritative load without args must NOT short-circuit on 'hint'
   const loaded = await loadPlayerAvatar(uidKey);
   assert.equal(loaded, freshCloud);
   assert.equal(bridgeCalls, 1);
   assert.equal(getCachedPlayerAvatar(uidKey), freshCloud);
 
-  // Subsequent call now hits fresh 'live' cache without extra cloud read
   const cachedHit = await loadPlayerAvatar(uidKey);
   assert.equal(cachedHit, freshCloud);
   assert.equal(bridgeCalls, 1);

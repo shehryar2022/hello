@@ -143,10 +143,11 @@ import {
   timestampToMs,
 } from './firebase/api';
 import {
-  deleteOwnedStorageAvatarByUrl,
-  isUserCancelledStorageError,
-  uploadAvatarBlobToFirebaseStorage,
-} from './firebase/avatarStorage';
+  formatCloudinaryUploadError,
+  isCloudinaryAvatarConfigured,
+  isUserCancelledCloudinaryError,
+  uploadAvatarToCloudinary,
+} from './services/cloudinaryAvatar';
 import {
   auth,
   db,
@@ -155,7 +156,6 @@ import {
   formatFirebaseError,
   OperationType,
   recordFirestoreError,
-  storage,
 } from './firebase/config';
 import {
   clearErrorLog,
@@ -556,8 +556,8 @@ export default function App() {
   const [errorLogOpen, setErrorLogOpen] = useState(false);
   const [notifsOpen, setNotifsOpen] = useState(false);
   const [avatarModalOpen, setAvatarModalOpen] = useState(false);
-  const [ownAvatarUrl, setOwnAvatarUrl] = useState<string | null>(null);
-  const ownAvatarUrlRef = useRef<string | null>(null);
+  const [ownAvatarUrl, setOwnAvatarUrl] = useState<string | null | undefined>(undefined);
+  const ownAvatarUrlRef = useRef<string | null | undefined>(undefined);
   ownAvatarUrlRef.current = ownAvatarUrl;
   const [profileView, setProfileView] = useState<PlayerProfile | null>(null);
 
@@ -1529,6 +1529,8 @@ export default function App() {
       setDialog(null);
       setGiftModal(null);
       setProfileView(null);
+      setOwnAvatarUrl(undefined);
+      setAvatarModalOpen(false);
       setNotifsOpen(false);
       setSettingsOpen(false);
       refreshCloudStatus();
@@ -1600,7 +1602,7 @@ export default function App() {
         if (typeof pData.avatarUrl === 'string' && pData.avatarUrl.trim()) {
           emitAvatarChange(u.uid, pData.avatarUrl.trim());
           setOwnAvatarUrl(pData.avatarUrl.trim());
-        } else if (pData.avatarUrl === '') {
+        } else {
           invalidatePlayerAvatar(u.uid, true);
           setOwnAvatarUrl(null);
         }
@@ -1850,6 +1852,11 @@ export default function App() {
           // Signing out switches strictly to offline storage without reusing signed-in user's state
           entryCheckedKeyRef.current = 'signed-out';
         }
+        void loadPlayerAvatar(null).then((url) => {
+          if (uidRef.current === null && authSeqRef.current === seq) {
+            setOwnAvatarUrl(url);
+          }
+        });
         authResolvedRef.current = true;
         setAuthResolved(true);
         const params = new URLSearchParams(window.location.search);
@@ -1993,7 +2000,7 @@ export default function App() {
               const cloudAvatar = d.avatarUrl.trim();
               emitAvatarChange(uid, cloudAvatar);
               setOwnAvatarUrl(cloudAvatar);
-            } else if (d.avatarUrl === '') {
+            } else {
               invalidatePlayerAvatar(uid, true);
               setOwnAvatarUrl(null);
             }
@@ -6136,9 +6143,9 @@ export default function App() {
         cosBadge: cur.cosEq?.badge || '',
         cosAnim: cur.cosEq?.anim || '',
         avatarUrl:
-          ownAvatarUrlRef.current !== null
-            ? ownAvatarUrlRef.current
-            : pubProfileRef.current.avatarUrl,
+          ownAvatarUrlRef.current !== undefined
+            ? (ownAvatarUrlRef.current ?? '')
+            : (pubProfileRef.current.avatarUrl ?? ''),
         subTier: liveSubTier,
         subExp: liveSubExp,
         stats: {
@@ -6192,10 +6199,15 @@ export default function App() {
         leaderboardRef.current.find((p) => p.id === targetUid);
       if (cached) {
         setProfileView(cached);
-        if (!peerProfilesRef.current[targetUid] && db) {
+        if (db && targetUid && targetUid !== 'offline') {
           void fetchPlayerProfile(targetUid)
             .then((fresh) => {
               if (!fresh || !isSessionStillValid(uidRef.current, capturedUid, authSeqRef.current, capturedSeq)) return;
+              const nextAvatar = typeof fresh.avatarUrl === 'string' ? fresh.avatarUrl.trim() : '';
+              if (targetUid !== capturedUid) {
+                void loadPlayerAvatar(targetUid, nextAvatar, { authoritative: true });
+                setPeerProfiles((prev) => ({ ...prev, [targetUid]: fresh }));
+              }
               setProfileView((cur) => (cur && cur.id === targetUid ? fresh : cur));
             })
             .catch(() => {});
@@ -6205,8 +6217,16 @@ export default function App() {
       try {
         const p = await fetchPlayerProfile(targetUid);
         if (!isSessionStillValid(uidRef.current, capturedUid, authSeqRef.current, capturedSeq)) return;
-        if (p) setProfileView(p);
-        else addToast('Player profile not found.');
+        if (p) {
+          const nextAvatar = typeof p.avatarUrl === 'string' ? p.avatarUrl.trim() : '';
+          if (targetUid !== capturedUid) {
+            void loadPlayerAvatar(targetUid, nextAvatar, { authoritative: true });
+            setPeerProfiles((prev) => ({ ...prev, [targetUid]: p }));
+          }
+          setProfileView(p);
+        } else {
+          addToast('Player profile not found.');
+        }
       } catch (err) {
         if (isSessionStillValid(uidRef.current, capturedUid, authSeqRef.current, capturedSeq)) {
           addToast(formatFirebaseError(err));
@@ -6320,11 +6340,22 @@ export default function App() {
         const signal = options?.signal;
 
         if (curUid && !curUid.startsWith('offline')) {
-          if (!db || !storage || !FIREBASE_CONFIG.storageBucket) {
-            const msg = 'Firebase Storage is not configured for this project.';
+          if (!db) {
+            const msg = 'Cloud database is not configured for this project.';
             recordAppError({
               source: 'sync',
-              code: 'storage/unconfigured',
+              code: 'firestore/unconfigured',
+              path: `players/${curUid}`,
+              message: msg,
+            });
+            addToast(msg);
+            return { ok: false, error: msg };
+          }
+          if (!isCloudinaryAvatarConfigured()) {
+            const msg = 'Cloudinary photo upload is not configured yet (set VITE_CLOUDINARY_CLOUD_NAME and VITE_CLOUDINARY_UPLOAD_PRESET).';
+            recordAppError({
+              source: 'sync',
+              code: 'cloudinary/unconfigured',
               path: `avatars/${curUid}`,
               message: msg,
             });
@@ -6340,8 +6371,7 @@ export default function App() {
           onStageChange?.('uploading');
           let uploadedUrl = '';
           try {
-            const uploaded = await uploadAvatarBlobToFirebaseStorage({
-              uid: curUid,
+            const uploaded = await uploadAvatarToCloudinary({
               blob: payload.blob,
               contentType: payload.contentType,
               ext: payload.ext,
@@ -6349,13 +6379,13 @@ export default function App() {
               onAttempt,
               signal,
             });
-            uploadedUrl = uploaded.downloadUrl;
+            uploadedUrl = uploaded.secureUrl;
           } catch (err) {
-            const cancelled = isUserCancelledStorageError(err, Boolean(signal?.aborted));
+            const cancelled = isUserCancelledCloudinaryError(err, Boolean(signal?.aborted));
             if (cancelled) {
               return { ok: false, cancelled: true };
             }
-            const msg = formatFirebaseError(err) || 'Could not upload profile photo to Firebase Storage.';
+            const msg = formatCloudinaryUploadError(err);
             recordAppError({
               source: 'sync',
               code: extractErrorCode(err) || undefined,
@@ -6370,9 +6400,6 @@ export default function App() {
           onStageChange?.('saving');
           try {
             await syncOwnAvatarToProfile(curUid, uploadedUrl);
-            if (prevAvatarUrl && prevAvatarUrl !== uploadedUrl) {
-              void deleteOwnedStorageAvatarByUrl(curUid, prevAvatarUrl);
-            }
             void savePlayerAvatar(curUid, uploadedUrl);
             emitAvatarChange(curUid, uploadedUrl);
             setPubProfile((prev) => (prev ? { ...prev, avatarUrl: uploadedUrl } : prev));
@@ -6386,8 +6413,9 @@ export default function App() {
             addToast('Profile photo updated!');
             return { ok: true };
           } catch (err) {
-            if (uploadedUrl && uploadedUrl !== prevAvatarUrl) {
-              void deleteOwnedStorageAvatarByUrl(curUid, uploadedUrl);
+            // Preserve previous avatar on Firestore save error
+            if (prevAvatarUrl) {
+              emitAvatarChange(curUid, prevAvatarUrl);
             }
             recordFirestoreError(err, OperationType.UPDATE, `players/${curUid}`);
             const msg = formatFirebaseError(err);
@@ -6415,13 +6443,9 @@ export default function App() {
   const handleRemoveAvatar = useCallback(async (): Promise<{ ok: boolean; error?: string }> => {
     const curUid = uidRef.current;
     const idToken = userRef.current ? await userRef.current.getIdToken().catch(() => null) : null;
-    const prevAvatarUrl = ownAvatarUrl || pubProfileRef.current?.avatarUrl || '';
     if (curUid && db && !curUid.startsWith('offline')) {
       try {
         await syncOwnAvatarToProfile(curUid, '');
-        if (prevAvatarUrl) {
-          void deleteOwnedStorageAvatarByUrl(curUid, prevAvatarUrl);
-        }
         setPubProfile((prev) => (prev ? { ...prev, avatarUrl: '' } : prev));
         setLeaderboard((prev) =>
           prev.map((p) => (p.id === curUid ? { ...p, avatarUrl: '' } : p)),
@@ -6442,7 +6466,7 @@ export default function App() {
     setOwnAvatarUrl(null);
     addToast('Profile photo removed.');
     return { ok: true };
-  }, [addToast, ownAvatarUrl]);
+  }, [addToast]);
   const handleOpenSettings = useCallback(() => {
     setPerfStats(perfStatsRef.current);
     setSettingsOpen(true);
@@ -7061,7 +7085,9 @@ export default function App() {
       map[peerId] = typeof p.avatarUrl === 'string' ? p.avatarUrl : '';
     }
     if (uid) {
-      map[uid] = ownAvatarUrl ?? (typeof pubProfile?.avatarUrl === 'string' ? pubProfile.avatarUrl : '');
+      map[uid] = ownAvatarUrl !== undefined
+        ? (ownAvatarUrl ?? '')
+        : (typeof pubProfile?.avatarUrl === 'string' ? pubProfile.avatarUrl : '');
     }
     return map;
   }, [peerProfiles, leaderboard, uid, ownAvatarUrl, pubProfile?.avatarUrl]);
@@ -7670,7 +7696,7 @@ export default function App() {
                   <ShopTab
                     state={state}
                     uid={uid}
-                    avatarUrl={ownAvatarUrl || pubProfile?.avatarUrl || undefined}
+                    avatarUrl={ownAvatarUrl !== undefined ? (ownAvatarUrl ?? '') : pubProfile?.avatarUrl}
                     subTab={shopSubTab}
                     dayKey={dayKey}
                     serverOffsetMs={serverOffsetMs}
@@ -7759,7 +7785,7 @@ export default function App() {
         uid={uid}
         ownCosmetics={equippedCosmetics}
         ownEqStk={state.eqStk || ''}
-        ownAvatarUrl={ownAvatarUrl || (pubProfile?.avatarUrl === '' ? '' : pubProfile?.avatarUrl) || null}
+        ownAvatarUrl={ownAvatarUrl !== undefined ? ownAvatarUrl : pubProfile?.avatarUrl}
         animationsEnabled={Boolean(state.set.anim)}
         isFriend={Boolean(profileView && friendships.some((f) => f.friendUid === profileView.id))}
         isBlocked={Boolean(profileView && blockedUids.includes(profileView.id))}
@@ -7784,7 +7810,7 @@ export default function App() {
         email={user?.email || null}
         username={pubProfile?.username || state.country?.[1] || 'National Leader'}
         countryCode={state.country?.[0] || 'PK'}
-        avatarUrl={ownAvatarUrl || (pubProfile?.avatarUrl === '' ? '' : pubProfile?.avatarUrl) || null}
+        avatarUrl={ownAvatarUrl !== undefined ? ownAvatarUrl : (pubProfile?.avatarUrl ?? null)}
         viewedChangelogVersion={state.viewedChangelogVersion}
         errorCount={appErrors.length}
         onToggleSetting={handleToggleSetting}
@@ -7800,7 +7826,7 @@ export default function App() {
 
       <AvatarCropModal
         open={avatarModalOpen}
-        currentAvatarUrl={ownAvatarUrl}
+        currentAvatarUrl={ownAvatarUrl !== undefined ? ownAvatarUrl : (pubProfile?.avatarUrl || null)}
         username={pubProfile?.username || state.country?.[1] || 'National Leader'}
         onSave={handleSaveAvatar}
         onRemove={handleRemoveAvatar}

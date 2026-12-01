@@ -159,8 +159,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = memo(({
               uid={uid}
               username={displayName}
               countryCode={countryCode}
-              avatarUrl={ownAvatarUrl || (pubProfile?.avatarUrl === '' ? '' : pubProfile?.avatarUrl)}
-              isAuthoritativeUrl
+              avatarUrl={ownAvatarUrl !== undefined ? (ownAvatarUrl ?? '') : pubProfile?.avatarUrl}
+              isAuthoritativeUrl={ownAvatarUrl !== undefined || pubProfile !== null}
               size={54}
               frameId={state.cosEq?.frame}
               animEnabled={Boolean(state.set.anim)}

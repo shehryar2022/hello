@@ -162,8 +162,8 @@ export const TopBar = React.memo<TopBarProps>(({
             uid={uid}
             username={displayName}
             countryCode={cc}
-            avatarUrl={ownAvatarUrl || (pubProfile?.avatarUrl === '' ? '' : pubProfile?.avatarUrl)}
-            isAuthoritativeUrl
+            avatarUrl={ownAvatarUrl !== undefined ? (ownAvatarUrl ?? '') : pubProfile?.avatarUrl}
+            isAuthoritativeUrl={ownAvatarUrl !== undefined || pubProfile !== null}
             size={34}
             frameId={activeFrame}
             showCountryBadge={false}
