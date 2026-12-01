@@ -7,6 +7,7 @@ export type TabId =
   | 'stickers'
   | 'trade'
   | 'quest'
+  | 'ads'
   | 'shop'
   | 'whatsnew';
 

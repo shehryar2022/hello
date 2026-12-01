@@ -108,6 +108,7 @@ import {
   Trophy,
   Truck,
   Turtle,
+  Tv,
   Upload,
   User,
   UserCheck,
@@ -272,6 +273,8 @@ export const TabIcon: React.FC<{ tab: TabId; size?: number }> = ({ tab, size = 1
       return <Gift size={size} strokeWidth={2.1} />;
     case 'quest':
       return <Award size={size} strokeWidth={2.1} />;
+    case 'ads':
+      return <Tv size={size} strokeWidth={2.1} />;
     case 'shop':
       return <Gem size={size} strokeWidth={2.1} />;
     case 'whatsnew':

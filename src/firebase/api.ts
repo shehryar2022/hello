@@ -29,6 +29,7 @@ import {
   GX_PROJECT_TYPES,
   PROJECT_STAGES,
 } from '../game/constants';
+import type { AdMilestoneId, AdWeeklySubscriptionChoice } from '../game/ads';
 import { PRESENCE_QUERY_BUFFER_MS } from './presence';
 import {
   calculateGdp,
@@ -1874,4 +1875,165 @@ export async function checkBuddyStreaksOnline(
     sid: options.sid,
     serverOffsetMs: options.serverOffsetMs,
   });
+}
+
+// ==================== GOOGLE REWARDED ADS API ====================
+
+export interface AdsStatusPayload {
+  ok: boolean;
+  adsenseConfigured: boolean;
+  adsTxtConfigured: boolean;
+  gamConfigured: boolean;
+  adminConfigured: boolean;
+  rewardVerificationOperational: boolean;
+  adsReadyToServe: boolean;
+  verificationUnavailableReason: string;
+  recommendedAlternative: string;
+  freePlanOnly: boolean;
+  dailyLimit: number;
+  timezone: string;
+  serverNowMs: number;
+  karachiDayKey: string;
+  nextResetAtMs: number;
+  msUntilReset: number;
+  contactEmailConfigured: boolean;
+}
+
+export interface AdsProgressPayload {
+  ok: boolean;
+  uid: string;
+  cumulativeVerifiedAds: number;
+  todayVerifiedAds: number;
+  dailyLimit: number;
+  remainingToday: number;
+  karachiDayKey: string;
+  serverNowMs: number;
+  nextResetAtMs: number;
+  msUntilReset: number;
+  claims: Record<
+    AdMilestoneId,
+    { claimed: boolean; choice?: string | null; claimedAt?: unknown }
+  >;
+  status?: AdsStatusPayload;
+}
+
+export async function fetchAdsStatusOnline(): Promise<AdsStatusPayload | null> {
+  try {
+    const res = await fetch('/api/ads/status', {
+      method: 'GET',
+      cache: 'no-store',
+    });
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    if (!res.ok || !contentType.includes('application/json')) return null;
+    const data = (await res.json()) as AdsStatusPayload;
+    return data?.ok ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchAdsProgressOnline(): Promise<{
+  ok: boolean;
+  data?: AdsProgressPayload;
+  error?: string;
+}> {
+  const headers = await getBearerAuthHeaders();
+  if (!headers) {
+    return { ok: false, error: 'Authentication required to fetch ads progress.' };
+  }
+  try {
+    const res = await fetch('/api/ads/progress', {
+      method: 'GET',
+      headers,
+      cache: 'no-store',
+    });
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    const isJson = contentType.includes('application/json');
+    const json = isJson
+      ? ((await res.json().catch(() => null)) as (AdsProgressPayload & { error?: string }) | null)
+      : null;
+    if (!res.ok || !json?.ok) {
+      return { ok: false, error: json?.error || `Unable to load ads progress (${res.status}).` };
+    }
+    return { ok: true, data: json };
+  } catch {
+    return { ok: false, error: 'Network error while loading ads progress.' };
+  }
+}
+
+export async function claimAdMilestoneOnline(params: {
+  milestoneId: AdMilestoneId;
+  choice?: AdWeeklySubscriptionChoice;
+  sid: string;
+  txId?: string;
+}): Promise<{
+  ok: boolean;
+  error?: string;
+  milestoneId?: AdMilestoneId;
+  buddyCoinsAdded?: number;
+  diamondsAdded?: number;
+  subscriptionGranted?: {
+    choice: AdWeeklySubscriptionChoice;
+    label: string;
+    startAt: number;
+    exp: number;
+    extended: boolean;
+  } | null;
+  nextCash?: number;
+  nextGems?: number;
+  nextBuddyCoins?: number;
+  nextSub?: GameState['sub'];
+  nextQueueSub?: GameState['queueSub'];
+  walletRev?: number;
+}> {
+  const headers = await getBearerAuthHeaders({ 'Content-Type': 'application/json' });
+  if (!headers) {
+    return { ok: false, error: 'Sign in with your cloud account to claim ad milestones.' };
+  }
+  const txId = params.txId || createClientTxId('adms');
+  try {
+    const res = await fetch('/api/ads/claim-milestone', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        milestoneId: params.milestoneId,
+        ...(params.choice ? { choice: params.choice } : {}),
+        sid: params.sid,
+        txId,
+      }),
+    });
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    const isJson = contentType.includes('application/json');
+    const json = isJson
+      ? ((await res.json().catch(() => null)) as Record<string, unknown> | null)
+      : null;
+    if (!res.ok || !json?.ok) {
+      return {
+        ok: false,
+        error: String(json?.error || `Ad milestone claim rejected (${res.status}).`),
+      };
+    }
+    return {
+      ok: true,
+      milestoneId: json.milestoneId as AdMilestoneId,
+      buddyCoinsAdded: typeof json.buddyCoinsAdded === 'number' ? json.buddyCoinsAdded : 0,
+      diamondsAdded: typeof json.diamondsAdded === 'number' ? json.diamondsAdded : 0,
+      subscriptionGranted:
+        (json.subscriptionGranted as {
+          choice: AdWeeklySubscriptionChoice;
+          label: string;
+          startAt: number;
+          exp: number;
+          extended: boolean;
+        } | null) || null,
+      nextCash: typeof json.nextCash === 'number' ? json.nextCash : undefined,
+      nextGems: typeof json.nextGems === 'number' ? json.nextGems : undefined,
+      nextBuddyCoins: typeof json.nextBuddyCoins === 'number' ? json.nextBuddyCoins : undefined,
+      nextSub: (json.nextSub as GameState['sub']) || undefined,
+      nextQueueSub: (json.nextQueueSub as GameState['queueSub']) || undefined,
+      walletRev: typeof json.walletRev === 'number' ? json.walletRev : undefined,
+    };
+  } catch {
+    return { ok: false, error: 'Network error while claiming ad milestone.' };
+  }
 }

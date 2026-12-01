@@ -99,6 +99,17 @@ const ShopTab = lazy(() =>
 const StickersTab = lazy(() =>
   import('./components/tabs/StickersTab').then((m) => ({ default: m.StickersTab })),
 );
+const AdsTab = lazy(() =>
+  import('./components/tabs/AdsTab').then((m) => ({ default: m.AdsTab })),
+);
+import {
+  LegalModal,
+  LegalPageView,
+  parseLegalRouteFromPath,
+  pathForLegalDoc,
+  type LegalDocId,
+} from './components/legal/LegalPages';
+import type { AdMilestoneId, AdWeeklySubscriptionChoice } from './game/ads';
 import {
   buildInitialCloudState,
   buildOnboardingSeedState,
@@ -118,6 +129,7 @@ import {
   capValue,
   checkBuddyStreaksOnline,
   checkUsernameAvailability,
+  claimAdMilestoneOnline,
   claimGovProject,
   claimRewardOnline,
   createGiftOffer,
@@ -125,6 +137,8 @@ import {
   createGovProject,
   dayKeyFor,
   endSenderOffer,
+  fetchAdsProgressOnline,
+  fetchAdsStatusOnline,
   fetchOlderDmMessagesSpark,
   fetchPlayerAvatar,
   fetchPlayerAvatarUrl,
@@ -157,6 +171,7 @@ import {
   syncSaveToCloud,
   tickGovProject,
   timestampToMs,
+  type AdsProgressPayload,
 } from './firebase/api';
 import {
   auth,
@@ -564,6 +579,24 @@ export default function App() {
   const ownAvatarUrlRef = useRef<string | null | undefined>(undefined);
   ownAvatarUrlRef.current = ownAvatarUrl;
   const [profileView, setProfileView] = useState<PlayerProfile | null>(null);
+  const [standaloneLegalDoc, setStandaloneLegalDoc] = useState<LegalDocId | null>(() =>
+    typeof window !== 'undefined' ? parseLegalRouteFromPath(window.location.pathname) : null,
+  );
+  const [legalModalDoc, setLegalModalDoc] = useState<LegalDocId | null>(null);
+  const [adsProgress, setAdsProgress] = useState<AdsProgressPayload | null>(null);
+  const [adsLoading, setAdsLoading] = useState(false);
+  const [adsError, setAdsError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const syncPath = () => setStandaloneLegalDoc(parseLegalRouteFromPath(window.location.pathname));
+    window.addEventListener('popstate', syncPath);
+    return () => window.removeEventListener('popstate', syncPath);
+  }, []);
+
+  const handleOpenLegalDoc = useCallback((docId: LegalDocId) => {
+    setLegalModalDoc(docId);
+  }, []);
 
   useEffect(() => {
     const key = normalizeUidKey(uid);
@@ -6500,6 +6533,121 @@ export default function App() {
     },
     [],
   );
+
+  const refreshAdsProgress = useCallback(async () => {
+    setAdsLoading(true);
+    setAdsError(null);
+    try {
+      const curUid = uidRef.current;
+      if (curUid) {
+        const res = await fetchAdsProgressOnline();
+        if (res.ok && res.data) {
+          setAdsProgress(res.data);
+          if (res.data.serverNowMs > 0) {
+            updateServerOffset(res.data.serverNowMs);
+          }
+          return;
+        }
+        if (res.error) setAdsError(res.error);
+      }
+      const statusOnly = await fetchAdsStatusOnline();
+      if (statusOnly) {
+        if (statusOnly.serverNowMs > 0) {
+          updateServerOffset(statusOnly.serverNowMs);
+        }
+        setAdsProgress((prev) => ({
+          ok: true,
+          uid: curUid || '',
+          cumulativeVerifiedAds: prev?.uid === curUid ? prev.cumulativeVerifiedAds : 0,
+          todayVerifiedAds: prev?.uid === curUid ? prev.todayVerifiedAds : 0,
+          dailyLimit: statusOnly.dailyLimit,
+          remainingToday: statusOnly.dailyLimit - (prev?.uid === curUid ? prev.todayVerifiedAds : 0),
+          karachiDayKey: statusOnly.karachiDayKey,
+          serverNowMs: statusOnly.serverNowMs,
+          nextResetAtMs: statusOnly.nextResetAtMs,
+          msUntilReset: statusOnly.msUntilReset,
+          claims: prev?.uid === curUid
+            ? prev.claims
+            : {
+                buddy_5: { claimed: false },
+                diamonds_8: { claimed: false },
+                weekly_sub_15: { claimed: false },
+              },
+          status: statusOnly,
+        }));
+      }
+    } finally {
+      setAdsLoading(false);
+    }
+  }, [updateServerOffset]);
+
+  const handleClaimAdMilestone = useCallback(
+    async (
+      milestoneId: AdMilestoneId,
+      choice?: AdWeeklySubscriptionChoice,
+    ): Promise<{ ok: boolean; message: string }> => {
+      const currentUid = uidRef.current;
+      const capturedSeq = authSeqRef.current;
+      if (!currentUid || !cloudReadyRef.current || !isOnlineRef.current) {
+        return { ok: false, message: 'Sign in online with your cloud account to claim ad milestones.' };
+      }
+      const res = await claimAdMilestoneOnline({
+        milestoneId,
+        choice,
+        sid: sidRef.current,
+      });
+      if (!isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
+        return { ok: false, message: 'Session changed while claiming.' };
+      }
+      if (!res.ok) {
+        const msg = res.error || 'Ad milestone claim rejected.';
+        addToast(msg);
+        return { ok: false, message: msg };
+      }
+
+      if (typeof res.walletRev === 'number') {
+        walletRevRef.current = Math.max(walletRevRef.current, res.walletRev);
+      }
+      const patched: GameState = {
+        ...stateRef.current,
+        ...(typeof res.nextCash === 'number' ? { cash: capValue(res.nextCash, 1e13) } : {}),
+        ...(typeof res.nextGems === 'number' ? { gems: capValue(res.nextGems, 1e9) } : {}),
+        ...(typeof res.nextBuddyCoins === 'number'
+          ? { buddyCoins: capBuddyCoins(res.nextBuddyCoins) }
+          : {}),
+        ...(res.nextSub ? { sub: res.nextSub } : {}),
+        ...(res.nextQueueSub ? { queueSub: res.nextQueueSub } : {}),
+      };
+      stateRef.current = patched;
+      saveLocal(patched, currentUid);
+      setState((prev) => ({
+        ...prev,
+        ...(typeof res.nextCash === 'number' ? { cash: capValue(res.nextCash, 1e13) } : {}),
+        ...(typeof res.nextGems === 'number' ? { gems: capValue(res.nextGems, 1e9) } : {}),
+        ...(typeof res.nextBuddyCoins === 'number'
+          ? { buddyCoins: capBuddyCoins(res.nextBuddyCoins) }
+          : {}),
+        ...(res.nextSub ? { sub: res.nextSub } : {}),
+        ...(res.nextQueueSub ? { queueSub: res.nextQueueSub } : {}),
+      }));
+      playSfx('win', !!patched.set.sfx);
+      triggerBuzz(20, !!patched.set.vib);
+
+      const rewardLabel =
+        res.buddyCoinsAdded && res.buddyCoinsAdded > 0
+          ? `+${res.buddyCoinsAdded} Buddy Coins`
+          : res.diamondsAdded && res.diamondsAdded > 0
+            ? `+${res.diamondsAdded} Diamonds`
+            : res.subscriptionGranted
+              ? `${res.subscriptionGranted.label} (7 Days Free)`
+              : 'Milestone claimed';
+      const successMsg = `Ad milestone unlocked: ${rewardLabel}!`;
+      addToast(successMsg);
+      void refreshAdsProgress();
+      return { ok: true, message: successMsg };
+    },
+    [addToast, refreshAdsProgress, saveLocal],
+  );
   const avatarSaveInFlightRef = useRef(false);
   const handleSaveAvatar = useCallback(
     async (
@@ -7375,6 +7523,33 @@ export default function App() {
     return () => unsub();
   }, [uid, cloudReady, needsOnboarding, kicked, dayKey, listenerEpoch, handleSnapshotError, registerRealtimeUnsub]);
 
+  useEffect(() => {
+    if (tab === 'ads') {
+      void refreshAdsProgress();
+    }
+  }, [tab, uid, refreshAdsProgress]);
+
+  if (standaloneLegalDoc) {
+    return (
+      <LegalPageView
+        standalone
+        docId={standaloneLegalDoc}
+        onSelectDoc={(nextDoc) => {
+          setStandaloneLegalDoc(nextDoc);
+          if (typeof window !== 'undefined') {
+            window.history.pushState({}, '', pathForLegalDoc(nextDoc));
+          }
+        }}
+        onBack={() => {
+          setStandaloneLegalDoc(null);
+          if (typeof window !== 'undefined') {
+            window.history.pushState({}, '', '/');
+          }
+        }}
+      />
+    );
+  }
+
   if (HAS_FIREBASE_AUTH && !authResolved) {
     return (
       <div id="authBoot" role="status" aria-live="polite">
@@ -7472,6 +7647,7 @@ export default function App() {
           onGoogleLogin={handleGoogleLogin}
           onEmailAuth={handleEmailAuth}
           onPlayOffline={handlePlayOffline}
+          onOpenLegalDoc={handleOpenLegalDoc}
           authMsg={authMsg}
         />
       ) : (
@@ -7800,6 +7976,34 @@ export default function App() {
                   />
                 </Suspense>
               )}
+              {tab === 'ads' && (
+                <Suspense
+                  fallback={
+                    <div className="tab-loading" role="status">
+                      <div className="tab-loading-skel" aria-hidden="true">
+                        <span />
+                        <span />
+                        <span />
+                      </div>
+                      <span>Loading Ads…</span>
+                    </div>
+                  }
+                >
+                  <AdsTab
+                    state={state}
+                    uid={uid}
+                    isOnline={isOnlineRef.current}
+                    serverOffsetMs={serverOffsetMs}
+                    adsProgress={adsProgress}
+                    adsLoading={adsLoading}
+                    adsError={adsError}
+                    onRefreshProgress={() => void refreshAdsProgress()}
+                    onClaimMilestone={handleClaimAdMilestone}
+                    onOpenLogin={handleOpenLoginGate}
+                    onOpenLegalDoc={handleOpenLegalDoc}
+                  />
+                </Suspense>
+              )}
               {tab === 'shop' && (
                 <Suspense
                   fallback={
@@ -7943,6 +8147,7 @@ export default function App() {
         onOpenAvatarEditor={handleOpenAvatarEditor}
         onOpenWhatsNew={handleOpenWhatsNew}
         onOpenErrorLog={handleOpenErrorLogFromSettings}
+        onOpenLegalDoc={handleOpenLegalDoc}
         onRequestReset={handleResetGame}
         signingOut={isSigningOut}
         onSignOut={handleSignOutCb}
@@ -8145,6 +8350,11 @@ export default function App() {
         onClose={handleCloseErrorLog}
       />
       <DialogModal dialog={dialog} onClose={handleCloseDialog} />
+      <LegalModal
+        docId={legalModalDoc}
+        onSelectDoc={setLegalModalDoc}
+        onClose={() => setLegalModalDoc(null)}
+      />
     </>
   );
 }

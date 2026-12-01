@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import express from 'express';
 import { handleGetAvatar, handleUpsertAvatar } from './server/avatarRoutes';
@@ -22,6 +23,14 @@ import {
   handleSendDm,
 } from './server/socialHandlers';
 import {
+  handleAdsStatus,
+  handleAdsTxt,
+  handleClaimAdMilestone,
+  handleCreateAdSession,
+  handleGetAdProgress,
+  handleVerifyAdCallback,
+} from './server/adsHandlers';
+import {
   handleDeployWebhook,
   handleUpdatePushStatus,
 } from './server/updatePushHandlers';
@@ -33,6 +42,7 @@ const IS_PROD = process.env.NODE_ENV === 'production';
 
 async function startServer(): Promise<void> {
   const app = express();
+  const httpServer = http.createServer(app);
   app.disable('x-powered-by');
   app.use(express.json({ limit: '256kb' }));
 
@@ -116,6 +126,38 @@ async function startServer(): Promise<void> {
     void handleUpdatePushStatus(req as unknown as ApiRequest, res as unknown as ApiResponse);
   });
 
+  app.all('/ads.txt', (req, res) => {
+    void handleAdsTxt(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/ads/ads-txt', (req, res) => {
+    void handleAdsTxt(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/ads/status', (req, res) => {
+    void handleAdsStatus(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/ads/progress', (req, res) => {
+    void handleGetAdProgress(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/ads/create-session', (req, res) => {
+    void handleCreateAdSession(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/ads/verify', (req, res) => {
+    void handleVerifyAdCallback(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/ads/ssv-callback', (req, res) => {
+    void handleVerifyAdCallback(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/ads/claim-milestone', (req, res) => {
+    void handleClaimAdMilestone(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
   // Never let unknown /api/* routes fall through to SPA index.html
   app.use('/api', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
@@ -127,9 +169,17 @@ async function startServer(): Promise<void> {
   });
 
   if (!IS_PROD) {
+    const disableHmr = Boolean(
+      process.env.DISABLE_HMR === 'true' || process.env.APPLET_ID || process.env.K_SERVICE,
+    );
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        ws: { server: httpServer },
+        hmr: disableHmr ? false : { server: httpServer },
+        ...(disableHmr ? { watch: null } : {}),
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -170,7 +220,7 @@ async function startServer(): Promise<void> {
     });
   }
 
-  app.listen(PORT, HOST, () => {
+  httpServer.listen(PORT, HOST, () => {
     console.log(`Server listening on http://${HOST}:${PORT}`);
   });
 }

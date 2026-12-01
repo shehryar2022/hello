@@ -123,11 +123,12 @@ export default defineConfig(() => {
         workbox: {
           importScripts: ['/sw-push.js'],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,jpeg,webp,woff2}'],
-          globIgnores: ['**/version.json', '**/assets/aistudio/**', '**/sw-push.js'],
+          globIgnores: ['**/version.json', '**/assets/aistudio/**', '**/sw-push.js', '**/ads.txt'],
           navigateFallback: '/index.html',
           navigateFallbackDenylist: [
             /^\/api\//,
             /^\/__\/auth\//,
+            /^\/ads\.txt$/,
             /^\/version\.json$/,
             /^\/sw\.js$/,
             /^\/sw-push\.js$/,

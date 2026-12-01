@@ -15,6 +15,7 @@ import { GraphicsSettingsPanel } from '../GraphicsSettingsPanel';
 import { PlayerAvatar } from '../PlayerAvatar';
 import { PwaInstallSection } from '../pwa/PwaInstallSection';
 import type { PwaControllerResult } from '../../pwa/usePwaController';
+import type { LegalDocId } from '../legal/LegalPages';
 import {
   ArrowLeft,
   BadgeCheck,
@@ -309,6 +310,7 @@ interface SettingsModalProps {
   onOpenAvatarEditor: () => void;
   onOpenWhatsNew: () => void;
   onOpenErrorLog: () => void;
+  onOpenLegalDoc?: (docId: LegalDocId) => void;
   onRequestReset: () => void;
   signingOut?: boolean;
   onSignOut: () => void;
@@ -335,6 +337,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = memo(({
   onOpenAvatarEditor,
   onOpenWhatsNew,
   onOpenErrorLog,
+  onOpenLegalDoc,
   onRequestReset,
   signingOut = false,
   onSignOut,
@@ -619,6 +622,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = memo(({
               >
                 View Changelog
               </button>
+              {onOpenLegalDoc && (
+                <div className="settings-legal-links">
+                  <button type="button" className="legal-inline-link" onClick={() => onOpenLegalDoc('privacy')}>
+                    Privacy Policy
+                  </button>
+                  <button type="button" className="legal-inline-link" onClick={() => onOpenLegalDoc('terms')}>
+                    Terms of Service
+                  </button>
+                  <button
+                    type="button"
+                    className="legal-inline-link"
+                    onClick={() => onOpenLegalDoc('advertising-disclosure')}
+                  >
+                    Advertising Disclosure
+                  </button>
+                  <button type="button" className="legal-inline-link" onClick={() => onOpenLegalDoc('contact')}>
+                    Contact
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         )}

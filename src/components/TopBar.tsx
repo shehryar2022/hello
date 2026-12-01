@@ -432,6 +432,23 @@ export const NavBar = React.memo<NavBarProps>(({
               <button
                 type="button"
                 role="menuitem"
+                className={`nav-more-item${activeTab === 'ads' ? ' on' : ''}`}
+                data-testid="nav-ads-mobile"
+                onClick={() => {
+                  onSelectTab('ads');
+                  setMoreOpen(false);
+                }}
+              >
+                <span className="nav-ic"><TabIcon tab="ads" size={18} /></span>
+                <span className="nav-more-text">
+                  <b>Ads</b>
+                  <small>Rewarded ads &amp; perks</small>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
                 className={`nav-more-item${activeTab === 'whatsnew' ? ' on' : ''}`}
                 onClick={() => {
                   onSelectTab('whatsnew');
@@ -571,6 +588,17 @@ export const NavBar = React.memo<NavBarProps>(({
             {unclaimedRewardsCount > 9 ? '9+' : unclaimedRewardsCount}
           </em>
         )}
+      </button>
+
+      <button
+        type="button"
+        className={activeTab === 'ads' ? 'on' : ''}
+        data-t="ads"
+        data-testid="nav-ads-desktop"
+        onClick={() => onSelectTab('ads')}
+      >
+        <span className="nav-ic"><TabIcon tab="ads" size={17} /></span>
+        <span className="nav-lbl">Ads</span>
       </button>
 
       <button

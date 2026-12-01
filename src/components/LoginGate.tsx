@@ -3,6 +3,7 @@ import loginCityHero from '../assets/images/login_city_island_1795980594480.jpg'
 import { COUNTRIES } from '../game/constants';
 import type { CountryTuple } from '../game/types';
 import { Cloud, CountryFlag, Gift, Landmark, TrendingUp, Zap } from './GameIcons';
+import type { LegalDocId } from './legal/LegalPages';
 
 interface LoginGateProps {
   selectedCountry: CountryTuple;
@@ -10,6 +11,7 @@ interface LoginGateProps {
   onGoogleLogin: () => Promise<void>;
   onEmailAuth: (email: string, password: string, register: boolean) => Promise<void>;
   onPlayOffline: () => void;
+  onOpenLegalDoc?: (docId: LegalDocId) => void;
   authMsg: string;
 }
 
@@ -40,6 +42,7 @@ export const LoginGate: React.FC<LoginGateProps> = React.memo(({
   onGoogleLogin,
   onEmailAuth,
   onPlayOffline,
+  onOpenLegalDoc,
   authMsg,
 }) => {
   const [email, setEmail] = useState('');
@@ -140,6 +143,26 @@ export const LoginGate: React.FC<LoginGateProps> = React.memo(({
             <span>Play offline (no leaderboard, no gifting)</span>
           </button>
           {authMsg && <small className={isBusyMsg ? 'dim' : 'bad'}>{authMsg}</small>}
+          {onOpenLegalDoc && (
+            <div className="gate-legal-links" aria-label="Legal and advertising disclosures">
+              <button type="button" className="legal-inline-link" onClick={() => onOpenLegalDoc('privacy')}>
+                Privacy Policy
+              </button>
+              <button type="button" className="legal-inline-link" onClick={() => onOpenLegalDoc('terms')}>
+                Terms
+              </button>
+              <button
+                type="button"
+                className="legal-inline-link"
+                onClick={() => onOpenLegalDoc('advertising-disclosure')}
+              >
+                Advertising Disclosure
+              </button>
+              <button type="button" className="legal-inline-link" onClick={() => onOpenLegalDoc('contact')}>
+                Contact
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </div>

@@ -1,8 +1,11 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
+import { ensureAdSenseInitialized } from './ads/adsenseLoader.ts';
 import App from './App.tsx';
 import { recordAppError } from './firebase/errorLog.ts';
 import './index.css';
+
+ensureAdSenseInitialized();
 
 interface BoundaryState {
   hasError: boolean;

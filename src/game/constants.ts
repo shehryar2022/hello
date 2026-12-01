@@ -2359,6 +2359,7 @@ export const TAB_META: Record<
   stickers: { emoji: '✨', label: 'Stickers', subtitle: 'Collect, fuse, crates & prestige' },
   trade: { emoji: '🎁', label: 'Gifts', subtitle: 'Send and receive treasury gifts' },
   quest: { emoji: '🎯', label: 'Rewards', subtitle: 'Daily check-ins, missions & milestones' },
+  ads: { emoji: '📺', label: 'Ads', subtitle: 'Verified rewarded ads & milestone perks' },
   shop: { emoji: '💎', label: 'Diamond Store', subtitle: 'Diamonds, Buddy Coin Plans, Queue Slots & Cosmetics' },
   whatsnew: { emoji: '📣', label: "What's New", subtitle: 'Release notes, new features & update history' },
 };

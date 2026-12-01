@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Readable } from 'node:stream';
+import adsActionHandler from '../api/ads/[action]';
 import economyActionHandler from '../api/economy/[action]';
 import avatarUpsertHandler from '../api/profile/avatar';
 import avatarGetHandler from '../api/profile/avatar/[uid]';
@@ -86,6 +87,7 @@ test('Vercel Hobby Serverless Function count is <= 12 and matches consolidated /
     .sort();
 
   const expectedFiles = [
+    'api/ads/[action].ts',
     'api/economy/[action].ts',
     'api/profile/avatar.ts',
     'api/profile/avatar/[uid].ts',
@@ -285,12 +287,82 @@ test('/api/updates/* handles status GET/OPTIONS, deploy-webhook auth/405, and un
   assert.equal(JSON.parse(missingAction.out.body).code, 'API_NOT_FOUND');
 });
 
-test('vercel.json excludes /api routes and /sw-push.js from SPA fallback rewrite', () => {
+test('/api/ads/* handles status, ads-txt, fail-closed verify, auth checks, and unknown action 404', async () => {
+  const pre = createMockReqRes({
+    method: 'OPTIONS',
+    url: '/api/ads/status',
+    query: { action: 'status' },
+    headers: { origin: 'https://countryeconomysimulator.vercel.app' },
+  });
+  await adsActionHandler(pre.req, pre.res);
+  assert.equal(pre.out.statusCode, 204);
+
+  const statusCall = createMockReqRes({
+    method: 'GET',
+    url: '/api/ads/status',
+    query: { action: 'status' },
+  });
+  await adsActionHandler(statusCall.req, statusCall.res);
+  assert.equal(statusCall.out.statusCode, 200);
+  const statusJson = JSON.parse(statusCall.out.body) as {
+    ok: boolean;
+    freePlanOnly: boolean;
+    dailyLimit: number;
+    rewardVerificationOperational: boolean;
+  };
+  assert.equal(statusJson.ok, true);
+  assert.equal(statusJson.freePlanOnly, true);
+  assert.equal(statusJson.dailyLimit, 15);
+  assert.equal(statusJson.rewardVerificationOperational, false);
+
+  const unauthProg = createMockReqRes({
+    method: 'GET',
+    url: '/api/ads/progress',
+    query: { action: 'progress' },
+  });
+  await adsActionHandler(unauthProg.req, unauthProg.res);
+  assert.equal(unauthProg.out.statusCode, 401);
+
+  const unauthClaim = createMockReqRes({
+    method: 'POST',
+    url: '/api/ads/claim-milestone',
+    query: { action: 'claim-milestone' },
+    body: { milestoneId: 'buddy_5' },
+  });
+  await adsActionHandler(unauthClaim.req, unauthClaim.res);
+  assert.equal(unauthClaim.out.statusCode, 401);
+
+  const verifyFailClosed = createMockReqRes({
+    method: 'POST',
+    url: '/api/ads/verify',
+    query: { action: 'verify' },
+    body: { event: 'rewardedSlotGranted' },
+  });
+  await adsActionHandler(verifyFailClosed.req, verifyFailClosed.res);
+  assert.equal(verifyFailClosed.out.statusCode, 503);
+  assert.equal(JSON.parse(verifyFailClosed.out.body).code, 'VERIFICATION_UNAVAILABLE');
+
+  const missingAction = createMockReqRes({
+    method: 'GET',
+    url: '/api/ads/unknown-route',
+    query: { action: 'unknown-route' },
+  });
+  await adsActionHandler(missingAction.req, missingAction.res);
+  assert.equal(missingAction.out.statusCode, 404);
+  assert.equal(JSON.parse(missingAction.out.body).code, 'API_NOT_FOUND');
+});
+
+test('vercel.json excludes /api routes, /ads.txt, and /sw-push.js from SPA fallback rewrite', () => {
   const vercelCfg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'vercel.json'), 'utf8')) as {
     rewrites?: Array<{ source?: string; destination?: string }>;
   };
+  const adsTxtExists = fs.existsSync(path.resolve(process.cwd(), 'public/ads.txt'));
+  assert.equal(adsTxtExists, true, 'public/ads.txt must exist for static serving');
+  const adsRewrite = vercelCfg.rewrites?.find((r) => r.source === '/ads.txt');
+  assert.equal(adsRewrite, undefined, '/ads.txt must be served directly as a static file without rewrite override');
   const spaRewrite = vercelCfg.rewrites?.find((r) => r.destination === '/index.html');
   assert.ok(spaRewrite?.source, 'vercel.json must configure SPA fallback rewrite');
   assert.match(spaRewrite.source, /\?!api/, 'vercel.json rewrite must exclude /api routes');
+  assert.match(spaRewrite.source, /ads\\\.txt/, 'vercel.json rewrite must exclude /ads.txt');
   assert.match(spaRewrite.source, /sw-push\\\.js/, 'vercel.json rewrite must exclude /sw-push.js');
 });

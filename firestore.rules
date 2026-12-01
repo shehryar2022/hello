@@ -627,7 +627,7 @@ service cloud.firestore {
         && data.keys().hasOnly(['txId', 'uid', 'kind', 'targetId', 'cashDelta', 'gemsDelta', 'nextCash', 'nextGems', 'walletRev', 'meta', 'createdAt'])
         && isValidId(data.txId)
         && isValidId(data.uid)
-        && data.kind in ['promote_rank', 'cosmetic_item', 'cosmetic_bundle', 'reward_claim', 'subscription', 'queue_subscription', 'booster', 'sticker_crate', 'sticker_unlock']
+        && data.kind in ['promote_rank', 'cosmetic_item', 'cosmetic_bundle', 'reward_claim', 'subscription', 'queue_subscription', 'booster', 'sticker_crate', 'sticker_unlock', 'ad_milestone']
         && data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 96
         && data.cashDelta is number && data.cashDelta >= -10000000000000 && data.cashDelta <= 10000000000000
         && data.gemsDelta is number && data.gemsDelta >= -1000000000 && data.gemsDelta <= 1000000000
@@ -965,6 +965,32 @@ service cloud.firestore {
           && existsAfter(/databases/$(database)/documents/players/$(uid)/private/wallet)
           && getAfter(/databases/$(database)/documents/players/$(uid)/private/wallet).data.lastBuddyClaimDay == dayKey;
         allow update, delete: if false;
+      }
+
+      match /private/adProgress {
+        allow get: if isOwner(uid) && isValidId(uid);
+        allow list, write: if false;
+      }
+
+      match /adDaily/{dayKey} {
+        allow get: if isOwner(uid) && isValidId(uid) && dayKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+        allow list, write: if false;
+      }
+
+      match /adSessions/{sessionId} {
+        allow get: if isOwner(uid) && isValidId(uid) && isValidId(sessionId);
+        allow list, write: if false;
+      }
+
+      match /adEvents/{eventId} {
+        allow get: if isOwner(uid) && isValidId(uid) && isValidId(eventId);
+        allow list, write: if false;
+      }
+
+      match /adClaims/{claimId} {
+        allow get: if isOwner(uid) && isValidId(uid) && claimId in ['buddy_5', 'diamonds_8', 'weekly_sub_15'];
+        allow list: if isOwner(uid) && request.query.limit <= 10;
+        allow write: if false;
       }
     }
 
