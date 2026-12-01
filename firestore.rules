@@ -51,6 +51,28 @@ service cloud.firestore {
       );
     }
 
+    function isValidAvatarVer(v) {
+      return v is number && v >= 0 && v <= 10000000000000;
+    }
+
+    function isValidAvatarDataUrl(v) {
+      return v is string
+        && v.size() >= 24
+        && v.size() <= 100000
+        && v.matches('^data:image/(webp|jpeg);base64,[A-Za-z0-9+/=]+$');
+    }
+
+    function isValidAvatarDoc(data) {
+      return data.keys().hasAll(['uid', 'dataUrl', 'mimeType', 'bytes', 'ver', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'dataUrl', 'mimeType', 'bytes', 'ver', 'updatedAt'])
+        && isValidId(data.uid)
+        && isValidAvatarDataUrl(data.dataUrl)
+        && data.mimeType in ['image/webp', 'image/jpeg']
+        && data.bytes is number && data.bytes >= 1 && data.bytes <= 102400
+        && data.ver is number && data.ver >= 1 && data.ver <= 10000000000000
+        && data.updatedAt is timestamp;
+    }
+
     function karachiDayFromTs(ts) {
       return string(ts.year())
         + '-'
@@ -97,7 +119,7 @@ service cloud.firestore {
           'username', 'usernameLower', 'countryCode', 'countryName',
           'gdp', 'cash', 'gems', 'level', 'rank', 'lastSeen', 'stats', 'createdAt',
           'subTier', 'subExp', 'cosFrame', 'cosNameFx', 'cosBadge', 'cosAnim', 'cosLbAnim', 'eqStk',
-          'natDev', 'pop', 'techCount', 'megaCount', 'tradeScore', 'stability', 'avatarUrl'
+          'natDev', 'pop', 'techCount', 'megaCount', 'tradeScore', 'stability', 'avatarUrl', 'avatarVer'
         ])
         && data.username is string && data.username.size() >= 3 && data.username.size() <= 16
         && data.username.matches('^[A-Za-z0-9_]{3,16}$')
@@ -129,6 +151,7 @@ service cloud.firestore {
         && (!('tradeScore' in data) || (data.tradeScore is number && data.tradeScore >= 0 && data.tradeScore <= 100000000000000))
         && (!('stability' in data) || (data.stability is number && data.stability >= 0 && data.stability <= 100))
         && (!('avatarUrl' in data) || isValidAvatarUrl(data.avatarUrl))
+        && (!('avatarVer' in data) || isValidAvatarVer(data.avatarVer))
         && isValidPlayerStats(data.stats);
     }
 
@@ -606,6 +629,17 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    match /avatars/{uid} {
+      allow get: if isSignedIn() && isValidId(uid);
+      allow list: if false;
+      allow create, update: if isOwner(uid)
+        && isValidId(uid)
+        && isValidAvatarDoc(incoming())
+        && incoming().uid == uid
+        && incoming().updatedAt == request.time;
+      allow delete: if isOwner(uid) && isValidId(uid);
+    }
+
     match /players/{uid} {
       allow get: if isSignedIn() && isValidId(uid);
       allow list: if isSignedIn() && request.query.limit <= 100;
@@ -632,6 +666,16 @@ service cloud.firestore {
             && isValidAvatarUrl(incoming().avatarUrl)
           )
           || (
+            affectedOnly(['avatarUrl', 'avatarVer'])
+            && (!('avatarUrl' in incoming()) || isValidAvatarUrl(incoming().avatarUrl))
+            && (!('avatarVer' in incoming()) || isValidAvatarVer(incoming().avatarVer))
+          )
+          || (
+            affectedOnly(['avatarVer'])
+            && 'avatarVer' in incoming()
+            && isValidAvatarVer(incoming().avatarVer)
+          )
+          || (
             incoming().lastSeen == request.time
             && (
               affectedOnly(['lastSeen'])
@@ -641,11 +685,16 @@ service cloud.firestore {
                 && isValidAvatarUrl(incoming().avatarUrl)
               )
               || (
-                affectedOnly(['gdp', 'cash', 'gems', 'level', 'rank', 'lastSeen', 'stats', 'subTier', 'subExp', 'cosFrame', 'cosNameFx', 'cosBadge', 'cosAnim', 'cosLbAnim', 'eqStk', 'avatarUrl'])
+                affectedOnly(['avatarUrl', 'avatarVer', 'lastSeen'])
+                && (!('avatarUrl' in incoming()) || isValidAvatarUrl(incoming().avatarUrl))
+                && (!('avatarVer' in incoming()) || isValidAvatarVer(incoming().avatarVer))
+              )
+              || (
+                affectedOnly(['gdp', 'cash', 'gems', 'level', 'rank', 'lastSeen', 'stats', 'subTier', 'subExp', 'cosFrame', 'cosNameFx', 'cosBadge', 'cosAnim', 'cosLbAnim', 'eqStk', 'avatarUrl', 'avatarVer'])
                 && isValidPlayerProfile(incoming())
               )
               || (
-                affectedOnly(['gdp', 'cash', 'gems', 'level', 'rank', 'lastSeen', 'stats', 'subTier', 'subExp', 'cosFrame', 'cosNameFx', 'cosBadge', 'cosAnim', 'cosLbAnim', 'eqStk', 'avatarUrl', 'natDev', 'pop', 'techCount', 'megaCount', 'tradeScore', 'stability'])
+                affectedOnly(['gdp', 'cash', 'gems', 'level', 'rank', 'lastSeen', 'stats', 'subTier', 'subExp', 'cosFrame', 'cosNameFx', 'cosBadge', 'cosAnim', 'cosLbAnim', 'eqStk', 'avatarUrl', 'avatarVer', 'natDev', 'pop', 'techCount', 'megaCount', 'tradeScore', 'stability'])
                 && (!incoming().diff(existing()).affectedKeys().hasAny(['gdp']) || (incoming().gdp is number && incoming().gdp >= 0 && incoming().gdp <= 10000000000000))
                 && (!incoming().diff(existing()).affectedKeys().hasAny(['cash']) || (incoming().cash is number && incoming().cash >= 0 && incoming().cash <= 10000000000000))
                 && (!incoming().diff(existing()).affectedKeys().hasAny(['gems']) || (incoming().gems is number && incoming().gems >= 0 && incoming().gems <= 1000000000))
@@ -660,6 +709,7 @@ service cloud.firestore {
                 && (!incoming().diff(existing()).affectedKeys().hasAny(['cosLbAnim']) || (incoming().cosLbAnim is string && incoming().cosLbAnim.matches('^[a-z0-9_]{0,36}$')))
                 && (!incoming().diff(existing()).affectedKeys().hasAny(['eqStk']) || (incoming().eqStk is string && incoming().eqStk.matches('^[a-z0-9_]{0,36}$')))
                 && (!incoming().diff(existing()).affectedKeys().hasAny(['avatarUrl']) || isValidAvatarUrl(incoming().avatarUrl))
+                && (!incoming().diff(existing()).affectedKeys().hasAny(['avatarVer']) || isValidAvatarVer(incoming().avatarVer))
                 && (!incoming().diff(existing()).affectedKeys().hasAny(['natDev']) || (incoming().natDev is number && incoming().natDev >= 0 && incoming().natDev <= 1000000))
                 && (!incoming().diff(existing()).affectedKeys().hasAny(['pop']) || (incoming().pop is number && incoming().pop >= 0 && incoming().pop <= 1000000))
                 && (!incoming().diff(existing()).affectedKeys().hasAny(['techCount']) || (incoming().techCount is number && incoming().techCount >= 0 && incoming().techCount <= 1000))

@@ -15,6 +15,7 @@ export interface CroppedAvatarPayload {
   blob: Blob;
   contentType: string;
   ext: 'webp' | 'jpeg';
+  bytes: number;
 }
 
 export type AvatarUploadStage = 'idle' | 'uploading' | 'saving' | 'removing' | 'success';
@@ -504,10 +505,10 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
               <div className="avatar-upload-status-row">
                 <span>
                   {attemptInfo && attemptInfo.attempt > 1
-                    ? `Retrying upload (${attemptInfo.attempt}/${attemptInfo.maxAttempts})…`
-                    : 'Uploading photo…'}
+                    ? `Retrying save (${attemptInfo.attempt}/${attemptInfo.maxAttempts})…`
+                    : 'Optimizing WebP photo…'}
                 </span>
-                <b>{uploadPct !== null ? `${uploadPct}%` : 'Preparing…'}</b>
+                <b>{uploadPct !== null ? `${uploadPct}%` : 'Compressing…'}</b>
               </div>
               <div className="avatar-upload-track">
                 {uploadPct !== null ? (
@@ -522,7 +523,7 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
           {(stage === 'saving' || stage === 'removing') && (
             <div className="avatar-upload-status" data-testid="avatar-saving-status" aria-live="polite">
               <div className="avatar-upload-status-row">
-                <span>{stage === 'removing' ? 'Removing profile photo…' : 'Saving to profile…'}</span>
+                <span>{stage === 'removing' ? 'Removing profile photo…' : 'Saving photo…'}</span>
                 <span className="avatar-stage-pill">Step {stage === 'saving' ? '2/2' : '1/1'}</span>
               </div>
               <div className="avatar-upload-track">
@@ -566,7 +567,7 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
               disabled={cancelDisabled}
               onClick={handleCancelOrClose}
             >
-              {stage === 'success' ? 'Done' : stage === 'uploading' ? 'Cancel Upload' : 'Cancel'}
+              {stage === 'success' ? 'Done' : stage === 'uploading' ? 'Cancel' : 'Cancel'}
             </button>
             <button
               type="button"
@@ -576,11 +577,11 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
               onClick={() => void handleSave()}
             >
               {stage === 'uploading'
-                ? 'Uploading…'
+                ? 'Compressing…'
                 : stage === 'saving'
                   ? 'Saving…'
                   : error
-                    ? 'Retry Upload'
+                    ? 'Retry Save'
                     : 'Save Photo'}
             </button>
           </div>

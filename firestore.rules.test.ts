@@ -18,6 +18,7 @@ test('firestore.rules begins with rules_version 2 and global default-deny catch-
 test('firestore.rules covers every collection declared in firebase-blueprint.json', () => {
   const expectedMatchers = [
     'match /usernames/{usernameLower}',
+    'match /avatars/{uid}',
     'match /players/{uid}',
     'match /private/wallet',
     'match /private/session',
@@ -51,6 +52,7 @@ test('Dirty Dozen security invariants are enforced in firestore.rules', () => {
   // 1. Shadow field & schema validation helpers exist on all writeable entities
   for (const helper of [
     'isValidUsernameDoc',
+    'isValidAvatarDoc',
     'isValidPlayerProfile',
     'isValidWallet',
     'isValidSession',
@@ -105,7 +107,7 @@ test('Dirty Dozen security invariants are enforced in firestore.rules', () => {
   // 8. Legacy player updates, heartbeat-only updates, and atomic project completion/failure
   assert.match(rules, /'createdAt' in incoming\(\)/);
   assert.match(rules, /affectedOnly\(\['lastSeen'\]\)/);
-  assert.match(rules, /affectedOnly\(\['gdp', 'cash', 'gems', 'level', 'rank', 'lastSeen', 'stats', 'subTier', 'subExp', 'cosFrame', 'cosNameFx', 'cosBadge', 'cosAnim', 'cosLbAnim', 'eqStk', 'avatarUrl'\]\)/);
+  assert.match(rules, /affectedOnly\(\['gdp', 'cash', 'gems', 'level', 'rank', 'lastSeen', 'stats', 'subTier', 'subExp', 'cosFrame', 'cosNameFx', 'cosBadge', 'cosAnim', 'cosLbAnim', 'eqStk', 'avatarUrl', 'avatarVer'\]\)/);
   assert.match(rules, /affectedOnly\(\['progressMs', 'lastTickAt', 'status', 'resolvedAt'\]\)[\s\S]*incoming\(\)\.status in \['done', 'failed'\]/);
   assert.match(rules, /\(!\('rev' in existing\(\)\) \|\| !\(existing\(\)\.rev is number\) \|\| incoming\(\)\.rev >= existing\(\)\.rev\)/);
 
@@ -153,7 +155,7 @@ test('Dirty Dozen security invariants are enforced in firestore.rules', () => {
   assert.match(rules, /data\.save\.set is map\s+&&\s+data\.save\.set\.size\(\) <= 10/);
   assert.match(rules, /!existing\(\)\.keys\(\)\.hasOnly\(\['sid', 't'\]\)/);
   assert.match(rules, /\^' \+ request\.auth\.uid \+ '_\[A-Za-z0-9_\\\\-\]\+\$/);
-  assert.match(rules, /affectedOnly\(\['gdp', 'cash', 'gems', 'level', 'rank', 'lastSeen', 'stats', 'subTier', 'subExp', 'cosFrame', 'cosNameFx', 'cosBadge', 'cosAnim', 'cosLbAnim', 'eqStk', 'avatarUrl'\]\)[\s\S]*isValidPlayerProfile\(incoming\(\)\)/);
+  assert.match(rules, /affectedOnly\(\['gdp', 'cash', 'gems', 'level', 'rank', 'lastSeen', 'stats', 'subTier', 'subExp', 'cosFrame', 'cosNameFx', 'cosBadge', 'cosAnim', 'cosLbAnim', 'eqStk', 'avatarUrl', 'avatarVer'\]\)[\s\S]*isValidPlayerProfile\(incoming\(\)\)/);
   assert.match(rules, /affectedOnly\(\['read'\]\)[\s\S]*existing\(\)\.read is bool[\s\S]*incoming\(\)\.read == true/);
 
   // 10. Strict nested key whitelists on save, gx, gx.exp, set, activeFx, sub, subPromo; no fragile `is int` checks on JS numbers
@@ -429,7 +431,7 @@ function isValidPlayerProfile(data: unknown): boolean {
   ];
   const allowed = [
     ...req, 'createdAt', 'subTier', 'subExp', 'cosFrame', 'cosNameFx', 'cosBadge',
-    'cosAnim', 'cosLbAnim', 'eqStk', 'avatarUrl', 'natDev', 'pop', 'techCount', 'megaCount', 'tradeScore', 'stability',
+    'cosAnim', 'cosLbAnim', 'eqStk', 'avatarUrl', 'avatarVer', 'natDev', 'pop', 'techCount', 'megaCount', 'tradeScore', 'stability',
   ];
   if (!hasAll(data, req) || !hasOnly(data, allowed)) return false;
   if (typeof data.username !== 'string' || !/^[A-Za-z0-9_]{3,16}$/.test(data.username)) return false;
@@ -458,12 +460,49 @@ function isValidPlayerProfile(data: unknown): boolean {
     }
   }
   if ('avatarUrl' in data && !isValidAvatarUrl(data.avatarUrl)) return false;
+  if ('avatarVer' in data && !isValidAvatarVer(data.avatarVer)) return false;
   return isValidPlayerStats(data.stats);
 }
 
 const isValidAvatarUrl = (v: unknown): boolean =>
   typeof v === 'string' &&
   (v === '' || (v.length <= 1024 && /^https:\/\/[^\s"<>]+$/.test(v)));
+
+const isValidAvatarVer = (v: unknown): boolean =>
+  isNum(v) && v >= 0 && v <= 1e13;
+
+const isValidAvatarDataUrl = (v: unknown): boolean =>
+  typeof v === 'string' &&
+  v.length >= 24 &&
+  v.length <= 100000 &&
+  /^data:image\/(webp|jpeg);base64,[A-Za-z0-9+/=]+$/.test(v);
+
+function isValidAvatarDoc(data: unknown): boolean {
+  if (!isObjMap(data)) return false;
+  const req = ['uid', 'dataUrl', 'mimeType', 'bytes', 'ver', 'updatedAt'];
+  if (!hasAll(data, req) || !hasOnly(data, req)) return false;
+  if (!isValidId(data.uid)) return false;
+  if (!isValidAvatarDataUrl(data.dataUrl)) return false;
+  if (data.mimeType !== 'image/webp' && data.mimeType !== 'image/jpeg') return false;
+  if (!(isNum(data.bytes) && data.bytes >= 1 && data.bytes <= 102400)) return false;
+  if (!(isNum(data.ver) && data.ver >= 1 && data.ver <= 1e13)) return false;
+  if (!isNum(data.updatedAt)) return false;
+  return true;
+}
+
+function evalAvatarDocAccess(
+  op: 'get' | 'list' | 'create' | 'update' | 'delete',
+  req: ReqContext,
+  uid: string,
+  incoming?: unknown,
+): boolean {
+  if (op === 'list') return false;
+  if (op === 'get') return req.auth !== null && isValidId(uid);
+  if (op === 'delete') return isOwner(req.auth, uid) && isValidId(uid);
+  if (!isOwner(req.auth, uid) || !isValidId(uid) || !isValidAvatarDoc(incoming)) return false;
+  const d = incoming as Record<string, unknown>;
+  return d.uid === uid && d.updatedAt === req.time;
+}
 
 function evalPlayerUpdate(
   req: ReqContext,
@@ -483,6 +522,20 @@ function evalPlayerUpdate(
   ) {
     return true;
   }
+  if (
+    changed.every((k) => k === 'avatarUrl' || k === 'avatarVer') &&
+    (!('avatarUrl' in incoming) || isValidAvatarUrl(incoming.avatarUrl)) &&
+    (!('avatarVer' in incoming) || isValidAvatarVer(incoming.avatarVer))
+  ) {
+    return true;
+  }
+  if (
+    changed.every((k) => k === 'avatarVer') &&
+    'avatarVer' in incoming &&
+    isValidAvatarVer(incoming.avatarVer)
+  ) {
+    return true;
+  }
   if (incoming.lastSeen !== req.time) return false;
   if (changed.every((k) => k === 'lastSeen')) return true;
   if (
@@ -492,9 +545,16 @@ function evalPlayerUpdate(
   ) {
     return true;
   }
+  if (
+    changed.every((k) => k === 'avatarUrl' || k === 'avatarVer' || k === 'lastSeen') &&
+    (!('avatarUrl' in incoming) || isValidAvatarUrl(incoming.avatarUrl)) &&
+    (!('avatarVer' in incoming) || isValidAvatarVer(incoming.avatarVer))
+  ) {
+    return true;
+  }
   const baseAllowed = [
     'gdp', 'cash', 'gems', 'level', 'rank', 'lastSeen', 'stats', 'subTier', 'subExp',
-    'cosFrame', 'cosNameFx', 'cosBadge', 'cosAnim', 'cosLbAnim', 'eqStk', 'avatarUrl',
+    'cosFrame', 'cosNameFx', 'cosBadge', 'cosAnim', 'cosLbAnim', 'eqStk', 'avatarUrl', 'avatarVer',
   ];
   const extendedAllowed = [
     ...baseAllowed,
@@ -524,6 +584,7 @@ function evalPlayerUpdate(
     checkChanged('cosLbAnim', (v) => typeof v === 'string' && /^[a-z0-9_]{0,36}$/.test(v)) &&
     checkChanged('eqStk', (v) => typeof v === 'string' && /^[a-z0-9_]{0,36}$/.test(v)) &&
     checkChanged('avatarUrl', (v) => isValidAvatarUrl(v)) &&
+    checkChanged('avatarVer', (v) => isValidAvatarVer(v)) &&
     checkChanged('stats', (v) => isValidPlayerStats(v))
   );
 }
@@ -1558,9 +1619,13 @@ test('Avatar-only Firestore updates allow HTTPS Storage URLs and clearing for Go
 
   // Avatar-only rule exists in firestore.rules outside lastSeen requirement
   assert.match(rules, /affectedOnly\(\['avatarUrl'\]\)\s*&&\s*'avatarUrl'\s+in\s+incoming\(\)\s*&&\s*isValidAvatarUrl\(incoming\(\)\.avatarUrl\)/);
+  assert.match(rules, /affectedOnly\(\['avatarUrl', 'avatarVer'\]\)/);
 
-  // Base64 placeholders, /api/ fallbacks, insecure http://, and >1024-char URLs are rejected
-  assert.doesNotMatch(rules, /data:image\//);
+  // Base64 placeholders, /api/ fallbacks, insecure http://, and >1024-char URLs are rejected on players/{uid}.avatarUrl
+  assert.doesNotMatch(
+    rules.slice(rules.indexOf('function isValidAvatarUrl'), rules.indexOf('function isValidAvatarDataUrl')),
+    /data:image\//,
+  );
   for (const badUrl of [
     'data:image/webp;base64,AAAA',
     '/api/profile/avatar/user1',
@@ -1579,6 +1644,26 @@ test('Avatar-only Firestore updates allow HTTPS Storage URLs and clearing for Go
     );
   }
 
+  // Dedicated /avatars/{uid} + players/{uid}.avatarVer saves work without modifying cash/gems/gdp
+  assert.equal(
+    evalPlayerUpdate(
+      { auth: { uid: uidEmail, emailVerified: false }, time: now },
+      uidEmail,
+      { ...baseProfile, avatarUrl: '', avatarVer: now },
+      baseProfile,
+    ),
+    true,
+  );
+  assert.equal(
+    evalPlayerUpdate(
+      { auth: { uid: uidEmail, emailVerified: false }, time: now },
+      uidEmail,
+      { ...baseProfile, avatarVer: -1 },
+      baseProfile,
+    ),
+    false,
+  );
+
   // Cross-user avatar hijack and unrelated economy/profile field tampering during avatar update blocked
   assert.equal(
     evalPlayerUpdate(
@@ -1595,6 +1680,8 @@ test('Avatar-only Firestore updates allow HTTPS Storage URLs and clearing for Go
     { ...baseProfile, avatarUrl: validCloudinaryUrl, gems: 50_000 },
     { ...baseProfile, avatarUrl: validCloudinaryUrl, gdp: 999_999_999 },
     { ...baseProfile, avatarUrl: validCloudinaryUrl, buddyCoins: 500 },
+    { ...baseProfile, avatarVer: now, cash: 999_999_999 },
+    { ...baseProfile, avatarVer: now, gems: 50_000 },
   ]) {
     assert.equal(
       evalPlayerUpdate(
@@ -1605,6 +1692,56 @@ test('Avatar-only Firestore updates allow HTTPS Storage URLs and clearing for Go
       ),
       false,
     );
+  }
+});
+
+test('Dedicated /avatars/{uid} enforces owner-only WebP/JPEG writes <= 100 KB and blocks scraping/tampering', () => {
+  const now = 1_796_300_000_000;
+  const aliceReq: ReqContext = { auth: { uid: 'alice_1', emailVerified: false }, time: now };
+  const bobReq: ReqContext = { auth: { uid: 'bob_2', emailVerified: true }, time: now };
+  const anonReq: ReqContext = { auth: null, time: now };
+
+  const validDoc = {
+    uid: 'alice_1',
+    dataUrl: `data:image/webp;base64,${'UklGR'.repeat(40)}`,
+    mimeType: 'image/webp',
+    bytes: 150,
+    ver: now,
+    updatedAt: now,
+  };
+
+  assert.equal(evalAvatarDocAccess('create', aliceReq, 'alice_1', validDoc), true);
+  assert.equal(evalAvatarDocAccess('update', aliceReq, 'alice_1', validDoc), true);
+  assert.equal(evalAvatarDocAccess('get', aliceReq, 'alice_1'), true);
+  assert.equal(evalAvatarDocAccess('get', bobReq, 'alice_1'), true);
+  assert.equal(evalAvatarDocAccess('delete', aliceReq, 'alice_1'), true);
+
+  // List scraping & anonymous reads rejected
+  assert.equal(evalAvatarDocAccess('list', aliceReq, 'alice_1'), false);
+  assert.equal(evalAvatarDocAccess('list', bobReq, 'alice_1'), false);
+  assert.equal(evalAvatarDocAccess('get', anonReq, 'alice_1'), false);
+
+  // Cross-user overwrite & delete rejected
+  assert.equal(evalAvatarDocAccess('create', bobReq, 'alice_1', validDoc), false);
+  assert.equal(evalAvatarDocAccess('update', bobReq, 'alice_1', validDoc), false);
+  assert.equal(evalAvatarDocAccess('delete', bobReq, 'alice_1'), false);
+  assert.equal(evalAvatarDocAccess('update', aliceReq, 'alice_1', { ...validDoc, uid: 'bob_2' }), false);
+
+  // Oversize (>100,000 chars or >102,400 bytes), wrong mime (svg/png), extra fields, and timestamp spoofing rejected
+  const invalidPayloads: unknown[] = [
+    { ...validDoc, dataUrl: `data:image/webp;base64,${'A'.repeat(100_000)}` },
+    { ...validDoc, bytes: 102_401 },
+    { ...validDoc, bytes: 0 },
+    { ...validDoc, dataUrl: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=' },
+    { ...validDoc, dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==' },
+    { ...validDoc, mimeType: 'image/svg+xml' },
+    { ...validDoc, mimeType: 'image/png' },
+    { ...validDoc, cash: 999999 },
+    { ...validDoc, updatedAt: now - 5000 },
+  ];
+  for (const bad of invalidPayloads) {
+    assert.equal(evalAvatarDocAccess('create', aliceReq, 'alice_1', bad), false);
+    assert.equal(evalAvatarDocAccess('update', aliceReq, 'alice_1', bad), false);
   }
 });
 

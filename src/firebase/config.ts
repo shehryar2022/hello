@@ -192,20 +192,14 @@ export function formatFirebaseError(err: unknown): string {
   if (/auth\/too-many-requests/i.test(combined)) {
     return 'Too many attempts — please wait a moment and try again.';
   }
-  if (/cloudinary\/canceled/i.test(combined)) {
-    return 'Photo upload cancelled.';
+  if (/avatar\/canceled/i.test(combined)) {
+    return 'Photo save cancelled.';
   }
-  if (/cloudinary\/unconfigured/i.test(combined)) {
-    return 'Cloudinary photo upload is not configured yet (set VITE_CLOUDINARY_CLOUD_NAME and VITE_CLOUDINARY_UPLOAD_PRESET).';
+  if (/avatar\/too-large/i.test(combined)) {
+    return 'Compressed photo exceeds 100 KB limit. Please pick a smaller image or zoom cleanly.';
   }
-  if (/cloudinary\/(stall-timeout|upload-timeout)/i.test(combined)) {
-    return 'Photo upload timed out — check your internet connection and tap Retry Upload.';
-  }
-  if (/cloudinary\/network-error/i.test(combined)) {
-    return 'Network error while uploading photo — check your connection and tap Retry Upload.';
-  }
-  if (/cloudinary\//i.test(combined) && raw) {
-    return raw;
+  if (/avatar\/invalid-format/i.test(combined)) {
+    return 'Unsupported image format. Please choose a JPG, PNG, or WEBP photo.';
   }
   if (/unavailable|network|offline/i.test(code + raw)) {
     return '📡 Network problem — check your connection.';

@@ -163,6 +163,7 @@ export const TopBar = React.memo<TopBarProps>(({
             username={displayName}
             countryCode={cc}
             avatarUrl={ownAvatarUrl !== undefined ? (ownAvatarUrl ?? '') : pubProfile?.avatarUrl}
+            avatarVer={pubProfile?.avatarVer}
             isAuthoritativeUrl={ownAvatarUrl !== undefined || pubProfile !== null}
             size={34}
             frameId={activeFrame}
@@ -193,6 +194,7 @@ export const TopBar = React.memo<TopBarProps>(({
     prev.pubProfile?.username !== next.pubProfile?.username ||
     prev.pubProfile?.id !== next.pubProfile?.id ||
     prev.pubProfile?.avatarUrl !== next.pubProfile?.avatarUrl ||
+    prev.pubProfile?.avatarVer !== next.pubProfile?.avatarVer ||
     prev.ownAvatarUrl !== next.ownAvatarUrl ||
     prev.rankPosition !== next.rankPosition ||
     prev.unreadNotifs !== next.unreadNotifs ||

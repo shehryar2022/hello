@@ -777,6 +777,7 @@ export interface PlayerProfile {
   megaCount?: number;
   stability?: number;
   avatarUrl?: string;
+  avatarVer?: number;
   stats: PlayerStats;
   createdAt?: unknown;
 }

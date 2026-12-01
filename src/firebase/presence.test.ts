@@ -151,3 +151,15 @@ test('4. mergeLeaderboardProfiles preserves cosmetic identity and eqStk and dete
   assert.equal(areLeaderboardListsEqual(prev, clearedStk), false);
 });
 
+test('5. mergeLeaderboardProfiles preserves avatarVer and detects avatarVer updates cleanly', () => {
+  const now = 1_000_000;
+  const prev = [makePlayer({ id: 'u1', gdp: 5000, avatarUrl: '', avatarVer: 1796200000100, seen: now - 1000 })];
+  const partial = [makePlayer({ id: 'u1', gdp: 5000, seen: now })];
+  const merged = mergeLeaderboardProfiles(prev, partial, 'u1', now);
+  assert.equal(merged[0].avatarVer, 1796200000100);
+  assert.equal(areLeaderboardListsEqual(prev, merged), true);
+
+  const updatedVer = [makePlayer({ id: 'u1', gdp: 5000, avatarUrl: '', avatarVer: 1796200000999, seen: now })];
+  assert.equal(areLeaderboardListsEqual(prev, updatedVer), false);
+});
+

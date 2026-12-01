@@ -82,7 +82,7 @@ define(['./workbox-a454db71'], (function (workbox) { 'use strict';
    */
   workbox.precacheAndRoute([{
     "url": "/index.html",
-    "revision": "0.pahpnml9r08"
+    "revision": "0.56v38tfnb4o"
   }], {});
   workbox.cleanupOutdatedCaches();
   workbox.registerRoute(new workbox.NavigationRoute(workbox.createHandlerBoundToURL("/index.html"), {
@@ -103,15 +103,6 @@ define(['./workbox-a454db71'], (function (workbox) { 'use strict';
     }), new workbox.ExpirationPlugin({
       maxEntries: 24,
       maxAgeSeconds: 7776000
-    })]
-  }), 'GET');
-  workbox.registerRoute(/^https:\/\/res\.cloudinary\.com\/.*/i, new workbox.StaleWhileRevalidate({
-    "cacheName": "cet-public-avatars",
-    plugins: [new workbox.CacheableResponsePlugin({
-      statuses: [0, 200]
-    }), new workbox.ExpirationPlugin({
-      maxEntries: 120,
-      maxAgeSeconds: 604800
     })]
   }), 'GET');
 

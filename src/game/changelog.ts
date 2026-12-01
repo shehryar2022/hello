@@ -59,7 +59,7 @@ export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
             id: 'v25-preserved-accounts',
             title: 'Full Account, Progress & Profile Photo Preservation',
             description:
-              'Installed apps share the exact same Firebase accounts, cloud saves, wallets, friends, Buddy Streaks, and Cloudinary profile photos with zero billing changes.',
+              'Installed apps share the exact same Firebase accounts, cloud saves, wallets, friends, Buddy Streaks, and Firestore WebP profile photos with zero billing changes.',
           },
         ],
       },

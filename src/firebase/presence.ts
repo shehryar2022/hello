@@ -71,6 +71,10 @@ function mergeProfileFields(prev: PlayerProfile | undefined, next: PlayerProfile
     cosLbAnim: resolveCos(next.cosLbAnim, prev.cosLbAnim),
     eqStk: resolveCos(next.eqStk, prev.eqStk),
     avatarUrl: typeof next.avatarUrl === 'string' ? next.avatarUrl : prev.avatarUrl,
+    avatarVer:
+      typeof next.avatarVer === 'number' && Number.isFinite(next.avatarVer)
+        ? next.avatarVer
+        : prev.avatarVer,
     seen: nextSeen > 0 ? nextSeen : prev.seen,
     stats: next.stats
       ? {
@@ -174,6 +178,7 @@ export function areLeaderboardListsEqual(a: PlayerProfile[], b: PlayerProfile[])
       (x.cosLbAnim || '') !== (y.cosLbAnim || '') ||
       (x.eqStk || '') !== (y.eqStk || '') ||
       (x.avatarUrl || '') !== (y.avatarUrl || '') ||
+      (x.avatarVer || 0) !== (y.avatarVer || 0) ||
       (x.stats?.buildings || 0) !== (y.stats?.buildings || 0) ||
       (x.stats?.completedTrades || 0) !== (y.stats?.completedTrades || 0)
     ) {

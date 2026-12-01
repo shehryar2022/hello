@@ -140,18 +140,6 @@ export default defineConfig(() => {
                 },
               },
             },
-            {
-              urlPattern: /^https:\/\/res\.cloudinary\.com\/.*/i,
-              handler: 'StaleWhileRevalidate',
-              options: {
-                cacheName: 'cet-public-avatars',
-                cacheableResponse: { statuses: [0, 200] },
-                expiration: {
-                  maxEntries: 120,
-                  maxAgeSeconds: 60 * 60 * 24 * 7,
-                },
-              },
-            },
           ],
         },
         devOptions: {

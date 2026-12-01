@@ -176,7 +176,7 @@ test('Online/offline player detection, leaderboard filtering, and heartbeat sche
   assert.equal(shouldRefreshPresenceQuery(500, 60_000, true), true);
 });
 
-test('Firebase Storage is completely removed from client runtime and Cloudinary public config is wired with readable errors', () => {
+test('Firebase Storage and Cloudinary are completely removed from client runtime and free Firestore avatar errors are readable', () => {
   assert.equal('storageBucket' in FIREBASE_CONFIG, false);
 
   const srcFiles = collectRuntimeFiles(path.resolve(process.cwd(), 'src'));
@@ -197,11 +197,21 @@ test('Firebase Storage is completely removed from client runtime and Cloudinary 
       false,
       `Found leftover firebasestorage.googleapis.com reference in ${filePath}`,
     );
+    assert.equal(
+      content.includes('VITE_CLOUDINARY'),
+      false,
+      `Found leftover VITE_CLOUDINARY reference in ${filePath}`,
+    );
+    assert.equal(
+      content.includes('res.cloudinary.com'),
+      false,
+      `Found leftover res.cloudinary.com reference in ${filePath}`,
+    );
   }
 
   const envExample = fs.readFileSync(path.resolve(process.cwd(), '.env.example'), 'utf8');
-  assert.match(envExample, /VITE_CLOUDINARY_CLOUD_NAME=/);
-  assert.match(envExample, /VITE_CLOUDINARY_UPLOAD_PRESET=/);
+  assert.equal(envExample.includes('VITE_CLOUDINARY_CLOUD_NAME'), false);
+  assert.equal(envExample.includes('VITE_CLOUDINARY_UPLOAD_PRESET'), false);
   assert.equal(envExample.includes('VITE_FIREBASE_STORAGE_BUCKET'), false);
 
   const firebaseJson = JSON.parse(
@@ -217,8 +227,7 @@ test('Firebase Storage is completely removed from client runtime and Cloudinary 
   ) as { projects?: { default?: string } };
   assert.equal(firebaserc.projects?.default, 'pakora-tab');
 
-  assert.match(formatFirebaseError({ code: 'cloudinary/unconfigured' }), /VITE_CLOUDINARY_CLOUD_NAME/);
-  assert.match(formatFirebaseError({ code: 'cloudinary/stall-timeout' }), /timed out/i);
-  assert.match(formatFirebaseError({ code: 'cloudinary/network-error' }), /Network error/i);
-  assert.match(formatFirebaseError({ code: 'cloudinary/canceled' }), /cancelled/i);
+  assert.match(formatFirebaseError({ code: 'avatar/too-large' }), /100 KB limit/i);
+  assert.match(formatFirebaseError({ code: 'avatar/invalid-format' }), /JPG, PNG, or WEBP/i);
+  assert.match(formatFirebaseError({ code: 'avatar/canceled' }), /cancelled/i);
 });

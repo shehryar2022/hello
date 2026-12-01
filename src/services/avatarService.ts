@@ -1,7 +1,8 @@
 export const ALLOWED_AVATAR_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const;
 export const MAX_AVATAR_FILE_BYTES = 5 * 1024 * 1024;
-export const MAX_AVATAR_DATA_URL_LENGTH = 110_000;
-export const AVATAR_OUTPUT_SIZE = 192;
+export const MAX_AVATAR_BYTES = 102_400; // 100 KiB raw binary ceiling
+export const MAX_AVATAR_DATA_URL_LENGTH = 100_000; // <= 100,000 chars (~74 KB binary) matching firestore.rules
+export const AVATAR_OUTPUT_SIZE = 256;
 export const MAX_NORMALIZED_AVATAR_DIM = 1600;
 
 export type ExifOrientation = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
@@ -423,6 +424,22 @@ export function validateAvatarFile(file: { type?: string; size?: number; name?: 
   return { ok: true };
 }
 
+export function getDataUrlByteLength(dataUrl: string): number {
+  const comma = dataUrl.indexOf(',');
+  if (comma < 0) return 0;
+  const b64 = dataUrl.slice(comma + 1).trim();
+  if (!b64) return 0;
+  let padding = 0;
+  if (b64.endsWith('==')) padding = 2;
+  else if (b64.endsWith('=')) padding = 1;
+  return Math.max(0, Math.floor((b64.length * 3) / 4) - padding);
+}
+
+export function getDataUrlMimeType(dataUrl: string): 'image/webp' | 'image/jpeg' | 'image/png' | null {
+  const m = /^data:(image\/(?:webp|jpeg|png));base64,/i.exec(dataUrl.trim());
+  return m ? (m[1].toLowerCase() as 'image/webp' | 'image/jpeg' | 'image/png') : null;
+}
+
 export function validateAvatarDataUrl(dataUrl: unknown): { ok: boolean; reason?: string } {
   if (typeof dataUrl !== 'string') {
     return { ok: false, reason: 'Invalid image payload.' };
@@ -431,10 +448,30 @@ export function validateAvatarDataUrl(dataUrl: unknown): { ok: boolean; reason?:
   if (!/^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(trimmed)) {
     return { ok: false, reason: 'Profile photo must be a valid encoded JPG, PNG, or WEBP image.' };
   }
-  if (trimmed.length > MAX_AVATAR_DATA_URL_LENGTH) {
-    return { ok: false, reason: 'Cropped photo is too large. Please zoom cleanly and try again.' };
+  if (trimmed.length > MAX_AVATAR_DATA_URL_LENGTH || getDataUrlByteLength(trimmed) > MAX_AVATAR_BYTES) {
+    return { ok: false, reason: 'Compressed photo is too large (> 100 KB). Please zoom cleanly and try again.' };
   }
   return { ok: true };
+}
+
+export function validateFirestoreAvatarDataUrl(dataUrl: unknown): {
+  ok: boolean;
+  reason?: string;
+  mimeType?: 'image/webp' | 'image/jpeg';
+  bytes?: number;
+} {
+  const baseCheck = validateAvatarDataUrl(dataUrl);
+  if (!baseCheck.ok) return baseCheck;
+  const trimmed = (dataUrl as string).trim();
+  const mime = getDataUrlMimeType(trimmed);
+  if (mime !== 'image/webp' && mime !== 'image/jpeg') {
+    return { ok: false, reason: 'Firestore avatars require compressed WEBP or JPEG format.' };
+  }
+  const bytes = getDataUrlByteLength(trimmed);
+  if (bytes <= 0 || bytes > MAX_AVATAR_BYTES) {
+    return { ok: false, reason: 'Compressed photo is outside the allowed 1 B – 100 KB size range.' };
+  }
+  return { ok: true, mimeType: mime, bytes };
 }
 
 export function clampCropTransform(crop: AvatarCropTransform): AvatarCropTransform {
@@ -495,122 +532,150 @@ export function renderCroppedAvatarDataUrl(
     return canvas;
   };
 
-  const primary = drawAtSize(size);
-  for (const [mime, q] of [
-    ['image/webp', 0.86],
-    ['image/jpeg', 0.84],
-    ['image/jpeg', 0.7],
-    ['image/jpeg', 0.54],
-  ] as const) {
-    const encoded = primary.toDataURL(mime, q);
-    if (encoded.startsWith(`data:${mime}`) && encoded.length <= MAX_AVATAR_DATA_URL_LENGTH) {
-      return encoded;
+  // Target <= 96,000 data URL chars (~72 KB binary) so Firestore document stays well under 100 KB max
+  const SAFE_TARGET_DATA_URL_LEN = Math.min(96_000, MAX_AVATAR_DATA_URL_LENGTH);
+  const candidateSizes = Array.from(
+    new Set([size, 224, 192, 160, 128].filter((s) => s > 0 && s <= Math.max(size, 128))),
+  );
+
+  // 1. Prefer WebP across progressively tighter quality & dimension steps
+  let webpSupported = false;
+  for (const dim of candidateSizes) {
+    const canvas = drawAtSize(dim);
+    for (const q of [0.86, 0.76, 0.66, 0.56, 0.46]) {
+      const encoded = canvas.toDataURL('image/webp', q);
+      if (!encoded.startsWith('data:image/webp')) {
+        webpSupported = false;
+        break;
+      }
+      webpSupported = true;
+      if (encoded.length <= SAFE_TARGET_DATA_URL_LEN && getDataUrlByteLength(encoded) <= MAX_AVATAR_BYTES) {
+        return encoded;
+      }
+    }
+    if (!webpSupported) break;
+  }
+
+  // 2. Fallback to JPEG only if Canvas WebP encoding is unavailable or ultra-dense
+  for (const dim of candidateSizes) {
+    const canvas = drawAtSize(dim);
+    for (const q of [0.82, 0.7, 0.58, 0.46]) {
+      const encoded = canvas.toDataURL('image/jpeg', q);
+      if (
+        encoded.startsWith('data:image/jpeg') &&
+        encoded.length <= SAFE_TARGET_DATA_URL_LEN &&
+        getDataUrlByteLength(encoded) <= MAX_AVATAR_BYTES
+      ) {
+        return encoded;
+      }
     }
   }
 
-  const compact = drawAtSize(Math.min(128, size));
-  const compactWebp = compact.toDataURL('image/webp', 0.72);
-  if (compactWebp.startsWith('data:image/webp') && compactWebp.length <= MAX_AVATAR_DATA_URL_LENGTH) {
-    return compactWebp;
+  const tiny = drawAtSize(96);
+  const tinyWebp = tiny.toDataURL('image/webp', 0.52);
+  if (tinyWebp.startsWith('data:image/webp') && tinyWebp.length <= MAX_AVATAR_DATA_URL_LENGTH) {
+    return tinyWebp;
   }
-  return compact.toDataURL('image/jpeg', 0.62);
+  return tiny.toDataURL('image/jpeg', 0.5);
 }
 
 export async function renderCroppedAvatarBlob(
   img: CanvasImageSource & { width: number; height: number },
   rawCrop: AvatarCropTransform,
-  size = 256,
-): Promise<{ blob: Blob; dataUrl: string; contentType: string; ext: 'webp' | 'jpeg' }> {
-  const dataUrl = renderCroppedAvatarDataUrl(img, rawCrop, Math.min(AVATAR_OUTPUT_SIZE, size));
-  const crop = clampCropTransform(rawCrop);
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Canvas 2D context unavailable');
-
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.clearRect(0, 0, size, size);
-  ctx.save();
-  ctx.beginPath();
-  ctx.arc(size / 2, size / 2, size / 2, 0, Math.PI * 2);
-  ctx.closePath();
-  ctx.clip();
-
-  const iw = Math.max(1, img.width || 1);
-  const ih = Math.max(1, img.height || 1);
-  const baseScale = Math.max(size / iw, size / ih);
-  const drawW = iw * baseScale * crop.zoom;
-  const drawH = ih * baseScale * crop.zoom;
-  const dx = (size - drawW) / 2 + crop.offsetX * (size * 0.48);
-  const dy = (size - drawH) / 2 + crop.offsetY * (size * 0.48);
-
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(img, dx, dy, drawW, drawH);
-  ctx.restore();
-
-  const tryToBlob = (type: 'image/webp' | 'image/jpeg', quality: number) =>
-    new Promise<Blob | null>((resolve) => {
-      canvas.toBlob((b) => resolve(b), type, quality);
-    });
-
-  const webpBlob = await tryToBlob('image/webp', 0.9);
-  if (webpBlob && webpBlob.type === 'image/webp' && webpBlob.size > 0) {
-    return { blob: webpBlob, dataUrl, contentType: 'image/webp', ext: 'webp' };
-  }
-  const jpgBlob = await tryToBlob('image/jpeg', 0.88);
-  if (jpgBlob && jpgBlob.size > 0) {
-    return { blob: jpgBlob, dataUrl, contentType: 'image/jpeg', ext: 'jpeg' };
-  }
-
-  // Deterministic fallback decoding dataUrl if canvas.toBlob is unavailable
+  size = AVATAR_OUTPUT_SIZE,
+): Promise<{
+  blob: Blob;
+  dataUrl: string;
+  contentType: 'image/webp' | 'image/jpeg';
+  ext: 'webp' | 'jpeg';
+  bytes: number;
+}> {
+  const dataUrl = renderCroppedAvatarDataUrl(img, rawCrop, size);
+  const mime = getDataUrlMimeType(dataUrl) === 'image/jpeg' ? 'image/jpeg' : 'image/webp';
   const b64 = dataUrl.split(',')[1] || '';
   const bin = atob(b64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
-  const fallbackMime = dataUrl.startsWith('data:image/webp') ? 'image/webp' : 'image/jpeg';
+  const byteArr = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) byteArr[i] = bin.charCodeAt(i);
+  const bytes = byteArr.byteLength;
   return {
-    blob: new Blob([bytes], { type: fallbackMime }),
+    blob: new Blob([byteArr], { type: mime }),
     dataUrl,
-    contentType: fallbackMime,
-    ext: fallbackMime === 'image/webp' ? 'webp' : 'jpeg',
+    contentType: mime,
+    ext: mime === 'image/webp' ? 'webp' : 'jpeg',
+    bytes,
   };
 }
 
-// ==================== PERSISTENCE (IndexedDB + Server API + Memory Cache) ====================
+// ==================== PERSISTENCE (IndexedDB + Firestore Bridge + Memory Cache) ====================
 
 const DB_NAME = 'cet_media_store';
 const STORE_NAME = 'avatars';
 const AVATAR_EVENT = 'cet-avatar-updated';
 
 const NULL_CACHE_TTL_MS = 15_000;
-const REMOTE_CACHE_TTL_MS = 60_000;
+const REMOTE_CACHE_TTL_MS = 300_000;
 
 type AvatarCacheSource = 'live' | 'hint';
 
 interface CacheEntry {
   value: string | null;
+  ver: number;
   cachedAt: number;
   source?: AvatarCacheSource;
+}
+
+interface StoredIdbAvatar {
+  dataUrl: string;
+  ver: number;
+  updatedAt: number;
+}
+
+export interface PlayerAvatarMeta {
+  url: string;
+  ver: number;
 }
 
 export interface LoadAvatarOptions {
   authoritative?: boolean;
   forceRefresh?: boolean;
+  avatarVer?: number;
 }
 
 interface AvatarCloudBridge {
   getAuthToken?: () => Promise<string | null>;
+  fetchCloudAvatar?: (uid: string) => Promise<{ url: string; ver: number } | null>;
   fetchCloudAvatarUrl?: (uid: string) => Promise<string | null>;
 }
 
 const memoryCache = new Map<string, CacheEntry>();
+const playerAvatarMeta = new Map<string, PlayerAvatarMeta>();
 const inflightLoads = new Map<string, Promise<string | null>>();
 let avatarCloudBridge: AvatarCloudBridge = {};
 
 export function registerAvatarCloudBridge(bridge: AvatarCloudBridge): void {
   avatarCloudBridge = { ...avatarCloudBridge, ...bridge };
+}
+
+export function syncPlayerAvatarMeta(
+  uid: string | null | undefined,
+  avatarUrl?: string | null,
+  avatarVer?: number | null,
+): void {
+  const key = normalizeUidKey(uid);
+  if (key === 'offline') return;
+  if (avatarUrl === undefined && avatarVer === undefined) return;
+  const prev = playerAvatarMeta.get(key) ?? { url: '', ver: 0 };
+  const nextUrl = avatarUrl !== undefined ? String(avatarUrl || '').trim() : prev.url;
+  const nextVer =
+    typeof avatarVer === 'number' && Number.isFinite(avatarVer) && avatarVer >= 0
+      ? Math.floor(avatarVer)
+      : prev.ver;
+  playerAvatarMeta.set(key, { url: nextUrl, ver: nextVer });
+}
+
+export function getKnownPlayerAvatarMeta(uid: string | null | undefined): PlayerAvatarMeta | null {
+  const key = normalizeUidKey(uid);
+  return playerAvatarMeta.get(key) ?? null;
 }
 
 export function getCachedPlayerAvatar(uid: string | null | undefined): string | null {
@@ -626,12 +691,13 @@ export function getCachedPlayerAvatarSource(uid: string | null | undefined): Ava
 
 export function invalidatePlayerAvatar(uid: string | null | undefined, clearDisk = true): void {
   const key = normalizeUidKey(uid);
-  memoryCache.set(key, { value: null, cachedAt: Date.now(), source: 'live' });
+  memoryCache.set(key, { value: null, ver: 0, cachedAt: Date.now(), source: 'live' });
+  playerAvatarMeta.set(key, { url: '', ver: 0 });
   if (clearDisk) {
-    void idbSetAvatar(key, null);
+    void idbSetAvatarRecord(key, null, 0);
   }
   if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent(AVATAR_EVENT, { detail: { uid: key, dataUrl: null } }));
+    window.dispatchEvent(new CustomEvent(AVATAR_EVENT, { detail: { uid: key, dataUrl: null, ver: 0 } }));
   }
 }
 
@@ -663,14 +729,30 @@ function openAvatarDb(): Promise<IDBDatabase> {
   });
 }
 
-async function idbGetAvatar(uidKey: string): Promise<string | null> {
+async function idbGetAvatarRecord(uidKey: string): Promise<StoredIdbAvatar | null> {
   try {
     const db = await openAvatarDb();
-    return await new Promise<string | null>((resolve) => {
+    return await new Promise<StoredIdbAvatar | null>((resolve) => {
       const tx = db.transaction(STORE_NAME, 'readonly');
       const store = tx.objectStore(STORE_NAME);
       const req = store.get(uidKey);
-      req.onsuccess = () => resolve(typeof req.result === 'string' ? req.result : null);
+      req.onsuccess = () => {
+        const res = req.result;
+        if (typeof res === 'string') {
+          resolve({ dataUrl: res, ver: 0, updatedAt: 0 });
+          return;
+        }
+        if (res && typeof res === 'object' && typeof (res as StoredIdbAvatar).dataUrl === 'string') {
+          const rec = res as StoredIdbAvatar;
+          resolve({
+            dataUrl: rec.dataUrl,
+            ver: Number.isFinite(rec.ver) ? rec.ver : 0,
+            updatedAt: Number.isFinite(rec.updatedAt) ? rec.updatedAt : 0,
+          });
+          return;
+        }
+        resolve(null);
+      };
       req.onerror = () => resolve(null);
     });
   } catch {
@@ -678,7 +760,7 @@ async function idbGetAvatar(uidKey: string): Promise<string | null> {
   }
 }
 
-async function idbSetAvatar(uidKey: string, dataUrl: string | null): Promise<void> {
+async function idbSetAvatarRecord(uidKey: string, dataUrl: string | null, ver = 0): Promise<void> {
   try {
     const db = await openAvatarDb();
     await new Promise<void>((resolve) => {
@@ -687,7 +769,12 @@ async function idbSetAvatar(uidKey: string, dataUrl: string | null): Promise<voi
       if (dataUrl === null) {
         store.delete(uidKey);
       } else {
-        store.put(dataUrl, uidKey);
+        const record: StoredIdbAvatar = {
+          dataUrl,
+          ver: Number.isFinite(ver) && ver > 0 ? Math.floor(ver) : 0,
+          updatedAt: Date.now(),
+        };
+        store.put(record, uidKey);
       }
       tx.oncomplete = () => resolve();
       tx.onerror = () => resolve();
@@ -697,11 +784,16 @@ async function idbSetAvatar(uidKey: string, dataUrl: string | null): Promise<voi
   }
 }
 
-export function emitAvatarChange(uidKey: string, dataUrl: string | null): void {
+export function emitAvatarChange(uidKey: string, dataUrl: string | null, ver = 0): void {
   const key = normalizeUidKey(uidKey);
-  memoryCache.set(key, { value: dataUrl, cachedAt: Date.now(), source: 'live' });
+  const safeVer = dataUrl && Number.isFinite(ver) && ver > 0 ? Math.floor(ver) : 0;
+  memoryCache.set(key, { value: dataUrl, ver: safeVer, cachedAt: Date.now(), source: 'live' });
+  if (key !== 'offline') {
+    const urlForMeta = dataUrl && dataUrl.startsWith('https://') ? dataUrl : '';
+    playerAvatarMeta.set(key, { url: urlForMeta, ver: safeVer });
+  }
   if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent(AVATAR_EVENT, { detail: { uid: key, dataUrl } }));
+    window.dispatchEvent(new CustomEvent(AVATAR_EVENT, { detail: { uid: key, dataUrl, ver: safeVer } }));
   }
 }
 
@@ -712,7 +804,7 @@ export function subscribeAvatarUpdates(
   const key = normalizeUidKey(uid);
   if (typeof window === 'undefined') return () => undefined;
   const handler = (ev: Event) => {
-    const custom = ev as CustomEvent<{ uid: string; dataUrl: string | null }>;
+    const custom = ev as CustomEvent<{ uid: string; dataUrl: string | null; ver?: number }>;
     if (custom.detail?.uid === key) {
       listener(custom.detail.dataUrl);
     }
@@ -730,25 +822,40 @@ export async function loadPlayerAvatar(
   const authoritative = options?.authoritative !== false;
   const forceRefresh = Boolean(options?.forceRefresh);
   const existingEntry = memoryCache.get(key);
+  const knownMeta = playerAvatarMeta.get(key);
+  const effectiveVer =
+    typeof options?.avatarVer === 'number' && Number.isFinite(options.avatarVer) && options.avatarVer >= 0
+      ? Math.floor(options.avatarVer)
+      : knownMeta?.ver ?? 0;
 
-  if (knownAvatarUrl === '') {
+  if (authoritative && key !== 'offline' && (knownAvatarUrl !== undefined || options?.avatarVer !== undefined)) {
+    syncPlayerAvatarMeta(key, knownAvatarUrl, options?.avatarVer);
+  }
+
+  const isKnownCleared = knownAvatarUrl === '';
+
+  // Explicitly cleared avatar (only when neither avatarUrl nor avatarVer > 0 is active)
+  if (isKnownCleared && effectiveVer <= 0) {
     if (!authoritative && existingEntry?.source === 'live') {
       return existingEntry.value ?? null;
     }
     const prev = existingEntry?.value ?? null;
     memoryCache.set(key, {
       value: null,
+      ver: 0,
       cachedAt: Date.now(),
       source: authoritative ? 'live' : 'hint',
     });
     if (authoritative && key !== 'offline') {
-      void idbSetAvatar(key, null);
+      void idbSetAvatarRecord(key, null, 0);
     }
     if (authoritative && prev !== null && typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent(AVATAR_EVENT, { detail: { uid: key, dataUrl: null } }));
+      window.dispatchEvent(new CustomEvent(AVATAR_EVENT, { detail: { uid: key, dataUrl: null, ver: 0 } }));
     }
     return null;
   }
+
+  // Legacy/external HTTPS URL path (or direct data URL explicitly passed)
   if (isAcceptableAvatarUrl(knownAvatarUrl)) {
     const clean = knownAvatarUrl.trim();
     if (!authoritative && existingEntry?.source === 'live') {
@@ -757,20 +864,25 @@ export async function loadPlayerAvatar(
     const prev = existingEntry?.value ?? null;
     memoryCache.set(key, {
       value: clean,
+      ver: effectiveVer,
       cachedAt: Date.now(),
       source: authoritative ? 'live' : 'hint',
     });
     if (authoritative && key !== 'offline' && prev !== clean) {
-      void idbSetAvatar(key, clean);
+      void idbSetAvatarRecord(key, clean, effectiveVer);
     }
     if (authoritative && prev !== clean && typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent(AVATAR_EVENT, { detail: { uid: key, dataUrl: clean } }));
+      window.dispatchEvent(new CustomEvent(AVATAR_EVENT, { detail: { uid: key, dataUrl: clean, ver: effectiveVer } }));
     }
     return clean;
   }
 
   const cached = memoryCache.get(key);
-  if (!forceRefresh && cached && (key === 'offline' || cached.source === 'live')) {
+  if (effectiveVer > 0) {
+    if (!forceRefresh && cached && cached.value !== null && cached.ver === effectiveVer) {
+      return cached.value;
+    }
+  } else if (!forceRefresh && cached && (key === 'offline' || cached.source === 'live')) {
     if (cached.value !== null) {
       if (key === 'offline' || Date.now() - cached.cachedAt < REMOTE_CACHE_TTL_MS) {
         return cached.value;
@@ -784,64 +896,87 @@ export async function loadPlayerAvatar(
   if (existing) return existing;
 
   const task = (async () => {
-    const setLiveAndNotify = (nextVal: string | null) => {
+    const setLiveAndNotify = (nextVal: string | null, nextVer = 0) => {
       const prevVal = memoryCache.get(key)?.value ?? null;
-      memoryCache.set(key, { value: nextVal, cachedAt: Date.now(), source: 'live' });
+      memoryCache.set(key, {
+        value: nextVal,
+        ver: nextVal ? nextVer : 0,
+        cachedAt: Date.now(),
+        source: 'live',
+      });
       if (nextVal !== prevVal && typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent(AVATAR_EVENT, { detail: { uid: key, dataUrl: nextVal } }));
+        window.dispatchEvent(
+          new CustomEvent(AVATAR_EVENT, {
+            detail: { uid: key, dataUrl: nextVal, ver: nextVal ? nextVer : 0 },
+          }),
+        );
       }
       return nextVal;
     };
 
     if (key === 'offline') {
-      const local = await idbGetAvatar(key);
-      if (local && isAcceptableAvatarUrl(local)) {
-        return setLiveAndNotify(local.trim());
+      const local = await idbGetAvatarRecord(key);
+      if (local && isAcceptableAvatarUrl(local.dataUrl)) {
+        return setLiveAndNotify(local.dataUrl.trim(), local.ver);
       }
-      return setLiveAndNotify(null);
+      return setLiveAndNotify(null, 0);
     }
 
-    // Prefer direct authoritative Firestore profile when configured so removed/replaced photos sync immediately
-    if (avatarCloudBridge.fetchCloudAvatarUrl) {
+    // Check IndexedDB version match before spending any Firestore read
+    if (!forceRefresh) {
+      const local = await idbGetAvatarRecord(key);
+      if (
+        local &&
+        isAcceptableAvatarUrl(local.dataUrl) &&
+        effectiveVer > 0 &&
+        local.ver === effectiveVer
+      ) {
+        return setLiveAndNotify(local.dataUrl.trim(), effectiveVer);
+      }
+    }
+
+    // Fetch from dedicated /avatars/{uid} (or fallback players/{uid}.avatarUrl) only on cache miss/version bump
+    if (avatarCloudBridge.fetchCloudAvatar) {
+      try {
+        const fetched = await avatarCloudBridge.fetchCloudAvatar(key);
+        if (fetched && isAcceptableAvatarUrl(fetched.url)) {
+          const cleanUrl = fetched.url.trim();
+          const finalVer = fetched.ver > 0 ? fetched.ver : effectiveVer;
+          void idbSetAvatarRecord(key, cleanUrl, finalVer);
+          return setLiveAndNotify(cleanUrl, finalVer);
+        }
+        void idbSetAvatarRecord(key, null, 0);
+        return setLiveAndNotify(null, 0);
+      } catch {
+        // Fallback to local cache when network read fails
+      }
+    } else if (avatarCloudBridge.fetchCloudAvatarUrl) {
       try {
         const cloudUrl = await avatarCloudBridge.fetchCloudAvatarUrl(key);
         if (cloudUrl && isAcceptableAvatarUrl(cloudUrl)) {
           const cleanUrl = cloudUrl.trim();
-          void idbSetAvatar(key, cleanUrl);
-          return setLiveAndNotify(cleanUrl);
+          void idbSetAvatarRecord(key, cleanUrl, effectiveVer);
+          return setLiveAndNotify(cleanUrl, effectiveVer);
         }
-        void idbSetAvatar(key, null);
-        return setLiveAndNotify(null);
+        void idbSetAvatarRecord(key, null, 0);
+        return setLiveAndNotify(null, 0);
       } catch {
-        // Fallback cleanly to API / local cache when network read fails
+        // Fallback cleanly to local cache when network read fails
       }
     }
 
-    if (typeof fetch === 'function') {
-      try {
-        const token = await avatarCloudBridge.getAuthToken?.().catch(() => null);
-        const resp = await fetch(`/api/profile/avatar/${encodeURIComponent(key)}`, {
-          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-        });
-        if (resp.ok && (resp.headers.get('content-type') || '').toLowerCase().includes('application/json')) {
-          const payload = (await resp.json()) as { ok?: boolean; dataUrl?: string | null };
-          if (payload?.dataUrl && isAcceptableAvatarUrl(payload.dataUrl)) {
-            return setLiveAndNotify(payload.dataUrl.trim());
-          }
-          return setLiveAndNotify(null);
-        }
-      } catch {
-        // Fallback to local cache when API is unavailable
-      }
-    }
-
-    const local = await idbGetAvatar(key);
-    if (local && isAcceptableAvatarUrl(local)) {
-      return setLiveAndNotify(local.trim());
+    const localFallback = await idbGetAvatarRecord(key);
+    if (localFallback && isAcceptableAvatarUrl(localFallback.dataUrl)) {
+      return setLiveAndNotify(localFallback.dataUrl.trim(), localFallback.ver || effectiveVer);
     }
 
     const hintVal = cached?.source === 'hint' ? cached.value : null;
-    memoryCache.set(key, { value: hintVal, cachedAt: Date.now(), source: cached?.source });
+    memoryCache.set(key, {
+      value: hintVal,
+      ver: hintVal ? cached?.ver ?? 0 : 0,
+      cachedAt: Date.now(),
+      source: cached?.source,
+    });
     return hintVal;
   })().finally(() => {
     inflightLoads.delete(key);
@@ -854,7 +989,8 @@ export async function loadPlayerAvatar(
 export async function savePlayerAvatar(
   uid: string | null | undefined,
   dataUrl: string,
-  idToken?: string | null,
+  _idToken?: string | null,
+  avatarVer?: number,
 ): Promise<{ ok: boolean; reason?: string; syncedCloud?: boolean }> {
   const clean = typeof dataUrl === 'string' ? dataUrl.trim() : '';
   if (!isAcceptableAvatarUrl(clean)) {
@@ -867,46 +1003,20 @@ export async function savePlayerAvatar(
   }
 
   const key = normalizeUidKey(uid);
-  await idbSetAvatar(key, clean);
-  emitAvatarChange(key, clean);
-
-  let syncedCloud = !isDataUrl && key !== 'offline';
-  if (isDataUrl && key !== 'offline' && idToken && typeof fetch === 'function') {
-    try {
-      const resp = await fetch('/api/profile/avatar', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
-        },
-        body: JSON.stringify({ dataUrl: clean }),
-      });
-      syncedCloud = resp.ok;
-    } catch {
-      syncedCloud = false;
-    }
-  }
-  return { ok: true, syncedCloud };
+  const ver =
+    typeof avatarVer === 'number' && Number.isFinite(avatarVer) && avatarVer > 0
+      ? Math.floor(avatarVer)
+      : Date.now();
+  await idbSetAvatarRecord(key, clean, ver);
+  emitAvatarChange(key, clean, ver);
+  return { ok: true, syncedCloud: key !== 'offline' };
 }
 
 export async function removePlayerAvatar(
   uid: string | null | undefined,
-  idToken?: string | null,
+  _idToken?: string | null,
 ): Promise<void> {
   const key = normalizeUidKey(uid);
-  await idbSetAvatar(key, null);
-  emitAvatarChange(key, null);
-
-  if (key !== 'offline' && idToken && typeof fetch === 'function') {
-    try {
-      await fetch('/api/profile/avatar', {
-        method: 'DELETE',
-        headers: {
-          Authorization: `Bearer ${idToken}`,
-        },
-      });
-    } catch {
-      // Ignore network errors on delete
-    }
-  }
+  await idbSetAvatarRecord(key, null, 0);
+  invalidatePlayerAvatar(key, false);
 }

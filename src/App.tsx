@@ -59,6 +59,7 @@ import {
   emitAvatarChange,
   getCachedPlayerAvatar,
   getCachedPlayerAvatarSource,
+  getKnownPlayerAvatarMeta,
   invalidatePlayerAvatar,
   loadPlayerAvatar,
   normalizeUidKey,
@@ -66,6 +67,7 @@ import {
   removePlayerAvatar,
   savePlayerAvatar,
   subscribeAvatarUpdates,
+  syncPlayerAvatarMeta,
 } from './services/avatarService';
 
 const GiftTableModal = lazy(() =>
@@ -117,6 +119,7 @@ import {
   dayKeyFor,
   endSenderOffer,
   fetchOlderDmMessagesSpark,
+  fetchPlayerAvatar,
   fetchPlayerAvatarUrl,
   fetchPlayerProfile,
   finishGovProject,
@@ -134,11 +137,12 @@ import {
   purchaseSubscriptionOnline,
   rejectGiftOffer,
   removeFriendOnline,
+  removeOwnFirestoreAvatar,
   reportPlayerOnline,
+  saveOwnFirestoreAvatar,
   searchPlayersByUsername,
   sendDirectMessageOnline,
   sendFriendRequestActionOnline,
-  syncOwnAvatarToProfile,
   sendHeartbeat,
   settleExpiredTrades,
   subscribeActivePeerProfiles,
@@ -147,12 +151,6 @@ import {
   tickGovProject,
   timestampToMs,
 } from './firebase/api';
-import {
-  formatCloudinaryUploadError,
-  isCloudinaryAvatarConfigured,
-  isUserCancelledCloudinaryError,
-  uploadAvatarToCloudinary,
-} from './services/cloudinaryAvatar';
 import {
   auth,
   db,
@@ -425,6 +423,7 @@ function areDmMessagesEqual(a: DmMessageExtended[], b: DmMessageExtended[]): boo
 
 registerAvatarCloudBridge({
   getAuthToken: getFirebaseAuthToken,
+  fetchCloudAvatar: fetchPlayerAvatar,
   fetchCloudAvatarUrl: fetchPlayerAvatarUrl,
 });
 
@@ -1589,12 +1588,26 @@ export default function App() {
 
         const pData = pSnap.data() as Omit<PlayerProfile, 'id'>;
         setPubProfile({ ...pData, id: u.uid, seen: timestampToMs(pData.lastSeen) });
-        if (typeof pData.avatarUrl === 'string' && pData.avatarUrl.trim()) {
-          emitAvatarChange(u.uid, pData.avatarUrl.trim());
-          setOwnAvatarUrl(pData.avatarUrl.trim());
-        } else {
-          invalidatePlayerAvatar(u.uid, true);
-          setOwnAvatarUrl(null);
+        {
+          const nextUrl = typeof pData.avatarUrl === 'string' ? pData.avatarUrl.trim() : '';
+          const nextVer =
+            typeof pData.avatarVer === 'number' && Number.isFinite(pData.avatarVer)
+              ? pData.avatarVer
+              : 0;
+          syncPlayerAvatarMeta(u.uid, nextUrl, nextVer);
+          if (nextVer > 0 || nextUrl) {
+            void loadPlayerAvatar(u.uid, nextUrl, {
+              authoritative: true,
+              avatarVer: nextVer,
+            }).then((loaded) => {
+              if (isSessionStillValid(uidRef.current, u.uid, authSeqRef.current, seq)) {
+                setOwnAvatarUrl(loaded);
+              }
+            });
+          } else {
+            invalidatePlayerAvatar(u.uid, true);
+            setOwnAvatarUrl(null);
+          }
         }
 
         // Load authoritative wallet + save strictly from saves/{uid} (never fall back to localStorage)
@@ -1980,10 +1993,26 @@ export default function App() {
           const nextProfile: PlayerProfile = { ...d, id: snap.id, seen: seenMs };
           setPubProfile(nextProfile);
           if (!snap.metadata.hasPendingWrites) {
-            if (typeof d.avatarUrl === 'string' && d.avatarUrl.trim()) {
-              const cloudAvatar = d.avatarUrl.trim();
-              emitAvatarChange(uid, cloudAvatar);
-              setOwnAvatarUrl(cloudAvatar);
+            const cloudUrl = typeof d.avatarUrl === 'string' ? d.avatarUrl.trim() : '';
+            const cloudVer =
+              typeof d.avatarVer === 'number' && Number.isFinite(d.avatarVer) ? d.avatarVer : 0;
+            const prevMeta = getKnownPlayerAvatarMeta(uid);
+            syncPlayerAvatarMeta(uid, cloudUrl, cloudVer);
+            if (cloudVer > 0 || cloudUrl) {
+              if (
+                prevMeta?.ver !== cloudVer ||
+                prevMeta?.url !== cloudUrl ||
+                getCachedPlayerAvatarSource(uid) !== 'live'
+              ) {
+                void loadPlayerAvatar(uid, cloudUrl, {
+                  authoritative: true,
+                  avatarVer: cloudVer,
+                }).then((loaded) => {
+                  if (uidRef.current === uid) {
+                    setOwnAvatarUrl(loaded);
+                  }
+                });
+              }
             } else {
               invalidatePlayerAvatar(uid, true);
               setOwnAvatarUrl(null);
@@ -2466,10 +2495,18 @@ export default function App() {
         for (const p of rawRows) {
           if (p.id === uid) continue;
           const nextUrl = typeof p.avatarUrl === 'string' ? p.avatarUrl.trim() : '';
+          const nextVer =
+            typeof p.avatarVer === 'number' && Number.isFinite(p.avatarVer) ? p.avatarVer : 0;
+          const prevMeta = getKnownPlayerAvatarMeta(p.id);
+          syncPlayerAvatarMeta(p.id, nextUrl, nextVer);
           const cachedUrl = getCachedPlayerAvatar(p.id) ?? '';
           const cachedSource = getCachedPlayerAvatarSource(p.id);
-          if (cachedSource !== 'live' || cachedUrl !== nextUrl) {
-            void loadPlayerAvatar(p.id, nextUrl, { authoritative: true });
+          if (nextVer > 0) {
+            if (prevMeta?.ver !== nextVer || cachedSource !== 'live') {
+              void loadPlayerAvatar(p.id, undefined, { authoritative: true, avatarVer: nextVer });
+            }
+          } else if (cachedSource !== 'live' || cachedUrl !== nextUrl) {
+            void loadPlayerAvatar(p.id, nextUrl, { authoritative: true, avatarVer: 0 });
           }
         }
         setLeaderboard((prev) => {
@@ -6185,8 +6222,16 @@ export default function App() {
             .then((fresh) => {
               if (!fresh || !isSessionStillValid(uidRef.current, capturedUid, authSeqRef.current, capturedSeq)) return;
               const nextAvatar = typeof fresh.avatarUrl === 'string' ? fresh.avatarUrl.trim() : '';
+              const nextVer =
+                typeof fresh.avatarVer === 'number' && Number.isFinite(fresh.avatarVer)
+                  ? fresh.avatarVer
+                  : 0;
+              syncPlayerAvatarMeta(targetUid, nextAvatar, nextVer);
               if (targetUid !== capturedUid) {
-                void loadPlayerAvatar(targetUid, nextAvatar, { authoritative: true });
+                void loadPlayerAvatar(targetUid, nextAvatar, {
+                  authoritative: true,
+                  avatarVer: nextVer,
+                });
                 setPeerProfiles((prev) => ({ ...prev, [targetUid]: fresh }));
               }
               setProfileView((cur) => (cur && cur.id === targetUid ? fresh : cur));
@@ -6200,8 +6245,14 @@ export default function App() {
         if (!isSessionStillValid(uidRef.current, capturedUid, authSeqRef.current, capturedSeq)) return;
         if (p) {
           const nextAvatar = typeof p.avatarUrl === 'string' ? p.avatarUrl.trim() : '';
+          const nextVer =
+            typeof p.avatarVer === 'number' && Number.isFinite(p.avatarVer) ? p.avatarVer : 0;
+          syncPlayerAvatarMeta(targetUid, nextAvatar, nextVer);
           if (targetUid !== capturedUid) {
-            void loadPlayerAvatar(targetUid, nextAvatar, { authoritative: true });
+            void loadPlayerAvatar(targetUid, nextAvatar, {
+              authoritative: true,
+              avatarVer: nextVer,
+            });
             setPeerProfiles((prev) => ({ ...prev, [targetUid]: p }));
           }
           setProfileView(p);
@@ -6306,12 +6357,15 @@ export default function App() {
       setAvatarUploadBusy(true);
       try {
         const curUid = uidRef.current;
-        const prevAvatarUrl = ownAvatarUrl || pubProfileRef.current?.avatarUrl || '';
-        const payload = options?.payload || null;
+        const prevAvatarUrl = ownAvatarUrl || getCachedPlayerAvatar(curUid) || pubProfileRef.current?.avatarUrl || '';
+        const prevAvatarVer = pubProfileRef.current?.avatarVer ?? getKnownPlayerAvatarMeta(curUid)?.ver ?? 0;
         const onProgress = options?.onProgress;
         const onStageChange = options?.onStageChange;
-        const onAttempt = options?.onAttempt;
         const signal = options?.signal;
+
+        if (signal?.aborted) {
+          return { ok: false, cancelled: true };
+        }
 
         if (curUid && !curUid.startsWith('offline')) {
           if (!db) {
@@ -6325,73 +6379,42 @@ export default function App() {
             addToast(msg);
             return { ok: false, error: msg };
           }
-          if (!isCloudinaryAvatarConfigured()) {
-            const msg = 'Cloudinary photo upload is not configured yet (set VITE_CLOUDINARY_CLOUD_NAME and VITE_CLOUDINARY_UPLOAD_PRESET).';
-            recordAppError({
-              source: 'sync',
-              code: 'cloudinary/unconfigured',
-              path: `avatars/${curUid}`,
-              message: msg,
-            });
-            addToast(msg);
-            return { ok: false, error: msg };
-          }
-          if (!payload) {
-            const msg = 'Unable to prepare cropped image blob for upload.';
-            addToast(msg);
-            return { ok: false, error: msg };
-          }
 
-          onStageChange?.('uploading');
-          let uploadedUrl = '';
-          try {
-            const uploaded = await uploadAvatarToCloudinary({
-              blob: payload.blob,
-              contentType: payload.contentType,
-              ext: payload.ext,
-              onProgress,
-              onAttempt,
-              signal,
-            });
-            uploadedUrl = uploaded.secureUrl;
-          } catch (err) {
-            const cancelled = isUserCancelledCloudinaryError(err, Boolean(signal?.aborted));
-            if (cancelled) {
-              return { ok: false, cancelled: true };
-            }
-            const msg = formatCloudinaryUploadError(err);
-            recordAppError({
-              source: 'sync',
-              code: extractErrorCode(err) || undefined,
-              path: `avatars/${curUid}`,
-              message: msg,
-              details: extractErrorMessage(err),
-            });
-            addToast(msg);
-            return { ok: false, error: msg };
+          if (dataUrl === prevAvatarUrl && prevAvatarVer > 0) {
+            return { ok: true };
           }
 
           onStageChange?.('saving');
+          onProgress?.(65);
           try {
-            await syncOwnAvatarToProfile(curUid, uploadedUrl);
-            void savePlayerAvatar(curUid, uploadedUrl);
-            emitAvatarChange(curUid, uploadedUrl);
-            setPubProfile((prev) => (prev ? { ...prev, avatarUrl: uploadedUrl } : prev));
+            const nextVer = Math.max(Date.now(), prevAvatarVer + 1);
+            const saved = await saveOwnFirestoreAvatar(curUid, dataUrl, nextVer);
+            if (signal?.aborted) {
+              return { ok: false, cancelled: true };
+            }
+            onProgress?.(100);
+            await savePlayerAvatar(curUid, dataUrl, null, saved.ver);
+            syncPlayerAvatarMeta(curUid, '', saved.ver);
+            emitAvatarChange(curUid, dataUrl, saved.ver);
+            setPubProfile((prev) => (prev ? { ...prev, avatarUrl: '', avatarVer: saved.ver } : prev));
             setLeaderboard((prev) =>
-              prev.map((p) => (p.id === curUid ? { ...p, avatarUrl: uploadedUrl } : p)),
+              prev.map((p) => (p.id === curUid ? { ...p, avatarUrl: '', avatarVer: saved.ver } : p)),
             );
             setPeerProfiles((prev) =>
-              prev[curUid] ? { ...prev, [curUid]: { ...prev[curUid], avatarUrl: uploadedUrl } } : prev,
+              prev[curUid]
+                ? { ...prev, [curUid]: { ...prev[curUid], avatarUrl: '', avatarVer: saved.ver } }
+                : prev,
             );
-            setOwnAvatarUrl(uploadedUrl);
+            setOwnAvatarUrl(dataUrl);
             addToast('Profile photo updated!');
             return { ok: true };
           } catch (err) {
-            // Preserve previous avatar on Firestore save error
+            // Preserve previous avatar on Firestore save error without altering game/economy data
             if (prevAvatarUrl) {
-              emitAvatarChange(curUid, prevAvatarUrl);
+              syncPlayerAvatarMeta(curUid, prevAvatarUrl.startsWith('https://') ? prevAvatarUrl : '', prevAvatarVer);
+              emitAvatarChange(curUid, prevAvatarUrl, prevAvatarVer);
             }
-            recordFirestoreError(err, OperationType.UPDATE, `players/${curUid}`);
+            recordFirestoreError(err, OperationType.UPDATE, `avatars/${curUid}`);
             const msg = formatFirebaseError(err);
             addToast(msg);
             return { ok: false, error: msg };
@@ -6419,27 +6442,28 @@ export default function App() {
     const curUid = uidRef.current;
     setAvatarUploadBusy(true);
     try {
-      const idToken = userRef.current ? await userRef.current.getIdToken().catch(() => null) : null;
       if (curUid && db && !curUid.startsWith('offline')) {
         try {
-          await syncOwnAvatarToProfile(curUid, '');
-          setPubProfile((prev) => (prev ? { ...prev, avatarUrl: '' } : prev));
+          await removeOwnFirestoreAvatar(curUid);
+          setPubProfile((prev) => (prev ? { ...prev, avatarUrl: '', avatarVer: 0 } : prev));
           setLeaderboard((prev) =>
-            prev.map((p) => (p.id === curUid ? { ...p, avatarUrl: '' } : p)),
+            prev.map((p) => (p.id === curUid ? { ...p, avatarUrl: '', avatarVer: 0 } : p)),
           );
           setPeerProfiles((prev) =>
-            prev[curUid] ? { ...prev, [curUid]: { ...prev[curUid], avatarUrl: '' } } : prev,
+            prev[curUid]
+              ? { ...prev, [curUid]: { ...prev[curUid], avatarUrl: '', avatarVer: 0 } }
+              : prev,
           );
         } catch (err) {
-          recordFirestoreError(err, OperationType.UPDATE, `players/${curUid}`);
+          recordFirestoreError(err, OperationType.DELETE, `avatars/${curUid}`);
           const msg = formatFirebaseError(err);
           addToast(msg);
           return { ok: false, error: msg };
         }
       }
-      await removePlayerAvatar(curUid, idToken);
+      await removePlayerAvatar(curUid, null);
       invalidatePlayerAvatar(curUid, true);
-      emitAvatarChange(curUid || 'offline', null);
+      emitAvatarChange(curUid || 'offline', null, 0);
       setOwnAvatarUrl(null);
       addToast('Profile photo removed.');
       return { ok: true };
@@ -7011,10 +7035,19 @@ export default function App() {
       setPeerProfiles((prev) => {
         const merged = { ...prev, ...nextMap };
         for (const [peerId, prof] of Object.entries(nextMap)) {
-          const prevUrl = prev[peerId]?.avatarUrl;
+          const prevUrl = prev[peerId]?.avatarUrl ?? '';
+          const prevVer = prev[peerId]?.avatarVer ?? 0;
           const nextUrl = typeof prof.avatarUrl === 'string' ? prof.avatarUrl : '';
-          if (prevUrl !== nextUrl) {
-            void loadPlayerAvatar(peerId, nextUrl, { authoritative: true });
+          const nextVer =
+            typeof prof.avatarVer === 'number' && Number.isFinite(prof.avatarVer)
+              ? prof.avatarVer
+              : 0;
+          syncPlayerAvatarMeta(peerId, nextUrl, nextVer);
+          if (prevUrl !== nextUrl || prevVer !== nextVer) {
+            void loadPlayerAvatar(peerId, nextVer > 0 ? undefined : nextUrl, {
+              authoritative: true,
+              avatarVer: nextVer,
+            });
           }
         }
         return merged;
@@ -7059,10 +7092,14 @@ export default function App() {
   const liveAvatarByUid = useMemo(() => {
     const map: Record<string, string> = {};
     for (const p of leaderboard) {
-      if (typeof p.avatarUrl === 'string') map[p.id] = p.avatarUrl;
+      if (p.avatarUrl) map[p.id] = p.avatarUrl;
+      else if ((p.avatarVer ?? 0) > 0) map[p.id] = getCachedPlayerAvatar(p.id) || '';
+      else if (typeof p.avatarUrl === 'string') map[p.id] = p.avatarUrl;
     }
     for (const [peerId, p] of Object.entries(peerProfiles)) {
-      map[peerId] = typeof p.avatarUrl === 'string' ? p.avatarUrl : '';
+      if (p.avatarUrl) map[peerId] = p.avatarUrl;
+      else if ((p.avatarVer ?? 0) > 0) map[peerId] = getCachedPlayerAvatar(peerId) || '';
+      else map[peerId] = typeof p.avatarUrl === 'string' ? p.avatarUrl : '';
     }
     if (uid) {
       map[uid] = ownAvatarUrl !== undefined
@@ -7103,6 +7140,7 @@ export default function App() {
             ? liveProfile.avatarUrl
             : ''
           : f?.friendAvatarUrl || th.otherAvatarUrl || undefined,
+        otherAvatarVer: liveProfile?.avatarVer,
       };
     });
   }, [dmThreads, friendships, leaderboard, peerProfiles]);
@@ -7466,6 +7504,7 @@ export default function App() {
                     leaderboard={leaderboard}
                     peerProfiles={peerProfiles}
                     ownAvatarUrl={ownAvatarUrl}
+                    ownAvatarVer={pubProfile?.avatarVer}
                     lbLoaded={lbLoaded}
                     serverOffsetMs={serverOffsetMs}
                     friendships={friendships}
@@ -7686,6 +7725,7 @@ export default function App() {
         ownCosmetics={equippedCosmetics}
         ownEqStk={state.eqStk || ''}
         ownAvatarUrl={ownAvatarUrl !== undefined ? ownAvatarUrl : pubProfile?.avatarUrl}
+        ownAvatarVer={pubProfile?.avatarVer}
         animationsEnabled={Boolean(state.set.anim)}
         isFriend={Boolean(profileView && friendships.some((f) => f.friendUid === profileView.id))}
         isBlocked={Boolean(profileView && blockedUids.includes(profileView.id))}
@@ -7711,6 +7751,7 @@ export default function App() {
         username={pubProfile?.username || state.country?.[1] || 'National Leader'}
         countryCode={state.country?.[0] || 'PK'}
         avatarUrl={ownAvatarUrl !== undefined ? ownAvatarUrl : (pubProfile?.avatarUrl ?? null)}
+        avatarVer={pubProfile?.avatarVer}
         viewedChangelogVersion={localViewedChangelogVer || state.viewedChangelogVersion}
         errorCount={appErrors.length}
         pwa={pwa}

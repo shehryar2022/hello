@@ -18,6 +18,10 @@ import {
   type Transaction,
 } from 'firebase/firestore';
 import {
+  syncPlayerAvatarMeta,
+  validateFirestoreAvatarDataUrl,
+} from '../services/avatarService';
+import {
   ACTIVE_WINDOW_MS,
   CLOUD_MAX_RANK,
   COUNTRIES,
@@ -1079,7 +1083,11 @@ export async function searchPlayersByUsername(
     ),
   );
   return snap.docs
-    .map((d) => ({ ...(d.data() as Omit<PlayerProfile, 'id'>), id: d.id }))
+    .map((d) => {
+      const p = { ...(d.data() as Omit<PlayerProfile, 'id'>), id: d.id };
+      syncPlayerAvatarMeta(p.id, p.avatarUrl, p.avatarVer);
+      return p;
+    })
     .filter((p) => p.id !== activeUid);
 }
 
@@ -1088,7 +1096,9 @@ export async function fetchPlayerProfile(uid: string): Promise<PlayerProfile | n
   const snap = await getDocFromServer(ref).catch(() => getDoc(ref));
   if (!snap.exists()) return null;
   const d = snap.data() as Omit<PlayerProfile, 'id'>;
-  return { ...d, id: snap.id, seen: timestampToMs(d.lastSeen) };
+  const profile: PlayerProfile = { ...d, id: snap.id, seen: timestampToMs(d.lastSeen) };
+  syncPlayerAvatarMeta(profile.id, profile.avatarUrl, profile.avatarVer);
+  return profile;
 }
 
 export async function getFirebaseAuthToken(): Promise<string | null> {
@@ -1096,17 +1106,40 @@ export async function getFirebaseAuthToken(): Promise<string | null> {
   return auth.currentUser.getIdToken().catch(() => null);
 }
 
-export async function syncOwnAvatarToProfile(uid: string, avatarUrl: string): Promise<void> {
+export async function saveOwnFirestoreAvatar(
+  uid: string,
+  dataUrl: string,
+  ver = Date.now(),
+): Promise<{ ver: number; bytes: number; mimeType: 'image/webp' | 'image/jpeg' }> {
   const activeUid = requireUid(uid);
-  const clean = avatarUrl.trim();
-  if (clean && (!/^https:\/\/[^\s"<>]+$/.test(clean) || clean.length > 1024)) {
-    throw new Error('Profile photo must be a valid HTTPS image URL.');
+  const clean = dataUrl.trim();
+  const check = validateFirestoreAvatarDataUrl(clean);
+  if (!check.ok || !check.mimeType || !check.bytes) {
+    throw makeError('avatar/invalid-format', check.reason || 'Invalid or oversized avatar payload.');
   }
-  const ref = doc(db, 'players', activeUid);
-  try {
-    await updateDoc(ref, {
-      avatarUrl: clean,
+  const safeVer = Number.isFinite(ver) && ver >= 1 ? Math.floor(ver) : Date.now();
+  const avatarRef = doc(db, 'avatars', activeUid);
+  const playerRef = doc(db, 'players', activeUid);
+
+  const commit = async () => {
+    const batch = writeBatch(db);
+    batch.set(avatarRef, {
+      uid: activeUid,
+      dataUrl: clean,
+      mimeType: check.mimeType,
+      bytes: check.bytes,
+      ver: safeVer,
+      updatedAt: serverTimestamp(),
     });
+    batch.update(playerRef, {
+      avatarUrl: '',
+      avatarVer: safeVer,
+    });
+    await batch.commit();
+  };
+
+  try {
+    await commit();
   } catch (err) {
     const code = (err as { code?: string })?.code || '';
     const msg = err instanceof Error ? err.message : String(err || '');
@@ -1118,25 +1151,89 @@ export async function syncOwnAvatarToProfile(uid: string, avatarUrl: string): Pr
       await auth.currentUser.getIdToken(true).catch(() => null);
       await new Promise((r) => setTimeout(r, 350));
       requireUid(activeUid);
-      await updateDoc(ref, {
-        avatarUrl: clean,
-      });
-      return;
+      await commit();
+    } else {
+      throw err;
     }
-    throw err;
   }
+
+  syncPlayerAvatarMeta(activeUid, '', safeVer);
+  return { ver: safeVer, bytes: check.bytes, mimeType: check.mimeType };
 }
 
-export async function fetchPlayerAvatarUrl(uid: string): Promise<string | null> {
+export async function removeOwnFirestoreAvatar(uid: string): Promise<void> {
+  const activeUid = requireUid(uid);
+  const avatarRef = doc(db, 'avatars', activeUid);
+  const playerRef = doc(db, 'players', activeUid);
+
+  const commit = async () => {
+    const batch = writeBatch(db);
+    batch.delete(avatarRef);
+    batch.update(playerRef, {
+      avatarUrl: '',
+      avatarVer: 0,
+    });
+    await batch.commit();
+  };
+
+  try {
+    await commit();
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    const msg = err instanceof Error ? err.message : String(err || '');
+    const needsTokenRetry =
+      code === 'unauthenticated' ||
+      isPermissionDeniedError(err) ||
+      /unauthenticated|permission-denied/i.test(`${code} ${msg}`);
+    if (needsTokenRetry && auth?.currentUser?.uid === activeUid) {
+      await auth.currentUser.getIdToken(true).catch(() => null);
+      await new Promise((r) => setTimeout(r, 350));
+      requireUid(activeUid);
+      await commit();
+    } else {
+      throw err;
+    }
+  }
+
+  syncPlayerAvatarMeta(activeUid, '', 0);
+}
+
+export async function fetchPlayerAvatar(uid: string): Promise<{ url: string; ver: number } | null> {
   const cleanUid = String(uid || '').trim();
   if (!cleanUid || cleanUid === 'offline' || !db || !/^[A-Za-z0-9_-]{1,128}$/.test(cleanUid)) {
     return null;
   }
+
+  try {
+    const avatarSnap = await getDocFromServer(doc(db, 'avatars', cleanUid)).catch(() =>
+      getDoc(doc(db, 'avatars', cleanUid)),
+    );
+    if (avatarSnap.exists()) {
+      const avData = avatarSnap.data() as { dataUrl?: unknown; ver?: unknown };
+      const rawData = typeof avData?.dataUrl === 'string' ? avData.dataUrl.trim() : '';
+      const rawVer = typeof avData?.ver === 'number' && Number.isFinite(avData.ver) ? Math.floor(avData.ver) : 0;
+      if (rawData) {
+        syncPlayerAvatarMeta(cleanUid, '', rawVer);
+        return { url: rawData, ver: rawVer };
+      }
+    }
+  } catch {
+    // Ignore read miss or legacy profile fallback
+  }
+
   const ref = doc(db, 'players', cleanUid);
   const snap = await getDocFromServer(ref).catch(() => getDoc(ref));
   if (!snap.exists()) return null;
-  const raw = snap.data()?.avatarUrl;
-  return typeof raw === 'string' && raw.trim() ? raw.trim() : null;
+  const pData = snap.data() as { avatarUrl?: unknown; avatarVer?: unknown };
+  const raw = typeof pData?.avatarUrl === 'string' ? pData.avatarUrl.trim() : '';
+  const ver = typeof pData?.avatarVer === 'number' && Number.isFinite(pData.avatarVer) ? Math.floor(pData.avatarVer) : 0;
+  syncPlayerAvatarMeta(cleanUid, raw, ver);
+  return raw ? { url: raw, ver } : null;
+}
+
+export async function fetchPlayerAvatarUrl(uid: string): Promise<string | null> {
+  const hit = await fetchPlayerAvatar(uid);
+  return hit ? hit.url : null;
 }
 
 // Global chat removed in Update 2.1; direct messaging is private & friends-only via /api/social/send-dm.

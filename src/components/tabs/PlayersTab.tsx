@@ -63,6 +63,7 @@ export interface DmThreadSummary {
   otherName: string;
   otherCc: string;
   otherAvatarUrl?: string;
+  otherAvatarVer?: number;
   lastText: string;
   lastFrom: string;
   lastMs: number;
@@ -77,6 +78,7 @@ interface PlayersTabProps {
   leaderboard: PlayerProfile[];
   peerProfiles?: Record<string, PlayerProfile>;
   ownAvatarUrl?: string | null;
+  ownAvatarVer?: number;
   lbLoaded: boolean;
   serverOffsetMs?: number;
   friendships: FriendshipItem[];
@@ -165,6 +167,7 @@ interface LeaderboardRowProps {
   lbMode: LeaderboardMode;
   unitLabel: string;
   resolvedAvatarUrl?: string;
+  resolvedAvatarVer?: number;
   onOpenProfile: (uid: string) => void;
   onStartGift: (uid: string) => void;
   onOpenDm: (uid: string, name: string, cc: string, avatarUrl?: string) => void;
@@ -190,6 +193,7 @@ const LeaderboardRow: React.FC<LeaderboardRowProps> = memo(({
   onSendFriendRequest,
   onOpenFriendsTab,
   resolvedAvatarUrl,
+  resolvedAvatarVer,
 }) => {
   const rk = RANKS[Math.max(1, Math.min(MAX_RANK, p.rank || 1))] || RANKS[1];
   const subLabel = subTier
@@ -212,6 +216,7 @@ const LeaderboardRow: React.FC<LeaderboardRowProps> = memo(({
             countryCode={p.countryCode}
             frameId={p.cosFrame}
             avatarUrl={resolvedAvatarUrl ?? p.avatarUrl}
+            avatarVer={resolvedAvatarVer ?? p.avatarVer}
             isAuthoritativeUrl
             size="xs"
             showCountryBadge={false}
@@ -352,6 +357,7 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
   leaderboard,
   peerProfiles = {},
   ownAvatarUrl,
+  ownAvatarVer,
   lbLoaded,
   serverOffsetMs = 0,
   friendships,
@@ -470,6 +476,7 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
         name: string;
         cc: string;
         avatarUrl?: string;
+        avatarVer?: number;
         lastText: string;
         lastMs: number;
         unreadCount: number;
@@ -484,6 +491,7 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
         name: live?.username || t.otherName || 'Player',
         cc: live?.countryCode || t.otherCc || 'PK',
         avatarUrl: live ? (typeof live.avatarUrl === 'string' ? live.avatarUrl : '') : t.otherAvatarUrl,
+        avatarVer: live?.avatarVer ?? t.otherAvatarVer,
         lastText: t.lastText,
         lastMs: t.lastMs,
         unreadCount: t.unreadCount || 0,
@@ -499,6 +507,7 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
           name: live?.username || f.friendName || 'Player',
           cc: live?.countryCode || f.friendCc || 'PK',
           avatarUrl: live ? (typeof live.avatarUrl === 'string' ? live.avatarUrl : '') : f.friendAvatarUrl,
+          avatarVer: live?.avatarVer,
           lastText: 'Friends — start chatting for Buddy Streak!',
           lastMs: f.createdMs || 0,
           unreadCount: 0,
@@ -744,6 +753,7 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
                                 : resolveLiveAvatar(p.id, p.avatarUrl))
                               : resolveLiveAvatar(p.id, p.avatarUrl)
                           }
+                          avatarVer={p.id === uid ? (ownAvatarVer ?? p.avatarVer) : (leaderboardByUid.get(p.id)?.avatarVer ?? p.avatarVer)}
                           isAuthoritativeUrl
                           size={place === 1 ? 'md' : 'sm'}
                           showCountryBadge={false}
@@ -792,6 +802,11 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
                             ? (ownAvatarUrl ?? '')
                             : resolveLiveAvatar(p.id, p.avatarUrl))
                           : resolveLiveAvatar(p.id, p.avatarUrl)
+                      }
+                      resolvedAvatarVer={
+                        me
+                          ? (ownAvatarVer ?? p.avatarVer)
+                          : (leaderboardByUid.get(p.id)?.avatarVer ?? p.avatarVer)
                       }
                       onOpenProfile={onOpenProfile}
                       onStartGift={onStartGift}
@@ -889,6 +904,7 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
                       name={c.name}
                       countryCode={c.cc}
                       avatarUrl={resolveLiveAvatar(c.uid, c.avatarUrl)}
+                      avatarVer={live?.avatarVer ?? c.avatarVer}
                       isAuthoritativeUrl={Boolean(leaderboardByUid.get(c.uid))}
                       size="sm"
                       showCountryBadge={false}
@@ -968,6 +984,7 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
               name={dmPeerName}
               countryCode={dmPeerCc}
               avatarUrl={dmPeerAvatar}
+              avatarVer={livePeer?.avatarVer}
               isAuthoritativeUrl={Boolean(livePeer)}
               size="xs"
               showCountryBadge={false}
@@ -1115,6 +1132,7 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
                         name={m.fromName || (isMine ? 'You' : dmPeerName)}
                         countryCode={m.fromCc}
                         avatarUrl={senderAvatar}
+                        avatarVer={isMine ? ownAvatarVer : leaderboardByUid.get(m.from)?.avatarVer}
                         isAuthoritativeUrl={(isMine && ownAvatarUrl !== undefined) || Boolean(leaderboardByUid.get(m.from))}
                         size="xs"
                         showCountryBadge={false}

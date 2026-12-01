@@ -1,37 +1,41 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  AVATAR_OUTPUT_SIZE,
   clampCropTransform,
   computeAvatarStageSize,
   computeUploadProgressPct,
   emitAvatarChange,
   type ExifOrientation,
   getCachedPlayerAvatar,
+  getDataUrlByteLength,
+  getDataUrlMimeType,
   getExifOrientationTransformMatrix,
+  getKnownPlayerAvatarMeta,
   getNormalizedDimensions,
   invalidatePlayerAvatar,
   isAcceptableAvatarUrl,
   loadPlayerAvatar,
+  MAX_AVATAR_BYTES,
   MAX_AVATAR_DATA_URL_LENGTH,
   MAX_AVATAR_FILE_BYTES,
   neutralizeExifOrientationInBytes,
   normalizeUidKey,
   parseExifOrientationFromBytes,
   registerAvatarCloudBridge,
+  removePlayerAvatar,
+  renderCroppedAvatarBlob,
   savePlayerAvatar,
+  syncPlayerAvatarMeta,
   validateAvatarDataUrl,
   validateAvatarFile,
+  validateFirestoreAvatarDataUrl,
 } from './avatarService';
-import {
-  formatCloudinaryUploadError,
-  getCloudinaryUploadEndpoint,
-  isCloudinaryAvatarConfigured,
-  isRetryableCloudinaryUploadError,
-  isTerminalCloudinaryUploadError,
-  isUserCancelledCloudinaryError,
-  isValidHttpsAvatarUrl,
-  uploadAvatarToCloudinary,
-} from './cloudinaryAvatar';
+
+const SAMPLE_SMALL_WEBP =
+  'data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=';
+const SAMPLE_SMALL_JPEG =
+  'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=';
 
 test('validateAvatarFile accepts valid JPEG, PNG, WEBP, and mobile gallery fallbacks under 5 MB', () => {
   assert.equal(validateAvatarFile({ type: 'image/jpeg', size: 120_000 }).ok, true);
@@ -44,19 +48,36 @@ test('validateAvatarFile accepts valid JPEG, PNG, WEBP, and mobile gallery fallb
 
 test('validateAvatarFile rejects invalid MIME types, empty files, and oversized uploads', () => {
   assert.equal(validateAvatarFile({ type: 'image/svg+xml', size: 1024 }).ok, false);
+  assert.equal(validateAvatarFile({ type: 'image/gif', size: 1024 }).ok, false);
   assert.equal(validateAvatarFile({ type: 'application/pdf', size: 1024 }).ok, false);
   assert.equal(validateAvatarFile({ type: '', name: 'notes.txt', size: 1024 }).ok, false);
   assert.equal(validateAvatarFile({ type: 'image/png', size: 0 }).ok, false);
   assert.equal(validateAvatarFile({ type: 'image/jpeg', size: MAX_AVATAR_FILE_BYTES + 1 }).ok, false);
 });
 
-test('validateAvatarDataUrl validates safe image data URLs and rejects scripts/oversize payloads', () => {
-  const valid = 'data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=';
-  assert.equal(validateAvatarDataUrl(valid).ok, true);
+test('validateAvatarDataUrl and validateFirestoreAvatarDataUrl enforce WebP/JPEG size and format limits', () => {
+  assert.equal(validateAvatarDataUrl(SAMPLE_SMALL_WEBP).ok, true);
   assert.equal(validateAvatarDataUrl('data:image/svg+xml;base64,PHN2Zz4=').ok, false);
   assert.equal(validateAvatarDataUrl('https://evil.example/a.png').ok, false);
   assert.equal(
     validateAvatarDataUrl(`data:image/jpeg;base64,${'A'.repeat(MAX_AVATAR_DATA_URL_LENGTH + 10)}`).ok,
+    false,
+  );
+
+  const webpCheck = validateFirestoreAvatarDataUrl(SAMPLE_SMALL_WEBP);
+  assert.equal(webpCheck.ok, true);
+  assert.equal(webpCheck.mimeType, 'image/webp');
+  assert.ok((webpCheck.bytes ?? 0) > 0 && (webpCheck.bytes ?? 0) <= MAX_AVATAR_BYTES);
+
+  const jpegCheck = validateFirestoreAvatarDataUrl(SAMPLE_SMALL_JPEG);
+  assert.equal(jpegCheck.ok, true);
+  assert.equal(jpegCheck.mimeType, 'image/jpeg');
+
+  assert.equal(validateFirestoreAvatarDataUrl('data:image/png;base64,iVBORw0KGgo=').ok, false);
+  assert.equal(getDataUrlMimeType(SAMPLE_SMALL_WEBP), 'image/webp');
+  assert.equal(getDataUrlByteLength(SAMPLE_SMALL_WEBP), 38);
+  assert.equal(
+    validateFirestoreAvatarDataUrl(`data:image/webp;base64,${'A'.repeat(MAX_AVATAR_DATA_URL_LENGTH + 4)}`).ok,
     false,
   );
 });
@@ -89,44 +110,83 @@ test('normalizeUidKey blocks path traversal characters', () => {
   assert.equal(normalizeUidKey('user_123-abc'), 'user_123-abc');
 });
 
-test('isAcceptableAvatarUrl accepts Cloudinary HTTPS URLs up to 1024 chars and rejects invalid hosts/lengths', () => {
-  const cloudinaryUrl =
-    'https://res.cloudinary.com/demo-cloud/image/upload/v1733000000/cet_avatars/user123_av.webp';
-  assert.equal(isAcceptableAvatarUrl(cloudinaryUrl), true);
-  assert.equal(isValidHttpsAvatarUrl(cloudinaryUrl), true);
-  assert.equal(isAcceptableAvatarUrl(`https://res.cloudinary.com/${'a'.repeat(1020)}`), false);
+test('isAcceptableAvatarUrl accepts compressed WebP data URLs and safe HTTPS URLs up to limit', () => {
+  assert.equal(isAcceptableAvatarUrl(SAMPLE_SMALL_WEBP), true);
+  assert.equal(isAcceptableAvatarUrl('https://example.com/avatar/user123.webp'), true);
+  assert.equal(isAcceptableAvatarUrl(`https://example.com/${'a'.repeat(1020)}`), false);
   assert.equal(isAcceptableAvatarUrl('javascript:alert(1)'), false);
-  assert.equal(isValidHttpsAvatarUrl('http://res.cloudinary.com/demo/a.webp'), false);
+  assert.equal(isAcceptableAvatarUrl('data:image/svg+xml;base64,PHN2Zz4='), false);
 });
 
-test('Cloudinary configuration and endpoint construction use public cloudName and unsigned uploadPreset without secrets', () => {
-  assert.equal(isCloudinaryAvatarConfigured({ cloudName: 'pakora-avatars', uploadPreset: 'cet_unsigned' }), true);
-  assert.equal(isCloudinaryAvatarConfigured({ cloudName: '', uploadPreset: 'cet_unsigned' }), false);
-  assert.equal(isCloudinaryAvatarConfigured({ cloudName: 'pakora-avatars', uploadPreset: '' }), false);
-  assert.equal(
-    getCloudinaryUploadEndpoint('pakora-avatars'),
-    'https://api.cloudinary.com/v1_1/pakora-avatars/image/upload',
-  );
+test('renderCroppedAvatarBlob outputs WebP within Firestore 100 KB limit when canvas encodes smaller on lower quality/dim', async () => {
+  const origDocument = (globalThis as { document?: unknown }).document;
+  try {
+    (globalThis as { document?: unknown }).document = {
+      createElement: (tag: string) => {
+        assert.equal(tag, 'canvas');
+        const canvasObj = {
+          width: AVATAR_OUTPUT_SIZE,
+          height: AVATAR_OUTPUT_SIZE,
+          getContext: () => ({
+            setTransform: () => undefined,
+            clearRect: () => undefined,
+            save: () => undefined,
+            beginPath: () => undefined,
+            arc: () => undefined,
+            closePath: () => undefined,
+            clip: () => undefined,
+            drawImage: () => undefined,
+            restore: () => undefined,
+            imageSmoothingEnabled: true,
+            imageSmoothingQuality: 'high',
+          }),
+          toDataURL: (mime: string, q = 0.9) => {
+            assert.equal(mime, 'image/webp');
+            // Simulate 256px at 0.86 being > 100 KB, dropping below target at q <= 0.76
+            if (canvasObj.width >= 256 && q > 0.8) {
+              return `data:image/webp;base64,${'A'.repeat(120_000)}`;
+            }
+            // Simulated compact ~12 KB WebP
+            const b64 = 'UklGRh4AAABXRUJQVlA4' + 'A'.repeat(16_000);
+            return `data:image/webp;base64,${b64}`;
+          },
+        };
+        return canvasObj;
+      },
+    };
+
+    const result = await renderCroppedAvatarBlob(
+      { width: 800, height: 600 } as unknown as CanvasImageSource & { width: number; height: number },
+      { zoom: 1.2, offsetX: 0, offsetY: 0 },
+      AVATAR_OUTPUT_SIZE,
+    );
+    assert.equal(result.contentType, 'image/webp');
+    assert.equal(result.ext, 'webp');
+    assert.ok(result.dataUrl.startsWith('data:image/webp;base64,'));
+    assert.ok(result.dataUrl.length <= MAX_AVATAR_DATA_URL_LENGTH);
+    assert.ok(result.bytes > 0 && result.bytes <= MAX_AVATAR_BYTES);
+  } finally {
+    (globalThis as { document?: unknown }).document = origDocument;
+  }
 });
 
-test('loadPlayerAvatar clears cached value and returns null immediately when knownAvatarUrl is explicit empty string', async () => {
+test('loadPlayerAvatar clears cached value and returns null immediately when knownAvatarUrl is explicit empty string and avatarVer is 0', async () => {
   invalidatePlayerAvatar('peerX', true);
   const first = await loadPlayerAvatar(
     'peerX',
-    'https://res.cloudinary.com/demo-cloud/image/upload/v1733000001/peerX.webp',
+    'https://example.com/avatars/peerX.webp',
+    { authoritative: true, avatarVer: 0 },
   );
   assert.ok(first && first.includes('peerX'));
-  const removed = await loadPlayerAvatar('peerX', '');
+  const removed = await loadPlayerAvatar('peerX', '', { authoritative: true, avatarVer: 0 });
   assert.equal(removed, null);
 });
 
 test('non-authoritative hint props never overwrite or clear live cached avatars', async () => {
-  const liveUrl =
-    'https://res.cloudinary.com/demo-cloud/image/upload/v1733000002/peerLive_new.webp';
-  const staleUrl =
-    'https://res.cloudinary.com/demo-cloud/image/upload/v1733000001/peerLive_old.webp';
+  const liveUrl = SAMPLE_SMALL_WEBP;
+  const staleUrl = 'https://example.com/avatars/peerLive_old.webp';
 
-  emitAvatarChange('peerLive', liveUrl);
+  emitAvatarChange('peerLive', liveUrl, 1733000001);
   assert.equal(await loadPlayerAvatar('peerLive', staleUrl, { authoritative: false }), liveUrl);
   assert.equal(await loadPlayerAvatar('peerLive', '', { authoritative: false }), liveUrl);
   assert.equal(getCachedPlayerAvatar('peerLive'), liveUrl);
@@ -136,272 +196,115 @@ test('non-authoritative hint props never overwrite or clear live cached avatars'
   assert.equal(getCachedPlayerAvatar('peerLive'), null);
 });
 
-test('savePlayerAvatar caches Cloudinary HTTPS URLs without hitting /api/profile/avatar and rejects unsafe payloads', async () => {
-  const cloudinaryUrl =
-    'https://res.cloudinary.com/demo-cloud/image/upload/v1733000099/userZ.webp';
+test('versioned Firestore avatars (/avatars/{uid} + avatarVer) avoid redundant reads and do not blank when players/{uid}.avatarUrl is empty', async () => {
+  invalidatePlayerAvatar('peerVer', true);
+  const v1Data = SAMPLE_SMALL_WEBP;
+  const v2Data = SAMPLE_SMALL_JPEG;
+  let currentCloud = { url: v1Data, ver: 1001 };
+  let fetchCount = 0;
+
+  registerAvatarCloudBridge({
+    fetchCloudAvatar: async (targetUid) => {
+      if (targetUid === 'peerVer') {
+        fetchCount += 1;
+        return currentCloud;
+      }
+      return null;
+    },
+  });
+
+  try {
+    syncPlayerAvatarMeta('peerVer', '', 1001);
+    assert.deepEqual(getKnownPlayerAvatarMeta('peerVer'), { url: '', ver: 1001 });
+
+    // Authoritative empty avatarUrl with avatarVer > 0 must NOT invalidate; fetches once from bridge
+    const loaded1 = await loadPlayerAvatar('peerVer', '', { authoritative: true, avatarVer: 1001 });
+    assert.equal(loaded1, v1Data);
+    assert.equal(fetchCount, 1);
+
+    // Repeat loads with the same avatarVer must use in-memory cache with 0 additional reads
+    const cachedHit = await loadPlayerAvatar('peerVer', '', { authoritative: true, avatarVer: 1001 });
+    assert.equal(cachedHit, v1Data);
+    assert.equal(fetchCount, 1);
+
+    // Version bump triggers exactly 1 new read
+    currentCloud = { url: v2Data, ver: 1002 };
+    const loaded2 = await loadPlayerAvatar('peerVer', '', { authoritative: true, avatarVer: 1002 });
+    assert.equal(loaded2, v2Data);
+    assert.equal(fetchCount, 2);
+
+    // Explicit clear (avatarVer: 0, avatarUrl: '') clears cache with 0 reads
+    const cleared = await loadPlayerAvatar('peerVer', '', { authoritative: true, avatarVer: 0 });
+    assert.equal(cleared, null);
+    assert.equal(fetchCount, 2);
+  } finally {
+    registerAvatarCloudBridge({ fetchCloudAvatar: undefined });
+  }
+});
+
+test('savePlayerAvatar and removePlayerAvatar persist locally without external API fetch calls and reject unsafe payloads', async () => {
   const origFetch = globalThis.fetch;
   let fetchCalled = false;
   globalThis.fetch = (async () => {
     fetchCalled = true;
-    throw new Error('Unexpected fetch call for Cloudinary URL');
+    throw new Error('Unexpected fetch call during avatar save');
   }) as unknown as typeof fetch;
 
   try {
-    const res = await savePlayerAvatar('userZ', `  ${cloudinaryUrl}  `, 'fake-token');
+    const res = await savePlayerAvatar('userZ', SAMPLE_SMALL_WEBP, null, 202601);
     assert.equal(res.ok, true);
     assert.equal(res.syncedCloud, true);
     assert.equal(fetchCalled, false);
-    assert.equal(await loadPlayerAvatar('userZ'), cloudinaryUrl);
+    assert.equal(await loadPlayerAvatar('userZ', undefined, { avatarVer: 202601 }), SAMPLE_SMALL_WEBP);
 
     for (const bad of [
       'javascript:alert(1)',
       'http://insecure.example/a.png',
       'data:image/svg+xml;base64,PHN2Zz4=',
     ]) {
-      const rejected = await savePlayerAvatar('userZ', bad, 'fake-token');
+      const rejected = await savePlayerAvatar('userZ', bad, null);
       assert.equal(rejected.ok, false);
     }
+
+    await removePlayerAvatar('userZ', null);
+    assert.equal(getCachedPlayerAvatar('userZ'), null);
+    assert.equal(fetchCalled, false);
   } finally {
     globalThis.fetch = origFetch;
   }
 });
 
-test('Cloudinary cancel, retryable, and terminal error classification provide readable errors', () => {
-  assert.equal(isUserCancelledCloudinaryError({ code: 'cloudinary/canceled' }), true);
-  assert.equal(isUserCancelledCloudinaryError({ code: 'cloudinary/network-error' }, true), true);
-  assert.equal(isUserCancelledCloudinaryError({ code: 'cloudinary/stall-timeout' }, false), false);
-
-  assert.equal(isRetryableCloudinaryUploadError({ code: 'cloudinary/stall-timeout' }), true);
-  assert.equal(isRetryableCloudinaryUploadError({ code: 'cloudinary/upload-timeout' }), true);
-  assert.equal(isRetryableCloudinaryUploadError({ code: 'cloudinary/network-error' }), true);
-  assert.equal(isRetryableCloudinaryUploadError({ code: 'cloudinary/rate-limited', status: 429 }), true);
-  assert.equal(isRetryableCloudinaryUploadError({ code: 'cloudinary/server-error', status: 503 }), true);
-
-  assert.equal(isRetryableCloudinaryUploadError({ code: 'cloudinary/unconfigured' }), false);
-  assert.equal(isRetryableCloudinaryUploadError({ code: 'cloudinary/bad-request', status: 400 }), false);
-  assert.equal(isTerminalCloudinaryUploadError({ code: 'cloudinary/unconfigured' }), true);
-  assert.equal(isTerminalCloudinaryUploadError({ code: 'cloudinary/bad-request', status: 400 }), true);
-  assert.equal(isTerminalCloudinaryUploadError({ code: 'cloudinary/invalid-file' }), true);
-  assert.match(formatCloudinaryUploadError({ code: 'cloudinary/unconfigured' }), /VITE_CLOUDINARY_CLOUD_NAME/);
-  assert.match(formatCloudinaryUploadError({ code: 'cloudinary/stall-timeout' }), /timed out/i);
-});
-
-test('uploadAvatarToCloudinary retries transient failures, fails fast on terminal errors, and preserves existing cached avatar on failure', async () => {
-  const existingAvatar = 'https://res.cloudinary.com/demo-cloud/image/upload/v1733000001/existing.webp';
-  emitAvatarChange('userUpload1', existingAvatar);
-
-  const blob = new Blob([new Uint8Array([1, 2, 3, 4])], { type: 'image/webp' });
-  let transientCalls = 0;
-  const attempts: number[] = [];
-  const progressValues: number[] = [];
-
-  const res = await uploadAvatarToCloudinary({
-    cloudName: 'demo-cloud',
-    uploadPreset: 'cet_avatars_unsigned',
-    blob,
-    contentType: 'image/webp',
-    ext: 'webp',
-    maxRetries: 2,
-    retryDelayMs: 1,
-    onAttempt: (a) => attempts.push(a),
-    onProgress: (p) => progressValues.push(p),
-    uploadAttemptFn: async ({ onProgress }) => {
-      transientCalls += 1;
-      onProgress?.(0);
-      if (transientCalls < 3) {
-        throw Object.assign(new Error('Network glitch'), { code: 'cloudinary/network-error' });
-      }
-      onProgress?.(50);
-      onProgress?.(100);
-      return {
-        secureUrl: 'https://res.cloudinary.com/demo-cloud/image/upload/v1733000100/userUpload1.webp',
-        publicId: 'cet_avatars/userUpload1',
-      };
-    },
-  });
-  assert.equal(transientCalls, 3);
-  assert.deepEqual(attempts, [1, 2, 3]);
-  assert.ok(progressValues.includes(50) && progressValues.includes(100));
-  assert.match(res.secureUrl, /^https:\/\/res\.cloudinary\.com\//);
-
-  // Terminal error (invalid upload preset / bad request) fails fast and leaves previous avatar intact
-  let terminalCalls = 0;
-  await assert.rejects(
-    () =>
-      uploadAvatarToCloudinary({
-        cloudName: 'demo-cloud',
-        uploadPreset: 'bad_preset',
-        blob,
-        contentType: 'image/webp',
-        ext: 'webp',
-        maxRetries: 2,
-        retryDelayMs: 1,
-        uploadAttemptFn: async () => {
-          terminalCalls += 1;
-          throw Object.assign(new Error('Upload preset not found'), {
-            code: 'cloudinary/bad-request',
-            status: 400,
-          });
-        },
-      }),
-    /Upload preset not found/,
-  );
-  assert.equal(terminalCalls, 1);
-  assert.equal(getCachedPlayerAvatar('userUpload1'), existingAvatar);
-});
-
-test('runSingleCloudinaryXhrAttempt sends FormData to Cloudinary API with progress and rejects without touching Firebase Storage', async () => {
-  const origXhr = globalThis.XMLHttpRequest;
-  const requests: Array<{ method: string; url: string; fields: Array<[string, unknown]> }> = [];
-
-  class MockXMLHttpRequest {
-    status = 0;
-    responseText = '';
-    upload: { onprogress: ((ev: ProgressEvent) => void) | null } = { onprogress: null };
-    onload: (() => void) | null = null;
-    onerror: (() => void) | null = null;
-    onabort: (() => void) | null = null;
-    private currentReq: { method: string; url: string; fields: Array<[string, unknown]> } = {
-      method: '',
-      url: '',
-      fields: [],
-    };
-
-    open(method: string, url: string) {
-      this.currentReq = { method, url, fields: [] };
-      requests.push(this.currentReq);
-    }
-
-    abort() {
-      this.onabort?.();
-    }
-
-    send(body: FormData) {
-      for (const [k, v] of body.entries()) {
-        this.currentReq.fields.push([k, v]);
-      }
-      queueMicrotask(() => {
-        this.upload.onprogress?.({ lengthComputable: true, loaded: 50, total: 100 } as ProgressEvent);
-        if (this.currentReq.fields.some(([k, v]) => k === 'upload_preset' && v === 'bad_preset')) {
-          this.status = 400;
-          this.responseText = JSON.stringify({ error: { message: 'Upload preset must be whitelisted for unsigned uploads' } });
-        } else {
-          this.status = 200;
-          this.responseText = JSON.stringify({
-            secure_url: 'https://res.cloudinary.com/demo-cloud/image/upload/v1733000555/xhr_test.webp',
-            public_id: 'cet_avatars/xhr_test',
-          });
-        }
-        this.onload?.();
-      });
-    }
-  }
-
-  globalThis.XMLHttpRequest = MockXMLHttpRequest as unknown as typeof XMLHttpRequest;
-  try {
-    const progress: number[] = [];
-    const blob = new Blob([new Uint8Array([1, 2, 3, 4])], { type: 'image/webp' });
-    const ok = await uploadAvatarToCloudinary({
-      cloudName: 'demo-cloud',
-      uploadPreset: 'cet_unsigned',
-      blob,
-      contentType: 'image/webp',
-      ext: 'webp',
-      onProgress: (p) => progress.push(p),
-    });
-    assert.equal(ok.secureUrl, 'https://res.cloudinary.com/demo-cloud/image/upload/v1733000555/xhr_test.webp');
-    assert.deepEqual(progress, [0, 50, 100]);
-    assert.equal(requests.length, 1);
-    assert.equal(requests[0].method, 'POST');
-    assert.equal(requests[0].url, 'https://api.cloudinary.com/v1_1/demo-cloud/image/upload');
-    assert.equal(requests[0].url.includes('firebasestorage'), false);
-    assert.equal(requests[0].fields.some(([k]) => k === 'file'), true);
-    assert.equal(requests[0].fields.some(([k, v]) => k === 'upload_preset' && v === 'cet_unsigned'), true);
-
-    await assert.rejects(
-      () =>
-        uploadAvatarToCloudinary({
-          cloudName: 'demo-cloud',
-          uploadPreset: 'bad_preset',
-          blob,
-          contentType: 'image/webp',
-          ext: 'webp',
-        }),
-      /Upload preset must be whitelisted for unsigned uploads/,
-    );
-  } finally {
-    globalThis.XMLHttpRequest = origXhr;
-  }
-});
-
-test('authoritative loadPlayerAvatar updates replace older live avatars and forceRefresh re-queries cloud without random query params', async () => {
-  const urlV1 =
-    'https://res.cloudinary.com/demo-cloud/image/upload/v1733000010/peerSync_v1.webp';
-  const urlV2 =
-    'https://res.cloudinary.com/demo-cloud/image/upload/v1733000020/peerSync_v2.webp';
-  const urlV3 =
-    'https://res.cloudinary.com/demo-cloud/image/upload/v1733000030/peerSync_v3.webp';
-
-  assert.equal(await loadPlayerAvatar('peerSync', urlV1, { authoritative: true }), urlV1);
-  assert.equal(getCachedPlayerAvatar('peerSync'), urlV1);
-
-  assert.equal(await loadPlayerAvatar('peerSync', urlV2, { authoritative: true }), urlV2);
-  assert.equal(getCachedPlayerAvatar('peerSync'), urlV2);
-
-  let forceCalls = 0;
-  registerAvatarCloudBridge({
-    fetchCloudAvatarUrl: async (targetUid) => {
-      if (targetUid === 'peerSync') {
-        forceCalls += 1;
-        return urlV3;
-      }
-      return null;
-    },
-  });
-  try {
-    const refreshed = await loadPlayerAvatar('peerSync', undefined, { forceRefresh: true });
-    assert.equal(refreshed, urlV3);
-    assert.equal(forceCalls, 1);
-    assert.equal(refreshed?.includes('?'), false);
-  } finally {
-    registerAvatarCloudBridge({ fetchCloudAvatarUrl: undefined });
-  }
-
-  assert.equal(await loadPlayerAvatar('peerSync', '', { authoritative: true }), null);
-  assert.equal(getCachedPlayerAvatar('peerSync'), null);
-});
-
 test('loadPlayerAvatar upgrades non-live hint cache entries from cloud bridge', async () => {
   const uidKey = 'peerHintUpgrade_1';
-  const staleHint =
-    'https://res.cloudinary.com/demo-cloud/image/upload/v1733000001/peerHintUpgrade_1_old.webp';
-  const freshCloud =
-    'https://res.cloudinary.com/demo-cloud/image/upload/v1733000009/peerHintUpgrade_1_fresh.webp';
+  const staleHint = 'https://example.com/avatars/peerHintUpgrade_1_old.webp';
+  const freshCloud = SAMPLE_SMALL_WEBP;
 
   const seeded = await loadPlayerAvatar(uidKey, staleHint, { authoritative: false });
   assert.equal(seeded, staleHint);
 
   let bridgeCalls = 0;
   registerAvatarCloudBridge({
-    fetchCloudAvatarUrl: async (targetUid) => {
+    fetchCloudAvatar: async (targetUid) => {
       if (targetUid === uidKey) {
         bridgeCalls += 1;
-        return freshCloud;
+        return { url: freshCloud, ver: 55 };
       }
       return null;
     },
   });
 
-  const loaded = await loadPlayerAvatar(uidKey);
-  assert.equal(loaded, freshCloud);
-  assert.equal(bridgeCalls, 1);
-  assert.equal(getCachedPlayerAvatar(uidKey), freshCloud);
+  try {
+    const loaded = await loadPlayerAvatar(uidKey);
+    assert.equal(loaded, freshCloud);
+    assert.equal(bridgeCalls, 1);
+    assert.equal(getCachedPlayerAvatar(uidKey), freshCloud);
 
-  const cachedHit = await loadPlayerAvatar(uidKey);
-  assert.equal(cachedHit, freshCloud);
-  assert.equal(bridgeCalls, 1);
-
-  registerAvatarCloudBridge({ fetchCloudAvatarUrl: undefined });
+    const cachedHit = await loadPlayerAvatar(uidKey);
+    assert.equal(cachedHit, freshCloud);
+    assert.equal(bridgeCalls, 1);
+  } finally {
+    registerAvatarCloudBridge({ fetchCloudAvatar: undefined });
+  }
 });
 
 function buildTiffHeaderWithOrientation(orientation: ExifOrientation, littleEndian: boolean): Uint8Array {
@@ -529,24 +432,19 @@ test('getExifOrientationTransformMatrix maps corner pixels upright for orientati
     y: m[1] * x + m[3] * y + m[5],
   });
 
-  // 80w x 40h sensor image: top-left (0,0) in oriented space depends on EXIF
-  // Orientation 1: identity -> (0,0) stays (0,0), (80,40) stays (80,40)
   const m1 = getExifOrientationTransformMatrix(1, 80, 40, 1);
   assert.deepEqual(apply(m1, 0, 0), { x: 0, y: 0 });
   assert.deepEqual(apply(m1, 80, 40), { x: 80, y: 40 });
 
-  // Orientation 3: 180 deg -> (80,40) moves to (0,0), (0,0) moves to (80,40)
   const m3 = getExifOrientationTransformMatrix(3, 80, 40, 1);
   assert.deepEqual(apply(m3, 80, 40), { x: 0, y: 0 });
   assert.deepEqual(apply(m3, 0, 0), { x: 80, y: 40 });
 
-  // Orientation 6: 90 deg CW into 40w x 80h -> raw (0,40) moves to (0,0), raw (80,0) moves to (40,80)
   const m6 = getExifOrientationTransformMatrix(6, 80, 40, 1);
   assert.deepEqual(apply(m6, 0, 40), { x: 0, y: 0 });
   assert.deepEqual(apply(m6, 0, 0), { x: 40, y: 0 });
   assert.deepEqual(apply(m6, 80, 0), { x: 40, y: 80 });
 
-  // Orientation 8: 90 deg CCW into 40w x 80h -> raw (80,0) moves to (0,0), raw (0,40) moves to (40,80)
   const m8 = getExifOrientationTransformMatrix(8, 80, 40, 1);
   assert.deepEqual(apply(m8, 80, 0), { x: 0, y: 0 });
   assert.deepEqual(apply(m8, 0, 0), { x: 0, y: 80 });
@@ -558,6 +456,3 @@ test('clampCropTransform enforces 0-degree rotation invariant', () => {
   assert.equal(normalized.rotation, 0);
   assert.equal(clampCropTransform({ zoom: 1.05, offsetX: 0, offsetY: 0 }).rotation, 0);
 });
-
-
-

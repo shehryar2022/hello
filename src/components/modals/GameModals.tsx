@@ -58,6 +58,7 @@ interface ProfileModalProps {
   isFriend?: boolean;
   isBlocked?: boolean;
   ownAvatarUrl?: string | null;
+  ownAvatarVer?: number;
   onClose: () => void;
   onOpenAvatarEditor?: () => void;
   onGift: (profile: PlayerProfile) => void;
@@ -94,6 +95,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = memo(({
   isFriend = false,
   isBlocked = false,
   ownAvatarUrl,
+  ownAvatarVer,
   onClose,
   onOpenAvatarEditor,
   onGift,
@@ -136,6 +138,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = memo(({
               frameId={frameId}
               animEnabled={animationsEnabled}
               avatarUrlOverride={resolvedProfileAvatar}
+              avatarVer={isMe ? (ownAvatarVer ?? profile.avatarVer) : profile.avatarVer}
               isAuthoritativeUrl={!isMe || ownAvatarUrl !== undefined || typeof profile.avatarUrl === 'string'}
             />
             {isMe && onOpenAvatarEditor && (
@@ -288,6 +291,7 @@ interface SettingsModalProps {
   username: string;
   countryCode: string;
   avatarUrl?: string | null;
+  avatarVer?: number;
   viewedChangelogVersion?: string;
   errorCount: number;
   pwa?: PwaControllerResult;
@@ -312,6 +316,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = memo(({
   username,
   countryCode,
   avatarUrl,
+  avatarVer,
   viewedChangelogVersion,
   errorCount,
   pwa,
@@ -395,6 +400,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = memo(({
                   username={username}
                   countryCode={countryCode}
                   avatarUrl={avatarUrl === '' ? '' : avatarUrl || undefined}
+                  avatarVer={avatarVer}
                   isAuthoritativeUrl
                   size={56}
                   frameId={state.cosEq?.frame}
@@ -616,6 +622,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = memo(({
     prev.username === next.username &&
     prev.countryCode === next.countryCode &&
     prev.avatarUrl === next.avatarUrl &&
+    prev.avatarVer === next.avatarVer &&
     prev.viewedChangelogVersion === next.viewedChangelogVersion &&
     prev.errorCount === next.errorCount &&
     prev.pwa?.installUiState === next.pwa?.installUiState &&

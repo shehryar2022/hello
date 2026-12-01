@@ -40,6 +40,7 @@
         "tradeScore": { "type": "number", "minimum": 0 },
         "stability": { "type": "number", "minimum": 0, "maximum": 100 },
         "avatarUrl": { "type": "string", "maxLength": 1024 },
+        "avatarVer": { "type": "integer", "minimum": 0 },
         "stats": { "type": "object" }
       },
       "required": ["username", "usernameLower", "countryCode", "countryName", "gdp", "cash", "gems", "level", "rank", "lastSeen", "stats", "createdAt"]
@@ -354,12 +355,30 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["txId", "uid", "kind", "targetId", "cashDelta", "gemsDelta", "nextCash", "nextGems", "walletRev", "createdAt"]
+    },
+    "PlayerAvatar": {
+      "title": "PlayerAvatar",
+      "description": "Dedicated compact WebP/JPEG avatar document (<= 100 KB) decoupled from leaderboard list queries.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "dataUrl": { "type": "string", "maxLength": 100000 },
+        "mimeType": { "type": "string", "enum": ["image/webp", "image/jpeg"] },
+        "bytes": { "type": "integer", "minimum": 1, "maximum": 102400 },
+        "ver": { "type": "integer", "minimum": 1 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "dataUrl", "mimeType", "bytes", "ver", "updatedAt"]
     }
   },
   "firestore": {
     "/usernames/{usernameLower}": {
       "schema": { "$ref": "#/entities/UsernameReservation" },
       "description": "Unique username lookup and reservation."
+    },
+    "/avatars/{uid}": {
+      "schema": { "$ref": "#/entities/PlayerAvatar" },
+      "description": "Owner-writable compressed WebP profile avatar document."
     },
     "/players/{uid}": {
       "schema": { "$ref": "#/entities/PlayerProfile" },
