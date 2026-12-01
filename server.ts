@@ -129,6 +129,13 @@ async function startServer(): Promise<void> {
         setHeaders(res, filePath) {
           if (filePath.endsWith(`${path.sep}version.json`) || filePath.endsWith(`${path.sep}index.html`)) {
             res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+          } else if (filePath.endsWith(`${path.sep}sw.js`)) {
+            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+            res.setHeader('Service-Worker-Allowed', '/');
+            res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+          } else if (filePath.endsWith(`${path.sep}manifest.webmanifest`)) {
+            res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+            res.setHeader('Cache-Control', 'no-cache');
           }
         },
       }),

@@ -363,7 +363,12 @@ export class UserCloudWriteQueue {
   constructor(
     public readonly uid: string,
     public readonly authSeq: number,
+    private readonly onPendingChange?: (pending: number) => void,
   ) {}
+
+  private notifyPending(): void {
+    this.onPendingChange?.(this.invalidated ? 0 : this.inFlight + this.queued);
+  }
 
   isInvalidated(): boolean {
     return this.invalidated;
@@ -379,6 +384,7 @@ export class UserCloudWriteQueue {
 
   invalidate(): void {
     this.invalidated = true;
+    this.notifyPending();
   }
 
   enqueue<T>(task: () => Promise<T>): Promise<T> {
@@ -386,16 +392,20 @@ export class UserCloudWriteQueue {
       return Promise.reject(Object.assign(new Error('Active account changed'), { code: 'aborted' }));
     }
     this.queued += 1;
+    this.notifyPending();
     const run = this.tail.then(async () => {
       this.queued = Math.max(0, this.queued - 1);
       if (this.invalidated) {
+        this.notifyPending();
         throw Object.assign(new Error('Active account changed'), { code: 'aborted' });
       }
       this.inFlight += 1;
+      this.notifyPending();
       try {
         return await task();
       } finally {
         this.inFlight = Math.max(0, this.inFlight - 1);
+        this.notifyPending();
       }
     });
     this.tail = run.then(

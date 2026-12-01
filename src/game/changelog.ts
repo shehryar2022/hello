@@ -17,12 +17,57 @@ export interface ChangelogEntry {
   sections: ChangelogSection[];
 }
 
-export const CURRENT_APP_VERSION = '2.4';
+export const CURRENT_APP_VERSION = '2.5';
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
-    version: '2.4',
+    version: '2.5',
     badgeLabel: 'New',
+    title: 'Universal PWA v2.5 (Android & Windows)',
+    summary: 'Install Country Economy Tycoon on Android devices and Windows 10/11 PCs with safe non-blocking app updates and clear offline status feedback.',
+    releaseDate: 'Dec 1, 2026',
+    sections: [
+      {
+        category: 'features',
+        title: 'Android & Windows App Installation',
+        items: [
+          {
+            id: 'v25-universal-install',
+            title: 'One Install App Setting for Android & Windows',
+            description:
+              'Added a universal Install App option in Settings on Android and Windows browsers with live install state detection, native install prompts where supported, and concise browser setup steps.',
+          },
+          {
+            id: 'v25-nonblocking-updates',
+            title: 'Safe Non-Blocking App Updates',
+            description:
+              'New releases show a dismissible update banner that waits for active cloud saves, purchases, claims, and photo uploads to finish before refreshing.',
+          },
+        ],
+      },
+      {
+        category: 'improvements',
+        title: 'Offline Shell & Storage Reliability',
+        items: [
+          {
+            id: 'v25-offline-clarity',
+            title: 'Static Shell Caching & Offline Connection Notice',
+            description:
+              'Caches static app assets for faster launches while keeping authentication and live economy APIs network-only, paired with a clear offline notice when internet is disconnected.',
+          },
+          {
+            id: 'v25-preserved-accounts',
+            title: 'Full Account, Progress & Profile Photo Preservation',
+            description:
+              'Installed apps share the exact same Firebase accounts, cloud saves, wallets, friends, Buddy Streaks, and Cloudinary profile photos with zero billing changes.',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    version: '2.4',
+    badgeLabel: 'Archive',
     title: 'Patch Update v2.4',
     summary: 'Mobile responsiveness and UI polish patch for the Buddy Streaks & Buddy Coins card and the Profile Photo upload and crop modal.',
     releaseDate: 'Nov 30, 2026',

@@ -42,14 +42,19 @@ import {
   SettingsModal,
   type DialogConfig,
 } from './components/modals/GameModals';
-import { UpdateRequiredModal } from './components/modals/UpdateRequiredModal';
+import { UpdateBanner } from './components/pwa/UpdateBanner';
+import { OfflineStatusPill } from './components/pwa/OfflineStatusPill';
 import { TopBar, NavBar } from './components/TopBar';
 import { WhatsNewPanel } from './components/WhatsNewPanel';
 import { BuildTab } from './components/tabs/BuildTab';
 import {
+  CURRENT_APP_VERSION,
+  readLocalViewedChangelogVersion,
   resolveViewedChangelogVersion,
   writeLocalViewedChangelogVersion,
 } from './game/changelog';
+import { usePwaController } from './pwa/usePwaController';
+import { consumeAutoOpenWhatsNewVersion } from './pwa/pwaUpdateState';
 import {
   emitAvatarChange,
   getCachedPlayerAvatar,
@@ -311,18 +316,6 @@ import {
   type CosmeticPreviewLoadout,
   type DailyOfflineCheckResult,
 } from './game/rules';
-import {
-  buildCacheBustedUrl,
-  clearAppCachesBeforeReload,
-  clearUpdateReloadGuardIfMatched,
-  evaluateUpdateReloadGuard,
-  fetchLatestVersion,
-  getRunningAppVersion,
-  isNewerVersionDeployed,
-  recordUpdateReloadAttempt,
-  VERSION_BROADCAST_CHANNEL,
-  VERSION_POLL_INTERVAL_MS,
-} from './game/versionCheck';
 import { playSfx, triggerBuzz } from './game/sound';
 import type {
   BuddyStreakInfo,
@@ -584,16 +577,14 @@ export default function App() {
   const [dismissedErrorId, setDismissedErrorId] = useState<string | null>(null);
   const appErrors = React.useSyncExternalStore(subscribeErrorLog, getErrorLog);
 
-  const [updateAvailable, setUpdateAvailable] = useState<{
-    version: string;
-    loopDetected: boolean;
-  } | null>(null);
-  const updateAvailableRef = useRef<boolean>(false);
-  updateAvailableRef.current = Boolean(updateAvailable);
-  const [refreshingUpdate, setRefreshingUpdate] = useState(false);
-  const refreshingUpdateRef = useRef<boolean>(false);
-  const lastVersionCheckAtRef = useRef<number>(0);
-  const versionChannelRef = useRef<BroadcastChannel | null>(null);
+  const [cloudSyncBusy, setCloudSyncBusy] = useState(false);
+  const [activeQueueOps, setActiveQueueOps] = useState(0);
+  const [avatarUploadBusy, setAvatarUploadBusy] = useState(false);
+  const [localViewedChangelogVer, setLocalViewedChangelogVer] = useState<string>(() =>
+    readLocalViewedChangelogVersion(null),
+  );
+  const beginCriticalOpRef = useRef<(() => () => void) | null>(null);
+  const whatsNewAutoCheckedRef = useRef<boolean>(false);
 
   const sidRef = useRef<string>(`${Date.now()}_${Math.random().toString(36).slice(2, 10)}`);
   const entryCheckedKeyRef = useRef<string | null>(null);
@@ -740,13 +731,15 @@ export default function App() {
       return cur;
     }
     if (cur) cur.invalidate();
-    const next = new UserCloudWriteQueue(targetUid, seq);
+    const next = new UserCloudWriteQueue(targetUid, seq, (pending) => {
+      setActiveQueueOps(pending);
+    });
     writeQueueRef.current = next;
     return next;
   }, []);
 
   const isGameplayBlocked = useCallback((): boolean => {
-    if (otherTabLockedRef.current || kickedRef.current || updateAvailableRef.current) return true;
+    if (otherTabLockedRef.current || kickedRef.current) return true;
     if (
       HAS_FIREBASE_AUTH &&
       (!authResolvedRef.current ||
@@ -763,7 +756,6 @@ export default function App() {
     if (
       !currentUid ||
       !isOnlineRef.current ||
-      updateAvailableRef.current ||
       !cloudReadyRef.current ||
       kickedRef.current ||
       needsOnboardingRef.current ||
@@ -887,9 +879,8 @@ export default function App() {
   }, [gateOpen]);
 
   useEffect(() => {
-    document.body.classList.toggle('update-locked', Boolean(updateAvailable));
-    return () => document.body.classList.remove('update-locked');
-  }, [updateAvailable]);
+    setLocalViewedChangelogVer(readLocalViewedChangelogVersion(uid));
+  }, [uid]);
 
   const activeThemeId = previewLoadout.themeId || getActiveThemeId(state);
   useEffect(() => {
@@ -1004,11 +995,10 @@ export default function App() {
   }, [refreshCloudStatus]);
 
   const performCloudSync = useCallback(
-    async (immediate = false, allowDuringUpdate = false) => {
+    async (immediate = false) => {
       const currentUid = uidRef.current;
       const capturedSeq = authSeqRef.current;
       if (!currentUid || !cloudReadyRef.current || kickedRef.current || needsOnboardingRef.current) return;
-      if (updateAvailableRef.current && !allowDuringUpdate) return;
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         isOnlineRef.current = false;
         pendingDirtyRef.current = true;
@@ -1052,6 +1042,7 @@ export default function App() {
       }
 
       cloudSyncBusyRef.current = true;
+      setCloudSyncBusy(true);
       cloudDirtyRef.current = false;
       firstDirtyAtRef.current = null;
       cloudScheduledFireAtRef.current = null;
@@ -1285,14 +1276,14 @@ export default function App() {
       } finally {
         expectedWalletRevRef.current = null;
         cloudSyncBusyRef.current = false;
+        setCloudSyncBusy(false);
         if (isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
           refreshCloudStatus();
           if (
             cloudDirtyRef.current &&
             isOnlineRef.current &&
             !cloudSyncPermDeniedRef.current &&
-            !cloudSyncQuotaPausedRef.current &&
-            !updateAvailableRef.current
+            !cloudSyncQuotaPausedRef.current
           ) {
             cloudDirtyRef.current = false;
             cloudRetryTailTimerRef.current = window.setTimeout(() => {
@@ -1317,7 +1308,6 @@ export default function App() {
       const capturedSeq = authSeqRef.current;
       if (
         !capturedUid ||
-        updateAvailableRef.current ||
         !cloudReadyRef.current ||
         kickedRef.current ||
         needsOnboardingRef.current ||
@@ -1734,10 +1724,6 @@ export default function App() {
       isOnlineRef.current = true;
       syncRetryCountRef.current = 0;
       syncErrorRef.current = { active: false, label: '' };
-      if (updateAvailableRef.current) {
-        refreshCloudStatus();
-        return;
-      }
       if (
         userRef.current &&
         !cloudReadyRef.current &&
@@ -1775,7 +1761,6 @@ export default function App() {
       if (document.visibilityState === 'hidden') {
         saveLocal(stateRef.current, uidRef.current);
         if (
-          !updateAvailableRef.current &&
           isOnlineRef.current &&
           uidRef.current &&
           cloudReadyRef.current &&
@@ -1789,7 +1774,6 @@ export default function App() {
         }
       } else if (
         document.visibilityState === 'visible' &&
-        !updateAvailableRef.current &&
         uidRef.current &&
         cloudReadyRef.current &&
         !kickedRef.current &&
@@ -2685,7 +2669,6 @@ export default function App() {
       gateOpen ||
       otherTabLocked ||
       kicked ||
-      updateAvailable ||
       (HAS_FIREBASE_AUTH && !authResolved) ||
       needsOnboarding
     ) {
@@ -2693,7 +2676,6 @@ export default function App() {
     }
 
     const iv = window.setInterval(() => {
-      if (updateAvailableRef.current) return;
       const now = Date.now();
       const nowSrv = now + serverOffsetMsRef.current;
       const isUserActive = !document.hidden && now - lastActivityRef.current < 120_000;
@@ -3264,7 +3246,6 @@ export default function App() {
       gateOpen,
       otherTabLocked,
       kicked,
-      updateAvailable,
       authResolved,
       needsOnboarding,
       addToast,
@@ -6263,7 +6244,7 @@ export default function App() {
   const handleSelectCountry = useCallback(
     (c: CountryTuple) => {
       if (uidRef.current === null && gateOpenRef.current && !hasOfflineSave()) {
-        if (otherTabLockedRef.current || kickedRef.current || updateAvailableRef.current) return;
+        if (otherTabLockedRef.current || kickedRef.current) return;
         const next = { ...stateRef.current, country: c };
         stateRef.current = next;
         setState((prev) => ({ ...prev, country: c }));
@@ -6302,17 +6283,9 @@ export default function App() {
     (version: string) => {
       const curUid = uidRef.current;
       writeLocalViewedChangelogVersion(curUid, version);
-      setState((prev) => {
-        if (prev.viewedChangelogVersion === version) return prev;
-        const next = { ...prev, viewedChangelogVersion: version };
-        saveLocal(next, curUid);
-        return next;
-      });
-      if (curUid && cloudReadyRef.current && !needsOnboardingRef.current && !kickedRef.current) {
-        scheduleCloudSync(SYNC_COALESCE_DEBOUNCE_MS);
-      }
+      setLocalViewedChangelogVer(version);
     },
-    [saveLocal, scheduleCloudSync],
+    [],
   );
   const avatarSaveInFlightRef = useRef(false);
   const handleSaveAvatar = useCallback(
@@ -6330,6 +6303,7 @@ export default function App() {
         return { ok: false, error: 'Profile photo update is already in progress.' };
       }
       avatarSaveInFlightRef.current = true;
+      setAvatarUploadBusy(true);
       try {
         const curUid = uidRef.current;
         const prevAvatarUrl = ownAvatarUrl || pubProfileRef.current?.avatarUrl || '';
@@ -6436,36 +6410,42 @@ export default function App() {
         return { ok: true };
       } finally {
         avatarSaveInFlightRef.current = false;
+        setAvatarUploadBusy(false);
       }
     },
     [addToast, ownAvatarUrl],
   );
   const handleRemoveAvatar = useCallback(async (): Promise<{ ok: boolean; error?: string }> => {
     const curUid = uidRef.current;
-    const idToken = userRef.current ? await userRef.current.getIdToken().catch(() => null) : null;
-    if (curUid && db && !curUid.startsWith('offline')) {
-      try {
-        await syncOwnAvatarToProfile(curUid, '');
-        setPubProfile((prev) => (prev ? { ...prev, avatarUrl: '' } : prev));
-        setLeaderboard((prev) =>
-          prev.map((p) => (p.id === curUid ? { ...p, avatarUrl: '' } : p)),
-        );
-        setPeerProfiles((prev) =>
-          prev[curUid] ? { ...prev, [curUid]: { ...prev[curUid], avatarUrl: '' } } : prev,
-        );
-      } catch (err) {
-        recordFirestoreError(err, OperationType.UPDATE, `players/${curUid}`);
-        const msg = formatFirebaseError(err);
-        addToast(msg);
-        return { ok: false, error: msg };
+    setAvatarUploadBusy(true);
+    try {
+      const idToken = userRef.current ? await userRef.current.getIdToken().catch(() => null) : null;
+      if (curUid && db && !curUid.startsWith('offline')) {
+        try {
+          await syncOwnAvatarToProfile(curUid, '');
+          setPubProfile((prev) => (prev ? { ...prev, avatarUrl: '' } : prev));
+          setLeaderboard((prev) =>
+            prev.map((p) => (p.id === curUid ? { ...p, avatarUrl: '' } : p)),
+          );
+          setPeerProfiles((prev) =>
+            prev[curUid] ? { ...prev, [curUid]: { ...prev[curUid], avatarUrl: '' } } : prev,
+          );
+        } catch (err) {
+          recordFirestoreError(err, OperationType.UPDATE, `players/${curUid}`);
+          const msg = formatFirebaseError(err);
+          addToast(msg);
+          return { ok: false, error: msg };
+        }
       }
+      await removePlayerAvatar(curUid, idToken);
+      invalidatePlayerAvatar(curUid, true);
+      emitAvatarChange(curUid || 'offline', null);
+      setOwnAvatarUrl(null);
+      addToast('Profile photo removed.');
+      return { ok: true };
+    } finally {
+      setAvatarUploadBusy(false);
     }
-    await removePlayerAvatar(curUid, idToken);
-    invalidatePlayerAvatar(curUid, true);
-    emitAvatarChange(curUid || 'offline', null);
-    setOwnAvatarUrl(null);
-    addToast('Profile photo removed.');
-    return { ok: true };
   }, [addToast]);
   const handleOpenSettings = useCallback(() => {
     setPerfStats(perfStatsRef.current);
@@ -7129,119 +7109,40 @@ export default function App() {
 
   const homeHeroSlot = useMemo(() => <HeroSlot stageEl={heroStageEl} />, [heroStageEl]);
 
-  // Mandatory Website Version Detection & Cross-Tab Update Lock
+  const flushBeforePwaReload = useCallback(async () => {
+    if (
+      uidRef.current &&
+      cloudReadyRef.current &&
+      pendingDirtyRef.current &&
+      !kickedRef.current &&
+      !needsOnboardingRef.current &&
+      navigator.onLine !== false
+    ) {
+      await performCloudSync(true);
+    } else if (authResolvedRef.current && !cloudLoadingRef.current && !needsOnboardingRef.current) {
+      saveLocal(stateRef.current, uidRef.current);
+    }
+  }, [performCloudSync, saveLocal]);
+
+  const pwa = usePwaController({
+    isCloudSyncBusy: cloudSyncBusy || activeQueueOps > 0,
+    isUploadingAvatar: avatarUploadBusy,
+    flushBeforeReload: flushBeforePwaReload,
+    onInstallOutcomeMessage: addToast,
+  });
+  beginCriticalOpRef.current = pwa.beginCriticalOp;
+
+  // Auto-open What's New once after activating a new version (stored strictly in localStorage)
   useEffect(() => {
-    const runningVersion = getRunningAppVersion();
-    clearUpdateReloadGuardIfMatched(runningVersion);
-
-    let channel: BroadcastChannel | null = null;
-    try {
-      if (typeof BroadcastChannel !== 'undefined') {
-        channel = new BroadcastChannel(VERSION_BROADCAST_CHANNEL);
-        versionChannelRef.current = channel;
-        channel.onmessage = (ev: MessageEvent) => {
-          const msg = ev?.data as { type?: string; version?: string } | undefined;
-          if (msg?.type === 'new-version' && msg.version && msg.version !== runningVersion) {
-            const guard = evaluateUpdateReloadGuard(runningVersion, msg.version);
-            setUpdateAvailable((prev) =>
-              prev?.version === msg.version
-                ? prev
-                : { version: msg.version!, loopDetected: guard.loopDetected },
-            );
-          }
-        };
-      }
-    } catch {
-      // BroadcastChannel unavailable in restricted environments
+    if (whatsNewAutoCheckedRef.current) return;
+    if (HAS_FIREBASE_AUTH && !authResolved) return;
+    if (gateOpen || needsOnboarding || otherTabLocked || kicked) return;
+    if (uid && !cloudReady) return;
+    whatsNewAutoCheckedRef.current = true;
+    if (consumeAutoOpenWhatsNewVersion(CURRENT_APP_VERSION)) {
+      setTab('whatsnew');
     }
-
-    const checkForUpdates = async (force = false) => {
-      if (updateAvailableRef.current) return;
-      const now = Date.now();
-      if (!force && now - lastVersionCheckAtRef.current < 5_000) return;
-      lastVersionCheckAtRef.current = now;
-
-      const manifest = await fetchLatestVersion();
-      if (!isNewerVersionDeployed(runningVersion, manifest) || !manifest) return;
-
-      const guard = evaluateUpdateReloadGuard(runningVersion, manifest.version);
-      setUpdateAvailable({
-        version: manifest.version,
-        loopDetected: guard.loopDetected,
-      });
-      try {
-        channel?.postMessage({ type: 'new-version', version: manifest.version });
-      } catch {
-        // ignore
-      }
-    };
-
-    void checkForUpdates(true);
-
-    const pollIv = window.setInterval(() => {
-      if (!document.hidden) {
-        void checkForUpdates(false);
-      }
-    }, VERSION_POLL_INTERVAL_MS);
-
-    const onVis = () => {
-      if (document.visibilityState === 'visible') {
-        void checkForUpdates(false);
-      }
-    };
-    const onFocus = () => void checkForUpdates(false);
-    const onOnline = () => void checkForUpdates(true);
-
-    document.addEventListener('visibilitychange', onVis);
-    window.addEventListener('focus', onFocus);
-    window.addEventListener('online', onOnline);
-    return () => {
-      window.clearInterval(pollIv);
-      document.removeEventListener('visibilitychange', onVis);
-      window.removeEventListener('focus', onFocus);
-      window.removeEventListener('online', onOnline);
-      if (channel) {
-        channel.close();
-      }
-      versionChannelRef.current = null;
-    };
-  }, []);
-
-  const handleForceUpdateRefresh = useCallback(async () => {
-    if (refreshingUpdateRef.current || !updateAvailable) return;
-    refreshingUpdateRef.current = true;
-    setRefreshingUpdate(true);
-    const runningVersion = getRunningAppVersion();
-    const targetVersion = updateAvailable.version;
-    try {
-      // Flush active account's critical state safely before leaving without overwriting newer cloud data
-      if (
-        uidRef.current &&
-        cloudReadyRef.current &&
-        pendingDirtyRef.current &&
-        !kickedRef.current &&
-        !needsOnboardingRef.current &&
-        navigator.onLine !== false
-      ) {
-        await Promise.race([
-          performCloudSync(true, true).catch(() => null),
-          new Promise<void>((resolve) => window.setTimeout(resolve, 4000)),
-        ]);
-      } else if (authResolvedRef.current && !cloudLoadingRef.current && !needsOnboardingRef.current) {
-        saveLocal(stateRef.current, uidRef.current);
-      }
-
-      recordUpdateReloadAttempt(runningVersion, targetVersion);
-      await clearAppCachesBeforeReload();
-    } finally {
-      const nextUrl = buildCacheBustedUrl(window.location.href, targetVersion);
-      if (nextUrl !== window.location.href) {
-        window.location.replace(nextUrl);
-      } else {
-        window.location.reload();
-      }
-    }
-  }, [performCloudSync, saveLocal, updateAvailable]);
+  }, [authResolved, cloudReady, gateOpen, kicked, needsOnboarding, otherTabLocked, uid]);
 
   // Daily gift limit listener (automatically rotates at midnight Asia/Karachi time)
   useEffect(() => {
@@ -7256,18 +7157,6 @@ export default function App() {
     );
     return () => unsub();
   }, [uid, cloudReady, needsOnboarding, kicked, dayKey, handleSnapshotError]);
-
-  if (updateAvailable) {
-    return (
-      <UpdateRequiredModal
-        open
-        refreshing={refreshingUpdate}
-        loopDetected={updateAvailable.loopDetected}
-        remoteVersion={updateAvailable.version}
-        onRefreshNow={() => void handleForceUpdateRefresh()}
-      />
-    );
-  }
 
   if (HAS_FIREBASE_AUTH && !authResolved) {
     return (
@@ -7305,6 +7194,14 @@ export default function App() {
 
   return (
     <>
+      <UpdateBanner
+        visible={pwa.updateBannerVisible}
+        updatePhase={pwa.updatePhase}
+        hasCriticalOpsActive={pwa.hasCriticalOpsActive}
+        onUpdateNow={() => void pwa.applyUpdateNow()}
+        onLater={pwa.dismissUpdateForLater}
+      />
+      <OfflineStatusPill isOnline={pwa.isOnline} />
       {latestBannerError && (
         <div id="errBanner" role="alert" aria-live="assertive">
           <div className="err-banner-top">
@@ -7462,7 +7359,10 @@ export default function App() {
             <div key={tab} className="tab-panel-enter">
               {tab === 'whatsnew' && (
                 <WhatsNewPanel
-                  viewedVersion={resolveViewedChangelogVersion(state.viewedChangelogVersion, uid)}
+                  viewedVersion={resolveViewedChangelogVersion(
+                    localViewedChangelogVer || state.viewedChangelogVersion,
+                    uid,
+                  )}
                   onMarkViewed={handleMarkChangelogViewed}
                   onBack={handleNavigateHome}
                 />
@@ -7732,7 +7632,7 @@ export default function App() {
         govtSubTab={govtSubTab}
         pendingIncomingGifts={pendingIncomingGifts}
         unclaimedRewardsCount={unclaimedSummary.total}
-        viewedChangelogVersion={state.viewedChangelogVersion}
+        viewedChangelogVersion={localViewedChangelogVer || state.viewedChangelogVersion}
         uid={uid}
         onSelectTab={setTab}
         onOpenShopSub={setShopSubTab}
@@ -7811,8 +7711,9 @@ export default function App() {
         username={pubProfile?.username || state.country?.[1] || 'National Leader'}
         countryCode={state.country?.[0] || 'PK'}
         avatarUrl={ownAvatarUrl !== undefined ? ownAvatarUrl : (pubProfile?.avatarUrl ?? null)}
-        viewedChangelogVersion={state.viewedChangelogVersion}
+        viewedChangelogVersion={localViewedChangelogVer || state.viewedChangelogVersion}
         errorCount={appErrors.length}
+        pwa={pwa}
         onToggleSetting={handleToggleSetting}
         onApplyGraphics={handleApplyGraphics}
         onOpenAuth={handleOpenAuthFromSettings}
@@ -7860,6 +7761,7 @@ export default function App() {
           const currentUid = uidRef.current;
           const capturedSeq = authSeqRef.current;
           if (!currentUid) return;
+          const releaseCritical = beginCriticalOpRef.current?.();
           try {
             // Strictly seed new accounts with a fresh state (never copy previous account/offline progress)
             const seedState = buildOnboardingSeedState(cc);
@@ -7919,6 +7821,8 @@ export default function App() {
             if (!isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) return;
             recordFirestoreError(err, OperationType.CREATE, `players/${currentUid}`);
             addToast(formatFirebaseError(err));
+          } finally {
+            releaseCritical?.();
           }
         }}
         onSignOut={handleSignOutCb}

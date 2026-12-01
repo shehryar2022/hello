@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="bgGrad" x1="48" y1="32" x2="464" y2="480" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" />
+      <stop offset="50%" stop-color="#2563EB" />
+      <stop offset="100%" stop-color="#312E81" />
+    </linearGradient>
+    <radialGradient id="topGlow" cx="0.28" cy="0.22" r="0.65">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.34" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="goldGrad" x1="160" y1="120" x2="360" y2="390" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FEF08A" />
+      <stop offset="45%" stop-color="#FACC15" />
+      <stop offset="100%" stop-color="#D97706" />
+    </linearGradient>
+    <linearGradient id="glassCard" x1="120" y1="112" x2="392" y2="400" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.28" />
+      <stop offset="100%" stop-color="#E0F2FE" stop-opacity="0.10" />
+    </linearGradient>
+    <filter id="softShadow" x="-15%" y="-15%" width="130%" height="140%">
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#0F172A" flood-opacity="0.34" />
+    </filter>
+  </defs>
+
+  <rect width="512" height="512" rx="116" fill="url(#bgGrad)" />
+  <rect width="512" height="512" rx="116" fill="url(#topGlow)" />
+
+  <!-- Liquid Glass Inner Crest -->
+  <rect x="82" y="82" width="348" height="348" rx="84" fill="url(#glassCard)" stroke="rgba(255,255,255,0.48)" stroke-width="4" />
+
+  <!-- Capitol Roof & Dome -->
+  <g filter="url(#softShadow)">
+    <path d="M256 122C232 122 214 140 214 164H298C298 140 280 122 256 122Z" fill="url(#goldGrad)" />
+    <rect x="249" y="106" width="14" height="22" rx="7" fill="#FEF08A" />
+    <path d="M160 198L256 154L352 198C358 201 356 210 349 210H163C156 210 154 201 160 198Z" fill="#FFFFFF" />
+    <rect x="166" y="218" width="180" height="14" rx="7" fill="#E0E7FF" />
+
+    <!-- Classical Columns & Rising Economy Bars -->
+    <rect x="180" y="244" width="28" height="106" rx="12" fill="#FFFFFF" />
+    <rect x="224" y="264" width="28" height="86" rx="12" fill="#E0F2FE" />
+    <rect x="268" y="246" width="28" height="104" rx="12" fill="url(#goldGrad)" />
+    <rect x="312" y="226" width="28" height="124" rx="12" fill="#FFFFFF" />
+
+    <!-- Treasury Pedestal -->
+    <rect x="148" y="358" width="216" height="28" rx="14" fill="url(#goldGrad)" />
+  </g>
+
+  <!-- Growth Spark Arrow -->
+  <path d="M188 278L240 242L278 262L332 214" stroke="#FACC15" stroke-width="11" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M310 212H338V240" stroke="#FACC15" stroke-width="11" stroke-linecap="round" stroke-linejoin="round" />
+</svg>

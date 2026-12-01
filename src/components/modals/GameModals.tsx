@@ -13,6 +13,8 @@ import type { EquippedCosmetics, GameState, GraphicsSettings, NotificationItem, 
 import { CosmeticBadgeChip, CosmeticCardWrap, CosmeticName } from '../CosmeticIdentity';
 import { GraphicsSettingsPanel } from '../GraphicsSettingsPanel';
 import { PlayerAvatar } from '../PlayerAvatar';
+import { PwaInstallSection } from '../pwa/PwaInstallSection';
+import type { PwaControllerResult } from '../../pwa/usePwaController';
 import {
   ArrowLeft,
   BadgeCheck,
@@ -288,6 +290,7 @@ interface SettingsModalProps {
   avatarUrl?: string | null;
   viewedChangelogVersion?: string;
   errorCount: number;
+  pwa?: PwaControllerResult;
   onToggleSetting: (key: 'sfx' | 'vib' | 'anim') => void;
   onApplyGraphics: (next: GraphicsSettings) => void;
   onOpenAuth: () => void;
@@ -311,6 +314,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = memo(({
   avatarUrl,
   viewedChangelogVersion,
   errorCount,
+  pwa,
   onToggleSetting,
   onApplyGraphics,
   onOpenAuth,
@@ -499,6 +503,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = memo(({
                 <ChevronRight size={16} color="var(--mu)" />
               </button>
 
+              {pwa && <PwaInstallSection pwa={pwa} />}
+
               <button
                 type="button"
                 className="settings-row-btn"
@@ -612,6 +618,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = memo(({
     prev.avatarUrl === next.avatarUrl &&
     prev.viewedChangelogVersion === next.viewedChangelogVersion &&
     prev.errorCount === next.errorCount &&
+    prev.pwa?.installUiState === next.pwa?.installUiState &&
+    prev.pwa?.guideExpanded === next.pwa?.guideExpanded &&
+    prev.pwa?.isOnline === next.pwa?.isOnline &&
+    prev.pwa?.platformInfo.supported === next.pwa?.platformInfo.supported &&
     prev.onToggleSetting === next.onToggleSetting &&
     prev.onApplyGraphics === next.onApplyGraphics &&
     prev.onOpenAuth === next.onOpenAuth &&
