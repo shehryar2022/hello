@@ -275,7 +275,6 @@ export async function createPlayerProfile(
       const cleanedSave = cleanSavePayload(baseState, effectiveNow);
       const cash = capValue(cleanedSave.cash, 1e13);
       const gems = capValue(cleanedSave.gems, 1e9);
-      const buddyCoins = capBuddyCoins(cleanedSave.buddyCoins);
       const stk = cleanStickersMap(cleanedSave.stk);
       const gdpVal = Math.max(1, capValue(calculateGdp(baseState), 1e13));
       const levelVal = Math.max(1, Math.min(MAX_PLAYER_LEVEL, Math.floor(playerLevel(baseState))));
@@ -292,7 +291,7 @@ export async function createPlayerProfile(
           tx.set(wRef, {
             cash,
             gems,
-            buddyCoins,
+            buddyCoins: 0,
             stk,
             rev: 1,
             sid,
@@ -354,7 +353,11 @@ export async function createPlayerProfile(
       tx.set(wRef, {
         cash,
         gems,
-        buddyCoins,
+        buddyCoins: wSnap.exists() ? capBuddyCoins(wSnap.data()?.buddyCoins) : 0,
+        ...(typeof wSnap.data()?.lastBuddyClaimDay === 'string' &&
+        /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(wSnap.data()?.lastBuddyClaimDay)
+          ? { lastBuddyClaimDay: String(wSnap.data()?.lastBuddyClaimDay) }
+          : {}),
         stk,
         rev: nextRev,
         sid,
@@ -418,8 +421,11 @@ export async function syncSaveToCloud(params: {
         const curRev =
           wData && Number.isFinite(Number(wData.rev)) ? Math.max(0, Math.floor(Number(wData.rev))) : 0;
         const accepted = !wData || curRev === rev;
-        const authoritativeBuddyCoins =
-          wData?.buddyCoins !== undefined ? capBuddyCoins(wData.buddyCoins) : capBuddyCoins(cleanedSave.buddyCoins);
+        const lastBuddyClaimDay =
+          typeof wData?.lastBuddyClaimDay === 'string' && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(wData.lastBuddyClaimDay)
+            ? wData.lastBuddyClaimDay
+            : undefined;
+        const authoritativeBuddyCoins = wData?.buddyCoins !== undefined ? capBuddyCoins(wData.buddyCoins) : 0;
 
         if (accepted) {
           const nextRev = (curRev >= 1e9 ? 1e9 : curRev + 1) + 0;
@@ -428,6 +434,7 @@ export async function syncSaveToCloud(params: {
             cash,
             gems,
             buddyCoins: authoritativeBuddyCoins,
+            ...(lastBuddyClaimDay ? { lastBuddyClaimDay } : {}),
             stk,
             rev: nextRev,
             sid,
@@ -545,8 +552,11 @@ export async function syncSaveToCloud(params: {
     const wData = wSnap.exists() ? wSnap.data() : null;
     const curRev =
       wData && Number.isFinite(Number(wData.rev)) ? Math.max(0, Math.floor(Number(wData.rev))) : 0;
-    const salvageBuddyCoins =
-      wData?.buddyCoins !== undefined ? capBuddyCoins(wData.buddyCoins) : capBuddyCoins(cleanedSave.buddyCoins);
+    const salvageLastBuddyClaimDay =
+      typeof wData?.lastBuddyClaimDay === 'string' && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(wData.lastBuddyClaimDay)
+        ? wData.lastBuddyClaimDay
+        : undefined;
+    const salvageBuddyCoins = wData?.buddyCoins !== undefined ? capBuddyCoins(wData.buddyCoins) : 0;
     if (wData && curRev !== rev) {
       if (wData.sid && wData.sid !== sid) {
         onKicked();
@@ -576,6 +586,7 @@ export async function syncSaveToCloud(params: {
       cash,
       gems,
       buddyCoins: salvageBuddyCoins,
+      ...(salvageLastBuddyClaimDay ? { lastBuddyClaimDay: salvageLastBuddyClaimDay } : {}),
       stk,
       rev: nextRev,
       sid,
@@ -730,6 +741,9 @@ export async function createGiftOffer(params: {
       cash: wCash - oc,
       gems: wGems - og,
       buddyCoins: capBuddyCoins(wd.buddyCoins),
+      ...(typeof wd.lastBuddyClaimDay === 'string' && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(wd.lastBuddyClaimDay)
+        ? { lastBuddyClaimDay: wd.lastBuddyClaimDay }
+        : {}),
       stk: nextStk,
       rev: Math.min(1e9, prevRev + 1),
       sid: params.sid,
@@ -829,6 +843,9 @@ export async function acceptGiftOffer(
         cash: newCash,
         gems: newGems,
         buddyCoins: capBuddyCoins(w.buddyCoins),
+        ...(typeof w.lastBuddyClaimDay === 'string' && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(w.lastBuddyClaimDay)
+          ? { lastBuddyClaimDay: w.lastBuddyClaimDay }
+          : {}),
         stk: mStk,
         rev: Math.min(1e9, prevRev + 1),
         sid,
@@ -933,6 +950,9 @@ export async function endSenderOffer(
       cash: Math.min(1e13, capValue(w.cash, 1e13) + capValue(t.offerCash, 1e12)),
       gems: Math.min(1e9, capValue(w.gems, 1e9) + capValue(t.offerGems, 1e9)),
       buddyCoins: capBuddyCoins(w.buddyCoins),
+      ...(typeof w.lastBuddyClaimDay === 'string' && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(w.lastBuddyClaimDay)
+        ? { lastBuddyClaimDay: w.lastBuddyClaimDay }
+        : {}),
       stk: refundStk,
       rev: Math.min(1e9, prevRev + 1),
       sid,
@@ -986,6 +1006,9 @@ export async function reclaimUnrefundedOffer(
       cash: Math.min(1e13, capValue(w.cash, 1e13) + capValue(t.offerCash, 1e12)),
       gems: Math.min(1e9, capValue(w.gems, 1e9) + capValue(t.offerGems, 1e9)),
       buddyCoins: capBuddyCoins(w.buddyCoins),
+      ...(typeof w.lastBuddyClaimDay === 'string' && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(w.lastBuddyClaimDay)
+        ? { lastBuddyClaimDay: w.lastBuddyClaimDay }
+        : {}),
       stk: refundStk,
       rev: Math.min(1e9, prevRev + 1),
       sid,

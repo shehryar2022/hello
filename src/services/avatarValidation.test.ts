@@ -12,11 +12,16 @@ import {
   MAX_AVATAR_DATA_URL_LENGTH,
   MAX_AVATAR_FILE_BYTES,
   normalizeUidKey,
+  registerAvatarCloudBridge,
   savePlayerAvatar,
   validateAvatarDataUrl,
   validateAvatarFile,
 } from './avatarService';
-import { extractOwnedAvatarStoragePath } from '../firebase/avatarStorage';
+import {
+  extractOwnedAvatarStoragePath,
+  isStorageTransportFallbackError,
+  isUserCancelledStorageError,
+} from '../firebase/avatarStorage';
 
 test('validateAvatarFile accepts valid JPEG, PNG, and WEBP under 5 MB', () => {
   assert.equal(validateAvatarFile({ type: 'image/jpeg', size: 120_000 }).ok, true);
@@ -143,3 +148,53 @@ test('savePlayerAvatar caches tokenized Firebase Storage URLs without hitting /a
     globalThis.fetch = origFetch;
   }
 });
+
+test('Storage cancel & transport fallback classification behave safely for 8% stall recovery', () => {
+  assert.equal(isUserCancelledStorageError({ code: 'storage/canceled' }), true);
+  assert.equal(isUserCancelledStorageError({ code: 'storage/retry-limit-exceeded' }, true), true);
+  assert.equal(isUserCancelledStorageError({ code: 'storage/stall-timeout' }, false), false);
+
+  assert.equal(isStorageTransportFallbackError({ code: 'storage/canceled' }), false);
+  assert.equal(isStorageTransportFallbackError({ code: 'storage/stall-timeout', fallbackRecommended: true }), true);
+  assert.equal(isStorageTransportFallbackError({ code: 'storage/unauthorized' }), true);
+  assert.equal(isStorageTransportFallbackError(new Error('Unsupported avatar image format.')), false);
+  assert.equal(isStorageTransportFallbackError(new Error('Authentication session mismatch while uploading profile photo.')), false);
+});
+
+test('loadPlayerAvatar upgrades non-live hint cache entries from cloud bridge', async () => {
+  const uidKey = 'peerHintUpgrade_1';
+  const staleHint =
+    'https://firebasestorage.googleapis.com/v0/b/pakora-tab.firebasestorage.app/o/avatars%2FpeerHintUpgrade_1%2Fold.webp?alt=media&token=1';
+  const freshCloud =
+    'https://firebasestorage.googleapis.com/v0/b/pakora-tab.firebasestorage.app/o/avatars%2FpeerHintUpgrade_1%2Ffresh.webp?alt=media&token=9';
+
+  // Seed a non-authoritative hint into a cold cache slot
+  const seeded = await loadPlayerAvatar(uidKey, staleHint, { authoritative: false });
+  assert.equal(seeded, staleHint);
+
+  let bridgeCalls = 0;
+  registerAvatarCloudBridge({
+    fetchCloudAvatarUrl: async (targetUid) => {
+      if (targetUid === uidKey) {
+        bridgeCalls += 1;
+        return freshCloud;
+      }
+      return null;
+    },
+  });
+
+  // Subsequent background/authoritative load without args must NOT short-circuit on 'hint'
+  const loaded = await loadPlayerAvatar(uidKey);
+  assert.equal(loaded, freshCloud);
+  assert.equal(bridgeCalls, 1);
+  assert.equal(getCachedPlayerAvatar(uidKey), freshCloud);
+
+  // Subsequent call now hits fresh 'live' cache without extra cloud read
+  const cachedHit = await loadPlayerAvatar(uidKey);
+  assert.equal(cachedHit, freshCloud);
+  assert.equal(bridgeCalls, 1);
+
+  registerAvatarCloudBridge({ fetchCloudAvatarUrl: undefined });
+});
+
+

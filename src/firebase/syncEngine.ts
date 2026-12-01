@@ -258,21 +258,29 @@ export function resolveWalletRevisionConflict(params: {
   // from adopting pre-spend serverWallet balances, while never duplicating Coins/Gems.
   let mergedCash = serverWallet.cash;
   let mergedGems = serverWallet.gems;
+  let mergedBuddyCoins =
+    serverWallet.buddyCoins !== undefined
+      ? Math.max(0, Math.min(1_000_000, Math.round((Number(serverWallet.buddyCoins) || 0) * 10) / 10))
+      : Math.max(0, Math.min(1_000_000, Math.round((Number(base.buddyCoins) || 0) * 10) / 10));
   if (hasLocalMutationsDuringWrite && !adoptServerSave && preWriteWallet) {
     const localCashSpend = Math.min(0, (Number(localState.cash) || 0) - (Number(preWriteWallet.cash) || 0));
     const localGemsSpend = Math.min(0, (Number(localState.gems) || 0) - (Number(preWriteWallet.gems) || 0));
     mergedCash = Math.max(0, Math.min(1e13, mergedCash + localCashSpend));
     mergedGems = Math.max(0, Math.min(1e9, mergedGems + localGemsSpend));
+    if (serverWallet.buddyCoins !== undefined && preWriteWallet.buddyCoins !== undefined) {
+      const localBuddySpend = Math.min(
+        0,
+        (Number(localState.buddyCoins) || 0) - (Number(preWriteWallet.buddyCoins) || 0),
+      );
+      mergedBuddyCoins = Math.max(0, Math.min(1_000_000, Math.round((mergedBuddyCoins + localBuddySpend) * 10) / 10));
+    }
   }
 
   const nextState: GameState = {
     ...base,
     cash: mergedCash,
     gems: mergedGems,
-    buddyCoins:
-      serverWallet.buddyCoins !== undefined
-        ? Math.max(0, Math.round((Number(serverWallet.buddyCoins) || 0) * 10) / 10)
-        : Math.max(0, Math.round((Number(base.buddyCoins) || 0) * 10) / 10),
+    buddyCoins: mergedBuddyCoins,
     stk: serverWallet.stk,
   };
 

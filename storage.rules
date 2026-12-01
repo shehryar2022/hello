@@ -8,6 +8,7 @@ service firebase.storage {
       // Only the profile owner can upload or replace their own avatar (max 2 MB, image/*).
       allow create, update: if request.auth != null
         && request.auth.uid == uid
+        && fileName.matches('^[A-Za-z0-9_.-]{1,128}$')
         && request.resource != null
         && request.resource.size > 0
         && request.resource.size <= 2 * 1024 * 1024

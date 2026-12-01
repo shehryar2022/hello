@@ -164,6 +164,7 @@ interface LeaderboardRowProps {
   subTier: '' | 'daily' | 'weekly' | 'monthly';
   lbMode: LeaderboardMode;
   unitLabel: string;
+  resolvedAvatarUrl?: string;
   onOpenProfile: (uid: string) => void;
   onStartGift: (uid: string) => void;
   onOpenDm: (uid: string, name: string, cc: string, avatarUrl?: string) => void;
@@ -188,6 +189,7 @@ const LeaderboardRow: React.FC<LeaderboardRowProps> = memo(({
   onOpenDm,
   onSendFriendRequest,
   onOpenFriendsTab,
+  resolvedAvatarUrl,
 }) => {
   const rk = RANKS[Math.max(1, Math.min(MAX_RANK, p.rank || 1))] || RANKS[1];
   const subLabel = subTier
@@ -209,7 +211,7 @@ const LeaderboardRow: React.FC<LeaderboardRowProps> = memo(({
             name={p.username}
             countryCode={p.countryCode}
             frameId={p.cosFrame}
-            avatarUrl={p.avatarUrl}
+            avatarUrl={resolvedAvatarUrl ?? p.avatarUrl}
             size="xs"
             showCountryBadge={false}
           />
@@ -734,7 +736,11 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
                           name={p.username}
                           countryCode={p.countryCode}
                           frameId={p.cosFrame}
-                          avatarUrl={p.avatarUrl}
+                          avatarUrl={
+                            p.id === uid
+                              ? ownAvatarUrl ?? resolveLiveAvatar(p.id, p.avatarUrl)
+                              : resolveLiveAvatar(p.id, p.avatarUrl)
+                          }
                           size={place === 1 ? 'md' : 'sm'}
                           showCountryBadge={false}
                         />
@@ -776,6 +782,11 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
                       subTier={subTier}
                       lbMode={lbMode}
                       unitLabel={activeModeMeta.unit}
+                      resolvedAvatarUrl={
+                        me
+                          ? ownAvatarUrl ?? resolveLiveAvatar(p.id, p.avatarUrl)
+                          : resolveLiveAvatar(p.id, p.avatarUrl)
+                      }
                       onOpenProfile={onOpenProfile}
                       onStartGift={onStartGift}
                       onOpenDm={onOpenDm}
@@ -871,7 +882,7 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
                       uid={c.uid}
                       name={c.name}
                       countryCode={c.cc}
-                      avatarUrl={c.avatarUrl}
+                      avatarUrl={resolveLiveAvatar(c.uid, c.avatarUrl)}
                       size="sm"
                       showCountryBadge={false}
                     />

@@ -182,6 +182,7 @@ export async function handleFriendRequest(
           reqSnap,
           blockedByMeSnap,
           blockedByTargetSnap,
+          streakSnap,
         ] = await Promise.all([
           tx.get(`players/${auth.uid}`),
           tx.get(`players/${targetUid}`),
@@ -189,6 +190,7 @@ export async function handleFriendRequest(
           tx.get(`friendRequests/${pairId}`),
           tx.get(`players/${auth.uid}/blocked/${targetUid}`),
           tx.get(`players/${targetUid}/blocked/${auth.uid}`),
+          tx.get(`buddyStreaks/${pairId}`),
         ]);
 
         if (!meSnap.exists || !targetSnap.exists) {
@@ -232,7 +234,9 @@ export async function handleFriendRequest(
             createdMs: nowMs,
             createdAt: new Date(nowMs),
           }, { serverTimestampFields: ['createdAt'] });
-          tx.set(`buddyStreaks/${pairId}`, emptyBuddyStreak(users[0], users[1], nowMs) as unknown as Record<string, unknown>);
+          if (!streakSnap.exists) {
+            tx.set(`buddyStreaks/${pairId}`, emptyBuddyStreak(users[0], users[1], nowMs) as unknown as Record<string, unknown>);
+          }
           tx.set(
             `players/${targetUid}/notifications/fa_${pairId}_${nowMs}`,
             {
@@ -593,7 +597,21 @@ export async function handleSendDm(
       ]);
 
       if (dupSnap.exists) {
-        return { ok: true, deduped: true, id: msgId, pairId };
+        const walletBc = senderWalletSnap.exists ? capBuddyCoins(senderWalletSnap.data?.buddyCoins ?? 0) : undefined;
+        const walletRev =
+          senderWalletSnap.exists && Number.isFinite(Number(senderWalletSnap.data?.rev))
+            ? Math.max(1, Math.floor(Number(senderWalletSnap.data?.rev)))
+            : undefined;
+        return {
+          ok: true,
+          deduped: true,
+          id: msgId,
+          pairId,
+          streakMaintainedNow: false,
+          buddyCoinAwardedToSender: false,
+          ...(walletBc !== undefined ? { nextBuddyCoins: walletBc } : {}),
+          ...(walletRev !== undefined ? { walletRev } : {}),
+        };
       }
 
       if (!meSnap.exists || !toSnap.exists) {
@@ -695,14 +713,18 @@ export async function handleSendDm(
 
       // Award +1 Buddy Coin to sender if mutual streak completed today & sender hasn't claimed today
       let buddyCoinAwardedToSender = false;
-      let nextSenderBuddyCoins = capBuddyCoins(
-        senderWalletSnap.data?.buddyCoins ??
-          (senderSaveSnap.data?.save as Record<string, unknown> | undefined)?.buddyCoins ??
-          0,
-      );
+      let nextSenderBuddyCoins = senderWalletSnap.exists
+        ? capBuddyCoins(senderWalletSnap.data?.buddyCoins ?? 0)
+        : 0;
+      let nextSenderWalletRev =
+        senderWalletSnap.exists && Number.isFinite(Number(senderWalletSnap.data?.rev))
+          ? Math.max(1, Math.floor(Number(senderWalletSnap.data?.rev)))
+          : undefined;
 
-      if (evalRes.senderEligibleForCoin) {
+      if (evalRes.senderEligibleForCoin && senderWalletSnap.exists) {
         nextSenderBuddyCoins = Math.min(1_000_000, Number((nextSenderBuddyCoins + 1).toFixed(1)));
+        const prevRev = nextSenderWalletRev ?? 1;
+        const nextRev = Math.min(1e9, prevRev + 1);
         tx.set(
           `players/${auth.uid}/buddyCoinClaims/${todayKey}`,
           {
@@ -714,21 +736,20 @@ export async function handleSendDm(
           },
           { requireMissing: true, serverTimestampFields: ['claimedAt'] },
         );
-        if (senderWalletSnap.exists) {
-          const prevRev = Math.max(1, Math.floor(Number(senderWalletSnap.data?.rev) || 1));
-          tx.update(
-            `players/${auth.uid}/private/wallet`,
-            {
-              buddyCoins: nextSenderBuddyCoins,
-              rev: Math.min(1e9, prevRev + 1),
-              t: new Date(nowMs),
-            },
-            { serverTimestampFields: ['t'] },
-          );
-        }
+        tx.update(
+          `players/${auth.uid}/private/wallet`,
+          {
+            buddyCoins: nextSenderBuddyCoins,
+            lastBuddyClaimDay: todayKey,
+            rev: nextRev,
+            t: new Date(nowMs),
+          },
+          { serverTimestampFields: ['t'] },
+        );
         if (senderSaveSnap.exists) {
           tx.update(`saves/${auth.uid}`, { 'save.buddyCoins': nextSenderBuddyCoins });
         }
+        nextSenderWalletRev = nextRev;
         buddyCoinAwardedToSender = true;
       }
 
@@ -756,11 +777,7 @@ export async function handleSendDm(
 
         // In Admin SDK mode, also immediately credit recipient if eligible today
         if (adminMode && evalRes.recipientEligibleForCoin && recipientWalletSnap.exists) {
-          const prevRecCoins = capBuddyCoins(
-            recipientWalletSnap.data?.buddyCoins ??
-              (recipientSaveSnap.data?.save as Record<string, unknown> | undefined)?.buddyCoins ??
-              0,
-          );
+          const prevRecCoins = capBuddyCoins(recipientWalletSnap.data?.buddyCoins ?? 0);
           const nextRecCoins = Math.min(1_000_000, Number((prevRecCoins + 1).toFixed(1)));
           const recRev = Math.max(1, Math.floor(Number(recipientWalletSnap.data?.rev) || 1));
           tx.set(
@@ -778,6 +795,7 @@ export async function handleSendDm(
             `players/${toUid}/private/wallet`,
             {
               buddyCoins: nextRecCoins,
+              lastBuddyClaimDay: todayKey,
               rev: Math.min(1e9, recRev + 1),
               t: new Date(nowMs),
             },
@@ -798,6 +816,7 @@ export async function handleSendDm(
         streakMaintainedNow: evalRes.streakMaintainedNow,
         buddyCoinAwardedToSender,
         nextBuddyCoins: nextSenderBuddyCoins,
+        ...(nextSenderWalletRev !== undefined ? { walletRev: nextSenderWalletRev } : {}),
       };
     });
 
@@ -910,15 +929,17 @@ export async function handleCheckStreaks(
         });
       }
 
-      let buddyCoins = capBuddyCoins(
-        walletSnap.data?.buddyCoins ??
-          (saveSnap.data?.save as Record<string, unknown> | undefined)?.buddyCoins ??
-          0,
-      );
+      let buddyCoins = walletSnap.exists ? capBuddyCoins(walletSnap.data?.buddyCoins ?? 0) : 0;
+      let walletRev =
+        walletSnap.exists && Number.isFinite(Number(walletSnap.data?.rev))
+          ? Math.max(1, Math.floor(Number(walletSnap.data?.rev)))
+          : undefined;
       let awardedToday = false;
 
-      if (eligiblePairId && !claimSnap.exists) {
+      if (eligiblePairId && !claimSnap.exists && walletSnap.exists) {
         buddyCoins = Math.min(1_000_000, Number((buddyCoins + 1).toFixed(1)));
+        const prevRev = walletRev ?? 1;
+        const nextRev = Math.min(1e9, prevRev + 1);
         tx.set(
           `players/${auth.uid}/buddyCoinClaims/${todayKey}`,
           {
@@ -930,21 +951,20 @@ export async function handleCheckStreaks(
           },
           { requireMissing: true, serverTimestampFields: ['claimedAt'] },
         );
-        if (walletSnap.exists) {
-          const prevRev = Math.max(1, Math.floor(Number(walletSnap.data?.rev) || 1));
-          tx.update(
-            `players/${auth.uid}/private/wallet`,
-            {
-              buddyCoins,
-              rev: Math.min(1e9, prevRev + 1),
-              t: new Date(nowMs),
-            },
-            { serverTimestampFields: ['t'] },
-          );
-        }
+        tx.update(
+          `players/${auth.uid}/private/wallet`,
+          {
+            buddyCoins,
+            lastBuddyClaimDay: todayKey,
+            rev: nextRev,
+            t: new Date(nowMs),
+          },
+          { serverTimestampFields: ['t'] },
+        );
         if (saveSnap.exists) {
           tx.update(`saves/${auth.uid}`, { 'save.buddyCoins': buddyCoins });
         }
+        walletRev = nextRev;
         awardedToday = true;
       }
 
@@ -957,6 +977,7 @@ export async function handleCheckStreaks(
         eligiblePairId,
         streakAtRiskCount,
         streaks: summaries,
+        ...(walletRev !== undefined ? { walletRev } : {}),
       };
     });
 

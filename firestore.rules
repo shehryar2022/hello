@@ -52,6 +52,24 @@ service cloud.firestore {
       );
     }
 
+    function karachiDayFromTs(ts) {
+      return string(ts.year())
+        + '-'
+        + (ts.month() < 10 ? '0' : '') + string(ts.month())
+        + '-'
+        + (ts.day() < 10 ? '0' : '') + string(ts.day());
+    }
+
+    function isCurrentKarachiDay(dayKey) {
+      return dayKey is string
+        && dayKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && (
+          dayKey == karachiDayFromTs(request.time + duration.value(5, 'h'))
+          || dayKey == karachiDayFromTs(request.time + duration.value(5, 'h') - duration.value(2, 'm'))
+          || dayKey == karachiDayFromTs(request.time + duration.value(5, 'h') + duration.value(2, 'm'))
+        );
+    }
+
     // ==================== VALIDATION BLUEPRINTS ====================
     function isValidUsernameDoc(data) {
       return data.keys().hasAll(['uid'])
@@ -117,10 +135,11 @@ service cloud.firestore {
 
     function isValidWallet(data) {
       return data.keys().hasAll(['cash', 'gems', 'stk', 'rev', 'sid', 't'])
-        && data.keys().hasOnly(['cash', 'gems', 'buddyCoins', 'stk', 'rev', 'sid', 't', 'tradeId'])
+        && data.keys().hasOnly(['cash', 'gems', 'buddyCoins', 'lastBuddyClaimDay', 'stk', 'rev', 'sid', 't', 'tradeId'])
         && data.cash is number && data.cash >= 0 && data.cash <= 10000000000000
         && data.gems is number && data.gems >= 0 && data.gems <= 1000000000
         && (!('buddyCoins' in data) || (data.buddyCoins is number && data.buddyCoins >= 0 && data.buddyCoins <= 1000000))
+        && (!('lastBuddyClaimDay' in data) || (data.lastBuddyClaimDay is string && data.lastBuddyClaimDay.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))
         && data.stk is map && data.stk.size() <= 75
         && data.rev is number && data.rev >= 1 && data.rev <= 1000000000
         && data.sid is string && data.sid.size() >= 1 && data.sid.size() <= 128
@@ -646,18 +665,49 @@ service cloud.firestore {
       allow delete: if false;
 
       match /private/wallet {
+        function existingBuddyCoins() {
+          return ('buddyCoins' in existing() && existing().buddyCoins is number) ? existing().buddyCoins : 0;
+        }
+
+        function isLastBuddyClaimDayUnchanged() {
+          return (!('lastBuddyClaimDay' in existing()) && !('lastBuddyClaimDay' in incoming()))
+            || ('lastBuddyClaimDay' in existing() && 'lastBuddyClaimDay' in incoming() && incoming().lastBuddyClaimDay == existing().lastBuddyClaimDay);
+        }
+
+        function isBuddyCoinClaimBackedIncrease() {
+          return ('buddyCoins' in incoming())
+            && incoming().buddyCoins is number
+            && incoming().buddyCoins >= existingBuddyCoins() + 0.99
+            && incoming().buddyCoins <= existingBuddyCoins() + 1.01
+            && ('lastBuddyClaimDay' in incoming())
+            && isCurrentKarachiDay(incoming().lastBuddyClaimDay)
+            && (!('lastBuddyClaimDay' in existing()) || incoming().lastBuddyClaimDay != existing().lastBuddyClaimDay)
+            && !exists(/databases/$(database)/documents/players/$(uid)/buddyCoinClaims/$(incoming().lastBuddyClaimDay))
+            && existsAfter(/databases/$(database)/documents/players/$(uid)/buddyCoinClaims/$(incoming().lastBuddyClaimDay))
+            && getAfter(/databases/$(database)/documents/players/$(uid)/buddyCoinClaims/$(incoming().lastBuddyClaimDay)).data.uid == uid
+            && getAfter(/databases/$(database)/documents/players/$(uid)/buddyCoinClaims/$(incoming().lastBuddyClaimDay)).data.dayKey == incoming().lastBuddyClaimDay
+            && getAfter(/databases/$(database)/documents/players/$(uid)/buddyCoinClaims/$(incoming().lastBuddyClaimDay)).data.amount == 1;
+        }
+
         allow get: if isOwner(uid) && isValidId(uid);
         allow list: if false;
         allow create: if isOwner(uid)
           && isValidId(uid)
           && isValidWallet(incoming())
           && (!('buddyCoins' in incoming()) || incoming().buddyCoins == 0)
+          && !('lastBuddyClaimDay' in incoming())
           && incoming().t == request.time
           && incoming().rev >= 1;
         allow update: if isOwner(uid)
           && isValidId(uid)
           && isValidWallet(incoming())
-          && (!('buddyCoins' in incoming()) || incoming().buddyCoins <= (('buddyCoins' in existing() && existing().buddyCoins is number ? existing().buddyCoins : 0) + 1))
+          && (
+            (
+              (!('buddyCoins' in incoming()) || incoming().buddyCoins <= existingBuddyCoins())
+              && isLastBuddyClaimDayUnchanged()
+            )
+            || isBuddyCoinClaimBackedIncrease()
+          )
           && incoming().t == request.time
           && (!('rev' in existing()) || !(existing().rev is number) || incoming().rev >= existing().rev);
         allow delete: if false;
@@ -819,14 +869,20 @@ service cloud.firestore {
         allow list: if isOwner(uid) && request.query.limit <= 60;
         allow create: if isOwner(uid)
           && isValidId(uid)
-          && dayKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+          && isCurrentKarachiDay(dayKey)
           && isValidBuddyCoinClaim(incoming())
           && incoming().uid == uid
           && incoming().dayKey == dayKey
           && incoming().claimedAt == request.time
+          && exists(/databases/$(database)/documents/friendships/$(incoming().pairId))
           && existsAfter(/databases/$(database)/documents/buddyStreaks/$(incoming().pairId))
           && getAfter(/databases/$(database)/documents/buddyStreaks/$(incoming().pairId)).data.lastCompletedDay == dayKey
-          && uid in getAfter(/databases/$(database)/documents/buddyStreaks/$(incoming().pairId)).data.users;
+          && getAfter(/databases/$(database)/documents/buddyStreaks/$(incoming().pairId)).data.dayActivityDay == dayKey
+          && uid in getAfter(/databases/$(database)/documents/buddyStreaks/$(incoming().pairId)).data.users
+          && uid in getAfter(/databases/$(database)/documents/buddyStreaks/$(incoming().pairId)).data.sentTodayByUser
+          && getAfter(/databases/$(database)/documents/buddyStreaks/$(incoming().pairId)).data.sentTodayByUser[uid] == true
+          && existsAfter(/databases/$(database)/documents/players/$(uid)/private/wallet)
+          && getAfter(/databases/$(database)/documents/players/$(uid)/private/wallet).data.lastBuddyClaimDay == dayKey;
         allow update, delete: if false;
       }
     }
@@ -968,16 +1024,77 @@ service cloud.firestore {
     }
 
     match /buddyStreaks/{pairId} {
+      function streakOtherUid() {
+        return incoming().users[0] == request.auth.uid ? incoming().users[1] : incoming().users[0];
+      }
+
+      function partnerAlreadySentSameDay() {
+        return resource != null
+          && existing().dayActivityDay == incoming().dayActivityDay
+          && streakOtherUid() in existing().sentTodayByUser
+          && existing().sentTodayByUser[streakOtherUid()] == true;
+      }
+
+      function isFriendAcceptInit() {
+        return resource == null
+          && !exists(/databases/$(database)/documents/friendships/$(pairId))
+          && existsAfter(/databases/$(database)/documents/friendships/$(pairId))
+          && incoming().streakCount == 0
+          && incoming().lastCompletedDay == ''
+          && isCurrentKarachiDay(incoming().dayActivityDay)
+          && incoming().sentTodayByUser.size() == 0;
+      }
+
+      function isDmActivityStreakUpdate() {
+        return exists(/databases/$(database)/documents/friendships/$(pairId))
+          && isCurrentKarachiDay(incoming().dayActivityDay)
+          && existsAfter(/databases/$(database)/documents/dmThreads/$(pairId))
+          && getAfter(/databases/$(database)/documents/dmThreads/$(pairId)).data.lastSenderUid == request.auth.uid
+          && getAfter(/databases/$(database)/documents/dmThreads/$(pairId)).data.updatedAt == request.time
+          && request.auth.uid in incoming().sentTodayByUser
+          && incoming().sentTodayByUser[request.auth.uid] == true
+          && (
+            !(streakOtherUid() in incoming().sentTodayByUser)
+            || (
+              partnerAlreadySentSameDay()
+              && incoming().sentTodayByUser[streakOtherUid()] == true
+            )
+          )
+          && (
+            partnerAlreadySentSameDay()
+              ? (
+                  existing().lastCompletedDay == incoming().dayActivityDay
+                    ? (
+                        incoming().lastCompletedDay == existing().lastCompletedDay
+                        && incoming().streakCount == existing().streakCount
+                      )
+                    : (
+                        incoming().lastCompletedDay == incoming().dayActivityDay
+                        && incoming().streakCount >= 1
+                        && incoming().streakCount <= existing().streakCount + 1
+                      )
+                )
+              : (
+                  resource == null
+                    ? (incoming().lastCompletedDay == '' && incoming().streakCount == 0)
+                    : (
+                        incoming().lastCompletedDay == existing().lastCompletedDay
+                        && incoming().streakCount == existing().streakCount
+                      )
+                )
+          );
+      }
+
       allow get: if isDmMember(pairId);
       allow list: if isSignedIn() && request.auth.uid in resource.data.users && request.query.limit <= 100;
       allow create, update: if isDmMember(pairId)
         && isValidBuddyStreak(incoming())
         && incoming().pairId == pairId
+        && incoming().users[0] < incoming().users[1]
+        && pairId == incoming().users[0] + '_' + incoming().users[1]
         && request.auth.uid in incoming().users
-        && (
-          exists(/databases/$(database)/documents/friendships/$(pairId))
-          || existsAfter(/databases/$(database)/documents/friendships/$(pairId))
-        );
+        && incoming().sentTodayByUser.keys().hasOnly(incoming().users)
+        && (isFriendAcceptInit() || isDmActivityStreakUpdate());
       allow delete: if false;
     }
 

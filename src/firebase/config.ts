@@ -79,6 +79,8 @@ if (hasRequiredFirebaseConfig) {
     initializedDb = getFirestore(initializedApp);
     if (FIREBASE_CONFIG.storageBucket) {
       initializedStorage = getStorage(initializedApp);
+      initializedStorage.maxUploadRetryTime = 20_000;
+      initializedStorage.maxOperationRetryTime = 15_000;
     }
   } catch (err) {
     console.error('Firebase initialization failed:', err);

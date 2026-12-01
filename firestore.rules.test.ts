@@ -1132,7 +1132,7 @@ test('Version 2.3 storage.rules, 1024-char Firebase Storage avatar URLs, DM read
   assert.match(storageRules, /rules_version\s*=\s*'2';/);
   assert.match(storageRules, /match \/avatars\/\{uid\}\/\{fileName\}/);
   assert.match(storageRules, /allow read:\s*if request\.auth != null;/);
-  assert.match(storageRules, /allow create,\s*update:\s*if request\.auth != null[\s\S]*request\.auth\.uid == uid[\s\S]*2 \* 1024 \* 1024/);
+  assert.match(storageRules, /allow create,\s*update:\s*if request\.auth != null[\s\S]*request\.auth\.uid == uid[\s\S]*fileName\.matches\('\^\[A-Za-z0-9_\.-\]\{1,128\}\$'\)[\s\S]*2 \* 1024 \* 1024/);
   assert.match(storageRules, /allow delete:\s*if request\.auth != null[\s\S]*request\.auth\.uid == uid;/);
   assert.match(storageRules, /match \/\{allPaths=\*\*\}\s*\{\s*allow read, write: if false;\s*\}/);
 
@@ -1169,5 +1169,319 @@ test('Version 2.3 storage.rules, 1024-char Firebase Storage avatar URLs, DM read
     /match \/friendRequests\/\{reqId\}[\s\S]*incoming\(\)\.fromUid == request\.auth\.uid[\s\S]*incoming\(\)\.toUid in existing\(\)\.participants/,
   );
 });
+
+test('Version 2.5 Buddy Coin & Buddy Streak security rules enforce atomic claims, Karachi day checks, and anti-spoofing', () => {
+  // Structural assertions on firestore.rules
+  assert.match(rules, /function isCurrentKarachiDay\(dayKey\)/);
+  assert.match(rules, /function isBuddyCoinClaimBackedIncrease\(\)/);
+  assert.match(rules, /match \/buddyCoinClaims\/\{dayKey\}[\s\S]*isCurrentKarachiDay\(dayKey\)/);
+  assert.match(rules, /match \/buddyCoinClaims\/\{dayKey\}[\s\S]*getAfter\(\/databases\/\$\(database\)\/documents\/players\/\$\(uid\)\/private\/wallet\)\.data\.lastBuddyClaimDay == dayKey/);
+  assert.match(rules, /match \/buddyStreaks\/\{pairId\}[\s\S]*function isFriendAcceptInit\(\)/);
+  assert.match(rules, /match \/buddyStreaks\/\{pairId\}[\s\S]*function isDmActivityStreakUpdate\(\)/);
+  assert.match(rules, /getAfter\(\/databases\/\$\(database\)\/documents\/dmThreads\/\$\(pairId\)\)\.data\.lastSenderUid == request\.auth\.uid/);
+
+  const karachiDayFromMs = (ms: number): string => {
+    const d = new Date(ms + 5 * 60 * 60 * 1000);
+    const y = d.getUTCFullYear();
+    const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+    const day = String(d.getUTCDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  };
+  const isCurrentKarachiDay = (dayKey: unknown, reqTime: number): boolean =>
+    typeof dayKey === 'string' &&
+    /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(dayKey) &&
+    (dayKey === karachiDayFromMs(reqTime) ||
+      dayKey === karachiDayFromMs(reqTime - 120_000) ||
+      dayKey === karachiDayFromMs(reqTime + 120_000));
+
+  interface TxWorld {
+    before: Map<string, Record<string, unknown>>;
+    after: Map<string, Record<string, unknown>>;
+  }
+
+  const evalWallet = (
+    op: 'create' | 'update',
+    req: ReqContext,
+    uid: string,
+    incoming: Record<string, unknown>,
+    world: TxWorld,
+  ): boolean => {
+    if (!isOwner(req.auth, uid) || !isValidId(uid)) return false;
+    if (!hasAll(incoming, ['cash', 'gems', 'stk', 'rev', 'sid', 't'])) return false;
+    if (!hasOnly(incoming, ['cash', 'gems', 'buddyCoins', 'lastBuddyClaimDay', 'stk', 'rev', 'sid', 't', 'tradeId'])) {
+      return false;
+    }
+    if (incoming.t !== req.time) return false;
+    if (!isNum(incoming.rev) || incoming.rev < 1) return false;
+    if (op === 'create') {
+      if ('buddyCoins' in incoming && incoming.buddyCoins !== 0) return false;
+      if ('lastBuddyClaimDay' in incoming) return false;
+      return true;
+    }
+    const existing = world.before.get(`players/${uid}/private/wallet`);
+    if (!existing) return false;
+    if (isNum(existing.rev) && (incoming.rev as number) < existing.rev) return false;
+    const existingBuddy = isNum(existing.buddyCoins) ? existing.buddyCoins : 0;
+    const sameLastClaim =
+      (!('lastBuddyClaimDay' in existing) && !('lastBuddyClaimDay' in incoming)) ||
+      ('lastBuddyClaimDay' in existing &&
+        'lastBuddyClaimDay' in incoming &&
+        incoming.lastBuddyClaimDay === existing.lastBuddyClaimDay);
+    if ((!('buddyCoins' in incoming) || (isNum(incoming.buddyCoins) && incoming.buddyCoins <= existingBuddy)) && sameLastClaim) {
+      return true;
+    }
+    if (!isNum(incoming.buddyCoins)) return false;
+    if (incoming.buddyCoins < existingBuddy + 0.99 || incoming.buddyCoins > existingBuddy + 1.01) return false;
+    const claimDay = incoming.lastBuddyClaimDay;
+    if (!isCurrentKarachiDay(claimDay, req.time)) return false;
+    if ('lastBuddyClaimDay' in existing && claimDay === existing.lastBuddyClaimDay) return false;
+    const claimPath = `players/${uid}/buddyCoinClaims/${String(claimDay)}`;
+    if (world.before.has(claimPath)) return false;
+    const afterClaim = world.after.get(claimPath);
+    return Boolean(
+      afterClaim &&
+        afterClaim.uid === uid &&
+        afterClaim.dayKey === claimDay &&
+        afterClaim.amount === 1,
+    );
+  };
+
+  const evalBuddyCoinClaim = (
+    req: ReqContext,
+    uid: string,
+    dayKey: string,
+    incoming: Record<string, unknown>,
+    world: TxWorld,
+  ): boolean => {
+    if (!isOwner(req.auth, uid) || !isValidId(uid)) return false;
+    if (world.before.has(`players/${uid}/buddyCoinClaims/${dayKey}`)) return false;
+    if (!isCurrentKarachiDay(dayKey, req.time)) return false;
+    if (incoming.uid !== uid || incoming.dayKey !== dayKey || incoming.amount !== 1 || incoming.claimedAt !== req.time) {
+      return false;
+    }
+    const pairId = String(incoming.pairId || '');
+    if (!world.before.has(`friendships/${pairId}`)) return false;
+    const afterStreak = world.after.get(`buddyStreaks/${pairId}`);
+    if (!afterStreak) return false;
+    if (afterStreak.lastCompletedDay !== dayKey || afterStreak.dayActivityDay !== dayKey) return false;
+    if (!Array.isArray(afterStreak.users) || !afterStreak.users.includes(uid)) return false;
+    const sentMap = afterStreak.sentTodayByUser as Record<string, unknown> | undefined;
+    if (!sentMap || sentMap[uid] !== true) return false;
+    const afterWallet = world.after.get(`players/${uid}/private/wallet`);
+    return Boolean(afterWallet && afterWallet.lastBuddyClaimDay === dayKey);
+  };
+
+  const evalBuddyStreak = (
+    req: ReqContext,
+    pairId: string,
+    incoming: Record<string, unknown>,
+    world: TxWorld,
+  ): boolean => {
+    if (!req.auth) return false;
+    if (!Array.isArray(incoming.users) || incoming.users.length !== 2) return false;
+    const [u0, u1] = incoming.users as [string, string];
+    if (!(u0 < u1) || pairId !== `${u0}_${u1}`) return false;
+    if (!incoming.users.includes(req.auth.uid)) return false;
+    const sent = incoming.sentTodayByUser as Record<string, unknown>;
+    if (!isObjMap(sent) || !hasOnly(sent, incoming.users as string[])) return false;
+    const existing = world.before.get(`buddyStreaks/${pairId}`);
+    const otherUid = u0 === req.auth.uid ? u1 : u0;
+    const friendAcceptInit =
+      !existing &&
+      !world.before.has(`friendships/${pairId}`) &&
+      world.after.has(`friendships/${pairId}`) &&
+      incoming.streakCount === 0 &&
+      incoming.lastCompletedDay === '' &&
+      isCurrentKarachiDay(incoming.dayActivityDay, req.time) &&
+      Object.keys(sent).length === 0;
+    if (friendAcceptInit) return true;
+
+    if (!world.before.has(`friendships/${pairId}`)) return false;
+    if (!isCurrentKarachiDay(incoming.dayActivityDay, req.time)) return false;
+    const afterDm = world.after.get(`dmThreads/${pairId}`);
+    if (!afterDm || afterDm.lastSenderUid !== req.auth.uid || afterDm.updatedAt !== req.time) return false;
+    if (sent[req.auth.uid] !== true) return false;
+    const existingSent = (existing?.sentTodayByUser as Record<string, unknown> | undefined) || {};
+    const partnerSent =
+      Boolean(existing) &&
+      existing?.dayActivityDay === incoming.dayActivityDay &&
+      existingSent[otherUid] === true;
+    if (otherUid in sent && !(partnerSent && sent[otherUid] === true)) return false;
+    if (partnerSent && existing) {
+      if (existing.lastCompletedDay === incoming.dayActivityDay) {
+        return incoming.lastCompletedDay === existing.lastCompletedDay && incoming.streakCount === existing.streakCount;
+      }
+      return (
+        incoming.lastCompletedDay === incoming.dayActivityDay &&
+        isNum(incoming.streakCount) &&
+        incoming.streakCount >= 1 &&
+        incoming.streakCount <= Number(existing.streakCount || 0) + 1
+      );
+    }
+    return existing
+      ? incoming.lastCompletedDay === existing.lastCompletedDay && incoming.streakCount === existing.streakCount
+      : incoming.lastCompletedDay === '' && incoming.streakCount === 0;
+  };
+
+  const now = Date.UTC(2026, 4, 10, 10, 0, 0);
+  const today = karachiDayFromMs(now); // 2026-05-10
+  const reqAlice: ReqContext = { auth: { uid: 'alice' }, time: now };
+  const baseWallet = { cash: 500, gems: 10, buddyCoins: 0, stk: {}, rev: 1, sid: 's1', t: now };
+
+  // 1. Wallet create cannot mint initial buddyCoins or set lastBuddyClaimDay
+  assert.equal(evalWallet('create', reqAlice, 'alice', baseWallet, { before: new Map(), after: new Map() }), true);
+  assert.equal(
+    evalWallet('create', reqAlice, 'alice', { ...baseWallet, buddyCoins: 5 }, { before: new Map(), after: new Map() }),
+    false,
+  );
+  assert.equal(
+    evalWallet(
+      'create',
+      reqAlice,
+      'alice',
+      { ...baseWallet, lastBuddyClaimDay: today },
+      { before: new Map(), after: new Map() },
+    ),
+    false,
+  );
+
+  // 2. Direct wallet update cannot increase buddyCoins without atomic buddyCoinClaims write
+  const beforeWalletOnly = new Map<string, Record<string, unknown>>([
+    ['players/alice/private/wallet', { ...baseWallet, t: now - 1000 }],
+  ]);
+  assert.equal(
+    evalWallet(
+      'update',
+      reqAlice,
+      'alice',
+      { ...baseWallet, buddyCoins: 1, rev: 2 },
+      { before: beforeWalletOnly, after: new Map(beforeWalletOnly) },
+    ),
+    false,
+  );
+  // Spending Buddy Coins while preserving lastBuddyClaimDay succeeds
+  const beforeWithClaim = new Map<string, Record<string, unknown>>([
+    ['players/alice/private/wallet', { ...baseWallet, buddyCoins: 3, lastBuddyClaimDay: today, rev: 2, t: now - 1000 }],
+  ]);
+  assert.equal(
+    evalWallet(
+      'update',
+      reqAlice,
+      'alice',
+      { ...baseWallet, buddyCoins: 1, lastBuddyClaimDay: today, rev: 3 },
+      { before: beforeWithClaim, after: new Map(beforeWithClaim) },
+    ),
+    true,
+  );
+  // Clearing lastBuddyClaimDay is denied
+  assert.equal(
+    evalWallet(
+      'update',
+      reqAlice,
+      'alice',
+      { ...baseWallet, buddyCoins: 1, rev: 3 },
+      { before: beforeWithClaim, after: new Map(beforeWithClaim) },
+    ),
+    false,
+  );
+
+  // 3. BuddyStreak rejects single-sided spoofing or missing dmThreads write, allows valid mutual completion + atomic claim
+  const spoofWorld: TxWorld = {
+    before: new Map([
+      ['friendships/alice_bob', { pairId: 'alice_bob', users: ['alice', 'bob'] }],
+      [
+        'buddyStreaks/alice_bob',
+        {
+          pairId: 'alice_bob',
+          users: ['alice', 'bob'],
+          streakCount: 0,
+          lastCompletedDay: '',
+          dayActivityDay: today,
+          sentTodayByUser: {},
+          updatedMs: now - 5000,
+        },
+      ],
+    ]),
+    after: new Map(),
+  };
+  assert.equal(
+    evalBuddyStreak(
+      reqAlice,
+      'alice_bob',
+      {
+        pairId: 'alice_bob',
+        users: ['alice', 'bob'],
+        streakCount: 1,
+        lastCompletedDay: today,
+        dayActivityDay: today,
+        sentTodayByUser: { alice: true, bob: true },
+        updatedMs: now,
+      },
+      spoofWorld,
+    ),
+    false,
+  );
+
+  const validMutualBefore = new Map<string, Record<string, unknown>>([
+    ['players/alice/private/wallet', { ...baseWallet, t: now - 1000 }],
+    ['friendships/alice_bob', { pairId: 'alice_bob', users: ['alice', 'bob'] }],
+    [
+      'buddyStreaks/alice_bob',
+      {
+        pairId: 'alice_bob',
+        users: ['alice', 'bob'],
+        streakCount: 2,
+        lastCompletedDay: '2026-05-09',
+        dayActivityDay: today,
+        sentTodayByUser: { bob: true },
+        updatedMs: now - 2000,
+      },
+    ],
+  ]);
+  const validMutualAfter = new Map<string, Record<string, unknown>>(validMutualBefore);
+  validMutualAfter.set('dmThreads/alice_bob', { pairId: 'alice_bob', lastSenderUid: 'alice', updatedAt: now });
+  validMutualAfter.set('buddyStreaks/alice_bob', {
+    pairId: 'alice_bob',
+    users: ['alice', 'bob'],
+    streakCount: 3,
+    lastCompletedDay: today,
+    dayActivityDay: today,
+    sentTodayByUser: { bob: true, alice: true },
+    updatedMs: now,
+  });
+  validMutualAfter.set(`players/alice/buddyCoinClaims/${today}`, {
+    uid: 'alice',
+    dayKey: today,
+    pairId: 'alice_bob',
+    amount: 1,
+    claimedAt: now,
+  });
+  validMutualAfter.set('players/alice/private/wallet', {
+    ...baseWallet,
+    buddyCoins: 1,
+    lastBuddyClaimDay: today,
+    rev: 2,
+  });
+
+  const mutualWorld: TxWorld = { before: validMutualBefore, after: validMutualAfter };
+  assert.equal(evalBuddyStreak(reqAlice, 'alice_bob', validMutualAfter.get('buddyStreaks/alice_bob')!, mutualWorld), true);
+  assert.equal(
+    evalBuddyCoinClaim(reqAlice, 'alice', today, validMutualAfter.get(`players/alice/buddyCoinClaims/${today}`)!, mutualWorld),
+    true,
+  );
+  assert.equal(evalWallet('update', reqAlice, 'alice', validMutualAfter.get('players/alice/private/wallet')!, mutualWorld), true);
+  // Wrong Karachi day claim is rejected
+  assert.equal(
+    evalBuddyCoinClaim(
+      reqAlice,
+      'alice',
+      '2026-05-01',
+      { uid: 'alice', dayKey: '2026-05-01', pairId: 'alice_bob', amount: 1, claimedAt: now },
+      mutualWorld,
+    ),
+    false,
+  );
+});
+
 
 

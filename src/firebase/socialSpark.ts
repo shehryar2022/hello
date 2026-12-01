@@ -122,6 +122,7 @@ export async function sendFriendRequestSpark(params: {
         reverseSnap,
         ownReqSnap,
         incomingListSnap,
+        existingStreakSnap,
       ] = await Promise.all([
         getDoc(doc(db, 'players', me)),
         getDoc(doc(db, 'players', targetUid)),
@@ -136,6 +137,7 @@ export async function sendFriendRequestSpark(params: {
             limit(50),
           ),
         ).catch(() => null),
+        getDoc(doc(db, 'buddyStreaks', pairId)).catch(() => null),
       ]);
 
       if (!meSnap.exists() || !toSnap.exists()) {
@@ -186,9 +188,8 @@ export async function sendFriendRequestSpark(params: {
           createdMs: nowMs,
           createdAt: serverTimestamp(),
         });
-        batch.set(
-          doc(db, 'buddyStreaks', pairId),
-          {
+        if (!existingStreakSnap || !existingStreakSnap.exists()) {
+          batch.set(doc(db, 'buddyStreaks', pairId), {
             pairId,
             users,
             streakCount: 0,
@@ -196,9 +197,8 @@ export async function sendFriendRequestSpark(params: {
             dayActivityDay: karachiDayKey(nowMs),
             sentTodayByUser: {},
             updatedMs: nowMs,
-          },
-          { merge: true },
-        );
+          });
+        }
         batch.set(doc(collection(db, 'players', targetUid, 'notifications')), {
           type: 'friend_accepted',
           text: `${meName} accepted your friend request!`,
@@ -514,6 +514,7 @@ export async function sendDirectMessageSpark(params: {
     streakMaintainedNow?: boolean;
     buddyCoinAwardedToSender?: boolean;
     nextBuddyCoins?: number;
+    walletRev?: number;
   }>
 > {
   const me = auth?.currentUser?.uid;
@@ -551,15 +552,18 @@ export async function sendDirectMessageSpark(params: {
     id: string;
     pairId: string;
     ms: number;
+    deduped?: boolean;
     streak?: BuddyStreakInfo;
     streakMaintainedNow: boolean;
     buddyCoinAwardedToSender: boolean;
     nextBuddyCoins?: number;
+    walletRev?: number;
   } | null = null;
 
   try {
     await runTransaction(db, async (tx) => {
       const [
+        dupSnap,
         meSnap,
         toSnap,
         frSnap,
@@ -569,6 +573,7 @@ export async function sendDirectMessageSpark(params: {
         walletSnap,
         claimSnap,
       ] = await Promise.all([
+        tx.get(msgRef),
         tx.get(meRef),
         tx.get(toRef),
         tx.get(frRef),
@@ -578,6 +583,21 @@ export async function sendDirectMessageSpark(params: {
         tx.get(walletRef),
         tx.get(claimRef),
       ]);
+
+      if (dupSnap.exists()) {
+        const wd = walletSnap.exists() ? walletSnap.data() : null;
+        outResult = {
+          id: clientMsgId,
+          pairId,
+          ms: Number(dupSnap.data()?.ms) || nowMs,
+          deduped: true,
+          streakMaintainedNow: false,
+          buddyCoinAwardedToSender: false,
+          ...(wd ? { nextBuddyCoins: clampBuddyCoins(wd.buddyCoins) } : {}),
+          ...(wd && Number.isFinite(Number(wd.rev)) ? { walletRev: Math.max(1, Math.floor(Number(wd.rev))) } : {}),
+        };
+        return;
+      }
 
       if (!meSnap.exists() || !toSnap.exists()) {
         throw new Error('NOT_FOUND:Player profile not found.');
@@ -663,12 +683,17 @@ export async function sendDirectMessageSpark(params: {
 
       // 4. Atomic +1 Buddy Coin reward if mutual streak completed today & sender hasn't claimed todayKey
       let buddyCoinAwardedToSender = false;
-      let nextBuddyCoins: number | undefined;
+      let nextBuddyCoins = walletSnap.exists() ? clampBuddyCoins(walletSnap.data()?.buddyCoins) : undefined;
+      let nextWalletRev =
+        walletSnap.exists() && Number.isFinite(Number(walletSnap.data()?.rev))
+          ? Math.max(1, Math.floor(Number(walletSnap.data()?.rev)))
+          : undefined;
       if (streakCompletedToday && !claimSnap.exists() && walletSnap.exists()) {
         const wd = walletSnap.data();
         const prevBc = clampBuddyCoins(wd.buddyCoins);
         const nextBc = Math.min(1_000_000, Math.round((prevBc + 1) * 10) / 10);
-        const prevRev = Number.isFinite(Number(wd.rev)) ? Math.max(1, Math.floor(Number(wd.rev))) : 1;
+        const prevRev = nextWalletRev ?? 1;
+        const revAfter = Math.min(1e9, prevRev + 1);
         tx.set(claimRef, {
           uid: me,
           dayKey: todayKey,
@@ -680,13 +705,15 @@ export async function sendDirectMessageSpark(params: {
           cash: Number(wd.cash) || 0,
           gems: Number(wd.gems) || 0,
           buddyCoins: nextBc,
+          lastBuddyClaimDay: todayKey,
           stk: wd.stk && typeof wd.stk === 'object' ? wd.stk : {},
-          rev: prevRev + 1,
+          rev: revAfter,
           sid: typeof wd.sid === 'string' && wd.sid ? wd.sid : 'dm',
           t: serverTimestamp(),
         });
         buddyCoinAwardedToSender = true;
         nextBuddyCoins = nextBc;
+        nextWalletRev = revAfter;
       }
 
       // 5. Recipient DM notification (for top-center NEW MESSAGE! popup + inbox)
@@ -728,6 +755,7 @@ export async function sendDirectMessageSpark(params: {
         streakMaintainedNow: evalRes.streakMaintainedNow,
         buddyCoinAwardedToSender,
         nextBuddyCoins,
+        walletRev: nextWalletRev,
       };
     });
 
@@ -813,6 +841,7 @@ export async function checkBuddyStreaksSpark(params: {
   SparkSocialActionResult<{
     todayKey?: string;
     buddyCoins?: number;
+    walletRev?: number;
     awardedToday?: boolean;
     alreadyClaimedToday?: boolean;
     eligiblePairId?: string;
@@ -826,77 +855,112 @@ export async function checkBuddyStreaksSpark(params: {
   const nowMs = Date.now() + (params.serverOffsetMs || 0);
   const todayKey = karachiDayKey(nowMs);
   const claimRef = doc(db, 'players', me, 'buddyCoinClaims', todayKey);
+  const walletRef = doc(db, 'players', me, 'private', 'wallet');
 
   try {
     const claimSnap = await getDoc(claimRef);
     if (claimSnap.exists()) {
-      const wSnap = await getDoc(doc(db, 'players', me, 'private', 'wallet'));
+      const wSnap = await getDoc(walletRef);
+      const wRev =
+        wSnap.exists() && Number.isFinite(Number(wSnap.data()?.rev))
+          ? Math.max(1, Math.floor(Number(wSnap.data()?.rev)))
+          : undefined;
       return {
         usedServer: true,
         todayKey,
         alreadyClaimedToday: true,
         awardedToday: false,
         buddyCoins: wSnap.exists() ? clampBuddyCoins(wSnap.data()?.buddyCoins) : undefined,
+        ...(wRev !== undefined ? { walletRev: wRev } : {}),
       };
     }
 
     const streaksSnap = await getDocs(
       query(collection(db, 'buddyStreaks'), where('users', 'array-contains', me), limit(60)),
     );
-    const eligibleDoc = streaksSnap.docs.find((d) => {
+    const eligibleDocs = streaksSnap.docs.filter((d) => {
       const data = d.data();
       return String(data.lastCompletedDay || '') === todayKey && Array.isArray(data.users) && data.users.includes(me);
     });
-    if (!eligibleDoc) {
+    if (eligibleDocs.length === 0) {
       return { usedServer: true, todayKey, awardedToday: false, alreadyClaimedToday: false };
     }
 
-    const pairId = String(eligibleDoc.data()?.pairId || eligibleDoc.id);
-    const walletRef = doc(db, 'players', me, 'private', 'wallet');
     let finalBuddyCoins: number | undefined;
+    let finalWalletRev: number | undefined;
     let awardedNow = false;
+    let alreadyClaimed = false;
+    let chosenPairId = '';
 
-    await runTransaction(db, async (tx) => {
-      const [cSnap, wSnap, sSnap] = await Promise.all([
-        tx.get(claimRef),
-        tx.get(walletRef),
-        tx.get(doc(db, 'buddyStreaks', pairId)),
-      ]);
-      if (cSnap.exists() || !wSnap.exists() || !sSnap.exists()) return;
-      if (String(sSnap.data()?.lastCompletedDay || '') !== todayKey) return;
+    for (const candidate of eligibleDocs) {
+      const pairId = String(candidate.data()?.pairId || candidate.id);
+      if (!isValidId(pairId)) continue;
+      const friendSnapPre = await getDoc(doc(db, 'friendships', pairId)).catch(() => null);
+      if (!friendSnapPre || !friendSnapPre.exists()) continue;
 
-      const wd = wSnap.data();
-      const prevBc = clampBuddyCoins(wd.buddyCoins);
-      const nextBc = Math.min(1_000_000, Math.round((prevBc + 1) * 10) / 10);
-      const prevRev = Number.isFinite(Number(wd.rev)) ? Math.max(1, Math.floor(Number(wd.rev))) : 1;
+      chosenPairId = pairId;
+      await runTransaction(db, async (tx) => {
+        const [cSnap, wSnap, sSnap, fSnap] = await Promise.all([
+          tx.get(claimRef),
+          tx.get(walletRef),
+          tx.get(doc(db, 'buddyStreaks', pairId)),
+          tx.get(doc(db, 'friendships', pairId)),
+        ]);
+        if (cSnap.exists()) {
+          alreadyClaimed = true;
+          if (wSnap.exists()) {
+            finalBuddyCoins = clampBuddyCoins(wSnap.data()?.buddyCoins);
+            if (Number.isFinite(Number(wSnap.data()?.rev))) {
+              finalWalletRev = Math.max(1, Math.floor(Number(wSnap.data()?.rev)));
+            }
+          }
+          return;
+        }
+        if (!wSnap.exists() || !sSnap.exists() || !fSnap.exists()) return;
+        const sData = sSnap.data();
+        if (String(sData?.lastCompletedDay || '') !== todayKey) return;
+        if (String(sData?.dayActivityDay || '') !== todayKey) return;
+        if (sData?.sentTodayByUser?.[me] !== true) return;
 
-      tx.set(claimRef, {
-        uid: me,
-        dayKey: todayKey,
-        pairId,
-        amount: 1,
-        claimedAt: serverTimestamp(),
+        const wd = wSnap.data();
+        const prevBc = clampBuddyCoins(wd.buddyCoins);
+        const nextBc = Math.min(1_000_000, Math.round((prevBc + 1) * 10) / 10);
+        const prevRev = Number.isFinite(Number(wd.rev)) ? Math.max(1, Math.floor(Number(wd.rev))) : 1;
+        const nextRev = Math.min(1e9, prevRev + 1);
+
+        tx.set(claimRef, {
+          uid: me,
+          dayKey: todayKey,
+          pairId,
+          amount: 1,
+          claimedAt: serverTimestamp(),
+        });
+        tx.set(walletRef, {
+          cash: Number(wd.cash) || 0,
+          gems: Number(wd.gems) || 0,
+          buddyCoins: nextBc,
+          lastBuddyClaimDay: todayKey,
+          stk: wd.stk && typeof wd.stk === 'object' ? wd.stk : {},
+          rev: nextRev,
+          sid: typeof wd.sid === 'string' && wd.sid ? wd.sid : params.sid || 'streak',
+          t: serverTimestamp(),
+        });
+        finalBuddyCoins = nextBc;
+        finalWalletRev = nextRev;
+        awardedNow = true;
+        alreadyClaimed = true;
       });
-      tx.set(walletRef, {
-        cash: Number(wd.cash) || 0,
-        gems: Number(wd.gems) || 0,
-        buddyCoins: nextBc,
-        stk: wd.stk && typeof wd.stk === 'object' ? wd.stk : {},
-        rev: prevRev + 1,
-        sid: typeof wd.sid === 'string' && wd.sid ? wd.sid : params.sid || 'streak',
-        t: serverTimestamp(),
-      });
-      finalBuddyCoins = nextBc;
-      awardedNow = true;
-    });
+      if (awardedNow || alreadyClaimed) break;
+    }
 
     return {
       usedServer: true,
       todayKey,
       awardedToday: awardedNow,
-      alreadyClaimedToday: awardedNow,
-      eligiblePairId: pairId,
-      buddyCoins: finalBuddyCoins,
+      alreadyClaimedToday: alreadyClaimed,
+      ...(chosenPairId ? { eligiblePairId: chosenPairId } : {}),
+      ...(finalBuddyCoins !== undefined ? { buddyCoins: finalBuddyCoins } : {}),
+      ...(finalWalletRev !== undefined ? { walletRev: finalWalletRev } : {}),
     };
   } catch (err) {
     return { usedServer: true, rejected: true, error: formatFirebaseError(err) };

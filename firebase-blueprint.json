@@ -52,6 +52,7 @@
         "cash": { "type": "number" },
         "gems": { "type": "integer" },
         "buddyCoins": { "type": "number", "minimum": 0 },
+        "lastBuddyClaimDay": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
         "stk": { "type": "object" },
         "rev": { "type": "integer" },
         "sid": { "type": "string", "minLength": 1, "maxLength": 128 },

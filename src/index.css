@@ -7604,7 +7604,7 @@ body.ui-fx-low .cos-nova-beams {
 .avatar-zoom-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   margin-bottom: 12px;
   padding: 8px 10px;
   border-radius: 14px;
@@ -7612,15 +7612,63 @@ body.ui-fx-low .cos-nova-beams {
   box-shadow: var(--dent);
 }
 .avatar-zoom-row input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
   flex: 1;
   min-width: 0;
+  height: 28px;
+  background: transparent;
   accent-color: var(--blue);
+  touch-action: none;
   cursor: pointer;
 }
+.avatar-zoom-row input[type="range"]:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.avatar-zoom-row input[type="range"]::-webkit-slider-runnable-track {
+  height: 8px;
+  border-radius: 99px;
+  background: var(--track-bg);
+}
+.avatar-zoom-row input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 22px;
+  height: 22px;
+  margin-top: -7px;
+  border-radius: 50%;
+  background: var(--blue);
+  border: 2px solid #ffffff;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.28);
+  cursor: grab;
+}
+.avatar-zoom-row input[type="range"]::-webkit-slider-thumb:active {
+  cursor: grabbing;
+}
+.avatar-zoom-row input[type="range"]::-moz-range-track {
+  height: 8px;
+  border-radius: 99px;
+  background: var(--track-bg);
+}
+.avatar-zoom-row input[type="range"]::-moz-range-thumb {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--blue);
+  border: 2px solid #ffffff;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.28);
+  cursor: grab;
+}
+.avatar-zoom-row input[type="range"]:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
 .avatar-zoom-step-btn {
-  width: 30px;
-  height: 30px;
-  border-radius: 10px;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
   border: 1px solid var(--border-subtle);
   background: var(--clay2);
   color: var(--mu);
@@ -7637,9 +7685,10 @@ body.ui-fx-low .cos-nova-beams {
   cursor: not-allowed;
 }
 .avatar-zoom-val {
-  min-width: 38px;
+  min-width: 46px;
   text-align: right;
   font: 700 12px var(--m);
+  font-variant-numeric: tabular-nums;
   color: var(--tx);
   flex: none;
 }

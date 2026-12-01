@@ -96,10 +96,26 @@ export function usePlayerAvatar(uid: string | null | undefined, explicitUrl?: st
       setAvatarUrl(getCachedPlayerAvatar(key));
     } else if (explicitlyCleared) {
       setAvatarUrl(null);
-      void loadPlayerAvatar(key, '', { authoritative: false });
+      void loadPlayerAvatar(key, '', { authoritative: false }).then(() => {
+        if (key !== 'offline') {
+          void loadPlayerAvatar(key).then((loaded) => {
+            if (mounted && loaded !== null) {
+              setAvatarUrl(loaded);
+            }
+          });
+        }
+      });
     } else if (validExplicit) {
       setAvatarUrl(validExplicit);
-      void loadPlayerAvatar(key, validExplicit, { authoritative: false });
+      void loadPlayerAvatar(key, validExplicit, { authoritative: false }).then(() => {
+        if (key !== 'offline') {
+          void loadPlayerAvatar(key).then((loaded) => {
+            if (mounted) {
+              setAvatarUrl(loaded);
+            }
+          });
+        }
+      });
     } else {
       const initial = getCachedPlayerAvatar(key) || null;
       setAvatarUrl(initial);
@@ -161,6 +177,7 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = memo(({
 }) => {
   const resolvedName = username || name || 'Leader';
   const resolvedPx = typeof size === 'number' ? size : AVATAR_SIZE_MAP[size] || 48;
+  const normalizedKey = normalizeUidKey(uid);
   const loadedUrl = usePlayerAvatar(uid, avatarUrlOverride ?? avatarUrl);
   const [imgFailed, setImgFailed] = useState(false);
 
@@ -179,7 +196,12 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = memo(({
           alt={`${resolvedName} profile photo`}
           className="pa-img"
           referrerPolicy="no-referrer"
-          onError={() => setImgFailed(true)}
+          onError={() => {
+            setImgFailed(true);
+            if (normalizedKey !== 'offline') {
+              void loadPlayerAvatar(normalizedKey);
+            }
+          }}
         />
       ) : (
         <DefaultPlayerAvatar size={resolvedPx} label={resolvedName} />

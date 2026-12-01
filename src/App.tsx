@@ -59,6 +59,7 @@ import {
   removePlayerAvatar,
   savePlayerAvatar,
   subscribeAvatarUpdates,
+  validateAvatarDataUrl,
 } from './services/avatarService';
 
 const GiftTableModal = lazy(() =>
@@ -142,6 +143,8 @@ import {
 } from './firebase/api';
 import {
   deleteOwnedStorageAvatarByUrl,
+  isStorageTransportFallbackError,
+  isUserCancelledStorageError,
   uploadAvatarBlobToFirebaseStorage,
 } from './firebase/avatarStorage';
 import {
@@ -666,6 +669,7 @@ export default function App() {
   const notifsInitializedRef = useRef<boolean>(false);
   const socialToastTimersRef = useRef<Map<string, number>>(new Map());
   const lastStreakCheckKeyRef = useRef<string>('');
+  const streakCheckInFlightKeyRef = useRef<string>('');
   const tradesRef = useRef<TradeOffer[]>([]);
   tradesRef.current = trades;
   const lastSettledTradeCheckRef = useRef<number>(0);
@@ -1223,6 +1227,7 @@ export default function App() {
                     serverWallet: {
                       cash: capValue(w.cash, 1e13),
                       gems: capValue(w.gems, 1e9),
+                      ...(w.buddyCoins !== undefined ? { buddyCoins: capBuddyCoins(w.buddyCoins) } : {}),
                       stk: cleanStickersMap(w.stk),
                     },
                     serverSave:
@@ -1488,6 +1493,7 @@ export default function App() {
       socialToastTimersRef.current.forEach((tId) => window.clearTimeout(tId));
       socialToastTimersRef.current.clear();
       lastStreakCheckKeyRef.current = '';
+      streakCheckInFlightKeyRef.current = '';
       subBuyBusyRef.current = false;
       queueSubBuyBusyRef.current = false;
       lastExpiredSubKeyRef.current = '';
@@ -1621,11 +1627,10 @@ export default function App() {
           walletRevRef.current = Number.isFinite(rawRev) ? Math.max(0, Math.floor(rawRev)) : 0;
           loaded.cash = capValue(w.cash, 1e13);
           loaded.gems = capValue(w.gems, 1e9);
-          if (w.buddyCoins !== undefined) {
-            loaded.buddyCoins = capBuddyCoins(w.buddyCoins);
-          }
+          loaded.buddyCoins = capBuddyCoins(w.buddyCoins);
           loaded.stk = cleanStickersMap(w.stk);
         } else {
+          loaded.buddyCoins = 0;
           walletRevRef.current = 0;
           pendingDirtyRef.current = true;
         }
@@ -1937,8 +1942,15 @@ export default function App() {
           const w = snap.data();
           const newRev = Number(w.rev) || 0;
           if (newRev > walletRevRef.current) {
+            const incomingBuddyCoins =
+              w.buddyCoins !== undefined
+                ? capBuddyCoins(w.buddyCoins)
+                : capBuddyCoins(stateRef.current.buddyCoins);
+            const buddyCoinsChanged =
+              Math.abs(incomingBuddyCoins - capBuddyCoins(stateRef.current.buddyCoins)) > 0.05;
             const isOwnInFlightEcho =
               !w.tradeId &&
+              !buddyCoinsChanged &&
               cloudSyncBusyRef.current &&
               w.sid === sidRef.current &&
               expectedWalletRevRef.current === newRev;
@@ -1946,10 +1958,7 @@ export default function App() {
             if (!isOwnInFlightEcho) {
               const cash = capValue(w.cash, 1e13);
               const gems = capValue(w.gems, 1e9);
-              const buddyCoins =
-                w.buddyCoins !== undefined
-                  ? capBuddyCoins(w.buddyCoins)
-                  : capBuddyCoins(stateRef.current.buddyCoins);
+              const buddyCoins = incomingBuddyCoins;
               const stk = cleanStickersMap(w.stk);
               const next: GameState = { ...stateRef.current, cash, gems, buddyCoins, stk };
               stateRef.current = next;
@@ -2607,24 +2616,40 @@ export default function App() {
     if (!uid || !cloudReady || needsOnboarding || kicked || !isOnlineRef.current) return;
     if (friendships.length === 0) return;
     const key = `${uid}:${dayKey}:${friendships.length}:${buddyStreaks.map((s) => `${s.pairId}:${s.lastCompletedDay}`).join(',')}`;
-    if (lastStreakCheckKeyRef.current === key) return;
-    lastStreakCheckKeyRef.current = key;
+    if (lastStreakCheckKeyRef.current === key || streakCheckInFlightKeyRef.current === key) return;
+    streakCheckInFlightKeyRef.current = key;
+    const capturedUid = uid;
+    const capturedSeq = authSeqRef.current;
     const friendIds = friendships.map((f) => f.friendUid);
-    void checkBuddyStreaksOnline(friendIds).then((res) => {
-      if (!res.usedServer || res.rejected) return;
-      if (typeof res.buddyCoins === 'number') {
-        const nextBc = capBuddyCoins(res.buddyCoins);
-        if (nextBc !== capBuddyCoins(stateRef.current.buddyCoins)) {
-          const patched = { ...stateRef.current, buddyCoins: nextBc };
-          stateRef.current = patched;
-          saveLocal(patched, uid);
-          setState((prev) => ({ ...prev, buddyCoins: nextBc }));
+    void checkBuddyStreaksOnline(friendIds, {
+      sid: sidRef.current,
+      serverOffsetMs: serverOffsetMsRef.current,
+    })
+      .then((res) => {
+        if (!isSessionStillValid(uidRef.current, capturedUid, authSeqRef.current, capturedSeq)) return;
+        if (!res.usedServer || res.rejected) return;
+        lastStreakCheckKeyRef.current = key;
+        if (typeof res.walletRev === 'number' && Number.isFinite(res.walletRev)) {
+          walletRevRef.current = Math.max(walletRevRef.current, Math.floor(res.walletRev));
         }
-      }
-      if (res.awardedToday) {
-        addToast('+1 Buddy Coin earned from today’s Buddy Streak!');
-      }
-    });
+        if (typeof res.buddyCoins === 'number') {
+          const nextBc = capBuddyCoins(res.buddyCoins);
+          if (nextBc !== capBuddyCoins(stateRef.current.buddyCoins)) {
+            const patched = { ...stateRef.current, buddyCoins: nextBc };
+            stateRef.current = patched;
+            saveLocal(patched, capturedUid);
+            setState((prev) => ({ ...prev, buddyCoins: nextBc }));
+          }
+        }
+        if (res.awardedToday) {
+          addToast('+1 Buddy Coin earned from today’s Buddy Streak!');
+        }
+      })
+      .finally(() => {
+        if (streakCheckInFlightKeyRef.current === key) {
+          streakCheckInFlightKeyRef.current = '';
+        }
+      });
   }, [uid, dayKey, cloudReady, needsOnboarding, kicked, friendships, buddyStreaks, saveLocal, addToast]);
 
   const tradeTier = useMemo(
@@ -6158,6 +6183,14 @@ export default function App() {
         leaderboardRef.current.find((p) => p.id === targetUid);
       if (cached) {
         setProfileView(cached);
+        if (!peerProfilesRef.current[targetUid] && db) {
+          void fetchPlayerProfile(targetUid)
+            .then((fresh) => {
+              if (!fresh || !isSessionStillValid(uidRef.current, capturedUid, authSeqRef.current, capturedSeq)) return;
+              setProfileView((cur) => (cur && cur.id === targetUid ? fresh : cur));
+            })
+            .catch(() => {});
+        }
         return;
       }
       try {
@@ -6278,6 +6311,7 @@ export default function App() {
 
         let nextAvatarUrl = dataUrl;
         const canUseStorage = Boolean(curUid && db && storage && payload && !curUid.startsWith('offline'));
+        let uploadedWithStorage = false;
 
         if (canUseStorage && curUid && payload) {
           onStageChange?.('uploading');
@@ -6291,36 +6325,34 @@ export default function App() {
               signal,
             });
             nextAvatarUrl = uploaded.downloadUrl;
+            uploadedWithStorage = true;
           } catch (err) {
-            const errCode = (err as { code?: string })?.code || '';
-            const cancelled =
-              signal?.aborted ||
-              (err as { cancelled?: boolean })?.cancelled === true ||
-              errCode === 'storage/canceled';
+            const cancelled = isUserCancelledStorageError(err, Boolean(signal?.aborted));
             if (cancelled) {
               return { ok: false, cancelled: true };
             }
-            const msg = formatFirebaseError(err) || 'Could not upload profile photo to cloud storage.';
-            addToast(msg);
-            return { ok: false, error: msg };
+            const dataCheck = validateAvatarDataUrl(dataUrl);
+            if (isStorageTransportFallbackError(err, Boolean(signal?.aborted)) && dataCheck.ok) {
+              // Deterministic compressed dataUrl fallback prevents 8% Storage CORS/network hangs from blocking saves
+              nextAvatarUrl = dataUrl;
+              uploadedWithStorage = false;
+              onProgress?.(100);
+            } else {
+              const msg = formatFirebaseError(err) || 'Could not upload profile photo to cloud storage.';
+              addToast(msg);
+              return { ok: false, error: msg };
+            }
           }
         }
 
         onStageChange?.('saving');
 
-        if (!canUseStorage) {
-          const localRes = await savePlayerAvatar(curUid, dataUrl, idToken);
-          if (!localRes.ok) {
-            const msg = localRes.reason || 'Could not update profile photo.';
-            addToast(msg);
-            return { ok: false, error: msg };
-          }
-        }
-
         if (curUid && db && !curUid.startsWith('offline')) {
           try {
             await syncOwnAvatarToProfile(curUid, nextAvatarUrl);
-            if (canUseStorage && prevAvatarUrl && prevAvatarUrl !== nextAvatarUrl) {
+            if (uploadedWithStorage && prevAvatarUrl && prevAvatarUrl !== nextAvatarUrl) {
+              void deleteOwnedStorageAvatarByUrl(curUid, prevAvatarUrl);
+            } else if (!uploadedWithStorage && prevAvatarUrl && prevAvatarUrl !== nextAvatarUrl) {
               void deleteOwnedStorageAvatarByUrl(curUid, prevAvatarUrl);
             }
             // Cache locally for fast offline/cold renders & emit live update everywhere
@@ -6334,11 +6366,18 @@ export default function App() {
               prev[curUid] ? { ...prev, [curUid]: { ...prev[curUid], avatarUrl: nextAvatarUrl } } : prev,
             );
           } catch (err) {
-            if (canUseStorage && curUid && nextAvatarUrl && nextAvatarUrl !== prevAvatarUrl) {
+            if (uploadedWithStorage && curUid && nextAvatarUrl && nextAvatarUrl !== prevAvatarUrl) {
               void deleteOwnedStorageAvatarByUrl(curUid, nextAvatarUrl);
             }
             recordFirestoreError(err, OperationType.UPDATE, `players/${curUid}`);
             const msg = formatFirebaseError(err);
+            addToast(msg);
+            return { ok: false, error: msg };
+          }
+        } else {
+          const localRes = await savePlayerAvatar(curUid, nextAvatarUrl, idToken);
+          if (!localRes.ok) {
+            const msg = localRes.reason || 'Could not update profile photo.';
             addToast(msg);
             return { ok: false, error: msg };
           }
@@ -6353,7 +6392,7 @@ export default function App() {
     },
     [addToast, ownAvatarUrl],
   );
-  const handleRemoveAvatar = useCallback(async () => {
+  const handleRemoveAvatar = useCallback(async (): Promise<{ ok: boolean; error?: string }> => {
     const curUid = uidRef.current;
     const idToken = userRef.current ? await userRef.current.getIdToken().catch(() => null) : null;
     const prevAvatarUrl = ownAvatarUrl || pubProfileRef.current?.avatarUrl || '';
@@ -6372,8 +6411,9 @@ export default function App() {
         );
       } catch (err) {
         recordFirestoreError(err, OperationType.UPDATE, `players/${curUid}`);
-        addToast(formatFirebaseError(err));
-        return;
+        const msg = formatFirebaseError(err);
+        addToast(msg);
+        return { ok: false, error: msg };
       }
     }
     await removePlayerAvatar(curUid, idToken);
@@ -6381,6 +6421,7 @@ export default function App() {
     emitAvatarChange(curUid || 'offline', null);
     setOwnAvatarUrl(null);
     addToast('Profile photo removed.');
+    return { ok: true };
   }, [addToast, ownAvatarUrl]);
   const handleOpenSettings = useCallback(() => {
     setPerfStats(perfStatsRef.current);
@@ -6572,8 +6613,12 @@ export default function App() {
         toUid: curRec.uid,
         text,
         clientMsgId,
+        serverOffsetMs: serverOffsetMsRef.current,
       });
       if (res.usedServer && !res.rejected) {
+        if (typeof res.walletRev === 'number' && Number.isFinite(res.walletRev)) {
+          walletRevRef.current = Math.max(walletRevRef.current, Math.floor(res.walletRev));
+        }
         if (typeof res.nextBuddyCoins === 'number') {
           const nextBc = capBuddyCoins(res.nextBuddyCoins);
           const patched = { ...stateRef.current, buddyCoins: nextBc };

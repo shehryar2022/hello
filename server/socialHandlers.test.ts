@@ -384,3 +384,131 @@ test('DM requires friendship, blocks prevent requests/DMs, and mutual DM grants 
   assert.equal(blockedReq.status, 403);
   assert.equal(blockedReq.json.code, 'USER_BLOCKED');
 });
+
+test('Version 2.5 anti-abuse: mutual auto-accept preserves streak, DM clientMsgId dedupes safely, unfriend/re-add cannot double-claim, and missing wallet skips orphan claims', async () => {
+  const store: MockStore = { docs: new Map() };
+  seedUsers(store, ['alice', 'bob'], 0);
+  const nowMs = Date.UTC(2026, 4, 10, 10, 0, 0);
+  const todayKey = karachiDayKey(nowMs);
+  const pairAB = pairIdFor('alice', 'bob');
+
+  // Become friends and seed an active 4-day streak
+  await invokeSocialHandler(handleFriendRequest, store, 'alice', { action: 'send', targetUid: 'bob' }, nowMs);
+  await invokeSocialHandler(handleFriendRequest, store, 'bob', { action: 'accept', targetUid: 'alice' }, nowMs + 10);
+  store.docs.set(`buddyStreaks/${pairAB}`, {
+    pairId: pairAB,
+    users: ['alice', 'bob'],
+    streakCount: 4,
+    lastCompletedDay: '2026-05-09',
+    dayActivityDay: todayKey,
+    sentTodayByUser: {},
+    updatedMs: nowMs,
+  });
+
+  // Unfriend and re-add via mutual request auto-accept -> existing streakCount 4 is preserved!
+  await invokeSocialHandler(handleRemoveFriend, store, 'alice', { targetUid: 'bob' }, nowMs + 20);
+  await invokeSocialHandler(handleFriendRequest, store, 'alice', { action: 'send', targetUid: 'bob' }, nowMs + 30);
+  const reAuto = await invokeSocialHandler(handleFriendRequest, store, 'bob', { action: 'send', targetUid: 'alice' }, nowMs + 40);
+  assert.equal(reAuto.status, 200);
+  assert.equal(reAuto.json.autoAccepted, true);
+  assert.equal(store.docs.get(`buddyStreaks/${pairAB}`)?.streakCount, 4);
+
+  // Alice sends DM with fixed clientMsgId twice -> idempotent dedupe returns walletRev & never double-increments unread
+  const a1 = await invokeSocialHandler(
+    handleSendDm,
+    store,
+    'alice',
+    { toUid: 'bob', text: 'First!', clientMsgId: 'fixed_a1' },
+    nowMs + 100,
+  );
+  const a1Dup = await invokeSocialHandler(
+    handleSendDm,
+    store,
+    'alice',
+    { toUid: 'bob', text: 'First!', clientMsgId: 'fixed_a1' },
+    nowMs + 150,
+  );
+  assert.equal(a1.status, 200);
+  assert.equal(a1Dup.status, 200);
+  assert.equal(a1Dup.json.deduped, true);
+  assert.equal((store.docs.get(`dmThreads/${pairAB}`)?.unreadBy as Record<string, number>)?.bob, 1);
+
+  // Bob replies -> awards +1 to both, sets lastBuddyClaimDay, returns walletRev
+  const b1 = await invokeSocialHandler(
+    handleSendDm,
+    store,
+    'bob',
+    { toUid: 'alice', text: 'Reply!', clientMsgId: 'fixed_b1' },
+    nowMs + 200,
+  );
+  assert.equal(b1.status, 200);
+  assert.equal(b1.json.buddyCoinAwardedToSender, true);
+  assert.equal(b1.json.nextBuddyCoins, 1);
+  assert.equal(b1.json.walletRev, 2);
+  assert.equal(store.docs.get('players/bob/private/wallet')?.lastBuddyClaimDay, todayKey);
+  assert.equal(store.docs.get('players/alice/private/wallet')?.lastBuddyClaimDay, todayKey);
+
+  // Replay exact same Bob reply -> deduped with nextBuddyCoins: 1, walletRev: 2
+  const b1Dup = await invokeSocialHandler(
+    handleSendDm,
+    store,
+    'bob',
+    { toUid: 'alice', text: 'Reply!', clientMsgId: 'fixed_b1' },
+    nowMs + 250,
+  );
+  assert.equal(b1Dup.status, 200);
+  assert.equal(b1Dup.json.deduped, true);
+  assert.equal(b1Dup.json.nextBuddyCoins, 1);
+  assert.equal(b1Dup.json.walletRev, 2);
+
+  // Unfriend & re-add same day then exchange another mutual DM -> still capped at 1 Buddy Coin today!
+  await invokeSocialHandler(handleRemoveFriend, store, 'alice', { targetUid: 'bob' }, nowMs + 300);
+  await invokeSocialHandler(handleFriendRequest, store, 'alice', { action: 'send', targetUid: 'bob' }, nowMs + 310);
+  await invokeSocialHandler(handleFriendRequest, store, 'bob', { action: 'accept', targetUid: 'alice' }, nowMs + 320);
+  await invokeSocialHandler(
+    handleSendDm,
+    store,
+    'alice',
+    { toUid: 'bob', text: 'Again!', clientMsgId: 'fixed_a2' },
+    nowMs + 400,
+  );
+  const b2 = await invokeSocialHandler(
+    handleSendDm,
+    store,
+    'bob',
+    { toUid: 'alice', text: 'Again reply!', clientMsgId: 'fixed_b2' },
+    nowMs + 500,
+  );
+  assert.equal(b2.status, 200);
+  assert.equal(b2.json.buddyCoinAwardedToSender, false);
+  assert.equal(store.docs.get('players/bob/private/wallet')?.buddyCoins, 1);
+  assert.equal(store.docs.get('players/alice/private/wallet')?.buddyCoins, 1);
+
+  // Missing wallet prevents orphan claim creation in handleCheckStreaks and handleSendDm
+  seedUsers(store, ['no_wallet', 'partner_x'], 0);
+  store.docs.delete('players/no_wallet/private/wallet');
+  await invokeSocialHandler(handleFriendRequest, store, 'no_wallet', { action: 'send', targetUid: 'partner_x' }, nowMs + 600);
+  await invokeSocialHandler(handleFriendRequest, store, 'partner_x', { action: 'accept', targetUid: 'no_wallet' }, nowMs + 610);
+  const pairNW = pairIdFor('no_wallet', 'partner_x');
+  store.docs.set(`buddyStreaks/${pairNW}`, {
+    pairId: pairNW,
+    users: ['no_wallet', 'partner_x'].sort(),
+    streakCount: 1,
+    lastCompletedDay: todayKey,
+    dayActivityDay: todayKey,
+    sentTodayByUser: { no_wallet: true, partner_x: true },
+    updatedMs: nowMs + 620,
+  });
+  const checkNoWallet = await invokeSocialHandler(
+    handleCheckStreaks,
+    store,
+    'no_wallet',
+    { friendUids: ['partner_x'] },
+    nowMs + 630,
+  );
+  assert.equal(checkNoWallet.status, 200);
+  assert.equal(checkNoWallet.json.awardedToday, false);
+  assert.equal(checkNoWallet.json.alreadyClaimedToday, false);
+  assert.equal(store.docs.has(`players/no_wallet/buddyCoinClaims/${todayKey}`), false);
+});
+

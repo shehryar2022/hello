@@ -76,41 +76,54 @@ export function renderCroppedAvatarDataUrl(
   size = AVATAR_OUTPUT_SIZE,
 ): string {
   const crop = clampCropTransform(rawCrop);
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Canvas 2D context unavailable');
+  const drawAtSize = (targetSize: number): HTMLCanvasElement => {
+    const canvas = document.createElement('canvas');
+    canvas.width = targetSize;
+    canvas.height = targetSize;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D context unavailable');
 
-  ctx.clearRect(0, 0, size, size);
-  ctx.save();
-  ctx.beginPath();
-  ctx.arc(size / 2, size / 2, size / 2, 0, Math.PI * 2);
-  ctx.closePath();
-  ctx.clip();
+    ctx.clearRect(0, 0, targetSize, targetSize);
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(targetSize / 2, targetSize / 2, targetSize / 2, 0, Math.PI * 2);
+    ctx.closePath();
+    ctx.clip();
 
-  const iw = Math.max(1, img.width || 1);
-  const ih = Math.max(1, img.height || 1);
-  const baseScale = Math.max(size / iw, size / ih);
-  const drawW = iw * baseScale * crop.zoom;
-  const drawH = ih * baseScale * crop.zoom;
-  const dx = (size - drawW) / 2 + crop.offsetX * (size * 0.48);
-  const dy = (size - drawH) / 2 + crop.offsetY * (size * 0.48);
+    const iw = Math.max(1, img.width || 1);
+    const ih = Math.max(1, img.height || 1);
+    const baseScale = Math.max(targetSize / iw, targetSize / ih);
+    const drawW = iw * baseScale * crop.zoom;
+    const drawH = ih * baseScale * crop.zoom;
+    const dx = (targetSize - drawW) / 2 + crop.offsetX * (targetSize * 0.48);
+    const dy = (targetSize - drawH) / 2 + crop.offsetY * (targetSize * 0.48);
 
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(img, dx, dy, drawW, drawH);
-  ctx.restore();
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, dx, dy, drawW, drawH);
+    ctx.restore();
+    return canvas;
+  };
 
-  const webp = canvas.toDataURL('image/webp', 0.86);
-  if (webp.startsWith('data:image/webp') && webp.length <= MAX_AVATAR_DATA_URL_LENGTH) {
-    return webp;
+  const primary = drawAtSize(size);
+  for (const [mime, q] of [
+    ['image/webp', 0.86],
+    ['image/jpeg', 0.84],
+    ['image/jpeg', 0.7],
+    ['image/jpeg', 0.54],
+  ] as const) {
+    const encoded = primary.toDataURL(mime, q);
+    if (encoded.startsWith(`data:${mime}`) && encoded.length <= MAX_AVATAR_DATA_URL_LENGTH) {
+      return encoded;
+    }
   }
-  const jpg = canvas.toDataURL('image/jpeg', 0.84);
-  if (jpg.length <= MAX_AVATAR_DATA_URL_LENGTH) {
-    return jpg;
+
+  const compact = drawAtSize(Math.min(128, size));
+  const compactWebp = compact.toDataURL('image/webp', 0.72);
+  if (compactWebp.startsWith('data:image/webp') && compactWebp.length <= MAX_AVATAR_DATA_URL_LENGTH) {
+    return compactWebp;
   }
-  return canvas.toDataURL('image/jpeg', 0.68);
+  return compact.toDataURL('image/jpeg', 0.62);
 }
 
 export async function renderCroppedAvatarBlob(
@@ -361,7 +374,7 @@ export async function loadPlayerAvatar(
   }
 
   const cached = memoryCache.get(key);
-  if (cached) {
+  if (cached && (key === 'offline' || cached.source === 'live')) {
     if (cached.value !== null) {
       if (key === 'offline' || Date.now() - cached.cachedAt < REMOTE_CACHE_TTL_MS) {
         return cached.value;
@@ -375,15 +388,21 @@ export async function loadPlayerAvatar(
   if (existing) return existing;
 
   const task = (async () => {
+    const setLiveAndNotify = (nextVal: string | null) => {
+      const prevVal = memoryCache.get(key)?.value ?? null;
+      memoryCache.set(key, { value: nextVal, cachedAt: Date.now(), source: 'live' });
+      if (nextVal !== prevVal && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent(AVATAR_EVENT, { detail: { uid: key, dataUrl: nextVal } }));
+      }
+      return nextVal;
+    };
+
     if (key === 'offline') {
       const local = await idbGetAvatar(key);
       if (local && isAcceptableAvatarUrl(local)) {
-        const cleanLocal = local.trim();
-        memoryCache.set(key, { value: cleanLocal, cachedAt: Date.now() });
-        return cleanLocal;
+        return setLiveAndNotify(local.trim());
       }
-      memoryCache.set(key, { value: null, cachedAt: Date.now() });
-      return null;
+      return setLiveAndNotify(null);
     }
 
     // Prefer direct authoritative Firestore profile when configured so removed/replaced photos sync immediately
@@ -392,12 +411,11 @@ export async function loadPlayerAvatar(
         const cloudUrl = await avatarCloudBridge.fetchCloudAvatarUrl(key);
         if (cloudUrl && isAcceptableAvatarUrl(cloudUrl)) {
           const cleanUrl = cloudUrl.trim();
-          memoryCache.set(key, { value: cleanUrl, cachedAt: Date.now() });
-          return cleanUrl;
+          void idbSetAvatar(key, cleanUrl);
+          return setLiveAndNotify(cleanUrl);
         }
-        memoryCache.set(key, { value: null, cachedAt: Date.now() });
         void idbSetAvatar(key, null);
-        return null;
+        return setLiveAndNotify(null);
       } catch {
         // Fallback cleanly to API / local cache when network read fails
       }
@@ -412,12 +430,9 @@ export async function loadPlayerAvatar(
         if (resp.ok && (resp.headers.get('content-type') || '').toLowerCase().includes('application/json')) {
           const payload = (await resp.json()) as { ok?: boolean; dataUrl?: string | null };
           if (payload?.dataUrl && isAcceptableAvatarUrl(payload.dataUrl)) {
-            const cleanUrl = payload.dataUrl.trim();
-            memoryCache.set(key, { value: cleanUrl, cachedAt: Date.now() });
-            return cleanUrl;
+            return setLiveAndNotify(payload.dataUrl.trim());
           }
-          memoryCache.set(key, { value: null, cachedAt: Date.now() });
-          return null;
+          return setLiveAndNotify(null);
         }
       } catch {
         // Fallback to local cache when API is unavailable
@@ -426,13 +441,12 @@ export async function loadPlayerAvatar(
 
     const local = await idbGetAvatar(key);
     if (local && isAcceptableAvatarUrl(local)) {
-      const cleanLocal = local.trim();
-      memoryCache.set(key, { value: cleanLocal, cachedAt: Date.now() });
-      return cleanLocal;
+      return setLiveAndNotify(local.trim());
     }
 
-    memoryCache.set(key, { value: null, cachedAt: Date.now() });
-    return null;
+    const hintVal = cached?.source === 'hint' ? cached.value : null;
+    memoryCache.set(key, { value: hintVal, cachedAt: Date.now(), source: cached?.source });
+    return hintVal;
   })().finally(() => {
     inflightLoads.delete(key);
   });

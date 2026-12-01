@@ -420,23 +420,24 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
                 onClick={() =>
                   setCrop((prev) =>
                     clampCropTransform({
-                      zoom: Math.round((prev.zoom - 0.15) * 100) / 100,
+                      zoom: Math.round((prev.zoom - 0.1) * 100) / 100,
                       offsetX: prev.offsetX,
                       offsetY: prev.offsetY,
                     }),
                   )
                 }
               >
-                <ZoomOut size={15} />
+                <ZoomOut size={16} />
               </button>
               <input
                 type="range"
                 min="1"
                 max="3"
-                step="0.05"
+                step="0.01"
                 value={crop.zoom}
                 disabled={busy}
                 aria-label="Zoom profile photo"
+                aria-valuetext={`${Math.round(crop.zoom * 100)}%`}
                 data-testid="avatar-zoom-slider"
                 onChange={(e) =>
                   setCrop((prev) =>
@@ -456,16 +457,18 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
                 onClick={() =>
                   setCrop((prev) =>
                     clampCropTransform({
-                      zoom: Math.round((prev.zoom + 0.15) * 100) / 100,
+                      zoom: Math.round((prev.zoom + 0.1) * 100) / 100,
                       offsetX: prev.offsetX,
                       offsetY: prev.offsetY,
                     }),
                   )
                 }
               >
-                <ZoomIn size={15} />
+                <ZoomIn size={16} />
               </button>
-              <span className="avatar-zoom-val">{crop.zoom.toFixed(1)}×</span>
+              <span className="avatar-zoom-val" data-testid="avatar-zoom-value">
+                {crop.zoom.toFixed(2)}×
+              </span>
             </div>
           )}
 

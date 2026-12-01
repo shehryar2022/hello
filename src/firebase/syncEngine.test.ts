@@ -484,3 +484,27 @@ test('14. Conflict merge with preWriteWallet applies local in-flight spend witho
   assert.equal(resolved.nextState.b.farms, 3);
   assert.equal(resolved.shouldFollowUpSync, true);
 });
+
+test('15. Conflict merge adopts server Buddy Coin rewards while preserving local Buddy Coin spends', () => {
+  // Case A: Server granted +1 Buddy Coin while local mutated unrelated save fields (preWriteWallet had 2, local still 2, server has 3)
+  const preWrite = { cash: 1000, gems: 10, buddyCoins: 2, stk: {} };
+  const resolvedReward = resolveWalletRevisionConflict({
+    localState: { ...freshState(), cash: 1000, gems: 10, buddyCoins: 2, t: 12_000 },
+    serverWallet: { cash: 1000, gems: 10, buddyCoins: 3, stk: {} },
+    serverSave: { cash: 1000, gems: 10, buddyCoins: 3, t: 11_000 },
+    hasLocalMutationsDuringWrite: true,
+    preWriteWallet: preWrite,
+  });
+  assert.equal(resolvedReward.nextState.buddyCoins, 3);
+
+  // Case B: Server granted +1 Buddy Coin (2 -> 3) concurrently with a local -1 Buddy Coin spend (2 -> 1) -> net 2
+  const resolvedConcurrentSpend = resolveWalletRevisionConflict({
+    localState: { ...freshState(), cash: 1000, gems: 10, buddyCoins: 1, t: 12_500 },
+    serverWallet: { cash: 1000, gems: 10, buddyCoins: 3, stk: {} },
+    serverSave: { cash: 1000, gems: 10, buddyCoins: 3, t: 11_000 },
+    hasLocalMutationsDuringWrite: true,
+    preWriteWallet: preWrite,
+  });
+  assert.equal(resolvedConcurrentSpend.nextState.buddyCoins, 2);
+});
+
