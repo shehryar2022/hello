@@ -1,0 +1,32 @@
+name: Notify Production Update
+
+on:
+  deployment_status:
+
+jobs:
+  notify-production-update:
+    if: >-
+      github.event.deployment_status.state == 'success' &&
+      (github.event.deployment_status.environment == 'Production' ||
+       github.event.deployment.environment == 'Production')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Wait briefly for Vercel edge CDN propagation
+        run: sleep 10
+
+      - name: Trigger Country Economy Tycoon Update Push Webhook
+        env:
+          UPDATE_WEBHOOK_SECRET: ${{ secrets.UPDATE_WEBHOOK_SECRET }}
+          DEP_ENV: ${{ github.event.deployment_status.environment || github.event.deployment.environment }}
+          DEP_STATE: ${{ github.event.deployment_status.state }}
+          DEP_ID: ${{ github.event.deployment.id }}
+          DEP_SHA: ${{ github.event.deployment.sha }}
+        run: |
+          if [ -z "$UPDATE_WEBHOOK_SECRET" ]; then
+            echo "UPDATE_WEBHOOK_SECRET secret is not set; skipping push dispatch."
+            exit 0
+          fi
+          curl -sfSL -X POST "https://countryeconomysimulator.vercel.app/api/updates/deploy-webhook" \
+            -H "Content-Type: application/json" \
+            -H "Authorization: Bearer ${UPDATE_WEBHOOK_SECRET}" \
+            -d "{\"source\":\"github_deployment_status\",\"environment\":\"production\",\"state\":\"success\",\"deploymentId\":\"${DEP_ID}\",\"sha\":\"${DEP_SHA}\"}"

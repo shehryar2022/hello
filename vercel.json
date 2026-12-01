@@ -1,7 +1,7 @@
 {
   "rewrites": [
     {
-      "source": "/((?!api(?:/|$)|sw\\.js$|workbox-[^/]+\\.js$|manifest\\.webmanifest$|version\\.json$|assets/|pwa-.*\\.png$|icon\\.svg$).*)",
+      "source": "/((?!api(?:/|$)|sw\\.js$|sw-push\\.js$|workbox-[^/]+\\.js$|manifest\\.webmanifest$|version\\.json$|assets/|pwa-.*\\.png$|icon\\.svg$).*)",
       "destination": "/index.html"
     }
   ],
@@ -25,6 +25,19 @@
         {
           "key": "Service-Worker-Allowed",
           "value": "/"
+        },
+        {
+          "key": "Content-Type",
+          "value": "application/javascript; charset=utf-8"
+        }
+      ]
+    },
+    {
+      "source": "/sw-push.js",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-store, no-cache, must-revalidate, max-age=0"
         },
         {
           "key": "Content-Type",

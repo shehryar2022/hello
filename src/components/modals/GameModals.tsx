@@ -629,6 +629,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = memo(({
     prev.pwa?.guideExpanded === next.pwa?.guideExpanded &&
     prev.pwa?.isOnline === next.pwa?.isOnline &&
     prev.pwa?.platformInfo.supported === next.pwa?.platformInfo.supported &&
+    prev.pwa?.pushUiStatus === next.pwa?.pushUiStatus &&
+    prev.pwa?.pushBusy === next.pwa?.pushBusy &&
+    prev.pwa?.hasDismissedUpdatePending === next.pwa?.hasDismissedUpdatePending &&
     prev.onToggleSetting === next.onToggleSetting &&
     prev.onApplyGraphics === next.onApplyGraphics &&
     prev.onOpenAuth === next.onOpenAuth &&

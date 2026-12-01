@@ -17,12 +17,64 @@ export interface ChangelogEntry {
   sections: ChangelogSection[];
 }
 
-export const CURRENT_APP_VERSION = '2.5';
+export const CURRENT_APP_VERSION = '2.6';
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
-    version: '2.5',
+    version: '2.6',
     badgeLabel: 'New',
+    title: 'Automatic Game Updates v2.6',
+    summary:
+      'Receive automatic system update notifications on supported Android devices and Windows PCs whenever a new production release goes live.',
+    releaseDate: 'Dec 1, 2026',
+    sections: [
+      {
+        category: 'features',
+        title: 'Automatic Update Notifications (Android & Windows)',
+        items: [
+          {
+            id: 'v26-push-alerts',
+            title: 'Production Release Push Notifications',
+            description:
+              'Opt in from Settings on supported Android browsers/PWAs and Windows Chrome/Edge/PWAs to receive a system notification when a new production update launches.',
+          },
+          {
+            id: 'v26-update-actions',
+            title: 'Update Now & Later Actions',
+            description:
+              'Tap Update Now to safely apply the latest release without interrupting active saves, or tap Later to dismiss the alert and keep an in-app update indicator ready.',
+          },
+          {
+            id: 'v26-whatsnew-launch',
+            title: "Automatic What's New Launch After Updating",
+            description:
+              "Opening an activated update automatically brings you straight to What's New once per release so you can review every new feature and fix.",
+          },
+        ],
+      },
+      {
+        category: 'improvements',
+        title: 'Reliability & Free-Tier Efficiency',
+        items: [
+          {
+            id: 'v26-inapp-fallback',
+            title: 'In-App Update Banner & Safe Fallback',
+            description:
+              'If browser push permission is unavailable or declined, the in-app update banner keeps new releases easy to install with one tap and zero repeated permission prompts.',
+          },
+          {
+            id: 'v26-free-quotas',
+            title: 'Duplicate-Free Release Delivery',
+            description:
+              'Only successful production releases trigger a single announcement per version while preserving all accounts, cloud saves, and player progress.',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    version: '2.5',
+    badgeLabel: 'Archive',
     title: 'Universal PWA v2.5 (Android & Windows)',
     summary: 'Install Country Economy Tycoon on Android devices and Windows 10/11 PCs with safe non-blocking app updates and clear offline status feedback.',
     releaseDate: 'Dec 1, 2026',

@@ -6,6 +6,7 @@ import { Readable } from 'node:stream';
 import economyActionHandler from '../api/economy/[action]';
 import avatarUpsertHandler from '../api/profile/avatar';
 import avatarGetHandler from '../api/profile/avatar/[uid]';
+import updatesActionHandler from '../api/updates/[action]';
 import { readJsonBody, type ApiRequest, type ApiResponse } from './httpHelpers';
 
 interface MockResponseState {
@@ -88,6 +89,7 @@ test('Vercel Hobby Serverless Function count is <= 12 and matches consolidated /
     'api/economy/[action].ts',
     'api/profile/avatar.ts',
     'api/profile/avatar/[uid].ts',
+    'api/updates/[action].ts',
   ].sort();
 
   assert.equal(
@@ -239,11 +241,56 @@ test('readJsonBody parses Buffer, string, and object bodies consistently', async
   assert.deepEqual(await readJsonBody(strReq), { targetRank: 3, sid: 's2' });
 });
 
-test('vercel.json excludes /api routes from SPA fallback rewrite', () => {
+test('/api/updates/* handles status GET/OPTIONS, deploy-webhook auth/405, and unknown action 404', async () => {
+  const pre = createMockReqRes({
+    method: 'OPTIONS',
+    url: '/api/updates/status',
+    query: { action: 'status' },
+    headers: { origin: 'https://countryeconomysimulator.vercel.app' },
+  });
+  await updatesActionHandler(pre.req, pre.res);
+  assert.equal(pre.out.statusCode, 204);
+
+  const statusCall = createMockReqRes({
+    method: 'GET',
+    url: '/api/updates/status',
+    query: { action: 'status' },
+  });
+  await updatesActionHandler(statusCall.req, statusCall.res);
+  assert.equal(statusCall.out.statusCode, 200);
+  const statusJson = JSON.parse(statusCall.out.body) as {
+    ok: boolean;
+    freePlanOnly: boolean;
+    supportedPlatforms: string[];
+  };
+  assert.equal(statusJson.ok, true);
+  assert.equal(statusJson.freePlanOnly, true);
+  assert.deepEqual(statusJson.supportedPlatforms, ['android', 'windows']);
+
+  const wrongMethod = createMockReqRes({
+    method: 'GET',
+    url: '/api/updates/deploy-webhook',
+    query: { action: 'deploy-webhook' },
+  });
+  await updatesActionHandler(wrongMethod.req, wrongMethod.res);
+  assert.equal(wrongMethod.out.statusCode, 405);
+
+  const missingAction = createMockReqRes({
+    method: 'POST',
+    url: '/api/updates/unknown-route',
+    query: { action: 'unknown-route' },
+  });
+  await updatesActionHandler(missingAction.req, missingAction.res);
+  assert.equal(missingAction.out.statusCode, 404);
+  assert.equal(JSON.parse(missingAction.out.body).code, 'API_NOT_FOUND');
+});
+
+test('vercel.json excludes /api routes and /sw-push.js from SPA fallback rewrite', () => {
   const vercelCfg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'vercel.json'), 'utf8')) as {
     rewrites?: Array<{ source?: string; destination?: string }>;
   };
   const spaRewrite = vercelCfg.rewrites?.find((r) => r.destination === '/index.html');
   assert.ok(spaRewrite?.source, 'vercel.json must configure SPA fallback rewrite');
   assert.match(spaRewrite.source, /\?!api/, 'vercel.json rewrite must exclude /api routes');
+  assert.match(spaRewrite.source, /sw-push\\\.js/, 'vercel.json rewrite must exclude /sw-push.js');
 });

@@ -7,6 +7,7 @@ const RELOAD_GUARD_MAX_ATTEMPTS = 2;
 
 export interface VersionManifest {
   version: string;
+  appVersion?: string;
   builtAt?: number;
 }
 
@@ -37,11 +38,17 @@ export function parseVersionManifest(raw: unknown): VersionManifest | null {
   if (typeof obj.version !== 'string') return null;
   const version = obj.version.trim();
   if (!version || version.length > 128) return null;
+  const rawAppVersion = typeof obj.appVersion === 'string' ? obj.appVersion.trim() : '';
+  const appVersion = rawAppVersion && rawAppVersion.length <= 32 ? rawAppVersion : undefined;
   const builtAt =
     typeof obj.builtAt === 'number' && Number.isFinite(obj.builtAt) && obj.builtAt > 0
       ? Math.floor(obj.builtAt)
       : undefined;
-  return builtAt !== undefined ? { version, builtAt } : { version };
+  return {
+    version,
+    ...(appVersion !== undefined ? { appVersion } : {}),
+    ...(builtAt !== undefined ? { builtAt } : {}),
+  };
 }
 
 export function isNewerVersionDeployed(

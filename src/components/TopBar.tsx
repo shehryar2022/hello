@@ -44,6 +44,7 @@ interface TopBarProps {
   ownAvatarUrl?: string | null;
   rankPosition: number;
   unreadNotifs: number;
+  hasPendingUpdate?: boolean;
   previewFrameId?: string;
   previewNameEffectId?: string;
   onNavigateHome: () => void;
@@ -61,6 +62,7 @@ export const TopBar = React.memo<TopBarProps>(({
   ownAvatarUrl,
   rankPosition,
   unreadNotifs,
+  hasPendingUpdate = false,
   previewFrameId,
   previewNameEffectId,
   onNavigateHome,
@@ -148,8 +150,15 @@ export const TopBar = React.memo<TopBarProps>(({
           <Bell size={18} strokeWidth={2.1} />
           {unreadNotifs > 0 && <i>{unreadNotifs > 9 ? '9+' : unreadNotifs}</i>}
         </button>
-        <button type="button" className="profbtn" title="Settings" aria-label="Settings" onClick={onOpenSettings}>
+        <button
+          type="button"
+          className="profbtn profbtn--settings"
+          title={hasPendingUpdate ? 'Settings · Update Ready' : 'Settings'}
+          aria-label="Settings"
+          onClick={onOpenSettings}
+        >
           <Settings size={18} strokeWidth={2.1} />
+          {hasPendingUpdate && <i className="pwa-settings-dot" aria-label="Update ready" />}
         </button>
         <button
           type="button"
@@ -198,6 +207,7 @@ export const TopBar = React.memo<TopBarProps>(({
     prev.ownAvatarUrl !== next.ownAvatarUrl ||
     prev.rankPosition !== next.rankPosition ||
     prev.unreadNotifs !== next.unreadNotifs ||
+    Boolean(prev.hasPendingUpdate) !== Boolean(next.hasPendingUpdate) ||
     prev.previewFrameId !== next.previewFrameId ||
     prev.previewNameEffectId !== next.previewNameEffectId ||
     prev.onNavigateHome !== next.onNavigateHome ||

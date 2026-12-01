@@ -73,6 +73,28 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidPushDevice(data) {
+      return data.keys().hasAll([
+          'uid', 'deviceId', 'token', 'platform', 'browser',
+          'installMode', 'enabled', 'appVersion', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'deviceId', 'token', 'platform', 'browser',
+          'installMode', 'enabled', 'appVersion', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && isValidId(data.deviceId)
+        && data.token is string && data.token.size() >= 20 && data.token.size() <= 4096
+        && data.platform in ['android', 'windows']
+        && data.browser is string && data.browser.size() >= 2 && data.browser.size() <= 24
+        && data.browser.matches('^[a-z0-9_\\-]{2,24}$')
+        && data.installMode in ['standalone', 'browser']
+        && data.enabled is bool
+        && data.appVersion is string && data.appVersion.size() >= 1 && data.appVersion.size() <= 32
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function karachiDayFromTs(ts) {
       return string(ts.year())
         + '-'
@@ -1236,6 +1258,40 @@ service cloud.firestore {
       allow delete: if isSignedIn()
         && isValidId(entryId)
         && existing().ownerUid == request.auth.uid;
+    }
+
+    match /pushDevices/{deviceId} {
+      allow get: if isSignedIn()
+        && isValidId(deviceId)
+        && (
+          (resource == null && deviceId.matches('^dev_' + request.auth.uid + '_[A-Za-z0-9_\\-]+$'))
+          || (resource != null && existing().uid == request.auth.uid)
+        );
+      allow list: if false;
+      allow create: if isSignedIn()
+        && isValidId(deviceId)
+        && isValidPushDevice(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().deviceId == deviceId
+        && deviceId.matches('^dev_' + request.auth.uid + '_[A-Za-z0-9_\\-]+$')
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(deviceId)
+        && isValidPushDevice(incoming())
+        && existing().uid == request.auth.uid
+        && incoming().uid == existing().uid
+        && incoming().deviceId == existing().deviceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && affectedOnly(['token', 'platform', 'browser', 'installMode', 'enabled', 'appVersion', 'updatedAt']);
+      allow delete: if isSignedIn()
+        && isValidId(deviceId)
+        && existing().uid == request.auth.uid;
+    }
+
+    match /appMeta/{docId} {
+      allow read, write: if false;
     }
   }
 }

@@ -21,6 +21,10 @@ import {
   handleReportPlayer,
   handleSendDm,
 } from './server/socialHandlers';
+import {
+  handleDeployWebhook,
+  handleUpdatePushStatus,
+} from './server/updatePushHandlers';
 import type { ApiRequest, ApiResponse } from './server/httpHelpers';
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -104,6 +108,14 @@ async function startServer(): Promise<void> {
     void handleCheckStreaks(req as unknown as ApiRequest, res as unknown as ApiResponse);
   });
 
+  app.all('/api/updates/deploy-webhook', (req, res) => {
+    void handleDeployWebhook(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/updates/status', (req, res) => {
+    void handleUpdatePushStatus(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
   // Never let unknown /api/* routes fall through to SPA index.html
   app.use('/api', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
@@ -132,6 +144,9 @@ async function startServer(): Promise<void> {
           } else if (filePath.endsWith(`${path.sep}sw.js`)) {
             res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
             res.setHeader('Service-Worker-Allowed', '/');
+            res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+          } else if (filePath.endsWith(`${path.sep}sw-push.js`)) {
+            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
             res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
           } else if (filePath.endsWith(`${path.sep}manifest.webmanifest`)) {
             res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');

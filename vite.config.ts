@@ -6,11 +6,24 @@ import path from 'path';
 import { defineConfig, type Plugin } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
+function readAppReleaseVersion(): string {
+  try {
+    const changelogPath = path.resolve(import.meta.dirname, 'src/game/changelog.ts');
+    const src = fs.readFileSync(changelogPath, 'utf8');
+    const match = src.match(/export const CURRENT_APP_VERSION\s*=\s*['"]([^'"]+)['"]/);
+    if (match?.[1]) return match[1].trim();
+  } catch {
+    // Fallback below
+  }
+  return '2.6';
+}
+
 const BUILD_VERSION = `${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+const APP_VERSION = readAppReleaseVersion();
 const BUILT_AT = Date.now();
 
-function versionManifestPlugin(version: string, builtAt: number): Plugin {
-  const payload = JSON.stringify({ version, builtAt });
+function versionManifestPlugin(version: string, appVersion: string, builtAt: number): Plugin {
+  const payload = JSON.stringify({ version, appVersion, builtAt });
 
   const serveVersionJson = (
     req: { url?: string },
@@ -60,12 +73,18 @@ export default defineConfig(() => {
     plugins: [
       react(),
       tailwindcss(),
-      versionManifestPlugin(BUILD_VERSION, BUILT_AT),
+      versionManifestPlugin(BUILD_VERSION, APP_VERSION, BUILT_AT),
       VitePWA({
         registerType: 'prompt',
         injectRegister: false,
         manifestFilename: 'manifest.webmanifest',
-        includeAssets: ['icon.svg', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
+        includeAssets: [
+          'icon.svg',
+          'pwa-192x192.png',
+          'pwa-512x512.png',
+          'pwa-maskable-512x512.png',
+          'sw-push.js',
+        ],
         manifest: {
           id: '/',
           name: 'Country Economy Tycoon',
@@ -102,14 +121,16 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          importScripts: ['/sw-push.js'],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,jpeg,webp,woff2}'],
-          globIgnores: ['**/version.json', '**/assets/aistudio/**'],
+          globIgnores: ['**/version.json', '**/assets/aistudio/**', '**/sw-push.js'],
           navigateFallback: '/index.html',
           navigateFallbackDenylist: [
             /^\/api\//,
             /^\/__\/auth\//,
             /^\/version\.json$/,
             /^\/sw\.js$/,
+            /^\/sw-push\.js$/,
             /^\/manifest\.webmanifest$/,
           ],
           skipWaiting: false,
@@ -144,7 +165,7 @@ export default defineConfig(() => {
         },
         devOptions: {
           enabled: true,
-          type: 'module',
+          type: 'classic',
           navigateFallback: 'index.html',
         },
       }),

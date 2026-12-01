@@ -34,6 +34,17 @@ test('parseVersionManifest & isNewerVersionDeployed detect version changes clean
   const manifest = parseVersionManifest({ version: '1764180000000-a1b2c3d4', builtAt: 1764180000000 });
   assert.deepEqual(manifest, { version: '1764180000000-a1b2c3d4', builtAt: 1764180000000 });
 
+  const manifestWithAppVer = parseVersionManifest({
+    version: '1764180000000-a1b2c3d4',
+    appVersion: '2.6',
+    builtAt: 1764180000000,
+  });
+  assert.deepEqual(manifestWithAppVer, {
+    version: '1764180000000-a1b2c3d4',
+    appVersion: '2.6',
+    builtAt: 1764180000000,
+  });
+
   assert.equal(isNewerVersionDeployed('1764180000000-a1b2c3d4', manifest), false);
   assert.equal(isNewerVersionDeployed('1764170000000-oldbuild', manifest), true);
   assert.equal(isNewerVersionDeployed('1764170000000-oldbuild', null), false);

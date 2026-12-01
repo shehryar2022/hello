@@ -1,5 +1,5 @@
 import React, { memo } from 'react';
-import { CheckCircle2, Download, ExternalLink, Info, X } from 'lucide-react';
+import { Bell, BellOff, CheckCircle2, Download, ExternalLink, Info, RefreshCw, X } from 'lucide-react';
 import type { PwaControllerResult } from '../../pwa/usePwaController';
 
 interface PwaInstallSectionProps {
@@ -7,7 +7,7 @@ interface PwaInstallSectionProps {
 }
 
 export const PwaInstallSection: React.FC<PwaInstallSectionProps> = memo(({ pwa }) => {
-  // Strictly hide all PWA installation UI on unsupported platforms (iOS, macOS, etc.)
+  // Strictly hide all Android/Windows PWA & Update Push UI on unsupported platforms (iOS, macOS, etc.)
   if (!pwa.platformInfo.supported) {
     return null;
   }
@@ -36,6 +36,39 @@ export const PwaInstallSection: React.FC<PwaInstallSectionProps> = memo(({ pwa }
       pwa.platformInfo.platform === 'windows' && pwa.platformInfo.browser === 'firefox'
         ? 'Use Microsoft Edge or Google Chrome on Windows to install'
         : 'Direct install is unavailable in this browser';
+  }
+
+  const pushStatus = pwa.pushUiStatus;
+  let pushSubtitle = `Get notified on ${platformLabel} when new production updates launch`;
+  let pushButtonText = 'Enable Alerts';
+  let pushButtonDisabled = pwa.pushBusy;
+  let pushButtonClass = 'btn sm primary';
+  let showPushSwitch = false;
+  let pushSwitchOn = false;
+
+  if (pushStatus === 'enabled') {
+    pushSubtitle = `Active on this ${platformLabel} device`;
+    showPushSwitch = true;
+    pushSwitchOn = true;
+  } else if (pushStatus === 'disabled') {
+    pushSubtitle = 'Paused — in-app update banner stays active';
+    showPushSwitch = true;
+    pushSwitchOn = false;
+  } else if (pushStatus === 'denied') {
+    pushSubtitle = 'Blocked in browser settings — using in-app update banner';
+    pushButtonText = 'Blocked';
+    pushButtonDisabled = true;
+    pushButtonClass = 'btn sm ghost';
+  } else if (pushStatus === 'needs-auth') {
+    pushSubtitle = 'Sign in to enable update alerts on this device';
+    pushButtonText = 'Sign In First';
+    pushButtonDisabled = true;
+    pushButtonClass = 'btn sm ghost';
+  } else if (pushStatus === 'unconfigured' || pushStatus === 'unsupported') {
+    pushSubtitle = 'Using in-app update banner when updates arrive';
+    pushButtonText = 'In-App Only';
+    pushButtonDisabled = true;
+    pushButtonClass = 'btn sm ghost';
   }
 
   return (
@@ -95,6 +128,75 @@ export const PwaInstallSection: React.FC<PwaInstallSectionProps> = memo(({ pwa }
             ))}
           </ol>
           <p className="pwa-guide-note">{pwa.installInstructions.note}</p>
+        </div>
+      )}
+
+      <div className="settings-row-item pwa-install-row" data-testid="pwa-push-section">
+        <span
+          className={`settings-row-ic ${
+            pushStatus === 'enabled' ? 'settings-row-ic--mint' : 'settings-row-ic--purple'
+          }`}
+          aria-hidden="true"
+        >
+          {pushStatus === 'denied' || pushStatus === 'disabled' ? (
+            <BellOff size={16} />
+          ) : (
+            <Bell size={16} />
+          )}
+        </span>
+        <span className="settings-row-copy">
+          <b>Update Notifications</b>
+          <small>{pushSubtitle}</small>
+        </span>
+        {showPushSwitch ? (
+          <button
+            type="button"
+            role="switch"
+            aria-label="Update notifications"
+            aria-checked={pushSwitchOn}
+            data-testid="pwa-push-toggle-btn"
+            data-push-status={pushStatus}
+            disabled={pwa.pushBusy}
+            className={`ref-switch ${pushSwitchOn ? 'on' : ''}`}
+            onClick={() =>
+              void (pushSwitchOn ? pwa.disableUpdatePushAlerts() : pwa.enableUpdatePush())
+            }
+          >
+            <span />
+          </button>
+        ) : (
+          <button
+            type="button"
+            className={pushButtonClass}
+            data-testid="pwa-push-toggle-btn"
+            data-push-status={pushStatus}
+            disabled={pushButtonDisabled}
+            onClick={() => void pwa.enableUpdatePush()}
+          >
+            {pwa.pushBusy ? 'Enabling…' : pushButtonText}
+          </button>
+        )}
+      </div>
+
+      {pwa.hasDismissedUpdatePending && pwa.updateInfo && (
+        <div className="settings-row-item pwa-install-row" data-testid="pwa-pending-update-row">
+          <span className="settings-row-ic settings-row-ic--amber" aria-hidden="true">
+            <RefreshCw size={16} />
+          </span>
+          <span className="settings-row-copy">
+            <b>
+              Update Ready{pwa.updateInfo.appVersion ? ` (v${pwa.updateInfo.appVersion})` : ''}
+            </b>
+            <small>Saved for later — tap to apply safely</small>
+          </span>
+          <button
+            type="button"
+            className="btn sm primary"
+            data-testid="pwa-settings-update-now-btn"
+            onClick={() => void pwa.applyUpdateNow()}
+          >
+            Update Now
+          </button>
         </div>
       )}
     </div>

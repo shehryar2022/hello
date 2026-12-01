@@ -9052,4 +9052,20 @@ body.ui-fx-low .cos-nova-beams {
   }
 }
 
+.profbtn--settings {
+  position: relative;
+  overflow: visible !important;
+}
+.pwa-settings-dot {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 9px;
+  height: 9px;
+  border-radius: 99px;
+  background: linear-gradient(145deg, #38bdf8, #2563eb);
+  box-shadow: 0 0 0 2px #ffffff, 0 2px 6px rgba(37, 99, 235, 0.45);
+  pointer-events: none;
+}
+
 

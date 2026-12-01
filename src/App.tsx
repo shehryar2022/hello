@@ -54,7 +54,10 @@ import {
   writeLocalViewedChangelogVersion,
 } from './game/changelog';
 import { usePwaController } from './pwa/usePwaController';
-import { consumeAutoOpenWhatsNewVersion } from './pwa/pwaUpdateState';
+import {
+  consumeAutoOpenWhatsNewVersion,
+  markUpdateActivationPendingWhatsNew,
+} from './pwa/pwaUpdateState';
 import {
   emitAvatarChange,
   getCachedPlayerAvatar,
@@ -7162,11 +7165,19 @@ export default function App() {
     }
   }, [performCloudSync, saveLocal]);
 
+  const handleOpenWhatsNewFromNotification = useCallback(() => {
+    markUpdateActivationPendingWhatsNew(CURRENT_APP_VERSION);
+    setSettingsOpen(false);
+    setTab('whatsnew');
+  }, []);
+
   const pwa = usePwaController({
+    uid,
     isCloudSyncBusy: cloudSyncBusy || activeQueueOps > 0,
     isUploadingAvatar: avatarUploadBusy,
     flushBeforeReload: flushBeforePwaReload,
     onInstallOutcomeMessage: addToast,
+    onOpenWhatsNewFromNotification: handleOpenWhatsNewFromNotification,
   });
   beginCriticalOpRef.current = pwa.beginCriticalOp;
 
@@ -7236,6 +7247,7 @@ export default function App() {
         visible={pwa.updateBannerVisible}
         updatePhase={pwa.updatePhase}
         hasCriticalOpsActive={pwa.hasCriticalOpsActive}
+        remoteAppVersion={pwa.updateInfo?.appVersion}
         onUpdateNow={() => void pwa.applyUpdateNow()}
         onLater={pwa.dismissUpdateForLater}
       />
@@ -7314,6 +7326,7 @@ export default function App() {
           ownAvatarUrl={ownAvatarUrl}
           rankPosition={rankPosition}
           unreadNotifs={unreadNotifs}
+          hasPendingUpdate={pwa.hasDismissedUpdatePending}
           previewFrameId={previewFrameId}
           previewNameEffectId={previewNameEffectId}
           onNavigateHome={handleNavigateHome}

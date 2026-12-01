@@ -369,6 +369,24 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "dataUrl", "mimeType", "bytes", "ver", "updatedAt"]
+    },
+    "PushDevice": {
+      "title": "PushDevice",
+      "description": "Registered Android or Windows PWA push notification subscription for production app update alerts.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "deviceId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "token": { "type": "string", "minLength": 20, "maxLength": 4096 },
+        "platform": { "type": "string", "enum": ["android", "windows"] },
+        "browser": { "type": "string", "minLength": 2, "maxLength": 24, "pattern": "^[a-z0-9_\\-]{2,24}$" },
+        "installMode": { "type": "string", "enum": ["standalone", "browser"] },
+        "enabled": { "type": "boolean" },
+        "appVersion": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "deviceId", "token", "platform", "browser", "installMode", "enabled", "appVersion", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -463,6 +481,10 @@
     "/provinceLeaderboard/{entryId}": {
       "schema": { "$ref": "#/entities/ProvinceLeaderboardEntry" },
       "description": "Public province leaderboard entries."
+    },
+    "/pushDevices/{deviceId}": {
+      "schema": { "$ref": "#/entities/PushDevice" },
+      "description": "Owner-only Android & Windows FCM push notification device registrations."
     }
   }
 }

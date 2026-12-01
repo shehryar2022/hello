@@ -40,11 +40,13 @@ test('firestore.rules covers every collection declared in firebase-blueprint.jso
     'match /playerReports/{reportId}',
     'match /dms/{pairId}/messages/{messageId}',
     'match /provinceLeaderboard/{entryId}',
+    'match /pushDevices/{deviceId}',
   ];
   assert.equal(Object.keys(blueprint.firestore).length, expectedMatchers.length);
   for (const m of expectedMatchers) {
     assert.ok(rules.includes(m), `Missing match block: ${m}`);
   }
+  assert.ok(rules.includes('match /appMeta/{docId}'), 'Missing match block: match /appMeta/{docId}');
   assert.equal(rules.includes('globalChat'), false, 'globalChat must be completely removed from firestore.rules');
 });
 
@@ -73,6 +75,7 @@ test('Dirty Dozen security invariants are enforced in firestore.rules', () => {
     'isValidRewardClaim',
     'isValidCosmeticReceipt',
     'isValidEconomyReceipt',
+    'isValidPushDevice',
   ]) {
     assert.ok(rules.includes(`function ${helper}(`), `Missing helper ${helper}`);
     assert.ok(rules.includes(`${helper}(incoming())`), `Helper ${helper} must validate incoming()`);
@@ -1744,6 +1747,132 @@ test('Dedicated /avatars/{uid} enforces owner-only WebP/JPEG writes <= 100 KB an
     assert.equal(evalAvatarDocAccess('update', aliceReq, 'alice_1', bad), false);
   }
 });
+
+test('/pushDevices/{deviceId} enforces owner-only Android & Windows push device rules and blocks iOS/macOS & /appMeta/*', () => {
+  const uidA = 'pushUserA';
+  const uidB = 'pushUserB';
+  const now = 1_796_400_000_000;
+  const reqA: ReqContext = { auth: { uid: uidA }, time: now };
+  const reqB: ReqContext = { auth: { uid: uidB }, time: now };
+  const reqAnon: ReqContext = { auth: null, time: now };
+  const devIdA = `dev_${uidA}_deviceSalt1234`;
+
+  function isValidPushDeviceDoc(d: unknown): d is Record<string, unknown> {
+    if (!isObjMap(d)) return false;
+    const reqKeys = [
+      'uid', 'deviceId', 'token', 'platform', 'browser',
+      'installMode', 'enabled', 'appVersion', 'createdAt', 'updatedAt',
+    ];
+    if (!hasAll(d, reqKeys) || !hasOnly(d, reqKeys)) return false;
+    return (
+      isValidId(d.uid) &&
+      isValidId(d.deviceId) &&
+      typeof d.token === 'string' && d.token.length >= 20 && d.token.length <= 4096 &&
+      (d.platform === 'android' || d.platform === 'windows') &&
+      typeof d.browser === 'string' && /^[a-z0-9_-]{2,24}$/.test(d.browser) &&
+      (d.installMode === 'standalone' || d.installMode === 'browser') &&
+      typeof d.enabled === 'boolean' &&
+      typeof d.appVersion === 'string' && d.appVersion.length >= 1 && d.appVersion.length <= 32 &&
+      isNum(d.createdAt) &&
+      isNum(d.updatedAt)
+    );
+  }
+
+  function evalPushDevice(
+    op: 'get' | 'list' | 'create' | 'update' | 'delete',
+    req: ReqContext,
+    deviceId: string,
+    incoming?: unknown,
+    existing?: Record<string, unknown> | null,
+  ): boolean {
+    if (op === 'list') return false;
+    if (!req.auth || !isValidId(deviceId)) return false;
+    const ownPrefixRe = new RegExp(`^dev_${req.auth.uid}_[A-Za-z0-9_\\-]+$`);
+    if (op === 'get') {
+      if (existing == null) return ownPrefixRe.test(deviceId);
+      return existing.uid === req.auth.uid;
+    }
+    if (op === 'delete') {
+      return existing != null && existing.uid === req.auth.uid;
+    }
+    if (!isValidPushDeviceDoc(incoming)) return false;
+    if (op === 'create') {
+      return (
+        incoming.uid === req.auth.uid &&
+        incoming.deviceId === deviceId &&
+        ownPrefixRe.test(deviceId) &&
+        incoming.createdAt === req.time &&
+        incoming.updatedAt === req.time
+      );
+    }
+    if (!existing) return false;
+    const allowedUpdateKeys = ['token', 'platform', 'browser', 'installMode', 'enabled', 'appVersion', 'updatedAt'];
+    const diff = Object.keys(incoming).filter((k) => incoming[k] !== existing[k]);
+    return (
+      existing.uid === req.auth.uid &&
+      incoming.uid === existing.uid &&
+      incoming.deviceId === existing.deviceId &&
+      incoming.createdAt === existing.createdAt &&
+      incoming.updatedAt === req.time &&
+      diff.every((k) => allowedUpdateKeys.includes(k))
+    );
+  }
+
+  const validAndroid = {
+    uid: uidA,
+    deviceId: devIdA,
+    token: 'fcm_token_android_valid_0123456789',
+    platform: 'android',
+    browser: 'chrome',
+    installMode: 'standalone',
+    enabled: true,
+    appVersion: '2.6',
+    createdAt: now,
+    updatedAt: now,
+  };
+  const validWindows = {
+    ...validAndroid,
+    platform: 'windows',
+    browser: 'edge',
+    installMode: 'browser',
+  };
+
+  // Owner CRUD passes for Android & Windows (including get on non-existent own device doc)
+  assert.equal(evalPushDevice('get', reqA, devIdA, undefined, null), true);
+  assert.equal(evalPushDevice('create', reqA, devIdA, validAndroid), true);
+  assert.equal(evalPushDevice('create', reqA, devIdA, validWindows), true);
+  assert.equal(evalPushDevice('get', reqA, devIdA, undefined, validAndroid), true);
+  assert.equal(
+    evalPushDevice('update', reqA, devIdA, { ...validAndroid, token: 'fcm_token_rotated_0123456789' }, validAndroid),
+    true,
+  );
+  assert.equal(evalPushDevice('delete', reqA, devIdA, undefined, validAndroid), true);
+
+  // List scraping, anonymous access, and cross-user read/write/delete rejected
+  assert.equal(evalPushDevice('list', reqA, devIdA), false);
+  assert.equal(evalPushDevice('get', reqAnon, devIdA, undefined, validAndroid), false);
+  assert.equal(evalPushDevice('get', reqB, devIdA, undefined, null), false);
+  assert.equal(evalPushDevice('get', reqB, devIdA, undefined, validAndroid), false);
+  assert.equal(evalPushDevice('create', reqB, devIdA, validAndroid), false);
+  assert.equal(evalPushDevice('update', reqB, devIdA, validAndroid, validAndroid), false);
+  assert.equal(evalPushDevice('delete', reqB, devIdA, undefined, validAndroid), false);
+
+  // iOS / macOS / short token / invalid browser / extra fields rejected
+  for (const bad of [
+    { ...validAndroid, platform: 'ios' },
+    { ...validAndroid, platform: 'macos' },
+    { ...validAndroid, token: 'short' },
+    { ...validAndroid, browser: 'Safari Bad!' },
+    { ...validAndroid, isAdmin: true },
+    { ...validAndroid, createdAt: now - 1000 },
+  ]) {
+    assert.equal(evalPushDevice('create', reqA, devIdA, bad), false);
+  }
+
+  // Server-only appMeta lock exists verbatim in firestore.rules
+  assert.match(rules, /match \/appMeta\/\{docId\}\s*\{\s*allow read, write: if false;\s*\}/);
+});
+
 
 
 

@@ -69,6 +69,7 @@ if (!self.define) {
 }
 define(['./workbox-a454db71'], (function (workbox) { 'use strict';
 
+  importScripts("/sw-push.js");
   self.addEventListener('message', event => {
     if (event.data && event.data.type === 'SKIP_WAITING') {
       self.skipWaiting();
@@ -82,12 +83,12 @@ define(['./workbox-a454db71'], (function (workbox) { 'use strict';
    */
   workbox.precacheAndRoute([{
     "url": "/index.html",
-    "revision": "0.56v38tfnb4o"
+    "revision": "0.v0bcpdbrm"
   }], {});
   workbox.cleanupOutdatedCaches();
   workbox.registerRoute(new workbox.NavigationRoute(workbox.createHandlerBoundToURL("/index.html"), {
     allowlist: [/^\/$/],
-    denylist: [/^\/api\//, /^\/__\/auth\//, /^\/version\.json$/, /^\/sw\.js$/, /^\/manifest\.webmanifest$/]
+    denylist: [/^\/api\//, /^\/__\/auth\//, /^\/version\.json$/, /^\/sw\.js$/, /^\/sw-push\.js$/, /^\/manifest\.webmanifest$/]
   }));
   workbox.registerRoute(/^https:\/\/fonts\.googleapis\.com\/.*/i, new workbox.StaleWhileRevalidate({
     "cacheName": "cet-google-fonts-css",
