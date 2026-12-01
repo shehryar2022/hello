@@ -5,11 +5,15 @@ import { freshState } from '../game/rules';
 import {
   buildInitialCloudState,
   buildOnboardingSeedState,
+  EXPLICIT_LOGOUT_KEY,
+  hasExplicitLogout,
   hasOfflineSave,
   isSessionStillValid,
+  markExplicitLogout,
   OFFLINE_SAVE_KEY,
   readAccountSave,
   saveStorageKeyForUid,
+  shouldOpenLoginGateAfterAuth,
   writeAccountSave,
 } from './accountSession';
 
@@ -120,4 +124,76 @@ test('isSessionStillValid invalidates stale async responses after account switch
   assert.equal(isSessionStillValid('uidB', 'uidA', 2, 1), false);
   assert.equal(isSessionStillValid(null, 'uidA', 2, 1), false);
   assert.equal(isSessionStillValid('uidA', 'uidA', 3, 2), false);
+});
+
+test('explicit logout opens LoginGate immediately and persists across refresh/PWA reopen even when offline save exists', () => {
+  const storage = createMemoryStorage({
+    [OFFLINE_SAVE_KEY]: JSON.stringify({ ...freshState(), cash: 777 }),
+  });
+
+  // Returning offline-only player (never logged out) enters offline dashboard directly
+  assert.equal(hasExplicitLogout(storage), false);
+  assert.equal(
+    shouldOpenLoginGateAfterAuth({
+      uid: null,
+      autostart: false,
+      hasOffline: hasOfflineSave(storage),
+      explicitLogout: hasExplicitLogout(storage),
+      hadSignedInUser: false,
+    }),
+    false,
+  );
+
+  // Signing out from an authenticated account MUST redirect straight to LoginGate even if offline save exists
+  markExplicitLogout(true, storage);
+  assert.equal(storage.getItem(EXPLICIT_LOGOUT_KEY), '1');
+  assert.equal(hasExplicitLogout(storage), true);
+  assert.equal(
+    shouldOpenLoginGateAfterAuth({
+      uid: null,
+      autostart: false,
+      hasOffline: hasOfflineSave(storage),
+      explicitLogout: hasExplicitLogout(storage),
+      hadSignedInUser: true,
+    }),
+    true,
+  );
+
+  // Refreshing the browser or reopening the installed PWA after logout keeps the player on LoginGate
+  assert.equal(
+    shouldOpenLoginGateAfterAuth({
+      uid: null,
+      autostart: true,
+      hasOffline: true,
+      explicitLogout: hasExplicitLogout(storage),
+      hadSignedInUser: false,
+    }),
+    true,
+  );
+
+  // Signing back in (same or different account) opens the game directly without LoginGate
+  assert.equal(
+    shouldOpenLoginGateAfterAuth({
+      uid: 'uidB',
+      autostart: false,
+      hasOffline: true,
+      explicitLogout: true,
+      hadSignedInUser: false,
+    }),
+    false,
+  );
+
+  // Explicitly choosing "Play offline" clears explicit logout
+  markExplicitLogout(false, storage);
+  assert.equal(hasExplicitLogout(storage), false);
+  assert.equal(
+    shouldOpenLoginGateAfterAuth({
+      uid: null,
+      autostart: false,
+      hasOffline: hasOfflineSave(storage),
+      explicitLogout: hasExplicitLogout(storage),
+      hadSignedInUser: false,
+    }),
+    false,
+  );
 });

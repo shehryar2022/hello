@@ -3,16 +3,20 @@ import {
   CHANGELOG_ENTRIES,
   CURRENT_APP_VERSION,
   hasUnreadChangelog,
+  type ChangelogCategory,
 } from '../game/changelog';
 import {
   ArrowLeft,
   Calendar,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Heart,
+  Info,
   Megaphone,
   Settings,
   Star,
+  Trash2,
   Wrench,
 } from './GameIcons';
 
@@ -42,24 +46,41 @@ export const WhatsNewPanel: React.FC<WhatsNewPanelProps> = ({
   const activeEntry =
     CHANGELOG_ENTRIES.find((e) => e.version === selectedVer) || CHANGELOG_ENTRIES[0];
 
-  const renderSectionIcon = (cat: 'features' | 'improvements' | 'fixes') => {
+  const renderSectionIcon = (cat: ChangelogCategory) => {
     if (cat === 'features') {
       return <Star size={16} color="#f59e0b" fill="#f59e0b" />;
     }
     if (cat === 'improvements') {
       return <Settings size={16} color="#2563eb" />;
     }
+    if (cat === 'removed') {
+      return <Trash2 size={16} color="#dc2626" />;
+    }
+    if (cat === 'notices') {
+      return <Info size={16} color="#d97706" />;
+    }
     return <Wrench size={16} color="#4f46e5" />;
   };
 
-  const renderItemBadgeIcon = (cat: 'features' | 'improvements' | 'fixes') => {
+  const renderItemBadgeIcon = (cat: ChangelogCategory) => {
     if (cat === 'features') {
       return <Star size={17} color="#2563eb" />;
     }
     if (cat === 'improvements') {
       return <Settings size={17} color="#2563eb" />;
     }
+    if (cat === 'removed') {
+      return <Trash2 size={17} color="#dc2626" />;
+    }
+    if (cat === 'notices') {
+      return <Info size={17} color="#d97706" />;
+    }
     return <Wrench size={17} color="#6366f1" />;
+  };
+
+  const handleClose = () => {
+    onMarkViewed(CURRENT_APP_VERSION);
+    onBack?.();
   };
 
   return (
@@ -71,7 +92,7 @@ export const WhatsNewPanel: React.FC<WhatsNewPanelProps> = ({
               type="button"
               className="ref-back-btn"
               aria-label="Back to Home"
-              onClick={onBack}
+              onClick={handleClose}
             >
               <ArrowLeft size={17} />
             </button>
@@ -120,7 +141,7 @@ export const WhatsNewPanel: React.FC<WhatsNewPanelProps> = ({
 
       <div className="wn-sections">
         {activeEntry.sections.map((section) => (
-          <section key={section.category} className="wn-section">
+          <section key={`${section.category}-${section.title}`} className="wn-section">
             <div className="wn-sec-title">
               {renderSectionIcon(section.category)}
               <h4>{section.title}</h4>
@@ -164,6 +185,20 @@ export const WhatsNewPanel: React.FC<WhatsNewPanelProps> = ({
         </span>
         <span>Keep playing and enjoy the new update!</span>
       </div>
+
+      {onBack && (
+        <div className="wn-close-row">
+          <button
+            type="button"
+            className="btn primary wn-close-btn"
+            data-testid="whats-new-close-btn"
+            onClick={handleClose}
+          >
+            <CheckCircle2 size={16} />
+            <span>Got It</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 };

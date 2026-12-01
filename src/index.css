@@ -7471,6 +7471,12 @@ body.ui-fx-low .cos-nova-beams {
 .wn-item-ic--fixes {
   background: #ede9fe;
 }
+.wn-item-ic--removed {
+  background: #fee2e2;
+}
+.wn-item-ic--notices {
+  background: #fef3c7;
+}
 .wn-item-copy {
   flex: 1;
   min-width: 0;
@@ -7507,6 +7513,13 @@ body.ui-fx-low .cos-nova-beams {
   background: #ffe4e6;
   display: grid;
   place-items: center;
+}
+.wn-close-row {
+  display: flex;
+  justify-content: center;
+}
+.wn-close-btn {
+  min-width: 160px;
 }
 
 /* Avatar Crop Modal */

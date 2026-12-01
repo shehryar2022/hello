@@ -3,6 +3,7 @@ import { freshState, migrateState } from '../game/rules';
 import type { CountryTuple, GameState } from '../game/types';
 
 export const OFFLINE_SAVE_KEY = `${SAVE_KEY}_offline`;
+export const EXPLICIT_LOGOUT_KEY = 'cet_explicit_logout_v1';
 
 type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
@@ -15,6 +16,49 @@ function getDefaultStorage(): StorageLike | null {
     // Ignore storage access errors in restricted contexts
   }
   return null;
+}
+
+/**
+ * Tracks whether the player explicitly logged out (persisted cleanly in localStorage so
+ * browser refreshes and installed PWA launches remain on the Login / Welcome screen until
+ * the player signs in again or explicitly chooses "Play offline").
+ */
+export function hasExplicitLogout(storage: StorageLike | null = getDefaultStorage()): boolean {
+  if (!storage) return false;
+  try {
+    return storage.getItem(EXPLICIT_LOGOUT_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function markExplicitLogout(
+  loggedOut: boolean,
+  storage: StorageLike | null = getDefaultStorage(),
+): void {
+  if (!storage) return;
+  try {
+    if (loggedOut) {
+      storage.setItem(EXPLICIT_LOGOUT_KEY, '1');
+    } else {
+      storage.removeItem(EXPLICIT_LOGOUT_KEY);
+    }
+  } catch {
+    // Ignore storage quota or access errors
+  }
+}
+
+export function shouldOpenLoginGateAfterAuth(input: {
+  uid: string | null;
+  autostart: boolean;
+  hasOffline: boolean;
+  explicitLogout: boolean;
+  hadSignedInUser: boolean;
+}): boolean {
+  if (input.uid !== null) return false;
+  if (input.hadSignedInUser || input.explicitLogout) return true;
+  if (input.autostart) return false;
+  return !input.hasOffline;
 }
 
 /**

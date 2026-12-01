@@ -66,6 +66,7 @@ interface ProfileModalProps {
   onAddFriend?: (profile: PlayerProfile) => void;
   onBlockPlayer?: (profile: PlayerProfile) => void;
   onReportPlayer?: (profile: PlayerProfile) => void;
+  signingOut?: boolean;
   onSignOut: () => void;
 }
 
@@ -103,6 +104,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = memo(({
   onAddFriend,
   onBlockPlayer,
   onReportPlayer,
+  signingOut = false,
   onSignOut,
 }) => {
   useEscapeClose(Boolean(profile), onClose);
@@ -266,9 +268,15 @@ export const ProfileModal: React.FC<ProfileModalProps> = memo(({
             </>
           )}
           {isMe && uid && (
-            <button type="button" className="btn red" onClick={onSignOut}>
+            <button
+              type="button"
+              className="btn red"
+              data-testid="profile-signout-btn"
+              disabled={signingOut}
+              onClick={onSignOut}
+            >
               <LogOut size={14} />
-              <span>Sign out</span>
+              <span>{signingOut ? 'Signing out…' : 'Sign out'}</span>
             </button>
           )}
           <button type="button" className="btn sm primary" onClick={onClose}>
@@ -302,6 +310,7 @@ interface SettingsModalProps {
   onOpenWhatsNew: () => void;
   onOpenErrorLog: () => void;
   onRequestReset: () => void;
+  signingOut?: boolean;
   onSignOut: () => void;
   onClose: () => void;
 }
@@ -327,6 +336,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = memo(({
   onOpenWhatsNew,
   onOpenErrorLog,
   onRequestReset,
+  signingOut = false,
   onSignOut,
   onClose,
 }) => {
@@ -552,9 +562,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = memo(({
                 </button>
               )}
               {uid ? (
-                <button type="button" className="settings-logout-btn" onClick={onSignOut}>
+                <button
+                  type="button"
+                  className="settings-logout-btn"
+                  data-testid="settings-logout-btn"
+                  disabled={signingOut}
+                  onClick={onSignOut}
+                >
                   <LogOut size={16} />
-                  <span>Logout</span>
+                  <span>{signingOut ? 'Signing out…' : 'Logout'}</span>
                 </button>
               ) : (
                 <button type="button" className="btn primary" onClick={onOpenAuth}>
@@ -639,6 +655,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = memo(({
     prev.onOpenWhatsNew === next.onOpenWhatsNew &&
     prev.onOpenErrorLog === next.onOpenErrorLog &&
     prev.onRequestReset === next.onRequestReset &&
+    prev.signingOut === next.signingOut &&
     prev.onSignOut === next.onSignOut &&
     prev.onClose === next.onClose
   );
@@ -732,6 +749,7 @@ interface OnboardingModalProps {
   defaultCountryCode?: string;
   onCheckUsername: (u: string) => Promise<{ available: boolean; reason?: string }>;
   onSubmitProfile: (username: string, countryCode: string) => Promise<void>;
+  signingOut?: boolean;
   onSignOut: () => void;
 }
 
@@ -740,6 +758,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = memo(({
   defaultCountryCode,
   onCheckUsername,
   onSubmitProfile,
+  signingOut = false,
   onSignOut,
 }) => {
   const [username, setUsername] = useState('');
@@ -848,8 +867,8 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = memo(({
             >
               {busy ? 'Creating…' : 'Start Ruling'}
             </button>
-            <button type="button" className="lnk" onClick={onSignOut}>
-              Cancel &amp; Sign out
+            <button type="button" className="lnk" disabled={signingOut || busy} onClick={onSignOut}>
+              {signingOut ? 'Signing out…' : 'Cancel & Sign out'}
             </button>
           </div>
         </form>

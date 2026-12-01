@@ -1,5 +1,7 @@
+export type ChangelogCategory = 'features' | 'improvements' | 'fixes' | 'removed' | 'notices';
+
 export interface ChangelogSection {
-  category: 'features' | 'improvements' | 'fixes';
+  category: ChangelogCategory;
   title: string;
   items: Array<{
     id: string;
@@ -17,12 +19,46 @@ export interface ChangelogEntry {
   sections: ChangelogSection[];
 }
 
-export const CURRENT_APP_VERSION = '2.6';
+export const CURRENT_APP_VERSION = '2.6.1';
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
-    version: '2.6',
+    version: '2.6.1',
     badgeLabel: 'New',
+    title: 'Patch Update v2.6.1',
+    summary:
+      'Players are now redirected immediately to the Login / Welcome screen after signing out, with previous account views cleared cleanly.',
+    releaseDate: 'Dec 1, 2026',
+    sections: [
+      {
+        category: 'fixes',
+        title: 'Bug Fixes',
+        items: [
+          {
+            id: 'v261-logout-behaviour',
+            title: 'Fixed Logout Behaviour',
+            description:
+              'Signing out now cleanly stops active account data listeners and clears your previous session in memory without touching any saved game progress.',
+          },
+          {
+            id: 'v261-logout-redirect',
+            title: 'Immediate Redirect to Login / Welcome Page',
+            description:
+              'After clicking Logout or Sign out, players are immediately taken to the Login / Welcome page with no extra Sign In click required, and stay there across page refreshes or reopening the installed app.',
+          },
+          {
+            id: 'v261-stale-ui-cleanup',
+            title: 'Fixed Stale Authenticated UI After Logout',
+            description:
+              'Removed leftover dashboard screens, profile popups, and open Direct Message views immediately on logout so the next player sees only their own account data.',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    version: '2.6',
+    badgeLabel: 'Archive',
     title: 'Automatic Game Updates v2.6',
     summary:
       'Receive automatic system update notifications on supported Android devices and Windows PCs whenever a new production release goes live.',

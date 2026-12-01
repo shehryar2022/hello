@@ -701,6 +701,12 @@ export function invalidatePlayerAvatar(uid: string | null | undefined, clearDisk
   }
 }
 
+export function clearInMemoryAvatarCache(): void {
+  memoryCache.clear();
+  playerAvatarMeta.clear();
+  inflightLoads.clear();
+}
+
 export function isAcceptableAvatarUrl(val: unknown): val is string {
   if (typeof val !== 'string') return false;
   const trimmed = val.trim();

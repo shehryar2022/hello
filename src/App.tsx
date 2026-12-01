@@ -59,6 +59,7 @@ import {
   markUpdateActivationPendingWhatsNew,
 } from './pwa/pwaUpdateState';
 import {
+  clearInMemoryAvatarCache,
   emitAvatarChange,
   getCachedPlayerAvatar,
   getCachedPlayerAvatarSource,
@@ -101,9 +102,12 @@ const StickersTab = lazy(() =>
 import {
   buildInitialCloudState,
   buildOnboardingSeedState,
+  hasExplicitLogout,
   hasOfflineSave,
   isSessionStillValid,
+  markExplicitLogout,
   readAccountSave,
+  shouldOpenLoginGateAfterAuth,
   writeAccountSave,
 } from './firebase/accountSession';
 import {
@@ -463,8 +467,13 @@ export default function App() {
   const [gateOpen, setGateOpen] = useState<boolean>(() => {
     if (HAS_FIREBASE_AUTH) return false;
     const params = new URLSearchParams(window.location.search);
-    if (params.get('autostart') === '1') return false;
-    return !hasOfflineSave();
+    return shouldOpenLoginGateAfterAuth({
+      uid: null,
+      autostart: params.get('autostart') === '1',
+      hasOffline: hasOfflineSave(),
+      explicitLogout: hasExplicitLogout(),
+      hadSignedInUser: false,
+    });
   });
   const gateOpenRef = useRef<boolean>(gateOpen);
   gateOpenRef.current = gateOpen;
@@ -592,6 +601,32 @@ export default function App() {
   const entryCheckedKeyRef = useRef<string | null>(null);
   const cloudLoadingRef = useRef<boolean>(false);
   const authBusyRef = useRef<boolean>(false);
+  const [isSigningOut, setIsSigningOut] = useState(false);
+  const signingOutRef = useRef<boolean>(false);
+  const [listenerEpoch, setListenerEpoch] = useState(0);
+  const activeListenersRef = useRef<Set<() => void>>(new Set());
+  const registerRealtimeUnsub = useCallback((unsub: () => void) => {
+    let active = true;
+    const tracked = () => {
+      if (!active) return;
+      active = false;
+      activeListenersRef.current.delete(tracked);
+      unsub();
+    };
+    activeListenersRef.current.add(tracked);
+    return tracked;
+  }, []);
+  const teardownActiveListeners = useCallback(() => {
+    const fns = Array.from(activeListenersRef.current);
+    activeListenersRef.current.clear();
+    for (const fn of fns) {
+      try {
+        fn();
+      } catch {
+        // Ignore unsubscribe cleanup errors during logout
+      }
+    }
+  }, []);
   const walletRevRef = useRef<number>(0);
   const expectedWalletRevRef = useRef<number | null>(null);
   const [previewLoadout, setPreviewLoadout] = useState<CosmeticPreviewLoadout>({});
@@ -1484,6 +1519,12 @@ export default function App() {
       notifsInitializedRef.current = false;
       socialToastTimersRef.current.forEach((tId) => window.clearTimeout(tId));
       socialToastTimersRef.current.clear();
+      for (const tid of toastTimersRef.current) window.clearTimeout(tid);
+      toastTimersRef.current.clear();
+      for (const tid of floatTimersRef.current) window.clearTimeout(tid);
+      floatTimersRef.current.clear();
+      cosmeticBuyBusyRef.current = false;
+      rewardClaimBusyRef.current.clear();
       lastStreakCheckKeyRef.current = '';
       streakCheckInFlightKeyRef.current = '';
       subBuyBusyRef.current = false;
@@ -1491,6 +1532,24 @@ export default function App() {
       lastExpiredSubKeyRef.current = '';
       cloudReadyRef.current = false;
       needsOnboardingRef.current = false;
+
+      clearInMemoryAvatarCache();
+      clearErrorLog();
+      setDismissedErrorId(null);
+      setErrorLogOpen(false);
+      setUnlockModal(null);
+      setPreviewLoadout({});
+      setSelectedBuildingId(null);
+      setFocusRequest(null);
+      setLandmarkFocusRequest(null);
+      setAuthMsg('');
+      setTab('home');
+      setGovtSubTab('infra');
+      setPlayersSubTab('lb');
+      setGiftsSubTab('in');
+      setShopSubTab('rank');
+      setToasts([]);
+      setFloats([]);
 
       setServerOffsetMs(0);
       setCloudReady(false);
@@ -1844,32 +1903,42 @@ export default function App() {
       setUid(nextUid);
 
       if (prevUid !== nextUid || !u) {
+        teardownActiveListeners();
         resetSessionStateForAccountSwitch(nextUid);
       }
 
       if (!u) {
         if (hadSignedInUser) {
-          // Signing out switches strictly to offline storage without reusing signed-in user's state
           entryCheckedKeyRef.current = 'signed-out';
+          markExplicitLogout(true);
         }
-        void loadPlayerAvatar(null).then((url) => {
-          if (uidRef.current === null && authSeqRef.current === seq) {
-            setOwnAvatarUrl(url);
-          }
-        });
         authResolvedRef.current = true;
         setAuthResolved(true);
         const params = new URLSearchParams(window.location.search);
-        const shouldAutoOpen = params.get('autostart') === '1' || hasOfflineSave();
-        setGateOpen(!shouldAutoOpen);
+        const shouldOpenGate = shouldOpenLoginGateAfterAuth({
+          uid: null,
+          autostart: params.get('autostart') === '1',
+          hasOffline: hasOfflineSave(),
+          explicitLogout: hasExplicitLogout(),
+          hadSignedInUser,
+        });
+        setGateOpen(shouldOpenGate);
+        if (!shouldOpenGate) {
+          void loadPlayerAvatar(null).then((url) => {
+            if (isSessionStillValid(uidRef.current, null, authSeqRef.current, seq)) {
+              setOwnAvatarUrl(url);
+            }
+          });
+        }
         return;
       }
 
+      markExplicitLogout(false);
       await loadCloudSession(u, seq);
     });
 
     return () => unsub();
-  }, [loadCloudSession, resetSessionStateForAccountSwitch]);
+  }, [loadCloudSession, resetSessionStateForAccountSwitch, teardownActiveListeners]);
 
   // Run daily & offline check ONCE for offline mode only after Firebase auth is confirmed signed-out (or unconfigured)
   useEffect(() => {
@@ -1901,6 +1970,7 @@ export default function App() {
 
   const handleSnapshotError = useCallback(
     (path: string, err: unknown) => {
+      if (signingOutRef.current || !uidRef.current || !auth?.currentUser) return;
       const info = recordFirestoreError(err, OperationType.GET, path);
       console.error('Firestore Snapshot Error: ', JSON.stringify(info));
       const raw = err instanceof Error ? err.message : String(err || '');
@@ -1917,110 +1987,121 @@ export default function App() {
 
   // Realtime Firestore listeners when signed in & onboarded
   useEffect(() => {
-    if (!uid || !cloudReady || needsOnboarding || kicked) return;
+    void listenerEpoch;
+    if (!uid || !cloudReady || needsOnboarding || kicked || signingOutRef.current) return;
+    const capturedUid = uid;
+    const capturedSeq = authSeqRef.current;
     const unsubs: Unsubscribe[] = [];
     const queries = buildQueryHelpers();
 
     // 1. Session lock listener + continuous clock calibration
     unsubs.push(
-      onSnapshot(
-        doc(db, 'players', uid, 'private', 'session'),
-        (snap) => {
-          if (!snap.exists()) return;
-          const d = snap.data();
-          if (d?.sid && d.sid !== sidRef.current) {
-            handleKicked();
-            return;
-          }
-          if (!snap.metadata.hasPendingWrites && d?.t) {
-            updateServerOffset(timestampToMs(d.t));
-          }
-        },
-        (err) => handleSnapshotError(`players/${uid}/private/session`, err),
+      registerRealtimeUnsub(
+        onSnapshot(
+          doc(db, 'players', uid, 'private', 'session'),
+          (snap) => {
+            if (!isSessionStillValid(uidRef.current, capturedUid, authSeqRef.current, capturedSeq)) return;
+            if (!snap.exists()) return;
+            const d = snap.data();
+            if (d?.sid && d.sid !== sidRef.current) {
+              handleKicked();
+              return;
+            }
+            if (!snap.metadata.hasPendingWrites && d?.t) {
+              updateServerOffset(timestampToMs(d.t));
+            }
+          },
+          (err) => handleSnapshotError(`players/${uid}/private/session`, err),
+        ),
       ),
     );
 
     // 2. Wallet listener (authoritative balance updates from gifts, ignoring self-echoes)
     unsubs.push(
-      onSnapshot(
-        doc(db, 'players', uid, 'private', 'wallet'),
-        (snap) => {
-          if (!snap.exists()) return;
-          const w = snap.data();
-          const newRev = Number(w.rev) || 0;
-          if (newRev > walletRevRef.current) {
-            const incomingBuddyCoins =
-              w.buddyCoins !== undefined
-                ? capBuddyCoins(w.buddyCoins)
-                : capBuddyCoins(stateRef.current.buddyCoins);
-            const buddyCoinsChanged =
-              Math.abs(incomingBuddyCoins - capBuddyCoins(stateRef.current.buddyCoins)) > 0.05;
-            const isOwnInFlightEcho =
-              !w.tradeId &&
-              !buddyCoinsChanged &&
-              cloudSyncBusyRef.current &&
-              w.sid === sidRef.current &&
-              expectedWalletRevRef.current === newRev;
-            walletRevRef.current = newRev;
-            if (!isOwnInFlightEcho) {
-              const cash = capValue(w.cash, 1e13);
-              const gems = capValue(w.gems, 1e9);
-              const buddyCoins = incomingBuddyCoins;
-              const stk = cleanStickersMap(w.stk);
-              const next: GameState = { ...stateRef.current, cash, gems, buddyCoins, stk };
-              stateRef.current = next;
-              saveLocal(next);
-              setState((prev) => ({ ...prev, cash, gems, buddyCoins, stk }));
+      registerRealtimeUnsub(
+        onSnapshot(
+          doc(db, 'players', uid, 'private', 'wallet'),
+          (snap) => {
+            if (!isSessionStillValid(uidRef.current, capturedUid, authSeqRef.current, capturedSeq)) return;
+            if (!snap.exists()) return;
+            const w = snap.data();
+            const newRev = Number(w.rev) || 0;
+            if (newRev > walletRevRef.current) {
+              const incomingBuddyCoins =
+                w.buddyCoins !== undefined
+                  ? capBuddyCoins(w.buddyCoins)
+                  : capBuddyCoins(stateRef.current.buddyCoins);
+              const buddyCoinsChanged =
+                Math.abs(incomingBuddyCoins - capBuddyCoins(stateRef.current.buddyCoins)) > 0.05;
+              const isOwnInFlightEcho =
+                !w.tradeId &&
+                !buddyCoinsChanged &&
+                cloudSyncBusyRef.current &&
+                w.sid === sidRef.current &&
+                expectedWalletRevRef.current === newRev;
+              walletRevRef.current = newRev;
+              if (!isOwnInFlightEcho) {
+                const cash = capValue(w.cash, 1e13);
+                const gems = capValue(w.gems, 1e9);
+                const buddyCoins = incomingBuddyCoins;
+                const stk = cleanStickersMap(w.stk);
+                const next: GameState = { ...stateRef.current, cash, gems, buddyCoins, stk };
+                stateRef.current = next;
+                saveLocal(next);
+                setState((prev) => ({ ...prev, cash, gems, buddyCoins, stk }));
+              }
             }
-          }
-        },
-        (err) => handleSnapshotError(`players/${uid}/private/wallet`, err),
+          },
+          (err) => handleSnapshotError(`players/${uid}/private/wallet`, err),
+        ),
       ),
     );
 
     // 3. Own player profile listener
     unsubs.push(
-      onSnapshot(
-        doc(db, 'players', uid),
-        (snap) => {
-          if (!snap.exists()) return;
-          const d = snap.data({ serverTimestamps: 'estimate' }) as Omit<PlayerProfile, 'id'>;
-          const seenMs = timestampToMs(d.lastSeen);
-          if (!snap.metadata.hasPendingWrites && seenMs > ownLastSeenMsRef.current) {
-            ownLastSeenMsRef.current = seenMs;
-            if (!serverTimeVerifiedRef.current) {
-              updateServerOffset(seenMs);
-            }
-          }
-          completedTradesRef.current = d.stats?.completedTrades || 0;
-          const nextProfile: PlayerProfile = { ...d, id: snap.id, seen: seenMs };
-          setPubProfile(nextProfile);
-          if (!snap.metadata.hasPendingWrites) {
-            const cloudUrl = typeof d.avatarUrl === 'string' ? d.avatarUrl.trim() : '';
-            const cloudVer =
-              typeof d.avatarVer === 'number' && Number.isFinite(d.avatarVer) ? d.avatarVer : 0;
-            const prevMeta = getKnownPlayerAvatarMeta(uid);
-            syncPlayerAvatarMeta(uid, cloudUrl, cloudVer);
-            if (cloudVer > 0 || cloudUrl) {
-              if (
-                prevMeta?.ver !== cloudVer ||
-                prevMeta?.url !== cloudUrl ||
-                getCachedPlayerAvatarSource(uid) !== 'live'
-              ) {
-                void loadPlayerAvatar(uid, cloudUrl, {
-                  authoritative: true,
-                  avatarVer: cloudVer,
-                }).then((loaded) => {
-                  if (uidRef.current === uid) {
-                    setOwnAvatarUrl(loaded);
-                  }
-                });
+      registerRealtimeUnsub(
+        onSnapshot(
+          doc(db, 'players', uid),
+          (snap) => {
+            if (!isSessionStillValid(uidRef.current, capturedUid, authSeqRef.current, capturedSeq)) return;
+            if (!snap.exists()) return;
+            const d = snap.data({ serverTimestamps: 'estimate' }) as Omit<PlayerProfile, 'id'>;
+            const seenMs = timestampToMs(d.lastSeen);
+            if (!snap.metadata.hasPendingWrites && seenMs > ownLastSeenMsRef.current) {
+              ownLastSeenMsRef.current = seenMs;
+              if (!serverTimeVerifiedRef.current) {
+                updateServerOffset(seenMs);
               }
-            } else {
-              invalidatePlayerAvatar(uid, true);
-              setOwnAvatarUrl(null);
             }
-          }
+            completedTradesRef.current = d.stats?.completedTrades || 0;
+            const nextProfile: PlayerProfile = { ...d, id: snap.id, seen: seenMs };
+            setPubProfile(nextProfile);
+            if (!snap.metadata.hasPendingWrites) {
+              const cloudUrl = typeof d.avatarUrl === 'string' ? d.avatarUrl.trim() : '';
+              const cloudVer =
+                typeof d.avatarVer === 'number' && Number.isFinite(d.avatarVer) ? d.avatarVer : 0;
+              const prevMeta = getKnownPlayerAvatarMeta(uid);
+              syncPlayerAvatarMeta(uid, cloudUrl, cloudVer);
+              if (cloudVer > 0 || cloudUrl) {
+                if (
+                  prevMeta?.ver !== cloudVer ||
+                  prevMeta?.url !== cloudUrl ||
+                  getCachedPlayerAvatarSource(uid) !== 'live'
+                ) {
+                  void loadPlayerAvatar(uid, cloudUrl, {
+                    authoritative: true,
+                    avatarVer: cloudVer,
+                  }).then((loaded) => {
+                    if (isSessionStillValid(uidRef.current, capturedUid, authSeqRef.current, capturedSeq)) {
+                      setOwnAvatarUrl(loaded);
+                    }
+                  });
+                }
+              } else {
+                invalidatePlayerAvatar(uid, true);
+                setOwnAvatarUrl(null);
+              }
+            }
           setLeaderboard((prev) => {
             if (prev.length === 0) return prev;
             const merged = mergeLeaderboardProfiles(
@@ -2033,17 +2114,20 @@ export default function App() {
             leaderboardRawRef.current = merged;
             return areLeaderboardListsEqual(prev, merged) ? prev : merged;
           });
-        },
-        (err) => handleSnapshotError(`players/${uid}`, err),
+          },
+          (err) => handleSnapshotError(`players/${uid}`, err),
+        ),
       ),
     );
 
     // 5. Gifts/trades listener + expired gift auto-settlement
     unsubs.push(
-      onSnapshot(
-        queries.tradesQuery(uid),
-        (snap) => {
-          const list: TradeOffer[] = snap.docs.map((d) => {
+      registerRealtimeUnsub(
+        onSnapshot(
+          queries.tradesQuery(uid),
+          (snap) => {
+            if (!isSessionStillValid(uidRef.current, capturedUid, authSeqRef.current, capturedSeq)) return;
+            const list: TradeOffer[] = snap.docs.map((d) => {
             const x = d.data({ serverTimestamps: 'estimate' });
             return {
               id: d.id,
@@ -2088,7 +2172,8 @@ export default function App() {
               });
           }
         },
-        (err) => handleSnapshotError('trades', err),
+          (err) => handleSnapshotError('trades', err),
+        ),
       ),
     );
 
@@ -2096,10 +2181,12 @@ export default function App() {
 
     // 7. Notifications listener + Discord-style social popups
     unsubs.push(
-      onSnapshot(
-        queries.notifsQuery(uid),
-        (snap) => {
-          const items: NotificationItem[] = snap.docs.map((d) => {
+      registerRealtimeUnsub(
+        onSnapshot(
+          queries.notifsQuery(uid),
+          (snap) => {
+            if (!isSessionStillValid(uidRef.current, capturedUid, authSeqRef.current, capturedSeq)) return;
+            const items: NotificationItem[] = snap.docs.map((d) => {
             const x = d.data({ serverTimestamps: 'estimate' });
             return {
               id: d.id,
@@ -2215,16 +2302,19 @@ export default function App() {
 
           setNotifications((prev) => (areNotificationsEqual(prev, items) ? prev : items));
         },
-        (err) => handleSnapshotError(`players/${uid}/notifications`, err),
+          (err) => handleSnapshotError(`players/${uid}/notifications`, err),
+        ),
       ),
     );
 
     // 8. Gov projects listener (guard pending writes & calibrate server offset only from fresh server writes)
     unsubs.push(
-      onSnapshot(
-        queries.projectsQuery(uid),
-        (snap) => {
-          for (const ch of snap.docChanges()) {
+      registerRealtimeUnsub(
+        onSnapshot(
+          queries.projectsQuery(uid),
+          (snap) => {
+            if (!isSessionStillValid(uidRef.current, capturedUid, authSeqRef.current, capturedSeq)) return;
+            for (const ch of snap.docChanges()) {
             const raw = ch.doc.data();
             if (!ch.doc.metadata.hasPendingWrites) {
               if (justCreatedProjIdsRef.current.has(ch.doc.id) && raw.startedAt) {
@@ -2284,16 +2374,19 @@ export default function App() {
             setLiveProjectProgress(nextLive);
           }
         },
-        (err) => handleSnapshotError(`players/${uid}/projects`, err),
+          (err) => handleSnapshotError(`players/${uid}/projects`, err),
+        ),
       ),
     );
 
     // 9. Friendships listener
     unsubs.push(
-      onSnapshot(
-        queries.friendshipsQuery(uid),
-        (snap) => {
-          const list: FriendshipItem[] = snap.docs
+      registerRealtimeUnsub(
+        onSnapshot(
+          queries.friendshipsQuery(uid),
+          (snap) => {
+            if (!isSessionStillValid(uidRef.current, capturedUid, authSeqRef.current, capturedSeq)) return;
+            const list: FriendshipItem[] = snap.docs
             .map((d) => {
               const x = d.data();
               const users = Array.isArray(x.users) ? (x.users as string[]) : [];
@@ -2316,16 +2409,19 @@ export default function App() {
             .sort((a, b) => a.friendName.localeCompare(b.friendName));
           setFriendships(list);
         },
-        (err) => handleSnapshotError('friendships', err),
+          (err) => handleSnapshotError('friendships', err),
+        ),
       ),
     );
 
     // 10. Friend requests listener
     unsubs.push(
-      onSnapshot(
-        queries.friendRequestsQuery(uid),
-        (snap) => {
-          const list: FriendRequestItem[] = snap.docs.map((d) => {
+      registerRealtimeUnsub(
+        onSnapshot(
+          queries.friendRequestsQuery(uid),
+          (snap) => {
+            if (!isSessionStillValid(uidRef.current, capturedUid, authSeqRef.current, capturedSeq)) return;
+            const list: FriendRequestItem[] = snap.docs.map((d) => {
             const x = d.data();
             return {
               id: d.id,
@@ -2345,16 +2441,19 @@ export default function App() {
           });
           setFriendRequests(list.sort((a, b) => b.updatedMs - a.updatedMs));
         },
-        (err) => handleSnapshotError('friendRequests', err),
+          (err) => handleSnapshotError('friendRequests', err),
+        ),
       ),
     );
 
     // 11. Blocked players listener
     unsubs.push(
-      onSnapshot(
-        queries.blockedQuery(uid),
-        (snap) => {
-          const ids: string[] = [];
+      registerRealtimeUnsub(
+        onSnapshot(
+          queries.blockedQuery(uid),
+          (snap) => {
+            if (!isSessionStillValid(uidRef.current, capturedUid, authSeqRef.current, capturedSeq)) return;
+            const ids: string[] = [];
           const profMap: Record<string, PlayerProfile> = {};
           for (const d of snap.docs) {
             ids.push(d.id);
@@ -2386,16 +2485,19 @@ export default function App() {
           setBlockedUids(ids);
           setBlockedProfiles(profMap);
         },
-        (err) => handleSnapshotError(`players/${uid}/blocked`, err),
+          (err) => handleSnapshotError(`players/${uid}/blocked`, err),
+        ),
       ),
     );
 
     // 12. Buddy streaks listener
     unsubs.push(
-      onSnapshot(
-        queries.buddyStreaksQuery(uid),
-        (snap) => {
-          const list: BuddyStreakInfo[] = snap.docs.map((d) => {
+      registerRealtimeUnsub(
+        onSnapshot(
+          queries.buddyStreaksQuery(uid),
+          (snap) => {
+            if (!isSessionStillValid(uidRef.current, capturedUid, authSeqRef.current, capturedSeq)) return;
+            const list: BuddyStreakInfo[] = snap.docs.map((d) => {
             const x = d.data();
             const users = Array.isArray(x.users) && x.users.length >= 2
               ? ([String(x.users[0]), String(x.users[1])] as [string, string])
@@ -2414,16 +2516,19 @@ export default function App() {
           });
           setBuddyStreaks(list);
         },
-        (err) => handleSnapshotError('buddyStreaks', err),
+          (err) => handleSnapshotError('buddyStreaks', err),
+        ),
       ),
     );
 
     // 13. DM threads listener
     unsubs.push(
-      onSnapshot(
-        queries.dmThreadsQuery(uid),
-        (snap) => {
-          const list: DmThreadSummary[] = snap.docs
+      registerRealtimeUnsub(
+        onSnapshot(
+          queries.dmThreadsQuery(uid),
+          (snap) => {
+            if (!isSessionStillValid(uidRef.current, capturedUid, authSeqRef.current, capturedSeq)) return;
+            const list: DmThreadSummary[] = snap.docs
             .map((d) => {
               const x = d.data();
               const users = Array.isArray(x.users) ? (x.users as string[]) : [];
@@ -2451,7 +2556,8 @@ export default function App() {
             .sort((a, b) => b.lastMs - a.lastMs);
           setDmThreads(list);
         },
-        (err) => handleSnapshotError('dmThreads', err),
+          (err) => handleSnapshotError('dmThreads', err),
+        ),
       ),
     );
 
@@ -2464,7 +2570,7 @@ export default function App() {
           void triggerHeartbeat();
         }
       }, 2500);
-      unsubs.push(() => window.clearTimeout(initHbTimer));
+      unsubs.push(registerRealtimeUnsub(() => window.clearTimeout(initHbTimer)));
     }
 
     const hb = window.setInterval(() => {
@@ -2475,60 +2581,68 @@ export default function App() {
         void triggerHeartbeat();
       }
     }, 30_000);
+    unsubs.push(registerRealtimeUnsub(() => window.clearInterval(hb)));
 
     return () => {
-      window.clearInterval(hb);
       unsubs.forEach((u) => u());
     };
-  }, [uid, cloudReady, needsOnboarding, kicked, getWriteQueue, handleKicked, handleSnapshotError, saveLocal, triggerHeartbeat, updateServerOffset]);
+  }, [uid, cloudReady, needsOnboarding, kicked, listenerEpoch, getWriteQueue, handleKicked, handleSnapshotError, registerRealtimeUnsub, saveLocal, triggerHeartbeat, updateServerOffset]);
 
   // Dedicated realtime active-players listener + periodic presence pruning & window sliding
   useEffect(() => {
-    if (!uid || !cloudReady || needsOnboarding || kicked) return;
+    void listenerEpoch;
+    if (!uid || !cloudReady || needsOnboarding || kicked || signingOutRef.current) return;
     void presenceQueryEpoch;
+    const capturedUid = uid;
+    const capturedSeq = authSeqRef.current;
     const queries = buildQueryHelpers();
-    const unsub = onSnapshot(
-      queries.playersActiveQuery(serverOffsetMsRef.current),
-      (snap) => {
-        const nowEst = Date.now() + serverOffsetMsRef.current;
-        const rawRows = snap.docs.map((d) => {
-          const data = d.data({ serverTimestamps: 'estimate' }) as Omit<PlayerProfile, 'id'>;
-          return { ...data, id: d.id, seen: timestampToMs(data.lastSeen) };
-        });
-        for (const p of rawRows) {
-          if (p.id === uid) continue;
-          const nextUrl = typeof p.avatarUrl === 'string' ? p.avatarUrl.trim() : '';
-          const nextVer =
-            typeof p.avatarVer === 'number' && Number.isFinite(p.avatarVer) ? p.avatarVer : 0;
-          const prevMeta = getKnownPlayerAvatarMeta(p.id);
-          syncPlayerAvatarMeta(p.id, nextUrl, nextVer);
-          const cachedUrl = getCachedPlayerAvatar(p.id) ?? '';
-          const cachedSource = getCachedPlayerAvatarSource(p.id);
-          if (nextVer > 0) {
-            if (prevMeta?.ver !== nextVer || cachedSource !== 'live') {
-              void loadPlayerAvatar(p.id, undefined, { authoritative: true, avatarVer: nextVer });
-            }
-          } else if (cachedSource !== 'live' || cachedUrl !== nextUrl) {
-            void loadPlayerAvatar(p.id, nextUrl, { authoritative: true, avatarVer: 0 });
-          }
-        }
-        setLeaderboard((prev) => {
-          const nextList = mergeLeaderboardProfiles(prev, rawRows, uid, nowEst, {
-            fromCache: snap.metadata.fromCache,
-            ownProfileOverride: pubProfileRef.current,
+    const unsub = registerRealtimeUnsub(
+      onSnapshot(
+        queries.playersActiveQuery(serverOffsetMsRef.current),
+        (snap) => {
+          if (!isSessionStillValid(uidRef.current, capturedUid, authSeqRef.current, capturedSeq)) return;
+          const nowEst = Date.now() + serverOffsetMsRef.current;
+          const rawRows = snap.docs.map((d) => {
+            const data = d.data({ serverTimestamps: 'estimate' }) as Omit<PlayerProfile, 'id'>;
+            return { ...data, id: d.id, seen: timestampToMs(data.lastSeen) };
           });
-          leaderboardRawRef.current = nextList;
-          return areLeaderboardListsEqual(prev, nextList) ? prev : nextList;
-        });
-        setLbLoaded(true);
-      },
-      (err) => {
-        setLbLoaded(true);
-        handleSnapshotError('players', err);
-      },
+          for (const p of rawRows) {
+            if (p.id === uid) continue;
+            const nextUrl = typeof p.avatarUrl === 'string' ? p.avatarUrl.trim() : '';
+            const nextVer =
+              typeof p.avatarVer === 'number' && Number.isFinite(p.avatarVer) ? p.avatarVer : 0;
+            const prevMeta = getKnownPlayerAvatarMeta(p.id);
+            syncPlayerAvatarMeta(p.id, nextUrl, nextVer);
+            const cachedUrl = getCachedPlayerAvatar(p.id) ?? '';
+            const cachedSource = getCachedPlayerAvatarSource(p.id);
+            if (nextVer > 0) {
+              if (prevMeta?.ver !== nextVer || cachedSource !== 'live') {
+                void loadPlayerAvatar(p.id, undefined, { authoritative: true, avatarVer: nextVer });
+              }
+            } else if (cachedSource !== 'live' || cachedUrl !== nextUrl) {
+              void loadPlayerAvatar(p.id, nextUrl, { authoritative: true, avatarVer: 0 });
+            }
+          }
+          setLeaderboard((prev) => {
+            const nextList = mergeLeaderboardProfiles(prev, rawRows, uid, nowEst, {
+              fromCache: snap.metadata.fromCache,
+              ownProfileOverride: pubProfileRef.current,
+            });
+            leaderboardRawRef.current = nextList;
+            return areLeaderboardListsEqual(prev, nextList) ? prev : nextList;
+          });
+          setLbLoaded(true);
+        },
+        (err) => {
+          if (!isSessionStillValid(uidRef.current, capturedUid, authSeqRef.current, capturedSeq)) return;
+          setLbLoaded(true);
+          handleSnapshotError('players', err);
+        },
+      ),
     );
 
     const pruneTimer = window.setInterval(() => {
+      if (!isSessionStillValid(uidRef.current, capturedUid, authSeqRef.current, capturedSeq)) return;
       if (leaderboardRawRef.current.length > 0) {
         const nowEst = Date.now() + serverOffsetMsRef.current;
         setLeaderboard((prev) => {
@@ -2544,65 +2658,72 @@ export default function App() {
         });
       }
     }, 15_000);
+    const stopPrune = registerRealtimeUnsub(() => window.clearInterval(pruneTimer));
 
     return () => {
-      window.clearInterval(pruneTimer);
+      stopPrune();
       unsub();
     };
-  }, [uid, cloudReady, needsOnboarding, kicked, presenceQueryEpoch, handleSnapshotError]);
+  }, [uid, cloudReady, needsOnboarding, kicked, presenceQueryEpoch, listenerEpoch, handleSnapshotError, registerRealtimeUnsub]);
 
   // Direct messages listener for active DM recipient (keyed only on primitive UID)
   const dmUid = dmRecipient?.uid || '';
   useEffect(() => {
+    void listenerEpoch;
     setOlderDmMessages([]);
     setDmHasMoreOlder(false);
     setDmLoadingOlder(false);
     dmOldestCursorRef.current = null;
-    if (!uid || !cloudReady || !dmUid) {
+    if (!uid || !cloudReady || !dmUid || signingOutRef.current) {
       setDmMessages((prev) => (prev.length === 0 ? prev : []));
       return;
     }
+    const capturedUid = uid;
+    const capturedSeq = authSeqRef.current;
     let hasPagedOlder = false;
     const q = buildQueryHelpers().dmQuery(uid, dmUid);
-    const unsub = onSnapshot(
-      q,
-      (snap) => {
-        const curRec = dmRecipientRef.current;
-        const peerName = curRec?.name || 'Player';
-        const peerCc = curRec?.cc || '';
-        const msgs: DmMessageExtended[] = snap.docs
-          .map((d) => {
-            const x = d.data({ serverTimestamps: 'estimate' });
-            const senderUid = String(x.from || '');
-            const isMe = senderUid === uid;
-            return {
-              id: d.id,
-              from: senderUid,
-              fromName: isMe ? pubProfileRef.current?.username || 'You' : String(x.fromName || peerName),
-              fromCc: isMe ? stateRef.current.country[0] : String(x.fromCc || peerCc),
-              fromAvatarUrl: typeof x.fromAvatarUrl === 'string' && x.fromAvatarUrl ? x.fromAvatarUrl : undefined,
-              to: String(x.to || (isMe ? dmUid : uid)),
-              text: String(x.text || ''),
-              readBy: (x.readBy && typeof x.readBy === 'object' ? x.readBy : undefined) as Record<string, boolean> | undefined,
-              status: (x.status as DmMessageExtended['status']) || undefined,
-              ms: Number(x.ms) || timestampToMs(x.createdAt),
-            };
-          })
-          .reverse();
-        if (!hasPagedOlder && dmOldestCursorRef.current === null && snap.docs.length > 0) {
-          const oldestDoc = snap.docs[snap.docs.length - 1];
-          const od = oldestDoc.data();
-          dmOldestCursorRef.current =
-            (od.createdAt as Timestamp | undefined) || Number(od.ms) || null;
-          setDmHasMoreOlder(snap.docs.length >= 40);
-          hasPagedOlder = true;
-        }
-        setDmMessages((prev) => (areDmMessagesEqual(prev, msgs) ? prev : msgs));
-      },
-      (err) => handleSnapshotError(`dms/${dmUid}`, err),
+    const unsub = registerRealtimeUnsub(
+      onSnapshot(
+        q,
+        (snap) => {
+          if (!isSessionStillValid(uidRef.current, capturedUid, authSeqRef.current, capturedSeq)) return;
+          const curRec = dmRecipientRef.current;
+          const peerName = curRec?.name || 'Player';
+          const peerCc = curRec?.cc || '';
+          const msgs: DmMessageExtended[] = snap.docs
+            .map((d) => {
+              const x = d.data({ serverTimestamps: 'estimate' });
+              const senderUid = String(x.from || '');
+              const isMe = senderUid === uid;
+              return {
+                id: d.id,
+                from: senderUid,
+                fromName: isMe ? pubProfileRef.current?.username || 'You' : String(x.fromName || peerName),
+                fromCc: isMe ? stateRef.current.country[0] : String(x.fromCc || peerCc),
+                fromAvatarUrl: typeof x.fromAvatarUrl === 'string' && x.fromAvatarUrl ? x.fromAvatarUrl : undefined,
+                to: String(x.to || (isMe ? dmUid : uid)),
+                text: String(x.text || ''),
+                readBy: (x.readBy && typeof x.readBy === 'object' ? x.readBy : undefined) as Record<string, boolean> | undefined,
+                status: (x.status as DmMessageExtended['status']) || undefined,
+                ms: Number(x.ms) || timestampToMs(x.createdAt),
+              };
+            })
+            .reverse();
+          if (!hasPagedOlder && dmOldestCursorRef.current === null && snap.docs.length > 0) {
+            const oldestDoc = snap.docs[snap.docs.length - 1];
+            const od = oldestDoc.data();
+            dmOldestCursorRef.current =
+              (od.createdAt as Timestamp | undefined) || Number(od.ms) || null;
+            setDmHasMoreOlder(snap.docs.length >= 40);
+            hasPagedOlder = true;
+          }
+          setDmMessages((prev) => (areDmMessagesEqual(prev, msgs) ? prev : msgs));
+        },
+        (err) => handleSnapshotError(`dms/${dmUid}`, err),
+      ),
     );
     return () => unsub();
-  }, [uid, cloudReady, dmUid, handleSnapshotError]);
+  }, [uid, cloudReady, dmUid, listenerEpoch, handleSnapshotError, registerRealtimeUnsub]);
 
   const mergedDmMessages = useMemo(() => {
     if (olderDmMessages.length === 0) return dmMessages;
@@ -6056,30 +6177,66 @@ export default function App() {
   }, []);
 
   const handleSignOut = useCallback(async () => {
-    if (authBusyRef.current) return;
+    if (authBusyRef.current || signingOutRef.current) return;
     authBusyRef.current = true;
+    signingOutRef.current = true;
+    setIsSigningOut(true);
+    const previousUid = uidRef.current;
     try {
       if (
-        uidRef.current &&
+        previousUid &&
         cloudReadyRef.current &&
         pendingDirtyRef.current &&
         !kickedRef.current &&
         !needsOnboardingRef.current &&
         navigator.onLine !== false
       ) {
-        await performCloudSync(true).catch(() => null);
+        await Promise.race([
+          performCloudSync(true).catch(() => null),
+          new Promise<void>((resolve) => window.setTimeout(resolve, 2500)),
+        ]);
       }
+
+      // Unsubscribe all active Firestore listeners before auth drops so zero permission-denied noise fires
+      teardownActiveListeners();
+      markExplicitLogout(true);
+
       if (auth) {
         await signOut(auth);
       }
-      setDialog(null);
-      setProfileView(null);
-      setSettingsOpen(false);
-      addToast('Signed out — switched to offline mode');
+
+      if (prevAuthUidRef.current !== null || uidRef.current !== null || !gateOpenRef.current) {
+        authSeqRef.current += 1;
+        prevAuthUidRef.current = null;
+        uidRef.current = null;
+        userRef.current = null;
+        entryCheckedKeyRef.current = 'signed-out';
+        resetSessionStateForAccountSwitch(null);
+        setUser(null);
+        setUid(null);
+        authResolvedRef.current = true;
+        setAuthResolved(true);
+        setGateOpen(true);
+      }
+      addToast('Signed out.');
+    } catch (err) {
+      if (auth?.currentUser) {
+        markExplicitLogout(false);
+        signingOutRef.current = false;
+        setListenerEpoch((e) => e + 1);
+      }
+      recordAppError({
+        source: 'auth',
+        code: extractErrorCode(err) || undefined,
+        message: extractErrorMessage(err),
+      });
+      addToast(formatFirebaseError(err));
     } finally {
+      signingOutRef.current = false;
+      setIsSigningOut(false);
       authBusyRef.current = false;
     }
-  }, [addToast, performCloudSync]);
+  }, [addToast, performCloudSync, resetSessionStateForAccountSwitch, teardownActiveListeners]);
 
   const handleResetGame = useCallback(() => {
     setDialog({
@@ -6309,6 +6466,8 @@ export default function App() {
     [updateState],
   );
   const handlePlayOffline = useCallback(() => {
+    markExplicitLogout(false);
+    setAuthMsg('');
     setGateOpen(false);
     if (uidRef.current === null) {
       saveLocal(stateRef.current, null);
@@ -7035,6 +7194,7 @@ export default function App() {
 
   const handlePeerProfileUpdates = useCallback(
     (nextMap: Record<string, PlayerProfile>) => {
+      if (signingOutRef.current || !uidRef.current) return;
       setPeerProfiles((prev) => {
         const merged = { ...prev, ...nextMap };
         for (const [peerId, prof] of Object.entries(nextMap)) {
@@ -7077,19 +7237,21 @@ export default function App() {
 
   // Real-time listeners for active social peers so avatars, names, and lastSeen stay live across accounts
   useEffect(() => {
-    if (!uid || !cloudReady || !db || !activeSocialPeerKey) return;
+    void listenerEpoch;
+    if (!uid || !cloudReady || !db || !activeSocialPeerKey || signingOutRef.current) return;
     const peerIds = activeSocialPeerKey.split('|').filter(Boolean);
     if (peerIds.length === 0) return;
-    return subscribeActivePeerProfiles(peerIds, handlePeerProfileUpdates);
-  }, [uid, cloudReady, activeSocialPeerKey, handlePeerProfileUpdates]);
+    return registerRealtimeUnsub(subscribeActivePeerProfiles(peerIds, handlePeerProfileUpdates));
+  }, [uid, cloudReady, activeSocialPeerKey, listenerEpoch, handlePeerProfileUpdates, registerRealtimeUnsub]);
 
   // Separate focused peer listener so opening a modal or DM thread never restarts the 60-peer pool
   useEffect(() => {
-    if (!uid || !cloudReady || !db || !focusedSocialPeerKey) return;
+    void listenerEpoch;
+    if (!uid || !cloudReady || !db || !focusedSocialPeerKey || signingOutRef.current) return;
     const peerIds = focusedSocialPeerKey.split('|').filter(Boolean);
     if (peerIds.length === 0) return;
-    return subscribeActivePeerProfiles(peerIds, handlePeerProfileUpdates);
-  }, [uid, cloudReady, focusedSocialPeerKey, handlePeerProfileUpdates]);
+    return registerRealtimeUnsub(subscribeActivePeerProfiles(peerIds, handlePeerProfileUpdates));
+  }, [uid, cloudReady, focusedSocialPeerKey, listenerEpoch, handlePeerProfileUpdates, registerRealtimeUnsub]);
 
   // Live avatar URL lookup across active leaderboard, real-time peers, and own session
   const liveAvatarByUid = useMemo(() => {
@@ -7195,17 +7357,23 @@ export default function App() {
 
   // Daily gift limit listener (automatically rotates at midnight Asia/Karachi time)
   useEffect(() => {
-    if (!uid || !cloudReady || needsOnboarding || kicked || !db) return;
+    void listenerEpoch;
+    if (!uid || !cloudReady || needsOnboarding || kicked || !db || signingOutRef.current) return;
+    const capturedUid = uid;
+    const capturedSeq = authSeqRef.current;
     const dlKey = `${uid}_${dayKey}`;
-    const unsub = onSnapshot(
-      doc(db, 'dailyLimits', dlKey),
-      (snap) => {
-        setSentToday(snap.exists() ? Number(snap.data()?.count || 0) : 0);
-      },
-      (err) => handleSnapshotError(`dailyLimits/${dlKey}`, err),
+    const unsub = registerRealtimeUnsub(
+      onSnapshot(
+        doc(db, 'dailyLimits', dlKey),
+        (snap) => {
+          if (!isSessionStillValid(uidRef.current, capturedUid, authSeqRef.current, capturedSeq)) return;
+          setSentToday(snap.exists() ? Number(snap.data()?.count || 0) : 0);
+        },
+        (err) => handleSnapshotError(`dailyLimits/${dlKey}`, err),
+      ),
     );
     return () => unsub();
-  }, [uid, cloudReady, needsOnboarding, kicked, dayKey, handleSnapshotError]);
+  }, [uid, cloudReady, needsOnboarding, kicked, dayKey, listenerEpoch, handleSnapshotError, registerRealtimeUnsub]);
 
   if (HAS_FIREBASE_AUTH && !authResolved) {
     return (
@@ -7281,17 +7449,6 @@ export default function App() {
         </div>
       )}
 
-      {gateOpen && (
-        <LoginGate
-          selectedCountry={state.country}
-          onSelectCountry={handleSelectCountry}
-          onGoogleLogin={handleGoogleLogin}
-          onEmailAuth={handleEmailAuth}
-          onPlayOffline={handlePlayOffline}
-          authMsg={authMsg}
-        />
-      )}
-
       <div id="toast" aria-live="polite">
         {toasts.map((t) => (
           <div key={t.id}>{t.text}</div>
@@ -7308,6 +7465,17 @@ export default function App() {
         </div>
       ))}
 
+      {gateOpen ? (
+        <LoginGate
+          selectedCountry={state.country}
+          onSelectCountry={handleSelectCountry}
+          onGoogleLogin={handleGoogleLogin}
+          onEmailAuth={handleEmailAuth}
+          onPlayOffline={handlePlayOffline}
+          authMsg={authMsg}
+        />
+      ) : (
+        <>
       <aside className="brand" aria-hidden="true">
         <div className="bm">
           <Landmark size={22} strokeWidth={2.2} />
@@ -7751,6 +7919,7 @@ export default function App() {
           void handleBlockPlayer(p.id, blockedUids.includes(p.id) ? 'unblock' : 'block')
         }
         onReportPlayer={(p) => void handleReportPlayer(p.id, 'Reported from profile')}
+        signingOut={isSigningOut}
         onSignOut={handleSignOutCb}
       />
 
@@ -7775,6 +7944,7 @@ export default function App() {
         onOpenWhatsNew={handleOpenWhatsNew}
         onOpenErrorLog={handleOpenErrorLogFromSettings}
         onRequestReset={handleResetGame}
+        signingOut={isSigningOut}
         onSignOut={handleSignOutCb}
         onClose={handleCloseSettings}
       />
@@ -7786,17 +7956,6 @@ export default function App() {
         onSave={handleSaveAvatar}
         onRemove={handleRemoveAvatar}
         onClose={handleCloseAvatarEditor}
-      />
-
-      <ErrorLogModal
-        open={errorLogOpen}
-        errors={appErrors}
-        uid={uid}
-        email={user?.email || null}
-        onRetrySync={handleRetrySyncFromErrorLog}
-        onClear={handleClearErrorLog}
-        onCopied={handleCopiedToast}
-        onClose={handleCloseErrorLog}
       />
 
       <NotificationsModal
@@ -7879,6 +8038,7 @@ export default function App() {
             releaseCritical?.();
           }
         }}
+        signingOut={isSigningOut}
         onSignOut={handleSignOutCb}
       />
 
@@ -7966,12 +8126,25 @@ export default function App() {
         onSelectToast={handleSelectSocialToast}
         onDismiss={handleDismissSocialToast}
       />
-      <DialogModal dialog={dialog} onClose={handleCloseDialog} />
       <UnlockCelebrationModal
         info={unlockModal}
         hasFanfare={equippedCosmetics.anim === 'anim_celebration'}
         onClose={handleCloseUnlockModal}
       />
+        </>
+      )}
+
+      <ErrorLogModal
+        open={errorLogOpen}
+        errors={appErrors}
+        uid={uid}
+        email={user?.email || null}
+        onRetrySync={handleRetrySyncFromErrorLog}
+        onClear={handleClearErrorLog}
+        onCopied={handleCopiedToast}
+        onClose={handleCloseErrorLog}
+      />
+      <DialogModal dialog={dialog} onClose={handleCloseDialog} />
     </>
   );
 }
