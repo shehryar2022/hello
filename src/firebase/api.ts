@@ -1097,10 +1097,34 @@ export async function getFirebaseAuthToken(): Promise<string | null> {
 export async function syncOwnAvatarToProfile(uid: string, avatarUrl: string): Promise<void> {
   const activeUid = requireUid(uid);
   const clean = avatarUrl.trim();
-  await updateDoc(doc(db, 'players', activeUid), {
-    avatarUrl: clean,
-    lastSeen: serverTimestamp(),
-  });
+  if (clean && (!/^https:\/\/[^\s"<>]+$/.test(clean) || clean.length > 1024)) {
+    throw new Error('Profile photo must be a valid Firebase Storage HTTPS URL.');
+  }
+  const ref = doc(db, 'players', activeUid);
+  try {
+    await updateDoc(ref, {
+      avatarUrl: clean,
+      lastSeen: serverTimestamp(),
+    });
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    const msg = err instanceof Error ? err.message : String(err || '');
+    const needsTokenRetry =
+      code === 'unauthenticated' ||
+      isPermissionDeniedError(err) ||
+      /unauthenticated|permission-denied/i.test(`${code} ${msg}`);
+    if (needsTokenRetry && auth?.currentUser?.uid === activeUid) {
+      await auth.currentUser.getIdToken(true).catch(() => null);
+      await new Promise((r) => setTimeout(r, 350));
+      requireUid(activeUid);
+      await updateDoc(ref, {
+        avatarUrl: clean,
+        lastSeen: serverTimestamp(),
+      });
+      return;
+    }
+    throw err;
+  }
 }
 
 export async function fetchPlayerAvatarUrl(uid: string): Promise<string | null> {

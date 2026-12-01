@@ -75,24 +75,36 @@ export const DefaultPlayerAvatar: React.FC<{ size?: number; label?: string }> = 
   },
 );
 
-export function usePlayerAvatar(uid: string | null | undefined, explicitUrl?: string): string | null {
+export function usePlayerAvatar(
+  uid: string | null | undefined,
+  explicitUrl?: string,
+  authoritative = false,
+): string | null {
   const key = normalizeUidKey(uid);
   const explicitlyCleared = explicitUrl === '';
   const validExplicit = isAcceptableAvatarUrl(explicitUrl) ? explicitUrl.trim() : null;
   const hasLiveCache = getCachedPlayerAvatarSource(key) === 'live';
   const [avatarUrl, setAvatarUrl] = useState<string | null>(() =>
-    hasLiveCache
-      ? getCachedPlayerAvatar(key)
-      : explicitlyCleared
+    authoritative && (explicitlyCleared || validExplicit !== null)
+      ? explicitlyCleared
         ? null
-        : validExplicit || getCachedPlayerAvatar(key) || null,
+        : validExplicit
+      : hasLiveCache
+        ? getCachedPlayerAvatar(key)
+        : explicitlyCleared
+          ? null
+          : validExplicit || getCachedPlayerAvatar(key) || null,
   );
 
   useEffect(() => {
     let mounted = true;
     const liveCached = getCachedPlayerAvatarSource(key) === 'live';
 
-    if (liveCached) {
+    if (authoritative && (explicitlyCleared || validExplicit)) {
+      const targetVal = explicitlyCleared ? null : validExplicit;
+      setAvatarUrl(targetVal);
+      void loadPlayerAvatar(key, explicitlyCleared ? '' : validExplicit!, { authoritative: true });
+    } else if (liveCached) {
       setAvatarUrl(getCachedPlayerAvatar(key));
     } else if (explicitlyCleared) {
       setAvatarUrl(null);
@@ -136,7 +148,7 @@ export function usePlayerAvatar(uid: string | null | undefined, explicitUrl?: st
       mounted = false;
       unsub();
     };
-  }, [key, explicitlyCleared, validExplicit]);
+  }, [key, explicitlyCleared, validExplicit, authoritative]);
 
   return avatarUrl;
 }
@@ -151,6 +163,7 @@ interface PlayerAvatarProps {
   animEnabled?: boolean;
   avatarUrlOverride?: string;
   avatarUrl?: string;
+  isAuthoritativeUrl?: boolean;
   showCountryBadge?: boolean;
   className?: string;
 }
@@ -172,13 +185,14 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = memo(({
   animEnabled = true,
   avatarUrlOverride,
   avatarUrl,
+  isAuthoritativeUrl = false,
   showCountryBadge = true,
   className = '',
 }) => {
   const resolvedName = username || name || 'Leader';
   const resolvedPx = typeof size === 'number' ? size : AVATAR_SIZE_MAP[size] || 48;
   const normalizedKey = normalizeUidKey(uid);
-  const loadedUrl = usePlayerAvatar(uid, avatarUrlOverride ?? avatarUrl);
+  const loadedUrl = usePlayerAvatar(uid, avatarUrlOverride ?? avatarUrl, isAuthoritativeUrl);
   const [imgFailed, setImgFailed] = useState(false);
 
   useEffect(() => {

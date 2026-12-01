@@ -29,6 +29,7 @@ interface AvatarCropModalProps {
       payload?: CroppedAvatarPayload;
       onProgress?: (pct: number) => void;
       onStageChange?: (stage: 'uploading' | 'saving') => void;
+      onAttempt?: (attempt: number, maxAttempts: number) => void;
       signal?: AbortSignal;
     },
   ) => Promise<{ ok: boolean; error?: string; cancelled?: boolean } | void>;
@@ -59,6 +60,7 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
   const [error, setError] = useState('');
   const [stage, setStage] = useState<AvatarUploadStage>('idle');
   const [uploadPct, setUploadPct] = useState<number | null>(null);
+  const [attemptInfo, setAttemptInfo] = useState<{ attempt: number; maxAttempts: number } | null>(null);
   const [successMsg, setSuccessMsg] = useState('');
   const [stageSize, setStageSize] = useState<number>(() =>
     typeof window !== 'undefined'
@@ -90,6 +92,7 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
       setSuccessMsg('');
       setStage('idle');
       setUploadPct(null);
+      setAttemptInfo(null);
       return;
     }
 
@@ -111,6 +114,7 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
       setSuccessMsg('');
       setStage('idle');
       setUploadPct(null);
+      setAttemptInfo(null);
 
       const check = validateAvatarFile(file);
       if (!check.ok) {
@@ -208,6 +212,7 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
     setError('');
     setSuccessMsg('');
     setUploadPct(null);
+    setAttemptInfo(null);
     setStage('uploading');
 
     try {
@@ -215,6 +220,7 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
       if (controller.signal.aborted) {
         setStage('idle');
         setUploadPct(null);
+        setAttemptInfo(null);
         return;
       }
 
@@ -231,11 +237,17 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
             setStage(nextStage);
           }
         },
+        onAttempt: (attempt, maxAttempts) => {
+          if (!controller.signal.aborted) {
+            setAttemptInfo({ attempt, maxAttempts });
+          }
+        },
       });
 
       if (res && res.cancelled) {
         setStage('idle');
         setUploadPct(null);
+        setAttemptInfo(null);
         onClose();
         return;
       }
@@ -243,12 +255,14 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
       if (res && res.ok === false) {
         setStage('idle');
         setUploadPct(null);
+        setAttemptInfo(null);
         setError(res.error || 'Could not save profile photo.');
         return;
       }
 
       setStage('success');
       setUploadPct(null);
+      setAttemptInfo(null);
       setSuccessMsg('Profile photo updated!');
       closeTimerRef.current = window.setTimeout(() => {
         closeTimerRef.current = null;
@@ -258,11 +272,13 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
       if (controller.signal.aborted) {
         setStage('idle');
         setUploadPct(null);
+        setAttemptInfo(null);
         onClose();
         return;
       }
       setStage('idle');
       setUploadPct(null);
+      setAttemptInfo(null);
       setError(
         err instanceof Error && err.message
           ? err.message
@@ -485,7 +501,11 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
           {stage === 'uploading' && (
             <div className="avatar-upload-status" data-testid="avatar-upload-status" aria-live="polite">
               <div className="avatar-upload-status-row">
-                <span>Uploading photo…</span>
+                <span>
+                  {attemptInfo && attemptInfo.attempt > 1
+                    ? `Retrying upload (${attemptInfo.attempt}/${attemptInfo.maxAttempts})…`
+                    : 'Uploading photo…'}
+                </span>
                 <b>{uploadPct !== null ? `${uploadPct}%` : 'Preparing…'}</b>
               </div>
               <div className="avatar-upload-track">
@@ -558,7 +578,9 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
                 ? 'Uploading…'
                 : stage === 'saving'
                   ? 'Saving…'
-                  : 'Save Photo'}
+                  : error
+                    ? 'Retry Upload'
+                    : 'Save Photo'}
             </button>
           </div>
         </div>

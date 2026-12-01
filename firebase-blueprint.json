@@ -39,7 +39,7 @@
         "megaCount": { "type": "integer", "minimum": 0 },
         "tradeScore": { "type": "number", "minimum": 0 },
         "stability": { "type": "number", "minimum": 0, "maximum": 100 },
-        "avatarUrl": { "type": "string", "maxLength": 120000 },
+        "avatarUrl": { "type": "string", "maxLength": 1024 },
         "stats": { "type": "object" }
       },
       "required": ["username", "usernameLower", "countryCode", "countryName", "gdp", "cash", "gems", "level", "rank", "lastSeen", "stats", "createdAt"]
@@ -92,7 +92,7 @@
         "from": { "type": "string", "minLength": 1, "maxLength": 128 },
         "fromName": { "type": "string", "maxLength": 16 },
         "fromCc": { "type": "string", "maxLength": 3 },
-        "fromAvatarUrl": { "type": "string", "maxLength": 120000 },
+        "fromAvatarUrl": { "type": "string", "maxLength": 1024 },
         "linkTab": { "type": "string", "maxLength": 24 },
         "linkSubTab": { "type": "string", "enum": ["lb", "friends", "dm"] },
         "linkUid": { "type": "string", "maxLength": 128 },
@@ -257,7 +257,7 @@
         "from": { "type": "string", "minLength": 1, "maxLength": 128 },
         "fromName": { "type": "string", "maxLength": 16 },
         "fromCc": { "type": "string", "maxLength": 3 },
-        "fromAvatarUrl": { "type": "string", "maxLength": 120000 },
+        "fromAvatarUrl": { "type": "string", "maxLength": 1024 },
         "to": { "type": "string", "maxLength": 128 },
         "text": { "type": "string", "minLength": 1, "maxLength": 300 },
         "clientMsgId": { "type": "string", "maxLength": 128 },

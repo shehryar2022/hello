@@ -47,8 +47,7 @@ service cloud.firestore {
     function isValidAvatarUrl(v) {
       return v is string && (
         v == '' ||
-        (v.size() <= 1024 && v.matches('^(/api/profile/avatar/[A-Za-z0-9_\\-]+(\\?v=[0-9]+)?|https://.*)$')) ||
-        (v.size() <= 120000 && v.matches('^data:image/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$'))
+        (v.size() <= 1024 && v.matches('^https://[^\\s"<>]+$'))
       );
     }
 

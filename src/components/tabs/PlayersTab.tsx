@@ -212,6 +212,7 @@ const LeaderboardRow: React.FC<LeaderboardRowProps> = memo(({
             countryCode={p.countryCode}
             frameId={p.cosFrame}
             avatarUrl={resolvedAvatarUrl ?? p.avatarUrl}
+            isAuthoritativeUrl
             size="xs"
             showCountryBadge={false}
           />
@@ -287,7 +288,7 @@ const LeaderboardRow: React.FC<LeaderboardRowProps> = memo(({
                 style={{ minWidth: 0 }}
                 title="Direct Message"
                 aria-label={`Message ${p.username}`}
-                onClick={() => onOpenDm(p.id, p.username, p.countryCode, p.avatarUrl)}
+                onClick={() => onOpenDm(p.id, p.username, p.countryCode, resolvedAvatarUrl ?? p.avatarUrl)}
               >
                 <Mail size={15} />
               </button>
@@ -738,9 +739,10 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
                           frameId={p.cosFrame}
                           avatarUrl={
                             p.id === uid
-                              ? ownAvatarUrl ?? resolveLiveAvatar(p.id, p.avatarUrl)
+                              ? ownAvatarUrl || (p.avatarUrl === '' ? '' : resolveLiveAvatar(p.id, p.avatarUrl))
                               : resolveLiveAvatar(p.id, p.avatarUrl)
                           }
+                          isAuthoritativeUrl
                           size={place === 1 ? 'md' : 'sm'}
                           showCountryBadge={false}
                         />
@@ -784,7 +786,7 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
                       unitLabel={activeModeMeta.unit}
                       resolvedAvatarUrl={
                         me
-                          ? ownAvatarUrl ?? resolveLiveAvatar(p.id, p.avatarUrl)
+                          ? ownAvatarUrl || (p.avatarUrl === '' ? '' : resolveLiveAvatar(p.id, p.avatarUrl))
                           : resolveLiveAvatar(p.id, p.avatarUrl)
                       }
                       onOpenProfile={onOpenProfile}
@@ -883,6 +885,7 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
                       name={c.name}
                       countryCode={c.cc}
                       avatarUrl={resolveLiveAvatar(c.uid, c.avatarUrl)}
+                      isAuthoritativeUrl={Boolean(leaderboardByUid.get(c.uid))}
                       size="sm"
                       showCountryBadge={false}
                     />
@@ -910,7 +913,7 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
                     <button
                       type="button"
                       className="btn sm mint"
-                      onClick={() => onOpenDm(c.uid, c.name, c.cc, c.avatarUrl)}
+                      onClick={() => onOpenDm(c.uid, c.name, c.cc, resolveLiveAvatar(c.uid, c.avatarUrl))}
                     >
                       <Mail size={14} />
                       <span>Open</span>
@@ -961,6 +964,7 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
               name={dmPeerName}
               countryCode={dmPeerCc}
               avatarUrl={dmPeerAvatar}
+              isAuthoritativeUrl={Boolean(livePeer)}
               size="xs"
               showCountryBadge={false}
             />

@@ -334,6 +334,7 @@ export const FriendsPanel: React.FC<FriendsPanelProps> = memo(({
                     countryCode={p.countryCode}
                     frameId={p.cosFrame}
                     avatarUrl={resolveLiveAvatar(p.id, p.avatarUrl)}
+                    isAuthoritativeUrl
                     size="sm"
                     showCountryBadge={false}
                   />
@@ -576,6 +577,7 @@ export const FriendsPanel: React.FC<FriendsPanelProps> = memo(({
                       countryCode={cc}
                       frameId={live?.cosFrame}
                       avatarUrl={avatarUrl}
+                      isAuthoritativeUrl={Boolean(live)}
                       size="sm"
                       showCountryBadge={false}
                     />

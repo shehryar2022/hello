@@ -8,9 +8,11 @@ import { computeUploadProgressPct } from '../services/avatarService';
 import { auth, FIREBASE_CONFIG, storage } from './config';
 
 export const MAX_STORAGE_AVATAR_BYTES = 2 * 1024 * 1024;
-export const DEFAULT_UPLOAD_STALL_TIMEOUT_MS = 12_000;
-export const DEFAULT_UPLOAD_TOTAL_TIMEOUT_MS = 25_000;
+export const DEFAULT_UPLOAD_STALL_TIMEOUT_MS = 10_000;
+export const DEFAULT_UPLOAD_TOTAL_TIMEOUT_MS = 22_000;
 export const DEFAULT_DOWNLOAD_URL_TIMEOUT_MS = 10_000;
+export const DEFAULT_UPLOAD_MAX_RETRIES = 2;
+export const DEFAULT_UPLOAD_RETRY_DELAY_MS = 800;
 
 export function isUserCancelledStorageError(err: unknown, signalAborted = false): boolean {
   if (signalAborted) return true;
@@ -19,17 +21,79 @@ export function isUserCancelledStorageError(err: unknown, signalAborted = false)
   return obj.cancelled === true || obj.code === 'storage/canceled';
 }
 
-export function isStorageTransportFallbackError(err: unknown, signalAborted = false): boolean {
-  if (isUserCancelledStorageError(err, signalAborted)) return false;
-  const obj = err && typeof err === 'object' ? (err as { code?: unknown; fallbackRecommended?: unknown }) : null;
-  if (obj?.fallbackRecommended === true) return true;
+export function isTerminalStorageUploadError(err: unknown, signalAborted = false): boolean {
+  if (isUserCancelledStorageError(err, signalAborted)) return true;
+  const obj = err && typeof err === 'object' ? (err as { code?: unknown }) : null;
   const code = typeof obj?.code === 'string' ? obj.code.toLowerCase() : '';
   const msg = err instanceof Error ? err.message : String(err || '');
   const combined = `${code} ${msg}`;
-  if (/invalid avatar|unsupported avatar|empty|exceeds the 2 mb|authentication session mismatch/i.test(combined)) {
-    return false;
+  if (
+    /storage\/(unconfigured|bucket-not-found|project-not-found|unauthorized|unauthenticated|quota-exceeded|invalid-url)/i.test(
+      combined,
+    )
+  ) {
+    return true;
   }
-  return true;
+  if (/bucket does not exist|invalid avatar|unsupported avatar|empty|exceeds the 2 mb|authentication session mismatch/i.test(combined)) {
+    return true;
+  }
+  return false;
+}
+
+export function isRetryableStorageUploadError(err: unknown, signalAborted = false): boolean {
+  if (isTerminalStorageUploadError(err, signalAborted)) return false;
+  const obj = err && typeof err === 'object' ? (err as { code?: unknown }) : null;
+  const code = typeof obj?.code === 'string' ? obj.code.toLowerCase() : '';
+  const msg = err instanceof Error ? err.message : String(err || '');
+  const combined = `${code} ${msg}`;
+  return /storage\/(retry-limit-exceeded|upload-timeout|stall-timeout|url-timeout|unknown)|network|timeout|offline|aborted|unavailable/i.test(
+    combined,
+  );
+}
+
+/**
+ * Signed-in uploads must never silently fall back to base64 or demo storage.
+ */
+export function isStorageTransportFallbackError(): boolean {
+  return false;
+}
+
+export function normalizeStorageBucketName(rawBucket: string | null | undefined): string {
+  const cleaned = String(rawBucket || '').trim();
+  if (!cleaned) return '';
+  return cleaned.replace(/^gs:\/\//i, '').replace(/\/+$/, '');
+}
+
+export async function probeStorageBucketExists(
+  bucketName: string,
+  signal?: AbortSignal,
+): Promise<boolean | null> {
+  const cleanBucket = normalizeStorageBucketName(bucketName);
+  if (!cleanBucket || typeof fetch !== 'function') return null;
+
+  const probeCtrl = new AbortController();
+  const timeout = setTimeout(() => probeCtrl.abort(), 3500);
+  const onOuterAbort = () => probeCtrl.abort();
+  signal?.addEventListener('abort', onOuterAbort, { once: true });
+
+  try {
+    const resp = await fetch(
+      `https://firebasestorage.googleapis.com/v0/b/${encodeURIComponent(cleanBucket)}/o?maxResults=1`,
+      {
+        method: 'GET',
+        signal: probeCtrl.signal,
+      },
+    );
+    if (resp.status === 404) {
+      return false;
+    }
+    return true;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+    signal?.removeEventListener('abort', onOuterAbort);
+  }
 }
 
 export function extractOwnedAvatarStoragePath(url: string | null | undefined, uid: string): string | null {
@@ -75,55 +139,49 @@ export async function deleteOwnedStorageAvatarByUrl(
   }
 }
 
-export async function uploadAvatarBlobToFirebaseStorage(params: {
+function waitWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(Object.assign(new Error('Upload cancelled.'), { code: 'storage/canceled', cancelled: true }));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(Object.assign(new Error('Upload cancelled.'), { code: 'storage/canceled', cancelled: true }));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+async function runSingleAvatarUploadAttempt(params: {
   uid: string;
   blob: Blob;
   contentType: string;
   ext: 'webp' | 'jpeg' | 'png';
+  bucketName: string;
   onProgress?: (pct: number) => void;
   signal?: AbortSignal;
-  stallTimeoutMs?: number;
-  totalTimeoutMs?: number;
-  downloadUrlTimeoutMs?: number;
+  stallTimeoutMs: number;
+  totalTimeoutMs: number;
+  downloadUrlTimeoutMs: number;
 }): Promise<{ downloadUrl: string; objectPath: string }> {
   const {
     uid,
     blob,
     contentType,
     ext,
+    bucketName,
     onProgress,
     signal,
-    stallTimeoutMs = DEFAULT_UPLOAD_STALL_TIMEOUT_MS,
-    totalTimeoutMs = DEFAULT_UPLOAD_TOTAL_TIMEOUT_MS,
-    downloadUrlTimeoutMs = DEFAULT_DOWNLOAD_URL_TIMEOUT_MS,
+    stallTimeoutMs,
+    totalTimeoutMs,
+    downloadUrlTimeoutMs,
   } = params;
-  if (signal?.aborted) {
-    throw Object.assign(new Error('Upload cancelled.'), { code: 'storage/canceled', cancelled: true });
-  }
-  if (!storage || !FIREBASE_CONFIG.storageBucket) {
-    throw Object.assign(new Error('Firebase Storage is not configured.'), {
-      code: 'storage/unconfigured',
-      fallbackRecommended: true,
-    });
-  }
-  if (!auth?.currentUser || auth.currentUser.uid !== uid) {
-    throw new Error('Authentication session mismatch while uploading profile photo.');
-  }
-  if (!blob || blob.size <= 0) {
-    throw new Error('Processed profile photo is empty.');
-  }
-  if (blob.size > MAX_STORAGE_AVATAR_BYTES) {
-    throw new Error('Cropped profile photo exceeds the 2 MB Storage upload limit.');
-  }
-  if (!/^image\/(webp|jpeg|png)$/i.test(contentType)) {
-    throw new Error('Unsupported avatar image format.');
-  }
-
-  // Ensure auth token is available before starting resumable Storage upload
-  await auth.currentUser.getIdToken().catch(() => null);
-  if (signal?.aborted) {
-    throw Object.assign(new Error('Upload cancelled.'), { code: 'storage/canceled', cancelled: true });
-  }
 
   const objectPath = `avatars/${uid}/avatar_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.${ext}`;
   const storageRef = ref(storage, objectPath);
@@ -143,12 +201,15 @@ export async function uploadAvatarBlobToFirebaseStorage(params: {
 
   let watchdogTimer: ReturnType<typeof setInterval> | null = null;
   let urlTimer: ReturnType<typeof setTimeout> | null = null;
+  let bucketProbeStarted = false;
 
   try {
+    onProgress?.(0);
+
     await new Promise<void>((resolve, reject) => {
       let settled = false;
       const startedAt = Date.now();
-      let lastBytes = -1;
+      let lastBytes = 0;
       let lastAdvanceAt = startedAt;
 
       const finish = (err?: unknown) => {
@@ -174,6 +235,25 @@ export async function uploadAvatarBlobToFirebaseStorage(params: {
           finish(Object.assign(new Error('Upload cancelled.'), { code: 'storage/canceled', cancelled: true }));
           return;
         }
+        // Fail fast if bytes remain at 0 and the configured bucket returns 404 Not Found
+        if (!bucketProbeStarted && lastBytes === 0 && now - startedAt >= 1200) {
+          bucketProbeStarted = true;
+          void probeStorageBucketExists(bucketName, signal).then((exists) => {
+            if (exists === false && !settled) {
+              try {
+                task.cancel();
+              } catch {
+                // Ignore cancel errors
+              }
+              finish(
+                Object.assign(
+                  new Error(`Firebase Storage bucket (${bucketName}) was not found (404).`),
+                  { code: 'storage/bucket-not-found' },
+                ),
+              );
+            }
+          });
+        }
         if (now - startedAt >= totalTimeoutMs) {
           try {
             task.cancel();
@@ -183,7 +263,6 @@ export async function uploadAvatarBlobToFirebaseStorage(params: {
           finish(
             Object.assign(new Error('Cloud upload timed out.'), {
               code: 'storage/upload-timeout',
-              fallbackRecommended: true,
             }),
           );
           return;
@@ -197,11 +276,10 @@ export async function uploadAvatarBlobToFirebaseStorage(params: {
           finish(
             Object.assign(new Error('Cloud upload stalled without progress.'), {
               code: 'storage/stall-timeout',
-              fallbackRecommended: true,
             }),
           );
         }
-      }, 1000);
+      }, 500);
 
       task.on(
         'state_changed',
@@ -233,14 +311,20 @@ export async function uploadAvatarBlobToFirebaseStorage(params: {
           reject(
             Object.assign(new Error('Timed out retrieving uploaded photo URL.'), {
               code: 'storage/url-timeout',
-              fallbackRecommended: true,
             }),
           );
         }, downloadUrlTimeoutMs);
       }),
     ]);
 
-    return { downloadUrl, objectPath };
+    if (typeof downloadUrl !== 'string' || !/^https:\/\/[^\s"<>]+$/.test(downloadUrl.trim()) || downloadUrl.trim().length > 1024) {
+      throw Object.assign(new Error('Uploaded photo returned an invalid Storage download URL.'), {
+        code: 'storage/invalid-url',
+      });
+    }
+
+    onProgress?.(100);
+    return { downloadUrl: downloadUrl.trim(), objectPath };
   } catch (err) {
     if (!isUserCancelledStorageError(err, Boolean(signal?.aborted))) {
       await deleteObject(storageRef).catch(() => {});
@@ -251,4 +335,96 @@ export async function uploadAvatarBlobToFirebaseStorage(params: {
     if (urlTimer) clearTimeout(urlTimer);
     signal?.removeEventListener('abort', handleAbort);
   }
+}
+
+export async function uploadAvatarBlobToFirebaseStorage(params: {
+  uid: string;
+  blob: Blob;
+  contentType: string;
+  ext: 'webp' | 'jpeg' | 'png';
+  onProgress?: (pct: number) => void;
+  onAttempt?: (attempt: number, maxAttempts: number) => void;
+  signal?: AbortSignal;
+  stallTimeoutMs?: number;
+  totalTimeoutMs?: number;
+  downloadUrlTimeoutMs?: number;
+  maxRetries?: number;
+  retryDelayMs?: number;
+  uploadAttemptFn?: typeof runSingleAvatarUploadAttempt;
+}): Promise<{ downloadUrl: string; objectPath: string }> {
+  const {
+    uid,
+    blob,
+    contentType,
+    ext,
+    onProgress,
+    onAttempt,
+    signal,
+    stallTimeoutMs = DEFAULT_UPLOAD_STALL_TIMEOUT_MS,
+    totalTimeoutMs = DEFAULT_UPLOAD_TOTAL_TIMEOUT_MS,
+    downloadUrlTimeoutMs = DEFAULT_DOWNLOAD_URL_TIMEOUT_MS,
+    maxRetries = DEFAULT_UPLOAD_MAX_RETRIES,
+    retryDelayMs = DEFAULT_UPLOAD_RETRY_DELAY_MS,
+    uploadAttemptFn,
+  } = params;
+
+  if (signal?.aborted) {
+    throw Object.assign(new Error('Upload cancelled.'), { code: 'storage/canceled', cancelled: true });
+  }
+  const bucketName = normalizeStorageBucketName(FIREBASE_CONFIG.storageBucket);
+  if ((!uploadAttemptFn && !storage) || !bucketName) {
+    throw Object.assign(new Error('Firebase Storage is not configured.'), {
+      code: 'storage/unconfigured',
+    });
+  }
+  if (!uploadAttemptFn && (!auth?.currentUser || auth.currentUser.uid !== uid)) {
+    throw new Error('Authentication session mismatch while uploading profile photo.');
+  }
+  if (!blob || blob.size <= 0) {
+    throw new Error('Processed profile photo is empty.');
+  }
+  if (blob.size > MAX_STORAGE_AVATAR_BYTES) {
+    throw new Error('Cropped profile photo exceeds the 2 MB Storage upload limit.');
+  }
+  if (!/^image\/(webp|jpeg|png)$/i.test(contentType)) {
+    throw new Error('Unsupported avatar image format.');
+  }
+
+  if (!uploadAttemptFn && auth?.currentUser) {
+    await auth.currentUser.getIdToken(true).catch(() => auth.currentUser?.getIdToken().catch(() => null));
+  }
+  if (signal?.aborted) {
+    throw Object.assign(new Error('Upload cancelled.'), { code: 'storage/canceled', cancelled: true });
+  }
+
+  const maxAttempts = Math.max(1, Math.floor(maxRetries) + 1);
+  const executeAttempt = uploadAttemptFn || runSingleAvatarUploadAttempt;
+  let lastError: unknown;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    onAttempt?.(attempt, maxAttempts);
+    try {
+      return await executeAttempt({
+        uid,
+        blob,
+        contentType,
+        ext,
+        bucketName,
+        onProgress,
+        signal,
+        stallTimeoutMs,
+        totalTimeoutMs,
+        downloadUrlTimeoutMs,
+      });
+    } catch (err) {
+      lastError = err;
+      if (attempt >= maxAttempts || !isRetryableStorageUploadError(err, Boolean(signal?.aborted))) {
+        throw err;
+      }
+      const backoffMs = retryDelayMs * Math.pow(2, attempt - 1);
+      await waitWithAbort(backoffMs, signal);
+    }
+  }
+
+  throw lastError || new Error('Failed to upload profile photo.');
 }

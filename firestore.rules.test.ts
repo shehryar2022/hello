@@ -457,8 +457,13 @@ function isValidPlayerProfile(data: unknown): boolean {
       return false;
     }
   }
+  if ('avatarUrl' in data && !isValidAvatarUrl(data.avatarUrl)) return false;
   return isValidPlayerStats(data.stats);
 }
+
+const isValidAvatarUrl = (v: unknown): boolean =>
+  typeof v === 'string' &&
+  (v === '' || (v.length <= 1024 && /^https:\/\/[^\s"<>]+$/.test(v)));
 
 function evalPlayerUpdate(
   req: ReqContext,
@@ -473,6 +478,13 @@ function evalPlayerUpdate(
   if (incoming.lastSeen !== req.time) return false;
   const changed = affectedKeys(incoming, existing);
   if (changed.every((k) => k === 'lastSeen')) return true;
+  if (
+    changed.every((k) => k === 'avatarUrl' || k === 'lastSeen') &&
+    'avatarUrl' in incoming &&
+    isValidAvatarUrl(incoming.avatarUrl)
+  ) {
+    return true;
+  }
   const baseAllowed = [
     'gdp', 'cash', 'gems', 'level', 'rank', 'lastSeen', 'stats', 'subTier', 'subExp',
     'cosFrame', 'cosNameFx', 'cosBadge', 'cosAnim', 'cosLbAnim', 'eqStk', 'avatarUrl',
@@ -504,6 +516,7 @@ function evalPlayerUpdate(
     checkChanged('cosAnim', (v) => typeof v === 'string' && /^[a-z0-9_]{0,36}$/.test(v)) &&
     checkChanged('cosLbAnim', (v) => typeof v === 'string' && /^[a-z0-9_]{0,36}$/.test(v)) &&
     checkChanged('eqStk', (v) => typeof v === 'string' && /^[a-z0-9_]{0,36}$/.test(v)) &&
+    checkChanged('avatarUrl', (v) => isValidAvatarUrl(v)) &&
     checkChanged('stats', (v) => isValidPlayerStats(v))
   );
 }
@@ -1482,6 +1495,101 @@ test('Version 2.5 Buddy Coin & Buddy Streak security rules enforce atomic claims
     false,
   );
 });
+
+test('Avatar-only Firestore updates allow HTTPS Storage URLs and clearing for Google & email/password profiles while rejecting base64 or wallet tampering', () => {
+  const now = 1_796_200_000_000;
+  const uidGoogle = 'googleUserUid_1';
+  const uidEmail = 'emailUserUid_1';
+  const baseProfile = {
+    username: 'LeaderOne',
+    usernameLower: 'leaderone',
+    countryCode: 'PK',
+    countryName: 'Pakistan',
+    gdp: 10_000,
+    cash: 2_500,
+    gems: 5,
+    level: 4,
+    rank: 1,
+    lastSeen: now - 5_000,
+    createdAt: now - 50_000,
+    stats: sanitizeStats(undefined, { buildings: 3 }),
+  };
+
+  const validStorageUrl =
+    'https://firebasestorage.googleapis.com/v0/b/pakora-tab.firebasestorage.app/o/avatars%2FgoogleUserUid_1%2Favatar_1.webp?alt=media&token=abc-123';
+
+  // Google account avatar-only update & removal pass
+  assert.equal(
+    evalPlayerUpdate(
+      { auth: { uid: uidGoogle, emailVerified: true }, time: now },
+      uidGoogle,
+      { ...baseProfile, avatarUrl: validStorageUrl, lastSeen: now },
+      baseProfile,
+    ),
+    true,
+  );
+  assert.equal(
+    evalPlayerUpdate(
+      { auth: { uid: uidGoogle, emailVerified: true }, time: now },
+      uidGoogle,
+      { ...baseProfile, avatarUrl: '', lastSeen: now },
+      { ...baseProfile, avatarUrl: validStorageUrl },
+    ),
+    true,
+  );
+
+  // Unverified email/password account avatar-only update & removal pass
+  assert.equal(
+    evalPlayerUpdate(
+      { auth: { uid: uidEmail, emailVerified: false }, time: now },
+      uidEmail,
+      { ...baseProfile, avatarUrl: validStorageUrl, lastSeen: now },
+      baseProfile,
+    ),
+    true,
+  );
+
+  // Base64 placeholders, /api/ fallbacks, insecure http://, and >1024-char URLs are rejected
+  assert.doesNotMatch(rules, /data:image\//);
+  for (const badUrl of [
+    'data:image/webp;base64,AAAA',
+    '/api/profile/avatar/user1',
+    'http://example.com/a.png',
+    'https://firebasestorage.googleapis.com/bad url with spaces',
+    `https://firebasestorage.googleapis.com/${'x'.repeat(1020)}`,
+  ]) {
+    assert.equal(
+      evalPlayerUpdate(
+        { auth: { uid: uidEmail, emailVerified: false }, time: now },
+        uidEmail,
+        { ...baseProfile, avatarUrl: badUrl, lastSeen: now },
+        baseProfile,
+      ),
+      false,
+    );
+  }
+
+  // Cross-user avatar hijack and unrelated field tampering blocked
+  assert.equal(
+    evalPlayerUpdate(
+      { auth: { uid: uidGoogle, emailVerified: true }, time: now },
+      uidEmail,
+      { ...baseProfile, avatarUrl: validStorageUrl, lastSeen: now },
+      baseProfile,
+    ),
+    false,
+  );
+  assert.equal(
+    evalPlayerUpdate(
+      { auth: { uid: uidEmail, emailVerified: false }, time: now },
+      uidEmail,
+      { ...baseProfile, avatarUrl: validStorageUrl, username: 'Hijacked', lastSeen: now },
+      baseProfile,
+    ),
+    false,
+  );
+});
+
 
 
 

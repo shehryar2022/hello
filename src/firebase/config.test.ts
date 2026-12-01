@@ -9,7 +9,10 @@ import {
   FIREBASE_CONFIG,
   firebaseApp,
   FIRESTORE_DATABASE_ID,
+  formatFirebaseError,
   isFirebaseConfigured,
+  isStorageConfigured,
+  storage,
 } from './config';
 import {
   filterAndSortLeaderboard,
@@ -173,4 +176,32 @@ test('Online/offline player detection, leaderboard filtering, and heartbeat sche
   assert.equal(shouldRefreshPresenceQuery(0, -400_000, false), true);
   assert.equal(shouldRefreshPresenceQuery(0, 500, false), false);
   assert.equal(shouldRefreshPresenceQuery(500, 60_000, true), true);
+});
+
+test('Firebase Storage targets pakora-tab.firebasestorage.app with firebase.json/.firebaserc wiring and readable errors', () => {
+  assert.equal(isStorageConfigured, true);
+  assert.equal(FIREBASE_CONFIG.storageBucket, 'pakora-tab.firebasestorage.app');
+  assert.ok(storage !== null);
+  assert.equal(storage.app, firebaseApp);
+  assert.equal(storage.app.options.storageBucket, 'pakora-tab.firebasestorage.app');
+
+  const firebaseJson = JSON.parse(
+    fs.readFileSync(path.resolve(process.cwd(), 'firebase.json'), 'utf8'),
+  ) as {
+    firestore?: { rules?: string; indexes?: string };
+    storage?: { rules?: string };
+  };
+  assert.equal(firebaseJson.firestore?.rules, 'firestore.rules');
+  assert.equal(firebaseJson.firestore?.indexes, 'firestore.indexes.json');
+  assert.equal(firebaseJson.storage?.rules, 'storage.rules');
+
+  const firebaserc = JSON.parse(
+    fs.readFileSync(path.resolve(process.cwd(), '.firebaserc'), 'utf8'),
+  ) as { projects?: { default?: string } };
+  assert.equal(firebaserc.projects?.default, 'pakora-tab');
+
+  assert.match(formatFirebaseError({ code: 'storage/bucket-not-found' }), /pakora-tab\.firebasestorage\.app/);
+  assert.match(formatFirebaseError({ code: 'storage/unauthorized' }), /storage\.rules/i);
+  assert.match(formatFirebaseError({ code: 'storage/stall-timeout' }), /timed out/i);
+  assert.match(formatFirebaseError({ code: 'storage/canceled' }), /cancelled/i);
 });

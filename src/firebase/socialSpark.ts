@@ -57,7 +57,7 @@ function exactRuleSenderName(raw: unknown): string {
 function sanitizeAvatarForRule(raw: unknown): string {
   if (typeof raw !== 'string') return '';
   const trimmed = raw.trim();
-  if (!trimmed) return '';
+  if (!trimmed || !trimmed.startsWith('https://') || trimmed.length > 1024) return '';
   return isAcceptableAvatarUrl(trimmed) ? trimmed : '';
 }
 

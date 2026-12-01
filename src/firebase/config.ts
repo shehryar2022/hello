@@ -77,10 +77,15 @@ if (hasRequiredFirebaseConfig) {
     initializedApp = getApps().length > 0 ? getApp() : initializeApp(FIREBASE_CONFIG);
     initializedAuth = getAuth(initializedApp);
     initializedDb = getFirestore(initializedApp);
-    if (FIREBASE_CONFIG.storageBucket) {
-      initializedStorage = getStorage(initializedApp);
-      initializedStorage.maxUploadRetryTime = 20_000;
-      initializedStorage.maxOperationRetryTime = 15_000;
+    const normalizedBucketUrl = FIREBASE_CONFIG.storageBucket
+      ? FIREBASE_CONFIG.storageBucket.startsWith('gs://')
+        ? FIREBASE_CONFIG.storageBucket
+        : `gs://${FIREBASE_CONFIG.storageBucket}`
+      : '';
+    if (normalizedBucketUrl) {
+      initializedStorage = getStorage(initializedApp, normalizedBucketUrl);
+      initializedStorage.maxUploadRetryTime = 8_000;
+      initializedStorage.maxOperationRetryTime = 8_000;
     }
   } catch (err) {
     console.error('Firebase initialization failed:', err);
@@ -96,6 +101,9 @@ export const auth = initializedAuth as Auth;
 export const db = initializedDb as Firestore;
 export const storage = initializedStorage as FirebaseStorage;
 export const isFirebaseConfigured = Boolean(initializedApp && initializedAuth && initializedDb);
+export const isStorageConfigured = Boolean(
+  initializedApp && initializedAuth && initializedStorage && FIREBASE_CONFIG.storageBucket,
+);
 
 export enum OperationType {
   CREATE = 'create',
@@ -205,6 +213,25 @@ export function formatFirebaseError(err: unknown): string {
   }
   if (/auth\/too-many-requests/i.test(combined)) {
     return 'Too many attempts — please wait a moment and try again.';
+  }
+  if (/storage\/canceled/i.test(combined)) {
+    return 'Photo upload cancelled.';
+  }
+  if (/storage\/unconfigured|storage\/bucket-not-found|storage\/project-not-found/i.test(combined)) {
+    const bucket = FIREBASE_CONFIG.storageBucket || `${FIREBASE_CONFIG.projectId}.firebasestorage.app`;
+    return `Firebase Storage bucket (${bucket}) is not enabled or unreachable in Firebase Console.`;
+  }
+  if (/storage\/unauthorized|storage\/unauthenticated/i.test(combined)) {
+    return 'Photo upload permission denied — sign in again or publish the updated storage.rules in Firebase Console.';
+  }
+  if (/storage\/quota-exceeded/i.test(combined)) {
+    return 'Firebase Storage quota exceeded for this project.';
+  }
+  if (/storage\/(upload-timeout|stall-timeout|url-timeout|retry-limit-exceeded)/i.test(combined)) {
+    return 'Photo upload timed out — check your internet connection and tap Retry Upload.';
+  }
+  if (/storage\/invalid-url|storage\/unknown/i.test(combined) && raw) {
+    return raw;
   }
   if (/unavailable|network|offline/i.test(code + raw)) {
     return '📡 Network problem — check your connection.';

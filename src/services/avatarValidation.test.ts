@@ -24,8 +24,11 @@ import {
 } from './avatarService';
 import {
   extractOwnedAvatarStoragePath,
+  isRetryableStorageUploadError,
   isStorageTransportFallbackError,
+  isTerminalStorageUploadError,
   isUserCancelledStorageError,
+  uploadAvatarBlobToFirebaseStorage,
 } from '../firebase/avatarStorage';
 
 test('validateAvatarFile accepts valid JPEG, PNG, and WEBP under 5 MB', () => {
@@ -154,16 +157,91 @@ test('savePlayerAvatar caches tokenized Firebase Storage URLs without hitting /a
   }
 });
 
-test('Storage cancel & transport fallback classification behave safely for 8% stall recovery', () => {
+test('Storage cancel, retryable, and terminal error classification prohibit silent fallback', () => {
   assert.equal(isUserCancelledStorageError({ code: 'storage/canceled' }), true);
   assert.equal(isUserCancelledStorageError({ code: 'storage/retry-limit-exceeded' }, true), true);
   assert.equal(isUserCancelledStorageError({ code: 'storage/stall-timeout' }, false), false);
 
-  assert.equal(isStorageTransportFallbackError({ code: 'storage/canceled' }), false);
-  assert.equal(isStorageTransportFallbackError({ code: 'storage/stall-timeout', fallbackRecommended: true }), true);
-  assert.equal(isStorageTransportFallbackError({ code: 'storage/unauthorized' }), true);
-  assert.equal(isStorageTransportFallbackError(new Error('Unsupported avatar image format.')), false);
-  assert.equal(isStorageTransportFallbackError(new Error('Authentication session mismatch while uploading profile photo.')), false);
+  // No silent base64 fallback for any error
+  assert.equal(isStorageTransportFallbackError(), false);
+
+  // Transient errors retry; terminal config/auth/rules errors fail fast
+  assert.equal(isRetryableStorageUploadError({ code: 'storage/stall-timeout' }), true);
+  assert.equal(isRetryableStorageUploadError({ code: 'storage/retry-limit-exceeded' }), true);
+  assert.equal(isRetryableStorageUploadError({ code: 'storage/bucket-not-found' }), false);
+  assert.equal(isRetryableStorageUploadError({ code: 'storage/unauthorized' }), false);
+  assert.equal(isTerminalStorageUploadError({ code: 'storage/bucket-not-found' }), true);
+  assert.equal(isTerminalStorageUploadError({ code: 'storage/unauthorized' }), true);
+  assert.equal(isTerminalStorageUploadError(new Error('Unsupported avatar image format.')), true);
+  assert.equal(isTerminalStorageUploadError(new Error('Authentication session mismatch while uploading profile photo.')), true);
+});
+
+test('uploadAvatarBlobToFirebaseStorage retries transient failures and fails fast on terminal Storage errors', async () => {
+  const blob = new Blob([new Uint8Array([1, 2, 3, 4])], { type: 'image/webp' });
+  let transientCalls = 0;
+  const attempts: number[] = [];
+  const res = await uploadAvatarBlobToFirebaseStorage({
+    uid: 'userUpload1',
+    blob,
+    contentType: 'image/webp',
+    ext: 'webp',
+    maxRetries: 2,
+    retryDelayMs: 1,
+    onAttempt: (a) => attempts.push(a),
+    uploadAttemptFn: async ({ onProgress }) => {
+      transientCalls += 1;
+      onProgress?.(0);
+      if (transientCalls < 3) {
+        throw Object.assign(new Error('Network glitch'), { code: 'storage/retry-limit-exceeded' });
+      }
+      onProgress?.(100);
+      return {
+        downloadUrl: 'https://firebasestorage.googleapis.com/v0/b/pakora-tab.firebasestorage.app/o/avatars%2FuserUpload1%2Fav.webp?alt=media&token=ok',
+        objectPath: 'avatars/userUpload1/av.webp',
+      };
+    },
+  });
+  assert.equal(transientCalls, 3);
+  assert.deepEqual(attempts, [1, 2, 3]);
+  assert.match(res.downloadUrl, /^https:\/\/firebasestorage\.googleapis\.com\//);
+
+  // Terminal error (bucket-not-found / unauthorized) does NOT retry
+  let terminalCalls = 0;
+  await assert.rejects(
+    () =>
+      uploadAvatarBlobToFirebaseStorage({
+        uid: 'userUpload1',
+        blob,
+        contentType: 'image/webp',
+        ext: 'webp',
+        maxRetries: 2,
+        retryDelayMs: 1,
+        uploadAttemptFn: async () => {
+          terminalCalls += 1;
+          throw Object.assign(new Error('Bucket not found'), { code: 'storage/bucket-not-found' });
+        },
+      }),
+    /Bucket not found/,
+  );
+  assert.equal(terminalCalls, 1);
+});
+
+test('authoritative loadPlayerAvatar updates replace older live avatars immediately for cross-account sync', async () => {
+  const urlV1 =
+    'https://firebasestorage.googleapis.com/v0/b/pakora-tab.firebasestorage.app/o/avatars%2FpeerSync%2Fv1.webp?alt=media&token=1';
+  const urlV2 =
+    'https://firebasestorage.googleapis.com/v0/b/pakora-tab.firebasestorage.app/o/avatars%2FpeerSync%2Fv2.webp?alt=media&token=2';
+
+  assert.equal(await loadPlayerAvatar('peerSync', urlV1, { authoritative: true }), urlV1);
+  assert.equal(getCachedPlayerAvatar('peerSync'), urlV1);
+
+  // Updated live profile URL must override previous live cache immediately
+  assert.equal(await loadPlayerAvatar('peerSync', urlV2, { authoritative: true }), urlV2);
+  assert.equal(getCachedPlayerAvatar('peerSync'), urlV2);
+
+  // Clearing live profile URL clears cache immediately
+  assert.equal(await loadPlayerAvatar('peerSync', '', { authoritative: true }), null);
+  assert.equal(getCachedPlayerAvatar('peerSync'), null);
 });
 
 test('loadPlayerAvatar upgrades non-live hint cache entries from cloud bridge', async () => {

@@ -134,6 +134,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = memo(({
               frameId={frameId}
               animEnabled={animationsEnabled}
               avatarUrlOverride={resolvedProfileAvatar}
+              isAuthoritativeUrl
             />
             {isMe && onOpenAvatarEditor && (
               <button
@@ -389,7 +390,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = memo(({
                   uid={uid}
                   username={username}
                   countryCode={countryCode}
-                  avatarUrl={avatarUrl || undefined}
+                  avatarUrl={avatarUrl === '' ? '' : avatarUrl || undefined}
+                  isAuthoritativeUrl
                   size={56}
                   frameId={state.cosEq?.frame}
                   animEnabled={Boolean(state.set.anim)}
@@ -667,6 +669,9 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = memo(({
                             ? liveAvatarByUid[n.from]
                             : n.fromAvatarUrl
                         }
+                        isAuthoritativeUrl={Boolean(
+                          liveAvatarByUid && Object.prototype.hasOwnProperty.call(liveAvatarByUid, n.from),
+                        )}
                         size="sm"
                         showCountryBadge={false}
                       />

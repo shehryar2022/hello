@@ -160,6 +160,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = memo(({
               username={displayName}
               countryCode={countryCode}
               avatarUrl={ownAvatarUrl || (pubProfile?.avatarUrl === '' ? '' : pubProfile?.avatarUrl)}
+              isAuthoritativeUrl
               size={54}
               frameId={state.cosEq?.frame}
               animEnabled={Boolean(state.set.anim)}
@@ -478,6 +479,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = memo(({
                     username={second.username}
                     countryCode={second.countryCode}
                     avatarUrl={second.avatarUrl}
+                    isAuthoritativeUrl
                     size={42}
                     frameId={second.cosFrame}
                     animEnabled={Boolean(state.set.anim)}
@@ -500,6 +502,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = memo(({
                     username={first.username}
                     countryCode={first.countryCode}
                     avatarUrl={first.avatarUrl}
+                    isAuthoritativeUrl
                     size={50}
                     frameId={first.cosFrame}
                     animEnabled={Boolean(state.set.anim)}
@@ -522,6 +525,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = memo(({
                     username={third.username}
                     countryCode={third.countryCode}
                     avatarUrl={third.avatarUrl}
+                    isAuthoritativeUrl
                     size={40}
                     frameId={third.cosFrame}
                     animEnabled={Boolean(state.set.anim)}

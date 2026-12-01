@@ -242,6 +242,7 @@ export const GiftTableModal: React.FC<GiftTableModalProps> = ({
             countryCode={peerCc}
             size={44}
             avatarUrlOverride={peerAvatarUrl !== undefined ? peerAvatarUrl : (mode === 'compose' ? target?.avatarUrl : undefined)}
+            isAuthoritativeUrl={peerAvatarUrl !== undefined || mode === 'compose'}
           />
           <div className="tr-info">
             <div className="tr-label">{mode === 'compose' ? 'Recipient' : trade?.from === uid ? 'To' : 'From'}</div>
@@ -257,6 +258,7 @@ export const GiftTableModal: React.FC<GiftTableModalProps> = ({
               username={myName || 'You'}
               countryCode={myCountryCode}
               avatarUrl={myAvatarUrl === null ? undefined : myAvatarUrl}
+              isAuthoritativeUrl
               size={38}
               frameId={state.cosEq?.frame}
               animEnabled={Boolean(state.set.anim)}

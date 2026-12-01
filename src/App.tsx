@@ -52,6 +52,8 @@ import {
 } from './game/changelog';
 import {
   emitAvatarChange,
+  getCachedPlayerAvatar,
+  getCachedPlayerAvatarSource,
   invalidatePlayerAvatar,
   loadPlayerAvatar,
   normalizeUidKey,
@@ -59,7 +61,6 @@ import {
   removePlayerAvatar,
   savePlayerAvatar,
   subscribeAvatarUpdates,
-  validateAvatarDataUrl,
 } from './services/avatarService';
 
 const GiftTableModal = lazy(() =>
@@ -143,7 +144,6 @@ import {
 } from './firebase/api';
 import {
   deleteOwnedStorageAvatarByUrl,
-  isStorageTransportFallbackError,
   isUserCancelledStorageError,
   uploadAvatarBlobToFirebaseStorage,
 } from './firebase/avatarStorage';
@@ -2472,6 +2472,15 @@ export default function App() {
           const data = d.data({ serverTimestamps: 'estimate' }) as Omit<PlayerProfile, 'id'>;
           return { ...data, id: d.id, seen: timestampToMs(data.lastSeen) };
         });
+        for (const p of rawRows) {
+          if (p.id === uid) continue;
+          const nextUrl = typeof p.avatarUrl === 'string' ? p.avatarUrl.trim() : '';
+          const cachedUrl = getCachedPlayerAvatar(p.id) ?? '';
+          const cachedSource = getCachedPlayerAvatarSource(p.id);
+          if (cachedSource !== 'live' || cachedUrl !== nextUrl) {
+            void loadPlayerAvatar(p.id, nextUrl, { authoritative: true });
+          }
+        }
         setLeaderboard((prev) => {
           const nextList = mergeLeaderboardProfiles(prev, rawRows, uid, nowEst, {
             fromCache: snap.metadata.fromCache,
@@ -6293,6 +6302,7 @@ export default function App() {
         payload?: CroppedAvatarPayload;
         onProgress?: (pct: number) => void;
         onStageChange?: (stage: 'uploading' | 'saving') => void;
+        onAttempt?: (attempt: number, maxAttempts: number) => void;
         signal?: AbortSignal;
       },
     ): Promise<{ ok: boolean; error?: string; cancelled?: boolean }> => {
@@ -6302,19 +6312,33 @@ export default function App() {
       avatarSaveInFlightRef.current = true;
       try {
         const curUid = uidRef.current;
-        const idToken = userRef.current ? await userRef.current.getIdToken().catch(() => null) : null;
         const prevAvatarUrl = ownAvatarUrl || pubProfileRef.current?.avatarUrl || '';
         const payload = options?.payload || null;
         const onProgress = options?.onProgress;
         const onStageChange = options?.onStageChange;
+        const onAttempt = options?.onAttempt;
         const signal = options?.signal;
 
-        let nextAvatarUrl = dataUrl;
-        const canUseStorage = Boolean(curUid && db && storage && payload && !curUid.startsWith('offline'));
-        let uploadedWithStorage = false;
+        if (curUid && !curUid.startsWith('offline')) {
+          if (!db || !storage || !FIREBASE_CONFIG.storageBucket) {
+            const msg = 'Firebase Storage is not configured for this project.';
+            recordAppError({
+              source: 'sync',
+              code: 'storage/unconfigured',
+              path: `avatars/${curUid}`,
+              message: msg,
+            });
+            addToast(msg);
+            return { ok: false, error: msg };
+          }
+          if (!payload) {
+            const msg = 'Unable to prepare cropped image blob for upload.';
+            addToast(msg);
+            return { ok: false, error: msg };
+          }
 
-        if (canUseStorage && curUid && payload) {
           onStageChange?.('uploading');
+          let uploadedUrl = '';
           try {
             const uploaded = await uploadAvatarBlobToFirebaseStorage({
               uid: curUid,
@@ -6322,68 +6346,64 @@ export default function App() {
               contentType: payload.contentType,
               ext: payload.ext,
               onProgress,
+              onAttempt,
               signal,
             });
-            nextAvatarUrl = uploaded.downloadUrl;
-            uploadedWithStorage = true;
+            uploadedUrl = uploaded.downloadUrl;
           } catch (err) {
             const cancelled = isUserCancelledStorageError(err, Boolean(signal?.aborted));
             if (cancelled) {
               return { ok: false, cancelled: true };
             }
-            const dataCheck = validateAvatarDataUrl(dataUrl);
-            if (isStorageTransportFallbackError(err, Boolean(signal?.aborted)) && dataCheck.ok) {
-              // Deterministic compressed dataUrl fallback prevents 8% Storage CORS/network hangs from blocking saves
-              nextAvatarUrl = dataUrl;
-              uploadedWithStorage = false;
-              onProgress?.(100);
-            } else {
-              const msg = formatFirebaseError(err) || 'Could not upload profile photo to cloud storage.';
-              addToast(msg);
-              return { ok: false, error: msg };
-            }
+            const msg = formatFirebaseError(err) || 'Could not upload profile photo to Firebase Storage.';
+            recordAppError({
+              source: 'sync',
+              code: extractErrorCode(err) || undefined,
+              path: `avatars/${curUid}`,
+              message: msg,
+              details: extractErrorMessage(err),
+            });
+            addToast(msg);
+            return { ok: false, error: msg };
           }
-        }
 
-        onStageChange?.('saving');
-
-        if (curUid && db && !curUid.startsWith('offline')) {
+          onStageChange?.('saving');
           try {
-            await syncOwnAvatarToProfile(curUid, nextAvatarUrl);
-            if (uploadedWithStorage && prevAvatarUrl && prevAvatarUrl !== nextAvatarUrl) {
-              void deleteOwnedStorageAvatarByUrl(curUid, prevAvatarUrl);
-            } else if (!uploadedWithStorage && prevAvatarUrl && prevAvatarUrl !== nextAvatarUrl) {
+            await syncOwnAvatarToProfile(curUid, uploadedUrl);
+            if (prevAvatarUrl && prevAvatarUrl !== uploadedUrl) {
               void deleteOwnedStorageAvatarByUrl(curUid, prevAvatarUrl);
             }
-            // Cache locally for fast offline/cold renders & emit live update everywhere
-            void savePlayerAvatar(curUid, nextAvatarUrl, idToken);
-            emitAvatarChange(curUid, nextAvatarUrl);
-            setPubProfile((prev) => (prev ? { ...prev, avatarUrl: nextAvatarUrl } : prev));
+            void savePlayerAvatar(curUid, uploadedUrl);
+            emitAvatarChange(curUid, uploadedUrl);
+            setPubProfile((prev) => (prev ? { ...prev, avatarUrl: uploadedUrl } : prev));
             setLeaderboard((prev) =>
-              prev.map((p) => (p.id === curUid ? { ...p, avatarUrl: nextAvatarUrl } : p)),
+              prev.map((p) => (p.id === curUid ? { ...p, avatarUrl: uploadedUrl } : p)),
             );
             setPeerProfiles((prev) =>
-              prev[curUid] ? { ...prev, [curUid]: { ...prev[curUid], avatarUrl: nextAvatarUrl } } : prev,
+              prev[curUid] ? { ...prev, [curUid]: { ...prev[curUid], avatarUrl: uploadedUrl } } : prev,
             );
+            setOwnAvatarUrl(uploadedUrl);
+            addToast('Profile photo updated!');
+            return { ok: true };
           } catch (err) {
-            if (uploadedWithStorage && curUid && nextAvatarUrl && nextAvatarUrl !== prevAvatarUrl) {
-              void deleteOwnedStorageAvatarByUrl(curUid, nextAvatarUrl);
+            if (uploadedUrl && uploadedUrl !== prevAvatarUrl) {
+              void deleteOwnedStorageAvatarByUrl(curUid, uploadedUrl);
             }
             recordFirestoreError(err, OperationType.UPDATE, `players/${curUid}`);
             const msg = formatFirebaseError(err);
             addToast(msg);
             return { ok: false, error: msg };
           }
-        } else {
-          const localRes = await savePlayerAvatar(curUid, nextAvatarUrl, idToken);
-          if (!localRes.ok) {
-            const msg = localRes.reason || 'Could not update profile photo.';
-            addToast(msg);
-            return { ok: false, error: msg };
-          }
         }
 
-        setOwnAvatarUrl(nextAvatarUrl);
+        onStageChange?.('saving');
+        const localRes = await savePlayerAvatar(null, dataUrl);
+        if (!localRes.ok) {
+          const msg = localRes.reason || 'Could not update profile photo.';
+          addToast(msg);
+          return { ok: false, error: msg };
+        }
+        setOwnAvatarUrl(dataUrl);
         addToast('Profile photo updated!');
         return { ok: true };
       } finally {
@@ -7739,7 +7759,7 @@ export default function App() {
         uid={uid}
         ownCosmetics={equippedCosmetics}
         ownEqStk={state.eqStk || ''}
-        ownAvatarUrl={ownAvatarUrl || pubProfile?.avatarUrl || null}
+        ownAvatarUrl={ownAvatarUrl || (pubProfile?.avatarUrl === '' ? '' : pubProfile?.avatarUrl) || null}
         animationsEnabled={Boolean(state.set.anim)}
         isFriend={Boolean(profileView && friendships.some((f) => f.friendUid === profileView.id))}
         isBlocked={Boolean(profileView && blockedUids.includes(profileView.id))}
@@ -7764,7 +7784,7 @@ export default function App() {
         email={user?.email || null}
         username={pubProfile?.username || state.country?.[1] || 'National Leader'}
         countryCode={state.country?.[0] || 'PK'}
-        avatarUrl={ownAvatarUrl || pubProfile?.avatarUrl || null}
+        avatarUrl={ownAvatarUrl || (pubProfile?.avatarUrl === '' ? '' : pubProfile?.avatarUrl) || null}
         viewedChangelogVersion={state.viewedChangelogVersion}
         errorCount={appErrors.length}
         onToggleSetting={handleToggleSetting}
