@@ -7574,6 +7574,7 @@ body.ui-fx-low .cos-nova-beams {
   display: block;
   pointer-events: none;
   user-select: none;
+  image-orientation: none;
 }
 .avatar-crop-current {
   position: absolute;

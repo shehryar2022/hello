@@ -5,13 +5,18 @@ import {
   computeAvatarStageSize,
   computeUploadProgressPct,
   emitAvatarChange,
+  type ExifOrientation,
   getCachedPlayerAvatar,
+  getExifOrientationTransformMatrix,
+  getNormalizedDimensions,
   invalidatePlayerAvatar,
   isAcceptableAvatarUrl,
   loadPlayerAvatar,
   MAX_AVATAR_DATA_URL_LENGTH,
   MAX_AVATAR_FILE_BYTES,
+  neutralizeExifOrientationInBytes,
   normalizeUidKey,
+  parseExifOrientationFromBytes,
   registerAvatarCloudBridge,
   savePlayerAvatar,
   validateAvatarDataUrl,
@@ -196,5 +201,161 @@ test('loadPlayerAvatar upgrades non-live hint cache entries from cloud bridge', 
 
   registerAvatarCloudBridge({ fetchCloudAvatarUrl: undefined });
 });
+
+function buildTiffHeaderWithOrientation(orientation: ExifOrientation, littleEndian: boolean): Uint8Array {
+  // 8-byte TIFF header + 2-byte IFD count (1) + 12-byte IFD entry + 4-byte next IFD (0) = 26 bytes
+  const buf = new Uint8Array(26);
+  const view = new DataView(buf.buffer);
+  buf[0] = littleEndian ? 0x49 : 0x4d;
+  buf[1] = littleEndian ? 0x49 : 0x4d;
+  view.setUint16(2, 0x002a, littleEndian);
+  view.setUint32(4, 8, littleEndian);
+  view.setUint16(8, 1, littleEndian);
+  view.setUint16(10, 0x0112, littleEndian); // Orientation tag
+  view.setUint16(12, 3, littleEndian); // SHORT
+  view.setUint32(14, 1, littleEndian); // count = 1
+  view.setUint16(18, orientation, littleEndian);
+  view.setUint32(22, 0, littleEndian);
+  return buf;
+}
+
+function buildJpegWithExif(orientation: ExifOrientation, littleEndian = true): Uint8Array {
+  const tiff = buildTiffHeaderWithOrientation(orientation, littleEndian);
+  const segLen = 2 + 6 + tiff.length;
+  const out = new Uint8Array(2 + 2 + segLen + 2);
+  out[0] = 0xff;
+  out[1] = 0xd8; // SOI
+  out[2] = 0xff;
+  out[3] = 0xe1; // APP1
+  out[4] = (segLen >> 8) & 0xff;
+  out[5] = segLen & 0xff;
+  out.set([0x45, 0x78, 0x69, 0x66, 0x00, 0x00], 6); // "Exif\0\0"
+  out.set(tiff, 12);
+  out[out.length - 2] = 0xff;
+  out[out.length - 1] = 0xd9; // EOI
+  return out;
+}
+
+function buildWebpWithExif(orientation: ExifOrientation, includeExifPrefix = false): Uint8Array {
+  const tiff = buildTiffHeaderWithOrientation(orientation, true);
+  const payload = includeExifPrefix
+    ? new Uint8Array([0x45, 0x78, 0x69, 0x66, 0x00, 0x00, ...tiff])
+    : tiff;
+  const paddedLen = payload.length + (payload.length & 1);
+  const out = new Uint8Array(12 + 8 + paddedLen);
+  const view = new DataView(out.buffer);
+  out.set([0x52, 0x49, 0x46, 0x46], 0); // RIFF
+  view.setUint32(4, out.length - 8, true);
+  out.set([0x57, 0x45, 0x42, 0x50], 8); // WEBP
+  out.set([0x45, 0x58, 0x49, 0x46], 12); // EXIF
+  view.setUint32(16, payload.length, true);
+  out.set(payload, 20);
+  return out;
+}
+
+function buildPngWithExif(orientation: ExifOrientation): Uint8Array {
+  const sig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  const makeChunk = (type: string, data: Uint8Array): Uint8Array => {
+    const chunk = new Uint8Array(12 + data.length);
+    const view = new DataView(chunk.buffer);
+    view.setUint32(0, data.length, false);
+    for (let i = 0; i < 4; i += 1) chunk[4 + i] = type.charCodeAt(i);
+    chunk.set(data, 8);
+    // dummy 4-byte CRC
+    return chunk;
+  };
+  const ihdr = makeChunk('IHDR', new Uint8Array(13));
+  const exif = makeChunk('eXIf', buildTiffHeaderWithOrientation(orientation, false));
+  const iend = makeChunk('IEND', new Uint8Array(0));
+  return new Uint8Array([...sig, ...ihdr, ...exif, ...iend]);
+}
+
+test('parseExifOrientationFromBytes reads orientations 1..8 from JPEG (II & MM), WEBP, and PNG', () => {
+  const orientations: ExifOrientation[] = [1, 2, 3, 4, 5, 6, 7, 8];
+  for (const o of orientations) {
+    assert.equal(parseExifOrientationFromBytes(buildJpegWithExif(o, true)), o);
+    assert.equal(parseExifOrientationFromBytes(buildJpegWithExif(o, false)), o);
+    assert.equal(parseExifOrientationFromBytes(buildWebpWithExif(o, false)), o);
+    assert.equal(parseExifOrientationFromBytes(buildWebpWithExif(o, true)), o);
+    assert.equal(parseExifOrientationFromBytes(buildPngWithExif(o)), o);
+  }
+  assert.equal(parseExifOrientationFromBytes(new Uint8Array([0xff, 0xd8, 0xff, 0xd9])), 1);
+  assert.equal(parseExifOrientationFromBytes(new Uint8Array([])), 1);
+});
+
+test('neutralizeExifOrientationInBytes resets orientation to 1 across JPEG, WEBP, and PNG', () => {
+  for (const o of [3, 6, 8] as const) {
+    const jpgRes = neutralizeExifOrientationInBytes(buildJpegWithExif(o, true));
+    assert.equal(jpgRes.orientation, o);
+    assert.equal(jpgRes.neutralized, true);
+    assert.equal(parseExifOrientationFromBytes(jpgRes.cleanBytes), 1);
+
+    const jpgMmRes = neutralizeExifOrientationInBytes(buildJpegWithExif(o, false));
+    assert.equal(jpgMmRes.orientation, o);
+    assert.equal(jpgMmRes.neutralized, true);
+    assert.equal(parseExifOrientationFromBytes(jpgMmRes.cleanBytes), 1);
+
+    const webpRes = neutralizeExifOrientationInBytes(buildWebpWithExif(o, true));
+    assert.equal(webpRes.orientation, o);
+    assert.equal(webpRes.neutralized, true);
+    assert.equal(parseExifOrientationFromBytes(webpRes.cleanBytes), 1);
+
+    const pngRes = neutralizeExifOrientationInBytes(buildPngWithExif(o));
+    assert.equal(pngRes.orientation, o);
+    assert.equal(pngRes.neutralized, true);
+    assert.equal(parseExifOrientationFromBytes(pngRes.cleanBytes), 1);
+  }
+
+  const uprightJpg = neutralizeExifOrientationInBytes(buildJpegWithExif(1, true));
+  assert.equal(uprightJpg.orientation, 1);
+  assert.equal(uprightJpg.neutralized, false);
+});
+
+test('getNormalizedDimensions swaps dimensions for orientations 5..8 without stretching', () => {
+  assert.deepEqual(getNormalizedDimensions(800, 400, 1), { width: 800, height: 400, scale: 1 });
+  assert.deepEqual(getNormalizedDimensions(800, 400, 3), { width: 800, height: 400, scale: 1 });
+  assert.deepEqual(getNormalizedDimensions(800, 400, 6), { width: 400, height: 800, scale: 1 });
+  assert.deepEqual(getNormalizedDimensions(800, 400, 8), { width: 400, height: 800, scale: 1 });
+
+  const scaled = getNormalizedDimensions(3200, 1600, 6, 1600);
+  assert.deepEqual(scaled, { width: 800, height: 1600, scale: 0.5 });
+});
+
+test('getExifOrientationTransformMatrix maps corner pixels upright for orientations 1, 3, 6, and 8', () => {
+  const apply = (m: [number, number, number, number, number, number], x: number, y: number) => ({
+    x: m[0] * x + m[2] * y + m[4],
+    y: m[1] * x + m[3] * y + m[5],
+  });
+
+  // 80w x 40h sensor image: top-left (0,0) in oriented space depends on EXIF
+  // Orientation 1: identity -> (0,0) stays (0,0), (80,40) stays (80,40)
+  const m1 = getExifOrientationTransformMatrix(1, 80, 40, 1);
+  assert.deepEqual(apply(m1, 0, 0), { x: 0, y: 0 });
+  assert.deepEqual(apply(m1, 80, 40), { x: 80, y: 40 });
+
+  // Orientation 3: 180 deg -> (80,40) moves to (0,0), (0,0) moves to (80,40)
+  const m3 = getExifOrientationTransformMatrix(3, 80, 40, 1);
+  assert.deepEqual(apply(m3, 80, 40), { x: 0, y: 0 });
+  assert.deepEqual(apply(m3, 0, 0), { x: 80, y: 40 });
+
+  // Orientation 6: 90 deg CW into 40w x 80h -> raw (0,40) moves to (0,0), raw (80,0) moves to (40,80)
+  const m6 = getExifOrientationTransformMatrix(6, 80, 40, 1);
+  assert.deepEqual(apply(m6, 0, 40), { x: 0, y: 0 });
+  assert.deepEqual(apply(m6, 0, 0), { x: 40, y: 0 });
+  assert.deepEqual(apply(m6, 80, 0), { x: 40, y: 80 });
+
+  // Orientation 8: 90 deg CCW into 40w x 80h -> raw (80,0) moves to (0,0), raw (0,40) moves to (40,80)
+  const m8 = getExifOrientationTransformMatrix(8, 80, 40, 1);
+  assert.deepEqual(apply(m8, 80, 0), { x: 0, y: 0 });
+  assert.deepEqual(apply(m8, 0, 0), { x: 0, y: 80 });
+  assert.deepEqual(apply(m8, 0, 40), { x: 40, y: 80 });
+});
+
+test('clampCropTransform enforces 0-degree rotation invariant', () => {
+  const normalized = clampCropTransform({ zoom: 1.25, offsetX: 0.1, offsetY: -0.1, rotation: 90 });
+  assert.equal(normalized.rotation, 0);
+  assert.equal(clampCropTransform({ zoom: 1.05, offsetX: 0, offsetY: 0 }).rotation, 0);
+});
+
 
 

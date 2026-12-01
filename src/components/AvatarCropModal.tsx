@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   clampCropTransform,
   computeAvatarStageSize,
+  normalizeAvatarFileToDataUrl,
   renderCroppedAvatarBlob,
   validateAvatarFile,
   type AvatarCropTransform,
@@ -50,9 +51,11 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
   const abortControllerRef = useRef<AbortController | null>(null);
   const closeTimerRef = useRef<number | null>(null);
 
+  const pickSeqRef = useRef(0);
+
   const [sourceUrl, setSourceUrl] = useState<string | null>(null);
   const [imgSize, setImgSize] = useState<{ w: number; h: number }>({ w: 1, h: 1 });
-  const [crop, setCrop] = useState<AvatarCropTransform>({ zoom: 1.05, offsetX: 0, offsetY: 0 });
+  const [crop, setCrop] = useState<AvatarCropTransform>({ zoom: 1.05, offsetX: 0, offsetY: 0, rotation: 0 });
   const [error, setError] = useState('');
   const [stage, setStage] = useState<AvatarUploadStage>('idle');
   const [uploadPct, setUploadPct] = useState<number | null>(null);
@@ -74,6 +77,7 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
 
   useEffect(() => {
     if (!open) {
+      pickSeqRef.current += 1;
       clearCloseTimer();
       abortControllerRef.current?.abort();
       abortControllerRef.current = null;
@@ -81,7 +85,7 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
       setSourceUrl(null);
       loadedImgRef.current = null;
       setImgSize({ w: 1, h: 1 });
-      setCrop({ zoom: 1.05, offsetX: 0, offsetY: 0 });
+      setCrop({ zoom: 1.05, offsetX: 0, offsetY: 0, rotation: 0 });
       setError('');
       setSuccessMsg('');
       setStage('idle');
@@ -100,7 +104,7 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
   useEffect(() => () => clearCloseTimer(), [clearCloseTimer]);
 
   const handleFilePicked = useCallback(
-    (file: File | undefined) => {
+    async (file: File | undefined) => {
       if (inFlightRef.current) return;
       clearCloseTimer();
       setError('');
@@ -114,31 +118,35 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
         return;
       }
       if (!file) return;
-      const reader = new FileReader();
-      reader.onload = () => {
-        const result = typeof reader.result === 'string' ? reader.result : '';
-        if (!result) {
-          setError('Unable to read image file.');
-          return;
-        }
+      const seq = ++pickSeqRef.current;
+
+      try {
+        const normalized = await normalizeAvatarFileToDataUrl(file);
+        if (seq !== pickSeqRef.current) return;
+
         const img = new Image();
         img.onload = () => {
+          if (seq !== pickSeqRef.current) return;
           loadedImgRef.current = img;
-          const naturalW = Math.max(1, img.naturalWidth || img.width || 1);
-          const naturalH = Math.max(1, img.naturalHeight || img.height || 1);
+          const naturalW = Math.max(1, img.naturalWidth || img.width || normalized.width || 1);
+          const naturalH = Math.max(1, img.naturalHeight || img.height || normalized.height || 1);
           setImgSize({ w: naturalW, h: naturalH });
-          setSourceUrl(result);
-          setCrop({ zoom: 1.05, offsetX: 0, offsetY: 0 });
+          setSourceUrl(normalized.dataUrl);
+          setCrop({ zoom: 1.05, offsetX: 0, offsetY: 0, rotation: 0 });
         };
         img.onerror = () => {
+          if (seq !== pickSeqRef.current) return;
           setError('Selected file could not be decoded as an image.');
         };
-        img.src = result;
-      };
-      reader.onerror = () => {
-        setError('Unable to read selected file.');
-      };
-      reader.readAsDataURL(file);
+        img.src = normalized.dataUrl;
+      } catch (err) {
+        if (seq !== pickSeqRef.current) return;
+        setError(
+          err instanceof Error && err.message
+            ? err.message
+            : 'Unable to process selected image file.',
+        );
+      }
     },
     [clearCloseTimer],
   );
@@ -353,11 +361,13 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
                 src={sourceUrl}
                 alt="Crop preview"
                 draggable={false}
+                data-testid="avatar-crop-img"
+                data-rotation={crop.rotation ?? 0}
                 className="avatar-crop-img"
                 style={{
                   width: renderW,
                   height: renderH,
-                  transform: `translate3d(calc(-50% + ${tx}px), calc(-50% + ${ty}px), 0)`,
+                  transform: `translate3d(calc(-50% + ${tx}px), calc(-50% + ${ty}px), 0) rotate(${crop.rotation ?? 0}deg)`,
                 }}
               />
             ) : currentAvatarUrl ? (
@@ -380,7 +390,7 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
             className="sr-only"
             onChange={(e) => {
               const f = e.target.files?.[0];
-              if (f) handleFilePicked(f);
+              if (f) void handleFilePicked(f);
               e.target.value = '';
             }}
           />
@@ -402,7 +412,7 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
                 className="btn sm ghost"
                 data-testid="avatar-reset-btn"
                 disabled={busy}
-                onClick={() => setCrop({ zoom: 1.05, offsetX: 0, offsetY: 0 })}
+                onClick={() => setCrop({ zoom: 1.05, offsetX: 0, offsetY: 0, rotation: 0 })}
               >
                 <RefreshCw size={14} />
                 <span>Reset Crop</span>

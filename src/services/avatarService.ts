@@ -2,11 +2,395 @@ export const ALLOWED_AVATAR_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp
 export const MAX_AVATAR_FILE_BYTES = 5 * 1024 * 1024;
 export const MAX_AVATAR_DATA_URL_LENGTH = 110_000;
 export const AVATAR_OUTPUT_SIZE = 192;
+export const MAX_NORMALIZED_AVATAR_DIM = 1600;
+
+export type ExifOrientation = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
 
 export interface AvatarCropTransform {
   zoom: number;
   offsetX: number; // -1 .. 1 normalized pan offset
   offsetY: number; // -1 .. 1 normalized pan offset
+  rotation?: number; // Always normalized to 0 degrees
+}
+
+interface ParsedExifOrientationMatch {
+  orientation: ExifOrientation;
+  valuePos: number;
+  valueByteLen: 1 | 2 | 4;
+  littleEndian: boolean;
+  pngChunkStart?: number;
+  pngChunkEnd?: number;
+}
+
+function isAsciiAt(bytes: Uint8Array, pos: number, expected: string): boolean {
+  if (pos < 0 || pos + expected.length > bytes.length) return false;
+  for (let i = 0; i < expected.length; i += 1) {
+    if (bytes[pos + i] !== expected.charCodeAt(i)) return false;
+  }
+  return true;
+}
+
+function parseTiffOrientation(
+  bytes: Uint8Array,
+  tiffStart: number,
+  limit: number,
+): ParsedExifOrientationMatch | null {
+  const safeLimit = Math.min(bytes.length, limit);
+  if (tiffStart < 0 || tiffStart + 8 > safeLimit) return null;
+
+  let littleEndian: boolean;
+  if (bytes[tiffStart] === 0x49 && bytes[tiffStart + 1] === 0x49) {
+    littleEndian = true;
+  } else if (bytes[tiffStart] === 0x4d && bytes[tiffStart + 1] === 0x4d) {
+    littleEndian = false;
+  } else {
+    return null;
+  }
+
+  const readU16 = (pos: number): number => {
+    if (pos < tiffStart || pos + 2 > safeLimit) return -1;
+    return littleEndian
+      ? bytes[pos] | (bytes[pos + 1] << 8)
+      : (bytes[pos] << 8) | bytes[pos + 1];
+  };
+  const readU32 = (pos: number): number => {
+    if (pos < tiffStart || pos + 4 > safeLimit) return -1;
+    return littleEndian
+      ? (bytes[pos] | (bytes[pos + 1] << 8) | (bytes[pos + 2] << 16) | (bytes[pos + 3] << 24)) >>> 0
+      : ((bytes[pos] << 24) | (bytes[pos + 1] << 16) | (bytes[pos + 2] << 8) | bytes[pos + 3]) >>> 0;
+  };
+
+  if (readU16(tiffStart + 2) !== 0x002a) return null;
+  const ifdOffset = readU32(tiffStart + 4);
+  if (ifdOffset < 8) return null;
+  const ifdStart = tiffStart + ifdOffset;
+  if (ifdStart < tiffStart || ifdStart + 2 > safeLimit) return null;
+
+  const entryCount = Math.min(Math.max(0, readU16(ifdStart)), 512);
+  for (let i = 0; i < entryCount; i += 1) {
+    const entryPos = ifdStart + 2 + i * 12;
+    if (entryPos + 12 > safeLimit) break;
+    const tag = readU16(entryPos);
+    if (tag !== 0x0112) continue;
+
+    const fieldType = readU16(entryPos + 2);
+    const count = readU32(entryPos + 4);
+    if (count !== 1) return null;
+
+    let val = -1;
+    let valueByteLen: 1 | 2 | 4 = 2;
+    if (fieldType === 3) {
+      val = readU16(entryPos + 8);
+      valueByteLen = 2;
+    } else if (fieldType === 4) {
+      val = readU32(entryPos + 8);
+      valueByteLen = 4;
+    } else if (fieldType === 1) {
+      val = bytes[entryPos + 8];
+      valueByteLen = 1;
+    }
+
+    if (val >= 1 && val <= 8) {
+      return {
+        orientation: val as ExifOrientation,
+        valuePos: entryPos + 8,
+        valueByteLen,
+        littleEndian,
+      };
+    }
+    return null;
+  }
+
+  return null;
+}
+
+function findExifOrientationMatch(bytes: Uint8Array): ParsedExifOrientationMatch | null {
+  if (!bytes || bytes.length < 12) return null;
+
+  // 1. JPEG: FFD8 ... FFE1 "Exif\0\0" TIFF
+  if (bytes[0] === 0xff && bytes[1] === 0xd8) {
+    let pos = 2;
+    while (pos < bytes.length) {
+      if (bytes[pos] !== 0xff) break;
+      while (pos < bytes.length && bytes[pos] === 0xff) pos += 1;
+      if (pos >= bytes.length) break;
+      const marker = bytes[pos++];
+      if (marker === 0xd9 || marker === 0xda) break; // EOI or SOS
+      if (marker === 0x00 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
+      if (pos + 2 > bytes.length) break;
+      const segLen = (bytes[pos] << 8) | bytes[pos + 1];
+      if (segLen < 2) break;
+      const payloadStart = pos + 2;
+      const segEnd = Math.min(bytes.length, pos + segLen);
+      if (marker === 0xe1 && payloadStart + 6 <= segEnd && isAsciiAt(bytes, payloadStart, 'Exif\0\0')) {
+        const match = parseTiffOrientation(bytes, payloadStart + 6, segEnd);
+        if (match && match.orientation !== 1) return match;
+        if (match) return match;
+      }
+      pos = segEnd;
+    }
+    return null;
+  }
+
+  // 2. WEBP: "RIFF" <len> "WEBP" chunks ("EXIF")
+  if (isAsciiAt(bytes, 0, 'RIFF') && isAsciiAt(bytes, 8, 'WEBP')) {
+    let pos = 12;
+    while (pos + 8 <= bytes.length) {
+      const isExifChunk = isAsciiAt(bytes, pos, 'EXIF');
+      const chunkSize =
+        (bytes[pos + 4] | (bytes[pos + 5] << 8) | (bytes[pos + 6] << 16) | (bytes[pos + 7] << 24)) >>> 0;
+      const dataStart = pos + 8;
+      const dataEnd = Math.min(bytes.length, dataStart + chunkSize);
+      if (isExifChunk) {
+        const tiffStart = isAsciiAt(bytes, dataStart, 'Exif\0\0') ? dataStart + 6 : dataStart;
+        const match = parseTiffOrientation(bytes, tiffStart, dataEnd);
+        if (match) return match;
+      }
+      if (chunkSize > bytes.length) break;
+      pos = dataStart + chunkSize + (chunkSize & 1);
+    }
+    return null;
+  }
+
+  // 3. PNG: 8-byte signature + chunks ("eXIf")
+  if (
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    let pos = 8;
+    while (pos + 12 <= bytes.length) {
+      const chunkLen =
+        ((bytes[pos] << 24) | (bytes[pos + 1] << 16) | (bytes[pos + 2] << 8) | bytes[pos + 3]) >>> 0;
+      const isExifChunk = isAsciiAt(bytes, pos + 4, 'eXIf');
+      const isEndChunk = isAsciiAt(bytes, pos + 4, 'IEND');
+      const dataStart = pos + 8;
+      const dataEnd = Math.min(bytes.length, dataStart + chunkLen);
+      const chunkEnd = Math.min(bytes.length, dataEnd + 4);
+      if (isExifChunk) {
+        const tiffStart = isAsciiAt(bytes, dataStart, 'Exif\0\0') ? dataStart + 6 : dataStart;
+        const match = parseTiffOrientation(bytes, tiffStart, dataEnd);
+        if (match) {
+          return {
+            ...match,
+            pngChunkStart: pos,
+            pngChunkEnd: chunkEnd,
+          };
+        }
+      }
+      if (isEndChunk || chunkLen > bytes.length) break;
+      pos = chunkEnd;
+    }
+  }
+
+  return null;
+}
+
+export function parseExifOrientationFromBytes(bytes: Uint8Array): ExifOrientation {
+  return findExifOrientationMatch(bytes)?.orientation ?? 1;
+}
+
+export function neutralizeExifOrientationInBytes(bytes: Uint8Array): {
+  orientation: ExifOrientation;
+  cleanBytes: Uint8Array<ArrayBuffer>;
+  neutralized: boolean;
+} {
+  let cleanBytes = new Uint8Array(bytes.byteLength);
+  cleanBytes.set(bytes);
+  let orientation: ExifOrientation = 1;
+  let neutralized = false;
+
+  for (let pass = 0; pass < 4; pass += 1) {
+    const match = findExifOrientationMatch(cleanBytes);
+    if (!match) break;
+    if (pass === 0) {
+      orientation = match.orientation;
+    }
+    if (match.orientation === 1 && match.pngChunkStart === undefined) {
+      break;
+    }
+
+    if (match.pngChunkStart !== undefined && match.pngChunkEnd !== undefined) {
+      const next = new Uint8Array(cleanBytes.byteLength - (match.pngChunkEnd - match.pngChunkStart));
+      next.set(cleanBytes.subarray(0, match.pngChunkStart), 0);
+      next.set(cleanBytes.subarray(match.pngChunkEnd), match.pngChunkStart);
+      cleanBytes = next;
+      neutralized = true;
+      continue;
+    }
+
+    const pos = match.valuePos;
+    if (pos + match.valueByteLen > cleanBytes.length) break;
+    if (match.valueByteLen === 1) {
+      cleanBytes[pos] = 1;
+    } else if (match.valueByteLen === 2) {
+      cleanBytes[pos] = match.littleEndian ? 1 : 0;
+      cleanBytes[pos + 1] = match.littleEndian ? 0 : 1;
+    } else {
+      if (match.littleEndian) {
+        cleanBytes[pos] = 1;
+        cleanBytes[pos + 1] = 0;
+        cleanBytes[pos + 2] = 0;
+        cleanBytes[pos + 3] = 0;
+      } else {
+        cleanBytes[pos] = 0;
+        cleanBytes[pos + 1] = 0;
+        cleanBytes[pos + 2] = 0;
+        cleanBytes[pos + 3] = 1;
+      }
+    }
+    neutralized = true;
+  }
+
+  return { orientation, cleanBytes, neutralized };
+}
+
+export function getNormalizedDimensions(
+  srcWidth: number,
+  srcHeight: number,
+  orientation: ExifOrientation,
+  maxDim = MAX_NORMALIZED_AVATAR_DIM,
+): { width: number; height: number; scale: number } {
+  const safeW = Math.max(1, Math.round(srcWidth || 1));
+  const safeH = Math.max(1, Math.round(srcHeight || 1));
+  const swapped = orientation >= 5 && orientation <= 8;
+  const orientedW = swapped ? safeH : safeW;
+  const orientedH = swapped ? safeW : safeH;
+  const largest = Math.max(orientedW, orientedH);
+  const scale = largest > maxDim ? maxDim / largest : 1;
+  return {
+    width: Math.max(1, Math.round(orientedW * scale)),
+    height: Math.max(1, Math.round(orientedH * scale)),
+    scale,
+  };
+}
+
+export function getExifOrientationTransformMatrix(
+  orientation: ExifOrientation,
+  srcWidth: number,
+  srcHeight: number,
+  scale = 1,
+): [number, number, number, number, number, number] {
+  const w = Math.max(1, srcWidth);
+  const h = Math.max(1, srcHeight);
+  const s = Number.isFinite(scale) && scale > 0 ? scale : 1;
+  switch (orientation) {
+    case 2:
+      return [-s, 0, 0, s, w * s, 0];
+    case 3:
+      return [-s, 0, 0, -s, w * s, h * s];
+    case 4:
+      return [s, 0, 0, -s, 0, h * s];
+    case 5:
+      return [0, s, s, 0, 0, 0];
+    case 6:
+      return [0, s, -s, 0, h * s, 0];
+    case 7:
+      return [0, -s, -s, 0, h * s, w * s];
+    case 8:
+      return [0, -s, s, 0, 0, w * s];
+    case 1:
+    default:
+      return [s, 0, 0, s, 0, 0];
+  }
+}
+
+function loadHtmlImageFromUrl(url: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('Selected file could not be decoded as an image.'));
+    img.src = url;
+  });
+}
+
+export async function normalizeAvatarFileToDataUrl(file: Blob): Promise<{
+  dataUrl: string;
+  width: number;
+  height: number;
+  orientation: ExifOrientation;
+}> {
+  const buf = await file.arrayBuffer();
+  const rawBytes = new Uint8Array(buf);
+  const { orientation, cleanBytes } = neutralizeExifOrientationInBytes(rawBytes);
+  const mime = /^image\/(jpeg|png|webp)$/i.test(file.type || '')
+    ? file.type.toLowerCase()
+    : 'image/jpeg';
+  const cleanBlob = new Blob([cleanBytes], { type: mime });
+
+  let bitmap: ImageBitmap | null = null;
+  let fallbackImg: HTMLImageElement | null = null;
+  let objectUrl: string | null = null;
+
+  try {
+    if (typeof createImageBitmap === 'function') {
+      try {
+        bitmap = await createImageBitmap(cleanBlob, { imageOrientation: 'none' });
+      } catch {
+        bitmap = null;
+      }
+    }
+
+    let source: CanvasImageSource;
+    let rawW: number;
+    let rawH: number;
+    if (bitmap) {
+      source = bitmap;
+      rawW = Math.max(1, bitmap.width || 1);
+      rawH = Math.max(1, bitmap.height || 1);
+    } else {
+      objectUrl = URL.createObjectURL(cleanBlob);
+      fallbackImg = await loadHtmlImageFromUrl(objectUrl);
+      source = fallbackImg;
+      rawW = Math.max(1, fallbackImg.naturalWidth || fallbackImg.width || 1);
+      rawH = Math.max(1, fallbackImg.naturalHeight || fallbackImg.height || 1);
+    }
+
+    const { width: outW, height: outH, scale } = getNormalizedDimensions(rawW, rawH, orientation);
+    const canvas = document.createElement('canvas');
+    canvas.width = outW;
+    canvas.height = outH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D context unavailable');
+
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    const [a, b, c, d, e, f] = getExifOrientationTransformMatrix(orientation, rawW, rawH, scale);
+    ctx.setTransform(a, b, c, d, e, f);
+    ctx.drawImage(source, 0, 0, rawW, rawH);
+
+    // Export an EXIF-free raster data URL so browser <img> and Canvas always render upright at 0 deg
+    let dataUrl = '';
+    if (mime === 'image/png') {
+      dataUrl = canvas.toDataURL('image/png');
+    } else {
+      const webpUrl = canvas.toDataURL('image/webp', 0.94);
+      dataUrl = webpUrl.startsWith('data:image/webp')
+        ? webpUrl
+        : canvas.toDataURL('image/png');
+    }
+    if (!dataUrl || !dataUrl.startsWith('data:image/')) {
+      throw new Error('Unable to encode normalized profile photo.');
+    }
+
+    return { dataUrl, width: outW, height: outH, orientation };
+  } finally {
+    if (bitmap) {
+      try {
+        bitmap.close();
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+    if (objectUrl) {
+      URL.revokeObjectURL(objectUrl);
+    }
+  }
 }
 
 export function normalizeUidKey(uid: string | null | undefined): string {
@@ -53,7 +437,7 @@ export function clampCropTransform(crop: AvatarCropTransform): AvatarCropTransfo
   const maxOffset = Math.max(0.15, (zoom - 1) * 0.65 + 0.35);
   const offsetX = Number.isFinite(crop.offsetX) ? Math.min(maxOffset, Math.max(-maxOffset, crop.offsetX)) : 0;
   const offsetY = Number.isFinite(crop.offsetY) ? Math.min(maxOffset, Math.max(-maxOffset, crop.offsetY)) : 0;
-  return { zoom, offsetX, offsetY };
+  return { zoom, offsetX, offsetY, rotation: 0 };
 }
 
 export function computeAvatarStageSize(viewportWidth: number, viewportHeight: number): number {
@@ -83,6 +467,7 @@ export function renderCroppedAvatarDataUrl(
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('Canvas 2D context unavailable');
 
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, targetSize, targetSize);
     ctx.save();
     ctx.beginPath();
@@ -139,6 +524,7 @@ export async function renderCroppedAvatarBlob(
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Canvas 2D context unavailable');
 
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, size, size);
   ctx.save();
   ctx.beginPath();
