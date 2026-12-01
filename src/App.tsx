@@ -107,6 +107,7 @@ import {
   LegalPageView,
   parseLegalRouteFromPath,
   pathForLegalDoc,
+  titleForLegalDoc,
   type LegalDocId,
 } from './components/legal/LegalPages';
 import type { AdMilestoneId, AdWeeklySubscriptionChoice } from './game/ads';
@@ -593,6 +594,17 @@ export default function App() {
     window.addEventListener('popstate', syncPath);
     return () => window.removeEventListener('popstate', syncPath);
   }, []);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.body.classList.toggle('legal-standalone', Boolean(standaloneLegalDoc));
+    document.title = standaloneLegalDoc
+      ? titleForLegalDoc(standaloneLegalDoc)
+      : 'Country Economy Tycoon';
+    return () => {
+      document.body.classList.remove('legal-standalone');
+    };
+  }, [standaloneLegalDoc]);
 
   const handleOpenLegalDoc = useCallback((docId: LegalDocId) => {
     setLegalModalDoc(docId);

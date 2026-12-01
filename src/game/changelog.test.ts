@@ -11,9 +11,9 @@ import {
 test('changelog defines current version and truthful non-empty sections', () => {
   const latest = getLatestChangelogEntry();
   assert.equal(latest.version, CURRENT_APP_VERSION);
-  assert.equal(CURRENT_APP_VERSION, '2.6.2');
+  assert.equal(CURRENT_APP_VERSION, '2.6.3');
   assert.equal(latest.releaseDate, 'Dec 1, 2026');
-  assert.ok(CHANGELOG_ENTRIES.length >= 1);
+  assert.ok(CHANGELOG_ENTRIES.length >= 2);
   assert.ok(latest.sections.length >= 1);
   const validCategories = new Set(['features', 'improvements', 'fixes', 'removed', 'notices']);
   for (const entry of CHANGELOG_ENTRIES) {
@@ -22,14 +22,25 @@ test('changelog defines current version and truthful non-empty sections', () => 
       assert.ok(sec.items.length > 0, `Section ${sec.title} should have items`);
     }
   }
-  const combinedCopy = latest.sections
+  const latestCopy = latest.sections
     .flatMap((s) => s.items)
     .map((i) => `${i.title} ${i.description}`)
     .join(' ')
     .toLowerCase();
-  assert.match(combinedCopy, /ads\.txt/);
-  assert.match(combinedCopy, /fail-closed/);
-  assert.match(combinedCopy, /adsense/);
+  assert.match(latestCopy, /about/);
+  assert.match(latestCopy, /privacy policy/);
+  assert.match(latestCopy, /ads\.txt/);
+
+  const v262 = CHANGELOG_ENTRIES.find((e) => e.version === '2.6.2');
+  assert.ok(v262);
+  const v262Copy = v262.sections
+    .flatMap((s) => s.items)
+    .map((i) => `${i.title} ${i.description}`)
+    .join(' ')
+    .toLowerCase();
+  assert.match(v262Copy, /ads\.txt/);
+  assert.match(v262Copy, /fail-closed/);
+  assert.match(v262Copy, /adsense/);
 });
 
 test('hasUnreadChangelog returns true when unviewed or older version and false once viewed', () => {

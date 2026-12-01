@@ -499,6 +499,9 @@ export const AdsTab: React.FC<AdsTabProps> = ({
       <footer className="ads-footer-links">
         <span>Advertising &amp; Legal Information:</span>
         <div>
+          <button type="button" className="legal-inline-link" onClick={() => onOpenLegalDoc('about')}>
+            About
+          </button>
           <button type="button" className="legal-inline-link" onClick={() => onOpenLegalDoc('advertising-disclosure')}>
             Advertising Disclosure
           </button>

@@ -624,6 +624,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = memo(({
               </button>
               {onOpenLegalDoc && (
                 <div className="settings-legal-links">
+                  <button type="button" className="legal-inline-link" onClick={() => onOpenLegalDoc('about')}>
+                    About
+                  </button>
                   <button type="button" className="legal-inline-link" onClick={() => onOpenLegalDoc('privacy')}>
                     Privacy Policy
                   </button>

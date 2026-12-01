@@ -19,12 +19,52 @@ export interface ChangelogEntry {
   sections: ChangelogSection[];
 }
 
-export const CURRENT_APP_VERSION = '2.6.2';
+export const CURRENT_APP_VERSION = '2.6.3';
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
-    version: '2.6.2',
+    version: '2.6.3',
     badgeLabel: 'New',
+    title: 'Patch Update v2.6.3',
+    summary:
+      'Added a detailed public About page, expanded the Privacy Policy for Firebase and Google AdSense transparency, verified ads.txt delivery, and polished public pages for mobile and desktop.',
+    releaseDate: 'Dec 1, 2026',
+    sections: [
+      {
+        category: 'features',
+        title: 'Public Information & Transparency Updates',
+        items: [
+          {
+            id: 'v263-about-page',
+            title: 'Detailed Public About Page (/about)',
+            description:
+              'Added a complete public About page explaining the macroeconomic simulation concept, 227 buildings, governance, supply chains, progression, and multiplayer/offline play, linked directly from the homepage footer and navigation.',
+          },
+          {
+            id: 'v263-privacy-policy',
+            title: 'Comprehensive Privacy Policy (/privacy)',
+            description:
+              'Expanded the Privacy Policy to cover account authentication, cloud and offline saves, browser storage, Firebase services, Google AdSense/Ad Manager cookies, personalized/non-personalized ad choices, retention, deletion requests, security, and children’s privacy.',
+          },
+        ],
+      },
+      {
+        category: 'fixes',
+        title: 'ads.txt & Responsive Public Layout Fixes',
+        items: [
+          {
+            id: 'v263-adstxt-public-layout',
+            title: 'ads.txt Verification & Mobile/Desktop Public Page Layout',
+            description:
+              'Verified plain-text /ads.txt serving (google.com, pub-1701797351086956, DIRECT, f08c47fec0942fa0) outside SPA rewrites, fixed desktop left-offset alignment on standalone public pages, and tightened mobile wrapping and footer links.',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    version: '2.6.2',
+    badgeLabel: 'Archive',
     title: 'Patch Update v2.6.2',
     summary:
       'Repaired /api/* Vercel serverless execution, configured Google AdSense site verification and static ads.txt/robots.txt serving, and fixed Ads page layout and status clarity.',
