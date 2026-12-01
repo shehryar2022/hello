@@ -11,9 +11,9 @@ import {
   isValidAdMilestoneId,
   isValidAdWeeklyChoice,
   type AdMilestoneId,
-} from '../src/game/ads';
-import { CLOUD_MAX_RANK } from '../src/game/constants';
-import { MAX_PLAYER_LEVEL } from '../src/game/economy';
+} from '../src/game/ads.js';
+import { CLOUD_MAX_RANK } from '../src/game/constants.js';
+import { MAX_PLAYER_LEVEL } from '../src/game/economy.js';
 import {
   calculateGdp,
   cleanSavePayload,
@@ -23,18 +23,19 @@ import {
   migrateState,
   playerLevel,
   sanitizeCosmeticIdField,
-} from '../src/game/rules';
-import type { GameState } from '../src/game/types';
+} from '../src/game/rules.js';
+import type { GameState } from '../src/game/types.js';
 import {
+  isFirebaseAdminCredentialError,
   isServiceAccountConfigured,
   verifyBearerAuth,
   type VerifiedBearerAuth,
-} from './firebaseAdmin';
+} from './firebaseAdmin.js';
 import {
   getServerFirestoreAdapter,
   type DbAdapter,
   type DbTx,
-} from './firestoreClient';
+} from './firestoreClient.js';
 import {
   applyCorsHeaders,
   getQueryParam,
@@ -43,7 +44,7 @@ import {
   sendJson,
   type ApiRequest,
   type ApiResponse,
-} from './httpHelpers';
+} from './httpHelpers.js';
 
 export interface SsvVerificationResult {
   verified: boolean;
@@ -303,9 +304,22 @@ function handleAdsFailure(res: ApiResponse, err: unknown, fallbackCode: string):
   const msg = err instanceof Error ? err.message : fallbackCode;
   const code = (err as { code?: string })?.code || fallbackCode;
   if (/PERMISSION_DENIED|Missing or insufficient permissions/i.test(`${code} ${msg}`)) {
-    sendJson(res, 403, { ok: false, code: 'FIRESTORE_PERMISSION_DENIED', error: msg });
+    sendJson(res, 403, {
+      ok: false,
+      code: 'FIRESTORE_PERMISSION_DENIED',
+      error: 'Firestore security rules blocked access to ads progress. Deploy the latest firestore.rules to Firebase project pakora-tab.',
+    });
     return;
   }
+  if (isFirebaseAdminCredentialError(err)) {
+    sendJson(res, 503, {
+      ok: false,
+      code: 'ADMIN_NOT_CONFIGURED',
+      error: 'Firebase Admin SDK credentials are missing or invalid on the server.',
+    });
+    return;
+  }
+  console.error('[ads]', fallbackCode, err);
   sendJson(res, 500, { ok: false, code: 'ADS_SERVER_ERROR', error: 'Failed to process ads request.' });
 }
 

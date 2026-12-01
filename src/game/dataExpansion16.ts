@@ -7,7 +7,7 @@ import type {
   ResourceId,
   TechCategory,
   TechDef,
-} from './types';
+} from './types.js';
 
 export type Part16ProjectType =
   | 'smart_city'

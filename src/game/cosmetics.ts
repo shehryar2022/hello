@@ -1,4 +1,4 @@
-import { MIN_RANK } from './constants';
+import { MIN_RANK } from './constants.js';
 import type {
   CosmeticBundleDef,
   CosmeticCategory,
@@ -9,7 +9,7 @@ import type {
   EquippedCosmetics,
   GameState,
   GameThemeId,
-} from './types';
+} from './types.js';
 
 export const PROFILE_FRAMES: CosmeticItemDef[] = [
   {

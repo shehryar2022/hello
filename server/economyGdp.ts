@@ -1,4 +1,4 @@
-import { calculateGdp, migrateState } from '../src/game/rules';
+import { calculateGdp, migrateState } from '../src/game/rules.js';
 
 export function sanitizeCountryGdp(rawGdp: unknown): number {
   const num = Number(rawGdp);

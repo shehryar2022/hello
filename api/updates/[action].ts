@@ -5,11 +5,11 @@ import {
   sendJson,
   type ApiRequest,
   type ApiResponse,
-} from '../../server/httpHelpers';
+} from '../../server/httpHelpers.js';
 import {
   handleDeployWebhook,
   handleUpdatePushStatus,
-} from '../../server/updatePushHandlers';
+} from '../../server/updatePushHandlers.js';
 
 const UPDATE_ACTION_HANDLERS: Record<
   string,

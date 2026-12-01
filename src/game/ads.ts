@@ -1,5 +1,5 @@
-import { QUEUE_SUBSCRIPTIONS, SUBSCRIPTIONS } from './constants';
-import type { GameState } from './types';
+import { QUEUE_SUBSCRIPTIONS, SUBSCRIPTIONS } from './constants.js';
+import type { GameState } from './types.js';
 
 export const DAILY_AD_LIMIT = 15;
 export const AD_TIMEZONE = 'Asia/Karachi';
@@ -26,7 +26,7 @@ export const AD_MILESTONES: readonly AdMilestoneDef[] = [
     id: 'buddy_5',
     requiredAds: 5,
     title: '5 Verified Ads',
-    subtitle: 'Complete 5 verified rewarded advertisements',
+    subtitle: 'Complete 5 verified rewarded advertisements.',
     rewardSummary: '5 Buddy Coins',
     rewardKind: 'buddy_coins',
     buddyCoins: 5,
@@ -36,7 +36,7 @@ export const AD_MILESTONES: readonly AdMilestoneDef[] = [
     id: 'diamonds_8',
     requiredAds: 8,
     title: '8 Verified Ads',
-    subtitle: 'Complete 8 cumulative verified advertisements',
+    subtitle: 'Complete 8 cumulative verified advertisements.',
     rewardSummary: '50 Diamonds',
     rewardKind: 'diamonds',
     buddyCoins: 0,
@@ -46,7 +46,7 @@ export const AD_MILESTONES: readonly AdMilestoneDef[] = [
     id: 'weekly_sub_15',
     requiredAds: 15,
     title: '15 Verified Ads',
-    subtitle: 'Choose ONE 7-day subscription (extends active expiry if already active)',
+    subtitle: 'At 15 cumulative verified views, choose one 7-day subscription.',
     rewardSummary: 'Weekly Ultimate Plan OR Weekly Mega Queue',
     rewardKind: 'weekly_subscription',
     buddyCoins: 0,

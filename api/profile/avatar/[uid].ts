@@ -1,5 +1,5 @@
-import { handleGetAvatar } from '../../../server/avatarRoutes';
-import { getQueryParam, type ApiRequest, type ApiResponse } from '../../../server/httpHelpers';
+import { handleGetAvatar } from '../../../server/avatarRoutes.js';
+import { getQueryParam, type ApiRequest, type ApiResponse } from '../../../server/httpHelpers.js';
 
 function extractUidFromRequest(req: ApiRequest): string {
   const fromQuery = getQueryParam(req, 'uid').trim();

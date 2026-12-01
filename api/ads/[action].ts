@@ -5,7 +5,7 @@ import {
   handleCreateAdSession,
   handleGetAdProgress,
   handleVerifyAdCallback,
-} from '../../server/adsHandlers';
+} from '../../server/adsHandlers.js';
 import {
   applyCorsHeaders,
   getQueryParam,
@@ -13,7 +13,7 @@ import {
   sendJson,
   type ApiRequest,
   type ApiResponse,
-} from '../../server/httpHelpers';
+} from '../../server/httpHelpers.js';
 
 const ADS_ACTION_HANDLERS: Record<
   string,

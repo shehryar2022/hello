@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { isServiceAccountConfigured, verifyBearerAuth } from './firebaseAdmin';
-import { getServerFirestoreAdapter } from './firestoreClient';
+import { isServiceAccountConfigured, verifyBearerAuth } from './firebaseAdmin.js';
+import { getServerFirestoreAdapter } from './firestoreClient.js';
 import {
   applyCorsHeaders,
   readJsonBody,
@@ -10,7 +10,7 @@ import {
   sendJson,
   type ApiRequest,
   type ApiResponse,
-} from './httpHelpers';
+} from './httpHelpers.js';
 
 const IS_SERVERLESS = Boolean(
   process.env.VERCEL ||

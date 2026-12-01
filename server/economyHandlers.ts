@@ -1,5 +1,5 @@
-import { BOOSTERS, CLOUD_MAX_RANK, QUEUE_SUBSCRIPTIONS, SUBSCRIPTIONS } from '../src/game/constants';
-import { applyBuyQueueSubscription, MAX_PLAYER_LEVEL } from '../src/game/economy';
+import { BOOSTERS, CLOUD_MAX_RANK, QUEUE_SUBSCRIPTIONS, SUBSCRIPTIONS } from '../src/game/constants.js';
+import { applyBuyQueueSubscription, MAX_PLAYER_LEVEL } from '../src/game/economy.js';
 import {
   applyBuyBooster,
   applyBuyCosmeticBundle,
@@ -26,17 +26,17 @@ import {
   rewardsDayKey,
   sanitizeCosmeticIdField,
   weekKeyFor,
-} from '../src/game/rules';
-import type { GameState } from '../src/game/types';
+} from '../src/game/rules.js';
+import type { GameState } from '../src/game/types.js';
 import {
   verifyBearerAuth,
   type VerifiedBearerAuth,
-} from './firebaseAdmin';
+} from './firebaseAdmin.js';
 import {
   getServerFirestoreAdapter,
   type DbAdapter,
   type DbTx,
-} from './firestoreClient';
+} from './firestoreClient.js';
 import {
   applyCorsHeaders,
   readJsonBody,
@@ -44,7 +44,7 @@ import {
   sendJson,
   type ApiRequest,
   type ApiResponse,
-} from './httpHelpers';
+} from './httpHelpers.js';
 
 export interface EconomyHandlerDeps {
   verifyAuth?: (authHeader: string | undefined) => Promise<VerifiedBearerAuth | null>;

@@ -19,12 +19,76 @@ export interface ChangelogEntry {
   sections: ChangelogSection[];
 }
 
-export const CURRENT_APP_VERSION = '2.6.1';
+export const CURRENT_APP_VERSION = '2.6.2';
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
-    version: '2.6.1',
+    version: '2.6.2',
     badgeLabel: 'New',
+    title: 'Patch Update v2.6.2',
+    summary:
+      'Repaired /api/* Vercel serverless execution, configured Google AdSense site verification and static ads.txt/robots.txt serving, and fixed Ads page layout and status clarity.',
+    releaseDate: 'Dec 1, 2026',
+    sections: [
+      {
+        category: 'features',
+        title: 'Dedicated Ads & Transparency Pages',
+        items: [
+          {
+            id: 'v262-adsense-site-config',
+            title: 'AdSense Verification, ads.txt & Crawler Readiness',
+            description:
+              'Added global Google AdSense script and account meta verification tags alongside static /ads.txt and /robots.txt serving outside the SPA fallback rewrite.',
+          },
+          {
+            id: 'v262-legal-pages',
+            title: 'Standalone Privacy, Terms, Advertising Disclosure & Contact Pages',
+            description:
+              'Direct routes (/privacy, /terms, /advertising-disclosure, /contact) are available without login so players and site reviewers can inspect disclosure policies anytime.',
+          },
+        ],
+      },
+      {
+        category: 'fixes',
+        title: 'API & Ads Page Fixes',
+        items: [
+          {
+            id: 'v262-esm-api-fix',
+            title: 'Fixed Vercel /api/* HTTP 500 Serverless Startup Crash',
+            description:
+              'Added explicit NodeNext .js ESM extensions across all /api/* functions and shared server modules, resolving FUNCTION_INVOCATION_FAILED crashes on /api/ads/progress and related endpoints.',
+          },
+          {
+            id: 'v262-ads-ui-polish',
+            title: 'Ads Page Spacing, Status Grid & Mobile Layout Fixes',
+            description:
+              'Separated the Refresh button from CTA controls, replaced concatenated readiness chips with a 4-item status grid, added Retry/loading banners, and fixed milestone copy wrapping on narrow mobile screens.',
+          },
+        ],
+      },
+      {
+        category: 'notices',
+        title: 'Important Status Notices',
+        items: [
+          {
+            id: 'v262-verification-notice',
+            title: 'Rewarded Ad Verification Remains Fail-Closed',
+            description:
+              'Browser-side GPT callbacks cannot be trusted for milestone progression; rewarded ad watching stays safely disabled until Google Ad Manager inventory and cryptographic server-side verification are enabled.',
+          },
+          {
+            id: 'v262-adsense-review-notice',
+            title: 'Google AdSense Review Still Required',
+            description:
+              'Website verification tags and ads.txt are ready to deploy; Google AdSense site review, ads.txt crawl detection, and ad-serving approval depend on Google after production deployment.',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    version: '2.6.1',
+    badgeLabel: 'Archive',
     title: 'Patch Update v2.6.1',
     summary:
       'Players are now redirected immediately to the Login / Welcome screen after signing out, with previous account views cleared cleanly.',

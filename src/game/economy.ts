@@ -33,8 +33,8 @@ import {
   EV_LEN_MS,
   EV_SLOT_MS,
   getBuildingLevelMultiplier,
-} from './constants';
-import { getDiamondAssetBonuses } from './cosmetics';
+} from './constants.js';
+import { getDiamondAssetBonuses } from './cosmetics.js';
 import {
   computeMegaProjectMaintPerSec,
   computeNationalStability,
@@ -43,7 +43,7 @@ import {
   getActiveDynamicEvent,
   getBondLimits,
   getDiplomacyBonuses,
-} from './ecosystem16';
+} from './ecosystem16.js';
 import type {
   BoosterDef,
   BoosterId,
@@ -62,7 +62,7 @@ import type {
   RankDef,
   UpgradeHistoryEntry,
   UpgradeQueueSlot,
-} from './types';
+} from './types.js';
 
 // Pre-indexed O(1) lookup tables for static catalogs
 const BUILDINGS_BY_ID = new Map(BUILDINGS.map((b) => [b.id, b] as const));

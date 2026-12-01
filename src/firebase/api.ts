@@ -1953,11 +1953,18 @@ export async function fetchAdsProgressOnline(): Promise<{
       ? ((await res.json().catch(() => null)) as (AdsProgressPayload & { error?: string }) | null)
       : null;
     if (!res.ok || !json?.ok) {
-      return { ok: false, error: json?.error || `Unable to load ads progress (${res.status}).` };
+      return {
+        ok: false,
+        error:
+          json?.error ||
+          (res.status >= 500
+            ? `Unable to load ads progress (HTTP ${res.status}). The ads progress service is temporarily unavailable.`
+            : `Unable to load ads progress (${res.status}).`),
+      };
     }
     return { ok: true, data: json };
   } catch {
-    return { ok: false, error: 'Network error while loading ads progress.' };
+    return { ok: false, error: 'Network error while loading ads progress. Please check your connection and try again.' };
   }
 }
 

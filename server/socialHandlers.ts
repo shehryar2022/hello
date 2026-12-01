@@ -5,17 +5,17 @@ import {
   isBuddyStreakAtRisk,
   karachiDayKey,
   pairIdFor,
-} from '../src/game/buddyStreak';
-import type { BuddyStreakInfo } from '../src/game/types';
+} from '../src/game/buddyStreak.js';
+import type { BuddyStreakInfo } from '../src/game/types.js';
 import {
   isServiceAccountConfigured,
   verifyBearerAuth,
   type VerifiedBearerAuth,
-} from './firebaseAdmin';
+} from './firebaseAdmin.js';
 import {
   getServerFirestoreAdapter,
   type DbAdapter,
-} from './firestoreClient';
+} from './firestoreClient.js';
 import {
   applyCorsHeaders,
   readJsonBody,
@@ -23,7 +23,7 @@ import {
   sendJson,
   type ApiRequest,
   type ApiResponse,
-} from './httpHelpers';
+} from './httpHelpers.js';
 
 export interface SocialHandlerDeps {
   verifyAuth?: (authHeader: string | undefined) => Promise<VerifiedBearerAuth | null>;

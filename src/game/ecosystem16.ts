@@ -3,7 +3,7 @@ import {
   GX_PROJECT_TYPES,
   NATIONAL_POLICIES,
   getBuildingLevelMultiplier,
-} from './constants';
+} from './constants.js';
 import {
   BUILDING_META_OVERRIDES_16,
   DIPLOMACY_PARTNERS_16,
@@ -11,8 +11,8 @@ import {
   DYNAMIC_EVENTS_16,
   RESOURCE_CATALOG_16,
   type DynamicEventDef16,
-} from './dataExpansion16';
-import type { BuildingDef, GameState, ResourceId } from './types';
+} from './dataExpansion16.js';
+import type { BuildingDef, GameState, ResourceId } from './types.js';
 
 function resolveBuildingMeta(def: BuildingDef) {
   const ov = BUILDING_META_OVERRIDES_16[def.id];

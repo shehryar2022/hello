@@ -9,7 +9,7 @@ import type {
   StickerDef,
   TechCategory,
   TechDef,
-} from './types';
+} from './types.js';
 
 export const NEW_BUILDINGS_2_0: BuildingDef[] = [
   // ==================== RESIDENTIAL (+6 -> 11 total) ====================

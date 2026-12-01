@@ -3,7 +3,7 @@ import {
   getAdminDb,
   isServiceAccountConfigured,
   loadFirebasePublicConfig,
-} from './firebaseAdmin';
+} from './firebaseAdmin.js';
 
 export interface DbDocSnapshot {
   exists: boolean;

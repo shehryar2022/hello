@@ -88,8 +88,8 @@ export const AdsTab: React.FC<AdsTabProps> = ({
   const countdownText = nextResetAtMs > 0 ? formatAdCountdown(msUntilReset) : '--h --m --s';
 
   const verificationOperational = Boolean(serverStatus?.rewardVerificationOperational);
-  const gamConfigured = Boolean(serverStatus?.gamConfigured ?? clientAds.gamAdUnitPath);
-  const adsenseConfigured = Boolean(serverStatus?.adsenseConfigured ?? clientAds.adsenseClient);
+  const gamConfigured = Boolean(serverStatus?.gamConfigured || clientAds.gamAdUnitPath);
+  const adsenseConfigured = Boolean(serverStatus?.adsenseConfigured || clientAds.adsenseClient);
   const adminConfigured = Boolean(serverStatus?.adminConfigured);
 
   const ultimatePlanDef = useMemo(() => SUBSCRIPTIONS.find((x) => x.id === 'monthly'), []);
@@ -191,124 +191,178 @@ export const AdsTab: React.FC<AdsTabProps> = ({
     <div className="ads-dash" data-testid="ads-dashboard">
       {/* Hero Status Banner */}
       <section className="ads-hero-card">
-        <div className="ads-hero-copy">
+        <div className="ads-hero-top-row">
           <div className="ads-hero-kicker">
             <Sparkles size={14} color="#2563eb" />
-            <span>Voluntary Rewarded Ads · Separate From Rewards Centre</span>
+            <span>Voluntary Rewarded Ads &middot; Separate From Rewards Centre</span>
           </div>
-          <h2>Verified Ad Milestones</h2>
-          <p>
-            Watch voluntary advertisements when verified inventory is available to unlock Buddy Coins,
-            Diamonds, and your choice of a 7-day subscription at 15 cumulative verified views.
-          </p>
-        </div>
-
-        <div className="ads-hero-actions">
           <button
             type="button"
-            className="btn sm ghost"
-            disabled={adsLoading || !uid}
+            className="btn sm ghost ads-refresh-btn"
+            disabled={adsLoading}
             onClick={onRefreshProgress}
+            aria-label="Refresh ads progress"
           >
             <RefreshCw size={14} className={adsLoading ? 'pwa-spin' : ''} />
             <span>{adsLoading ? 'Syncing…' : 'Refresh'}</span>
           </button>
-          {uid ? (
+        </div>
+
+        <div className="ads-hero-main">
+          <div className="ads-hero-copy">
+            <h2>Verified Ad Milestones</h2>
+            <p>
+              Watch voluntary advertisements when verified inventory is available to unlock Buddy Coins and
+              Diamonds. At 15 cumulative verified views, choose one 7-day subscription.
+            </p>
+          </div>
+
+          <div className="ads-hero-actions">
+            {uid ? (
+              <button
+                type="button"
+                className="btn primary ads-watch-cta"
+                disabled={!canAttemptWatch}
+                title={watchDisabledReason || 'Watch Rewarded Ad'}
+                onClick={() => void handleWatchRewardedAd()}
+                data-testid="ads-watch-btn"
+              >
+                <Play size={15} />
+                <span>
+                  {adPlaybackBusy
+                    ? 'Loading Ad…'
+                    : remainingToday <= 0
+                      ? `Daily Limit Reached (${todayVerifiedAds}/${dailyLimit})`
+                      : verificationOperational
+                        ? 'Watch Rewarded Ad'
+                        : 'Ad Verification Unavailable'}
+                </span>
+              </button>
+            ) : (
+              <button type="button" className="btn primary ads-watch-cta" onClick={onOpenLogin}>
+                <Lock size={15} />
+                <span>Sign In to Track Ads</span>
+              </button>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* Error & Loading Feedback Banners */}
+      {adsLoading && !adsProgress && (
+        <div className="ads-inline-notice is-loading" role="status" aria-live="polite">
+          <RefreshCw size={16} className="pwa-spin" />
+          <div className="ads-notice-copy">
+            <b>Loading Ads Progress</b>
+            <span>Checking server time, verification status, and daily milestone progress…</span>
+          </div>
+        </div>
+      )}
+
+      {adsError && (
+        <div className="ads-inline-notice is-error" role="alert">
+          <AlertTriangle size={17} />
+          <div className="ads-notice-copy">
+            <b>Ads Progress Sync Issue</b>
+            <span>{adsError}</span>
+          </div>
+          {!adsLoading && (
             <button
               type="button"
-              className="btn primary"
-              disabled={!canAttemptWatch}
-              title={watchDisabledReason || 'Watch Rewarded Ad'}
-              onClick={() => void handleWatchRewardedAd()}
-              data-testid="ads-watch-btn"
+              className="btn sm ghost ads-retry-btn"
+              onClick={onRefreshProgress}
             >
-              <Play size={15} />
-              <span>
-                {adPlaybackBusy
-                  ? 'Loading Ad…'
-                  : remainingToday <= 0
-                    ? `Daily Limit Reached (${todayVerifiedAds}/${dailyLimit})`
-                    : verificationOperational
-                      ? 'Watch Rewarded Ad'
-                      : 'Ad Verification Unavailable'}
-              </span>
-            </button>
-          ) : (
-            <button type="button" className="btn primary" onClick={onOpenLogin}>
-              <Lock size={15} />
-              <span>Sign in to Track Ads</span>
+              Retry
             </button>
           )}
         </div>
-      </section>
+      )}
 
       {/* Honest Verification & Setup Status Banner */}
       <section
         className={`ads-status-banner ${verificationOperational ? 'is-ready' : 'is-blocked'}`}
         role="status"
       >
-        <div className="ads-status-ic">
-          {verificationOperational ? (
-            <ShieldCheck size={20} color="#059669" />
-          ) : (
-            <ShieldAlert size={20} color="#d97706" />
-          )}
+        <div className="ads-status-head">
+          <div className="ads-status-ic">
+            {verificationOperational ? (
+              <ShieldCheck size={20} color="#059669" />
+            ) : (
+              <ShieldAlert size={20} color="#d97706" />
+            )}
+          </div>
+          <div className="ads-status-title-wrap">
+            <b>
+              {verificationOperational
+                ? 'Server-Side Ad Verification Active'
+                : 'Ad Verification & Serving Safeguard Active (Fail-Closed)'}
+            </b>
+            <p>
+              {serverStatus?.verificationUnavailableReason ||
+                'Rewarded ad completion requires cryptographic server-side verification. Browser-side callbacks alone cannot credit ad counts or issue milestone rewards.'}
+            </p>
+          </div>
         </div>
-        <div className="ads-status-body">
-          <b>
-            {verificationOperational
-              ? 'Server-Side Ad Verification Active'
-              : 'Ad Verification & Serving Safeguard Active (Fail-Closed)'}
-          </b>
-          <p>
-            {serverStatus?.verificationUnavailableReason ||
-              'Rewarded ad completion requires cryptographic server-side verification. Browser-side callbacks alone cannot credit ad counts or issue milestone rewards.'}
-          </p>
-          <div className="ads-readiness-chips">
+
+        <div className="ads-status-grid" role="list" aria-label="Advertising integration status">
+          <div className="ads-status-item" role="listitem">
+            <span className="ads-status-label">AdSense ID</span>
             <span className={adsenseConfigured ? 'ads-chip ok' : 'ads-chip wait'}>
-              AdSense ID: {adsenseConfigured ? 'Configured' : 'Pending'}
-            </span>
-            <span className={gamConfigured ? 'ads-chip ok' : 'ads-chip wait'}>
-              GAM Rewarded Slot: {gamConfigured ? 'Configured' : 'Pending'}
-            </span>
-            <span className={adminConfigured ? 'ads-chip ok' : 'ads-chip wait'}>
-              Server Admin SDK: {adminConfigured ? 'Configured' : 'Pending'}
-            </span>
-            <span className={verificationOperational ? 'ads-chip ok' : 'ads-chip warn'}>
-              Cryptographic Verification: {verificationOperational ? 'Operational' : 'Disabled on GPT Web'}
+              {adsenseConfigured ? 'Configured' : 'Pending'}
             </span>
           </div>
-          {!verificationOperational && serverStatus?.recommendedAlternative && (
-            <small className="ads-alt-note">{serverStatus.recommendedAlternative}</small>
-          )}
+          <div className="ads-status-item" role="listitem">
+            <span className="ads-status-label">GAM Rewarded Slot</span>
+            <span className={gamConfigured ? 'ads-chip ok' : 'ads-chip wait'}>
+              {gamConfigured ? 'Configured' : 'Pending'}
+            </span>
+          </div>
+          <div className="ads-status-item" role="listitem">
+            <span className="ads-status-label">Server Admin SDK</span>
+            <span className={adminConfigured ? 'ads-chip ok' : 'ads-chip wait'}>
+              {adminConfigured ? 'Configured' : 'Pending'}
+            </span>
+          </div>
+          <div className="ads-status-item" role="listitem">
+            <span className="ads-status-label">Cryptographic Verification</span>
+            <span className={verificationOperational ? 'ads-chip ok' : 'ads-chip warn'}>
+              {verificationOperational ? 'Operational' : 'Disabled on GPT Web'}
+            </span>
+          </div>
         </div>
+
+        {!verificationOperational && (
+          <small className="ads-alt-note">
+            {serverStatus?.recommendedAlternative ||
+              'Minimum viable alternative: integrate Google Mobile Ads SDK SSV with ECDSA key verification inside a native Android wrapper (TWA/Play Store), or use a web rewarded-ad network that signs server-to-server (S2S) completion webhooks.'}
+          </small>
+        )}
       </section>
 
       {watchDisabledReason && (
         <div className="ads-inline-notice">
           <Info size={16} />
-          <span>{watchDisabledReason}</span>
+          <div className="ads-notice-copy">
+            <span>{watchDisabledReason}</span>
+          </div>
         </div>
       )}
 
       {adOutcomeNote && (
         <div className="ads-inline-notice">
           <AlertTriangle size={16} />
-          <span>{adOutcomeNote}</span>
-        </div>
-      )}
-
-      {adsError && (
-        <div className="ads-inline-notice is-error">
-          <AlertTriangle size={16} />
-          <span>{adsError}</span>
+          <div className="ads-notice-copy">
+            <span>{adOutcomeNote}</span>
+          </div>
         </div>
       )}
 
       {claimFeedback && (
         <div className={`ads-inline-notice ${claimFeedback.ok ? 'is-ok' : 'is-error'}`}>
           {claimFeedback.ok ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
-          <span>{claimFeedback.text}</span>
+          <div className="ads-notice-copy">
+            <span>{claimFeedback.text}</span>
+          </div>
         </div>
       )}
 

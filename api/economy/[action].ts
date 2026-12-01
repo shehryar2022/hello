@@ -7,7 +7,7 @@ import {
   handlePurchaseQueueSubscription,
   handlePurchaseSticker,
   handlePurchaseSubscription,
-} from '../../server/economyHandlers';
+} from '../../server/economyHandlers.js';
 import {
   applyCorsHeaders,
   getQueryParam,
@@ -15,7 +15,7 @@ import {
   sendJson,
   type ApiRequest,
   type ApiResponse,
-} from '../../server/httpHelpers';
+} from '../../server/httpHelpers.js';
 
 const ECONOMY_ACTION_HANDLERS: Record<
   string,

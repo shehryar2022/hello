@@ -132,6 +132,7 @@ export async function runGptRewardedSlot(params: {
     }
 
     const gt = googletag;
+    let cleanupListeners: (() => void) | null = null;
     const outcome = await new Promise<RewardedAdOutcome>((resolve) => {
       let settled = false;
       let grantedPayload: { amount?: number; type?: string } | null = null;
@@ -140,6 +141,8 @@ export async function runGptRewardedSlot(params: {
         if (settled) return;
         settled = true;
         window.clearTimeout(noFillTimer);
+        cleanupListeners?.();
+        cleanupListeners = null;
         resolve(res);
       };
 
@@ -197,6 +200,15 @@ export async function runGptRewardedSlot(params: {
             finish({ status: 'granted_client_only', payload: grantedPayload });
           } else {
             finish({ status: 'closed_early' });
+          }
+        };
+
+        cleanupListeners = () => {
+          if (typeof pubads.removeEventListener === 'function') {
+            pubads.removeEventListener('slotRenderEnded', onSlotRenderEnded);
+            pubads.removeEventListener('rewardedSlotReady', onReady);
+            pubads.removeEventListener('rewardedSlotGranted', onGranted);
+            pubads.removeEventListener('rewardedSlotClosed', onClosed);
           }
         };
 

@@ -1,7 +1,7 @@
 {
   "rewrites": [
     {
-      "source": "/((?!api(?:/|$)|ads\\.txt$|sw\\.js$|sw-push\\.js$|workbox-[^/]+\\.js$|manifest\\.webmanifest$|version\\.json$|assets/|pwa-.*\\.png$|icon\\.svg$).*)",
+      "source": "/((?!api(?:/|$)|ads\\.txt$|robots\\.txt$|sw\\.js$|sw-push\\.js$|workbox-[^/]+\\.js$|manifest\\.webmanifest$|version\\.json$|assets/|pwa-.*\\.png$|icon\\.svg$).*)",
       "destination": "/index.html"
     }
   ],
@@ -69,6 +69,19 @@
     },
     {
       "source": "/ads.txt",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "text/plain; charset=utf-8"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=300"
+        }
+      ]
+    },
+    {
+      "source": "/robots.txt",
       "headers": [
         {
           "key": "Content-Type",

@@ -19,7 +19,7 @@ import type {
   SubscriptionDef,
   TabId,
   TechDef,
-} from './types';
+} from './types.js';
 import {
   CHALLENGES_2_0,
   EXTRA_MEGA_PROJECTS_2_0,
@@ -30,7 +30,7 @@ import {
   NEW_STICKERS_2_0,
   NEW_TECHS_2_0,
   STICKER_COLLECTIONS,
-} from './dataUpdate2';
+} from './dataUpdate2.js';
 import {
   BUILDING_META_OVERRIDES_16,
   CHALLENGES_16,
@@ -44,7 +44,7 @@ import {
   PRODUCTION_CHAINS_16,
   RESOURCE_CATALOG_16,
   TECH_CATEGORY_META_16,
-} from './dataExpansion16';
+} from './dataExpansion16.js';
 
 export const TECH_CATEGORY_META = TECH_CATEGORY_META_16;
 

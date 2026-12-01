@@ -1,13 +1,13 @@
 import crypto from 'node:crypto';
 import type { Firestore } from 'firebase-admin/firestore';
 import { getMessaging, type Messaging, type MulticastMessage } from 'firebase-admin/messaging';
-import { parseVersionManifest, type VersionManifest } from '../src/game/versionCheck';
+import { parseVersionManifest, type VersionManifest } from '../src/game/versionCheck.js';
 import {
   getAdminDb,
   getFirebaseAdminApp,
   isFirebaseAdminCredentialError,
   isServiceAccountConfigured,
-} from './firebaseAdmin';
+} from './firebaseAdmin.js';
 import {
   applyCorsHeaders,
   readJsonBody,
@@ -15,7 +15,7 @@ import {
   sendJson,
   type ApiRequest,
   type ApiResponse,
-} from './httpHelpers';
+} from './httpHelpers.js';
 
 const DEFAULT_PUBLIC_ORIGIN = 'https://countryeconomysimulator.vercel.app';
 const RELEASE_META_COLLECTION = 'appMeta';

@@ -1,3 +1,5 @@
+declare const __APP_VERSION__: string;
+
 export const VERSION_ENDPOINT = '/version.json';
 export const VERSION_POLL_INTERVAL_MS = 60_000;
 export const RELOAD_GUARD_KEY = 'cet_update_reload_guard';

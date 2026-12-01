@@ -1,5 +1,5 @@
-import { handleUpsertAvatar } from '../../server/avatarRoutes';
-import type { ApiRequest, ApiResponse } from '../../server/httpHelpers';
+import { handleUpsertAvatar } from '../../server/avatarRoutes.js';
+import type { ApiRequest, ApiResponse } from '../../server/httpHelpers.js';
 
 export const config = {
   api: {

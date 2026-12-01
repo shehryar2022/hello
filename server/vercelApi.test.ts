@@ -352,17 +352,20 @@ test('/api/ads/* handles status, ads-txt, fail-closed verify, auth checks, and u
   assert.equal(JSON.parse(missingAction.out.body).code, 'API_NOT_FOUND');
 });
 
-test('vercel.json excludes /api routes, /ads.txt, and /sw-push.js from SPA fallback rewrite', () => {
+test('vercel.json excludes /api routes, /ads.txt, /robots.txt, and /sw-push.js from SPA fallback rewrite', () => {
   const vercelCfg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'vercel.json'), 'utf8')) as {
     rewrites?: Array<{ source?: string; destination?: string }>;
   };
   const adsTxtExists = fs.existsSync(path.resolve(process.cwd(), 'public/ads.txt'));
   assert.equal(adsTxtExists, true, 'public/ads.txt must exist for static serving');
+  const robotsTxtExists = fs.existsSync(path.resolve(process.cwd(), 'public/robots.txt'));
+  assert.equal(robotsTxtExists, true, 'public/robots.txt must exist for crawler directives');
   const adsRewrite = vercelCfg.rewrites?.find((r) => r.source === '/ads.txt');
   assert.equal(adsRewrite, undefined, '/ads.txt must be served directly as a static file without rewrite override');
   const spaRewrite = vercelCfg.rewrites?.find((r) => r.destination === '/index.html');
   assert.ok(spaRewrite?.source, 'vercel.json must configure SPA fallback rewrite');
   assert.match(spaRewrite.source, /\?!api/, 'vercel.json rewrite must exclude /api routes');
   assert.match(spaRewrite.source, /ads\\\.txt/, 'vercel.json rewrite must exclude /ads.txt');
+  assert.match(spaRewrite.source, /robots\\\.txt/, 'vercel.json rewrite must exclude /robots.txt');
   assert.match(spaRewrite.source, /sw-push\\\.js/, 'vercel.json rewrite must exclude /sw-push.js');
 });

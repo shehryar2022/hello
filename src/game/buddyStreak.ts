@@ -1,5 +1,5 @@
-import { TZ } from './constants';
-import type { BuddyStreakInfo } from './types';
+import { TZ } from './constants.js';
+import type { BuddyStreakInfo } from './types.js';
 
 const KARACHI_YMD = new Intl.DateTimeFormat('en-CA', {
   timeZone: TZ,

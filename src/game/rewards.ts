@@ -1,5 +1,5 @@
-import { ACHIEVEMENTS, STICKERS, TZ } from './constants';
-import type { GameState, RewardHistoryEntry, StickerDef } from './types';
+import { ACHIEVEMENTS, STICKERS, TZ } from './constants.js';
+import type { GameState, RewardHistoryEntry, StickerDef } from './types.js';
 
 export interface DailySlotDef {
   day: 1 | 2 | 3 | 4 | 5;

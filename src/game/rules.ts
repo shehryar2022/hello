@@ -44,7 +44,7 @@ import {
   TECH_TREE,
   TZ,
   WEEKLY_MISSIONS,
-} from './constants';
+} from './constants.js';
 import type {
   BoosterDef,
   BuildingPolicyId,
@@ -69,7 +69,7 @@ import type {
   SubscriptionTierId,
   UpgradeHistoryEntry,
   UpgradeQueueSlot,
-} from './types';
+} from './types.js';
 import {
   ALL_COSMETIC_ITEMS,
   COSMETIC_BY_ID,
@@ -77,12 +77,12 @@ import {
   slotForCategory,
   VALID_COSMETIC_ID_SET,
   VALID_THEME_ID_SET,
-} from './cosmetics';
+} from './cosmetics.js';
 import {
   computeReadyAchievementCount,
   getDailyQuestsView,
   getDailyRewardsView,
-} from './rewards';
+} from './rewards.js';
 import {
   applyAdvanceLocalMegaProjectStage,
   applyBuyBoosterV2,
@@ -184,10 +184,10 @@ import {
   tickUpgradeQueue,
   totalBuildings,
   unlockedAchievementCount,
-} from './economy';
+} from './economy.js';
 
-export * from './economy';
-export * from './ecosystem16';
+export * from './economy.js';
+export * from './ecosystem16.js';
 
 export function formatNumber(n: number): string {
   const v = Math.floor(Number.isFinite(n) ? n : 0);
@@ -3020,6 +3020,6 @@ export {
   TECH_CATEGORY_META,
 };
 
-export * from './cosmetics';
-export * from './rewards';
+export * from './cosmetics.js';
+export * from './rewards.js';
 export { TZ };

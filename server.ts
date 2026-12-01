@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import express from 'express';
-import { handleGetAvatar, handleUpsertAvatar } from './server/avatarRoutes';
+import { handleGetAvatar, handleUpsertAvatar } from './server/avatarRoutes.js';
 import {
   handleClaimReward,
   handlePromoteRank,
@@ -12,7 +12,7 @@ import {
   handlePurchaseQueueSubscription,
   handlePurchaseSticker,
   handlePurchaseSubscription,
-} from './server/economyHandlers';
+} from './server/economyHandlers.js';
 import {
   handleBlockPlayer,
   handleCheckStreaks,
@@ -21,7 +21,7 @@ import {
   handleRemoveFriend,
   handleReportPlayer,
   handleSendDm,
-} from './server/socialHandlers';
+} from './server/socialHandlers.js';
 import {
   handleAdsStatus,
   handleAdsTxt,
@@ -29,12 +29,12 @@ import {
   handleCreateAdSession,
   handleGetAdProgress,
   handleVerifyAdCallback,
-} from './server/adsHandlers';
+} from './server/adsHandlers.js';
 import {
   handleDeployWebhook,
   handleUpdatePushStatus,
-} from './server/updatePushHandlers';
-import type { ApiRequest, ApiResponse } from './server/httpHelpers';
+} from './server/updatePushHandlers.js';
+import type { ApiRequest, ApiResponse } from './server/httpHelpers.js';
 
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = '0.0.0.0';
