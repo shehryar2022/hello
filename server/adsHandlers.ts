@@ -210,7 +210,9 @@ export function getAdsConfigStatus(deps?: AdsHandlerDeps, nowMsOverride?: number
   const adsTxtLines = getEffectiveAdsTxtLines(deps);
   const hasAdsTxtRecord = hasValidAdsTxtPublisherRecord(adsTxtLines);
   const gamPath = parseGamAdUnitPath(env.VITE_GAM_AD_UNIT_PATH || env.GAM_AD_UNIT_PATH);
-  const contactEmail = String(env.ADS_CONTACT_EMAIL || env.VITE_ADS_CONTACT_EMAIL || '').trim();
+  const contactEmail = String(
+    env.ADS_CONTACT_EMAIL || env.VITE_ADS_CONTACT_EMAIL || 'itxmuhammad2022@gmail.com',
+  ).trim();
   const adminConfigured = deps?.isAdminConfigured
     ? deps.isAdminConfigured()
     : isServiceAccountConfigured();

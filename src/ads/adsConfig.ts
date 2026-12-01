@@ -1,5 +1,6 @@
 export const SITE_CANONICAL_ORIGIN = 'https://countryeconomysimulator.vercel.app';
 export const GAME_TITLE = 'Country Economy Tycoon';
+export const DEFAULT_SUPPORT_PUBLISHER_EMAIL = 'itxmuhammad2022@gmail.com';
 
 export function getConfiguredAdSenseClient(): string | null {
   const rawEnv =
@@ -33,7 +34,10 @@ export function getConfiguredAdsContactEmail(): string | null {
     typeof import.meta !== 'undefined' && import.meta.env
       ? String(import.meta.env.VITE_ADS_CONTACT_EMAIL || '').trim()
       : '';
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw) ? raw : null;
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw)) {
+    return raw;
+  }
+  return DEFAULT_SUPPORT_PUBLISHER_EMAIL;
 }
 
 export function getClientAdsReadiness(): {
