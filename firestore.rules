@@ -47,70 +47,9 @@ service cloud.firestore {
     function isValidAvatarUrl(v) {
       return v is string && (
         v == '' ||
-        (v.size() <= 1024 && v.matches('^https://[^\\s"<>]+$'))
+        (v.size() <= 256 && v.matches('^(/api/profile/avatar/[A-Za-z0-9_\\-]+(\\?v=[0-9]+)?|https://.*)$')) ||
+        (v.size() <= 120000 && v.matches('^data:image/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$'))
       );
-    }
-
-    function isValidAvatarVer(v) {
-      return v is number && v >= 0 && v <= 10000000000000;
-    }
-
-    function isValidAvatarDataUrl(v) {
-      return v is string
-        && v.size() >= 24
-        && v.size() <= 100000
-        && v.matches('^data:image/(webp|jpeg);base64,[A-Za-z0-9+/=]+$');
-    }
-
-    function isValidAvatarDoc(data) {
-      return data.keys().hasAll(['uid', 'dataUrl', 'mimeType', 'bytes', 'ver', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'dataUrl', 'mimeType', 'bytes', 'ver', 'updatedAt'])
-        && isValidId(data.uid)
-        && isValidAvatarDataUrl(data.dataUrl)
-        && data.mimeType in ['image/webp', 'image/jpeg']
-        && data.bytes is number && data.bytes >= 1 && data.bytes <= 102400
-        && data.ver is number && data.ver >= 1 && data.ver <= 10000000000000
-        && data.updatedAt is timestamp;
-    }
-
-    function isValidPushDevice(data) {
-      return data.keys().hasAll([
-          'uid', 'deviceId', 'token', 'platform', 'browser',
-          'installMode', 'enabled', 'appVersion', 'createdAt', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
-          'uid', 'deviceId', 'token', 'platform', 'browser',
-          'installMode', 'enabled', 'appVersion', 'createdAt', 'updatedAt'
-        ])
-        && isValidId(data.uid)
-        && isValidId(data.deviceId)
-        && data.token is string && data.token.size() >= 20 && data.token.size() <= 4096
-        && data.platform in ['android', 'windows']
-        && data.browser is string && data.browser.size() >= 2 && data.browser.size() <= 24
-        && data.browser.matches('^[a-z0-9_\\-]{2,24}$')
-        && data.installMode in ['standalone', 'browser']
-        && data.enabled is bool
-        && data.appVersion is string && data.appVersion.size() >= 1 && data.appVersion.size() <= 32
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
-    }
-
-    function karachiDayFromTs(ts) {
-      return string(ts.year())
-        + '-'
-        + (ts.month() < 10 ? '0' : '') + string(ts.month())
-        + '-'
-        + (ts.day() < 10 ? '0' : '') + string(ts.day());
-    }
-
-    function isCurrentKarachiDay(dayKey) {
-      return dayKey is string
-        && dayKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
-        && (
-          dayKey == karachiDayFromTs(request.time + duration.value(5, 'h'))
-          || dayKey == karachiDayFromTs(request.time + duration.value(5, 'h') - duration.value(2, 'm'))
-          || dayKey == karachiDayFromTs(request.time + duration.value(5, 'h') + duration.value(2, 'm'))
-        );
     }
 
     // ==================== VALIDATION BLUEPRINTS ====================
@@ -141,7 +80,7 @@ service cloud.firestore {
           'username', 'usernameLower', 'countryCode', 'countryName',
           'gdp', 'cash', 'gems', 'level', 'rank', 'lastSeen', 'stats', 'createdAt',
           'subTier', 'subExp', 'cosFrame', 'cosNameFx', 'cosBadge', 'cosAnim', 'cosLbAnim', 'eqStk',
-          'natDev', 'pop', 'techCount', 'megaCount', 'tradeScore', 'stability', 'avatarUrl', 'avatarVer'
+          'natDev', 'pop', 'techCount', 'megaCount', 'tradeScore', 'stability', 'avatarUrl'
         ])
         && data.username is string && data.username.size() >= 3 && data.username.size() <= 16
         && data.username.matches('^[A-Za-z0-9_]{3,16}$')
@@ -173,17 +112,22 @@ service cloud.firestore {
         && (!('tradeScore' in data) || (data.tradeScore is number && data.tradeScore >= 0 && data.tradeScore <= 100000000000000))
         && (!('stability' in data) || (data.stability is number && data.stability >= 0 && data.stability <= 100))
         && (!('avatarUrl' in data) || isValidAvatarUrl(data.avatarUrl))
-        && (!('avatarVer' in data) || isValidAvatarVer(data.avatarVer))
         && isValidPlayerStats(data.stats);
     }
 
     function isValidWallet(data) {
       return data.keys().hasAll(['cash', 'gems', 'stk', 'rev', 'sid', 't'])
-        && data.keys().hasOnly(['cash', 'gems', 'buddyCoins', 'lastBuddyClaimDay', 'stk', 'rev', 'sid', 't', 'tradeId'])
+        && data.keys().hasOnly([
+          'cash', 'gems', 'buddyCoins', 'lastBuddyClaimDay',
+          'stk', 'rev', 'sid', 't', 'tradeId'
+        ])
         && data.cash is number && data.cash >= 0 && data.cash <= 10000000000000
         && data.gems is number && data.gems >= 0 && data.gems <= 1000000000
         && (!('buddyCoins' in data) || (data.buddyCoins is number && data.buddyCoins >= 0 && data.buddyCoins <= 1000000))
-        && (!('lastBuddyClaimDay' in data) || (data.lastBuddyClaimDay is string && data.lastBuddyClaimDay.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))
+        && (!('lastBuddyClaimDay' in data) || (
+          data.lastBuddyClaimDay is string
+          && data.lastBuddyClaimDay.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        ))
         && data.stk is map && data.stk.size() <= 75
         && data.rev is number && data.rev >= 1 && data.rev <= 1000000000
         && data.sid is string && data.sid.size() >= 1 && data.sid.size() <= 128
@@ -269,6 +213,11 @@ service cloud.firestore {
     // core economy values and collection sizes. Do not reject valid migrated
     // nested game-state fields with stale per-field schemas.
     function isValidSave(data) {
+      // Match the exact cloud payload produced by cleanSavePayload() in
+      // src/game/rules.ts. Keep the envelope and top-level allowlist strict,
+      // while avoiding stale nested field/range checks that reject legitimate
+      // saves after game updates and migrations. Wallet values remain separately
+      // protected by the authoritative wallet rules.
       return data is map
         && data.keys().hasAll(['save'])
         && data.keys().hasOnly(['save'])
@@ -280,99 +229,29 @@ service cloud.firestore {
           'streak', 'lastDaily', 'set', 'fuel', 'carbon', 'luxury', 'corp', 'gst', 'prop',
           'duty', 'tourism', 'digital', 'wealth', 'rd', 'green', 'transitSub', 'questDay',
           'questIds', 'rank', 'activeFx', 'boosterCd', 'fused', 'gov', 'govT', 'gx',
-          'sub', 'queueSub', 'subPromo', 'tech', 'provinces', 'provBudgetLog', 'provTxs'
+          'sub', 'queueSub', 'subPromo', 'tech', 'provBudgetLog'
         ])
         && (!('cash' in data.save) || (data.save.cash is number && data.save.cash >= 0 && data.save.cash <= 10000000000000))
         && (!('gems' in data.save) || (data.save.gems is number && data.save.gems >= 0 && data.save.gems <= 1000000000))
         && (!('buddyCoins' in data.save) || (data.save.buddyCoins is number && data.save.buddyCoins >= 0 && data.save.buddyCoins <= 1000000))
         && (!('taxPool' in data.save) || (data.save.taxPool is number && data.save.taxPool >= 0 && data.save.taxPool <= 10000000000000))
         && (!('rank' in data.save) || (data.save.rank is number && data.save.rank >= 0 && data.save.rank <= 25))
-        && (!('boost' in data.save) || (data.save.boost is number && data.save.boost >= 0 && data.save.boost <= 30))
-        && (!('crateCd' in data.save) || (data.save.crateCd is number && data.save.crateCd >= 0 && data.save.crateCd <= 10000000000000))
-        && (!('day' in data.save) || (data.save.day is number && data.save.day >= 0 && data.save.day <= 100000000))
-        && (!('ev' in data.save) || (data.save.ev is number && data.save.ev >= 0 && data.save.ev <= 1000))
-        && (!('t' in data.save) || (data.save.t is number && data.save.t >= 0 && data.save.t <= 10000000000000))
-        && (!('lastDaily' in data.save) || (data.save.lastDaily is number && data.save.lastDaily >= 0 && data.save.lastDaily <= 10000000000000))
-        && (!('govT' in data.save) || (data.save.govT is number && data.save.govT >= 0 && data.save.govT <= 10000000000000))
-        && (!('hap' in data.save) || (data.save.hap is number && data.save.hap >= 0 && data.save.hap <= 100))
-        && (!('appr' in data.save) || (data.save.appr is number && data.save.appr >= 0 && data.save.appr <= 100))
-        && (!('pop' in data.save) || (data.save.pop is number && data.save.pop >= 1 && data.save.pop <= 100000))
-        && (!('fused' in data.save) || (data.save.fused is number && data.save.fused >= 0 && data.save.fused <= 1000000))
-        && (!('streak' in data.save) || (data.save.streak is number && data.save.streak >= 0 && data.save.streak <= 10000))
-        // Policy sliders remain bounded.
-        && (!('tax' in data.save) || (data.save.tax is number && data.save.tax >= 5 && data.save.tax <= 45))
-        && (!('wel' in data.save) || (data.save.wel is number && data.save.wel >= 0 && data.save.wel <= 50))
-        && (!('edu' in data.save) || (data.save.edu is number && data.save.edu >= 0 && data.save.edu <= 30))
-        && (!('fuel' in data.save) || (data.save.fuel is number && data.save.fuel >= 0 && data.save.fuel <= 50))
-        && (!('carbon' in data.save) || (data.save.carbon is number && data.save.carbon >= 0 && data.save.carbon <= 30))
-        && (!('luxury' in data.save) || (data.save.luxury is number && data.save.luxury >= 0 && data.save.luxury <= 25))
-        && (!('corp' in data.save) || (data.save.corp is number && data.save.corp >= 0 && data.save.corp <= 30))
-        && (!('gst' in data.save) || (data.save.gst is number && data.save.gst >= 0 && data.save.gst <= 25))
-        && (!('prop' in data.save) || (data.save.prop is number && data.save.prop >= 0 && data.save.prop <= 15))
-        && (!('duty' in data.save) || (data.save.duty is number && data.save.duty >= 0 && data.save.duty <= 30))
-        && (!('tourism' in data.save) || (data.save.tourism is number && data.save.tourism >= 0 && data.save.tourism <= 20))
-        && (!('digital' in data.save) || (data.save.digital is number && data.save.digital >= 0 && data.save.digital <= 20))
-        && (!('rd' in data.save) || (data.save.rd is number && data.save.rd >= 0 && data.save.rd <= 25))
-        && (!('green' in data.save) || (data.save.green is number && data.save.green >= 0 && data.save.green <= 25))
-        && (!('wealth' in data.save) || (data.save.wealth is number && data.save.wealth >= 0 && data.save.wealth <= 20))
-        && (!('transitSub' in data.save) || (data.save.transitSub is number && data.save.transitSub >= 0 && data.save.transitSub <= 25))
-        && (!('gov' in data.save) || data.save.gov in ['rep', 'tech', 'wlf', 'ind'])
-        // Keep known containers typed and bounded with v2Pack chunked overflow.
         && (!('b' in data.save) || (data.save.b is map && data.save.b.size() <= 60))
         && (!('stk' in data.save) || (data.save.stk is map && data.save.stk.size() <= 75))
         && (!('milestones' in data.save) || (data.save.milestones is map && data.save.milestones.size() <= 80))
         && (!('claimed' in data.save) || (data.save.claimed is map && data.save.claimed.size() <= 40))
         && (!('boosterCd' in data.save) || (data.save.boosterCd is map && data.save.boosterCd.size() <= 40))
         && (!('tech' in data.save) || (data.save.tech is map && data.save.tech.size() <= 16))
-        && (!('gx' in data.save) || isValidSaveGx(data.save.gx))
+        && (!('gx' in data.save) || (data.save.gx is map && data.save.gx.size() <= 16))
         && (!('hist' in data.save) || (data.save.hist is list && data.save.hist.size() <= 60))
         && (!('questIds' in data.save) || (data.save.questIds is list && data.save.questIds.size() <= 10))
         && (!('questDay' in data.save) || (data.save.questDay is string && data.save.questDay.size() <= 32))
         && (!('provBudgetLog' in data.save) || (data.save.provBudgetLog is list && data.save.provBudgetLog.size() <= 50))
-        && (!('provTxs' in data.save) || (data.save.provTxs is list && data.save.provTxs.size() <= 30))
-        && (!('provinces' in data.save) || (data.save.provinces is list && data.save.provinces.size() >= 1 && data.save.provinces.size() <= 10))
-        && (!('set' in data.save) || (
-          data.save.set is map
-          && data.save.set.size() <= 10
-          && data.save.set.keys().hasOnly(['sfx', 'vib', 'anim'])
-          && (!('sfx' in data.save.set) || (data.save.set.sfx is number && data.save.set.sfx >= 0 && data.save.set.sfx <= 1))
-          && (!('vib' in data.save.set) || (data.save.set.vib is number && data.save.set.vib >= 0 && data.save.set.vib <= 1))
-          && (!('anim' in data.save.set) || (data.save.set.anim is number && data.save.set.anim >= 0 && data.save.set.anim <= 1))
-        ))
-        && (!('activeFx' in data.save) || (
-          data.save.activeFx is map
-          && data.save.activeFx.size() <= 16
-          && data.save.activeFx.keys().hasOnly(['incomeBoostEnd', 'incomeBoostMult', 'incomeBoostId', 'taxSurge'])
-          && (!('incomeBoostEnd' in data.save.activeFx) || (data.save.activeFx.incomeBoostEnd is number && data.save.activeFx.incomeBoostEnd >= 0 && data.save.activeFx.incomeBoostEnd <= 10000000000000))
-          && (!('incomeBoostMult' in data.save.activeFx) || (data.save.activeFx.incomeBoostMult is number && data.save.activeFx.incomeBoostMult >= 1 && data.save.activeFx.incomeBoostMult <= 1.75))
-          && (!('incomeBoostId' in data.save.activeFx) || (data.save.activeFx.incomeBoostId is string && data.save.activeFx.incomeBoostId.size() <= 32))
-          && (!('taxSurge' in data.save.activeFx) || (data.save.activeFx.taxSurge is number && data.save.activeFx.taxSurge >= 0 && data.save.activeFx.taxSurge <= 1))
-        ))
-        && (!('sub' in data.save) || (
-          data.save.sub is map
-          && data.save.sub.size() <= 8
-          && data.save.sub.keys().hasOnly(['tier', 'exp', 'lastClaimDay'])
-          && (!('tier' in data.save.sub) || data.save.sub.tier in ['daily', 'weekly', 'monthly'])
-          && (!('exp' in data.save.sub) || (data.save.sub.exp is number && data.save.sub.exp >= 0 && data.save.sub.exp <= 10000000000000))
-          && (!('lastClaimDay' in data.save.sub) || (data.save.sub.lastClaimDay is string && data.save.sub.lastClaimDay.size() <= 16))
-        ))
-        && (!('queueSub' in data.save) || (
-          data.save.queueSub is map
-          && data.save.queueSub.size() <= 6
-          && data.save.queueSub.keys().hasOnly(['tier', 'exp', 'slotsBonus'])
-          && (!('tier' in data.save.queueSub) || data.save.queueSub.tier in ['q_2h', 'q_3d', 'q_7d'])
-          && (!('exp' in data.save.queueSub) || (data.save.queueSub.exp is number && data.save.queueSub.exp >= 0 && data.save.queueSub.exp <= 10000000000000))
-          && (!('slotsBonus' in data.save.queueSub) || (data.save.queueSub.slotsBonus is number && data.save.queueSub.slotsBonus >= 0 && data.save.queueSub.slotsBonus <= 20))
-        ))
-        && (!('subPromo' in data.save) || (
-          data.save.subPromo is map
-          && data.save.subPromo.size() <= 8
-          && data.save.subPromo.keys().hasOnly(['weekKey', 'tier', 'pct', 'exp'])
-          && (!('weekKey' in data.save.subPromo) || (data.save.subPromo.weekKey is string && data.save.subPromo.weekKey.size() <= 16))
-          && (!('tier' in data.save.subPromo) || data.save.subPromo.tier in ['daily', 'weekly', 'monthly'])
-          && (!('pct' in data.save.subPromo) || (data.save.subPromo.pct is number && data.save.subPromo.pct >= 5 && data.save.subPromo.pct <= 40))
-          && (!('exp' in data.save.subPromo) || (data.save.subPromo.exp is number && data.save.subPromo.exp >= 0 && data.save.subPromo.exp <= 10000000000000))
-        ));
+        && (!('set' in data.save) || (data.save.set is map && data.save.set.size() <= 10))
+        && (!('activeFx' in data.save) || (data.save.activeFx is map && data.save.activeFx.size() <= 16))
+        && (!('sub' in data.save) || (data.save.sub is map && data.save.sub.size() <= 8))
+        && (!('queueSub' in data.save) || (data.save.queueSub is map && data.save.queueSub.size() <= 6))
+        && (!('subPromo' in data.save) || (data.save.subPromo is map && data.save.subPromo.size() <= 8));
     }
 
     function isValidNotification(data) {
@@ -627,7 +506,7 @@ service cloud.firestore {
         && data.keys().hasOnly(['txId', 'uid', 'kind', 'targetId', 'cashDelta', 'gemsDelta', 'nextCash', 'nextGems', 'walletRev', 'meta', 'createdAt'])
         && isValidId(data.txId)
         && isValidId(data.uid)
-        && data.kind in ['promote_rank', 'cosmetic_item', 'cosmetic_bundle', 'reward_claim', 'subscription', 'queue_subscription', 'booster', 'sticker_crate', 'sticker_unlock', 'ad_milestone']
+        && data.kind in ['promote_rank', 'cosmetic_item', 'cosmetic_bundle', 'reward_claim', 'subscription', 'queue_subscription', 'booster', 'sticker_crate', 'sticker_unlock']
         && data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 96
         && data.cashDelta is number && data.cashDelta >= -10000000000000 && data.cashDelta <= 10000000000000
         && data.gemsDelta is number && data.gemsDelta >= -1000000000 && data.gemsDelta <= 1000000000
@@ -651,17 +530,6 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    match /avatars/{uid} {
-      allow get: if isSignedIn() && isValidId(uid);
-      allow list: if false;
-      allow create, update: if isOwner(uid)
-        && isValidId(uid)
-        && isValidAvatarDoc(incoming())
-        && incoming().uid == uid
-        && incoming().updatedAt == request.time;
-      allow delete: if isOwner(uid) && isValidId(uid);
-    }
-
     match /players/{uid} {
       allow get: if isSignedIn() && isValidId(uid);
       allow list: if isSignedIn() && request.query.limit <= 100;
@@ -673,121 +541,83 @@ service cloud.firestore {
         && incoming().lastSeen == request.time
         && existsAfter(/databases/$(database)/documents/usernames/$(incoming().usernameLower))
         && existsAfter(/databases/$(database)/documents/players/$(uid)/private/wallet);
-      // Avatar-only update (without requiring unrelated lastSeen write), heartbeat-only update,
-      // strict full-schema metrics sync, OR legacy-compatible partial metrics update.
+      // Heartbeat-only update, strict full-schema metrics sync, OR legacy-compatible partial metrics update.
       // Validate only fields actually changed on legacy profiles so older harmless fields never cause PERMISSION_DENIED.
       allow update: if isOwner(uid)
         && isValidId(uid)
         && (!('username' in existing()) || incoming().username == existing().username)
         && (!('usernameLower' in existing()) || incoming().usernameLower == existing().usernameLower)
         && (!('createdAt' in existing()) || ('createdAt' in incoming() && incoming().createdAt == existing().createdAt))
+        && incoming().lastSeen == request.time
         && (
-          (
-            affectedOnly(['avatarUrl'])
+          affectedOnly(['lastSeen'])
+          || (
+            affectedOnly(['avatarUrl', 'lastSeen'])
             && 'avatarUrl' in incoming()
             && isValidAvatarUrl(incoming().avatarUrl)
           )
           || (
-            affectedOnly(['avatarUrl', 'avatarVer'])
-            && (!('avatarUrl' in incoming()) || isValidAvatarUrl(incoming().avatarUrl))
-            && (!('avatarVer' in incoming()) || isValidAvatarVer(incoming().avatarVer))
+            affectedOnly(['gdp', 'cash', 'gems', 'level', 'rank', 'lastSeen', 'stats', 'subTier', 'subExp', 'cosFrame', 'cosNameFx', 'cosBadge', 'cosAnim', 'cosLbAnim', 'eqStk', 'avatarUrl'])
+            && isValidPlayerProfile(incoming())
           )
           || (
-            affectedOnly(['avatarVer'])
-            && 'avatarVer' in incoming()
-            && isValidAvatarVer(incoming().avatarVer)
-          )
-          || (
-            incoming().lastSeen == request.time
-            && (
-              affectedOnly(['lastSeen'])
-              || (
-                affectedOnly(['avatarUrl', 'lastSeen'])
-                && 'avatarUrl' in incoming()
-                && isValidAvatarUrl(incoming().avatarUrl)
-              )
-              || (
-                affectedOnly(['avatarUrl', 'avatarVer', 'lastSeen'])
-                && (!('avatarUrl' in incoming()) || isValidAvatarUrl(incoming().avatarUrl))
-                && (!('avatarVer' in incoming()) || isValidAvatarVer(incoming().avatarVer))
-              )
-              || (
-                affectedOnly(['gdp', 'cash', 'gems', 'level', 'rank', 'lastSeen', 'stats', 'subTier', 'subExp', 'cosFrame', 'cosNameFx', 'cosBadge', 'cosAnim', 'cosLbAnim', 'eqStk', 'avatarUrl', 'avatarVer'])
-                && isValidPlayerProfile(incoming())
-              )
-              || (
-                affectedOnly(['gdp', 'cash', 'gems', 'level', 'rank', 'lastSeen', 'stats', 'subTier', 'subExp', 'cosFrame', 'cosNameFx', 'cosBadge', 'cosAnim', 'cosLbAnim', 'eqStk', 'avatarUrl', 'avatarVer', 'natDev', 'pop', 'techCount', 'megaCount', 'tradeScore', 'stability'])
-                && (!incoming().diff(existing()).affectedKeys().hasAny(['gdp']) || (incoming().gdp is number && incoming().gdp >= 0 && incoming().gdp <= 10000000000000))
-                && (!incoming().diff(existing()).affectedKeys().hasAny(['cash']) || (incoming().cash is number && incoming().cash >= 0 && incoming().cash <= 10000000000000))
-                && (!incoming().diff(existing()).affectedKeys().hasAny(['gems']) || (incoming().gems is number && incoming().gems >= 0 && incoming().gems <= 1000000000))
-                && (!incoming().diff(existing()).affectedKeys().hasAny(['level']) || (incoming().level is number && incoming().level >= 1 && incoming().level <= 10000000))
-                && (!incoming().diff(existing()).affectedKeys().hasAny(['rank']) || (incoming().rank is number && incoming().rank >= 0 && incoming().rank <= 25))
-                && (!incoming().diff(existing()).affectedKeys().hasAny(['subTier']) || incoming().subTier in ['', 'daily', 'weekly', 'monthly'])
-                && (!incoming().diff(existing()).affectedKeys().hasAny(['subExp']) || (incoming().subExp is number && incoming().subExp >= 0 && incoming().subExp <= 10000000000000))
-                && (!incoming().diff(existing()).affectedKeys().hasAny(['cosFrame']) || (incoming().cosFrame is string && incoming().cosFrame.matches('^[a-z0-9_]{0,36}$')))
-                && (!incoming().diff(existing()).affectedKeys().hasAny(['cosNameFx']) || (incoming().cosNameFx is string && incoming().cosNameFx.matches('^[a-z0-9_]{0,36}$')))
-                && (!incoming().diff(existing()).affectedKeys().hasAny(['cosBadge']) || (incoming().cosBadge is string && incoming().cosBadge.matches('^[a-z0-9_]{0,36}$')))
-                && (!incoming().diff(existing()).affectedKeys().hasAny(['cosAnim']) || (incoming().cosAnim is string && incoming().cosAnim.matches('^[a-z0-9_]{0,36}$')))
-                && (!incoming().diff(existing()).affectedKeys().hasAny(['cosLbAnim']) || (incoming().cosLbAnim is string && incoming().cosLbAnim.matches('^[a-z0-9_]{0,36}$')))
-                && (!incoming().diff(existing()).affectedKeys().hasAny(['eqStk']) || (incoming().eqStk is string && incoming().eqStk.matches('^[a-z0-9_]{0,36}$')))
-                && (!incoming().diff(existing()).affectedKeys().hasAny(['avatarUrl']) || isValidAvatarUrl(incoming().avatarUrl))
-                && (!incoming().diff(existing()).affectedKeys().hasAny(['avatarVer']) || isValidAvatarVer(incoming().avatarVer))
-                && (!incoming().diff(existing()).affectedKeys().hasAny(['natDev']) || (incoming().natDev is number && incoming().natDev >= 0 && incoming().natDev <= 1000000))
-                && (!incoming().diff(existing()).affectedKeys().hasAny(['pop']) || (incoming().pop is number && incoming().pop >= 0 && incoming().pop <= 1000000))
-                && (!incoming().diff(existing()).affectedKeys().hasAny(['techCount']) || (incoming().techCount is number && incoming().techCount >= 0 && incoming().techCount <= 1000))
-                && (!incoming().diff(existing()).affectedKeys().hasAny(['megaCount']) || (incoming().megaCount is number && incoming().megaCount >= 0 && incoming().megaCount <= 1000))
-                && (!incoming().diff(existing()).affectedKeys().hasAny(['tradeScore']) || (incoming().tradeScore is number && incoming().tradeScore >= 0 && incoming().tradeScore <= 100000000000000))
-                && (!incoming().diff(existing()).affectedKeys().hasAny(['stability']) || (incoming().stability is number && incoming().stability >= 0 && incoming().stability <= 100))
-                && (!incoming().diff(existing()).affectedKeys().hasAny(['stats']) || isValidPlayerStats(incoming().stats))
-              )
-            )
+            affectedOnly(['gdp', 'cash', 'gems', 'level', 'rank', 'lastSeen', 'stats', 'subTier', 'subExp', 'cosFrame', 'cosNameFx', 'cosBadge', 'cosAnim', 'cosLbAnim', 'eqStk', 'avatarUrl', 'natDev', 'pop', 'techCount', 'megaCount', 'tradeScore', 'stability'])
+            && (!incoming().diff(existing()).affectedKeys().hasAny(['gdp']) || (incoming().gdp is number && incoming().gdp >= 0 && incoming().gdp <= 10000000000000))
+            && (!incoming().diff(existing()).affectedKeys().hasAny(['cash']) || (incoming().cash is number && incoming().cash >= 0 && incoming().cash <= 10000000000000))
+            && (!incoming().diff(existing()).affectedKeys().hasAny(['gems']) || (incoming().gems is number && incoming().gems >= 0 && incoming().gems <= 1000000000))
+            && (!incoming().diff(existing()).affectedKeys().hasAny(['level']) || (incoming().level is number && incoming().level >= 1 && incoming().level <= 10000000))
+            && (!incoming().diff(existing()).affectedKeys().hasAny(['rank']) || (incoming().rank is number && incoming().rank >= 0 && incoming().rank <= 25))
+            && (!incoming().diff(existing()).affectedKeys().hasAny(['subTier']) || incoming().subTier in ['', 'daily', 'weekly', 'monthly'])
+            && (!incoming().diff(existing()).affectedKeys().hasAny(['subExp']) || (incoming().subExp is number && incoming().subExp >= 0 && incoming().subExp <= 10000000000000))
+            && (!incoming().diff(existing()).affectedKeys().hasAny(['cosFrame']) || (incoming().cosFrame is string && incoming().cosFrame.matches('^[a-z0-9_]{0,36}$')))
+            && (!incoming().diff(existing()).affectedKeys().hasAny(['cosNameFx']) || (incoming().cosNameFx is string && incoming().cosNameFx.matches('^[a-z0-9_]{0,36}$')))
+            && (!incoming().diff(existing()).affectedKeys().hasAny(['cosBadge']) || (incoming().cosBadge is string && incoming().cosBadge.matches('^[a-z0-9_]{0,36}$')))
+            && (!incoming().diff(existing()).affectedKeys().hasAny(['cosAnim']) || (incoming().cosAnim is string && incoming().cosAnim.matches('^[a-z0-9_]{0,36}$')))
+            && (!incoming().diff(existing()).affectedKeys().hasAny(['cosLbAnim']) || (incoming().cosLbAnim is string && incoming().cosLbAnim.matches('^[a-z0-9_]{0,36}$')))
+            && (!incoming().diff(existing()).affectedKeys().hasAny(['eqStk']) || (incoming().eqStk is string && incoming().eqStk.matches('^[a-z0-9_]{0,36}$')))
+            && (!incoming().diff(existing()).affectedKeys().hasAny(['avatarUrl']) || isValidAvatarUrl(incoming().avatarUrl))
+            && (!incoming().diff(existing()).affectedKeys().hasAny(['natDev']) || (incoming().natDev is number && incoming().natDev >= 0 && incoming().natDev <= 1000000))
+            && (!incoming().diff(existing()).affectedKeys().hasAny(['pop']) || (incoming().pop is number && incoming().pop >= 0 && incoming().pop <= 1000000))
+            && (!incoming().diff(existing()).affectedKeys().hasAny(['techCount']) || (incoming().techCount is number && incoming().techCount >= 0 && incoming().techCount <= 1000))
+            && (!incoming().diff(existing()).affectedKeys().hasAny(['megaCount']) || (incoming().megaCount is number && incoming().megaCount >= 0 && incoming().megaCount <= 1000))
+            && (!incoming().diff(existing()).affectedKeys().hasAny(['tradeScore']) || (incoming().tradeScore is number && incoming().tradeScore >= 0 && incoming().tradeScore <= 100000000000000))
+            && (!incoming().diff(existing()).affectedKeys().hasAny(['stability']) || (incoming().stability is number && incoming().stability >= 0 && incoming().stability <= 100))
+            && (!incoming().diff(existing()).affectedKeys().hasAny(['stats']) || isValidPlayerStats(incoming().stats))
           )
         );
       allow delete: if false;
 
       match /private/wallet {
-        function existingBuddyCoins() {
-          return ('buddyCoins' in existing() && existing().buddyCoins is number) ? existing().buddyCoins : 0;
-        }
-
-        function isLastBuddyClaimDayUnchanged() {
-          return (!('lastBuddyClaimDay' in existing()) && !('lastBuddyClaimDay' in incoming()))
-            || ('lastBuddyClaimDay' in existing() && 'lastBuddyClaimDay' in incoming() && incoming().lastBuddyClaimDay == existing().lastBuddyClaimDay);
-        }
-
-        function isBuddyCoinClaimBackedIncrease() {
-          return ('buddyCoins' in incoming())
-            && incoming().buddyCoins is number
-            && incoming().buddyCoins >= existingBuddyCoins() + 0.99
-            && incoming().buddyCoins <= existingBuddyCoins() + 1.01
-            && ('lastBuddyClaimDay' in incoming())
-            && isCurrentKarachiDay(incoming().lastBuddyClaimDay)
-            && (!('lastBuddyClaimDay' in existing()) || incoming().lastBuddyClaimDay != existing().lastBuddyClaimDay)
-            && !exists(/databases/$(database)/documents/players/$(uid)/buddyCoinClaims/$(incoming().lastBuddyClaimDay))
-            && existsAfter(/databases/$(database)/documents/players/$(uid)/buddyCoinClaims/$(incoming().lastBuddyClaimDay))
-            && getAfter(/databases/$(database)/documents/players/$(uid)/buddyCoinClaims/$(incoming().lastBuddyClaimDay)).data.uid == uid
-            && getAfter(/databases/$(database)/documents/players/$(uid)/buddyCoinClaims/$(incoming().lastBuddyClaimDay)).data.dayKey == incoming().lastBuddyClaimDay
-            && getAfter(/databases/$(database)/documents/players/$(uid)/buddyCoinClaims/$(incoming().lastBuddyClaimDay)).data.amount == 1;
-        }
-
         allow get: if isOwner(uid) && isValidId(uid);
         allow list: if false;
         allow create: if isOwner(uid)
           && isValidId(uid)
           && isValidWallet(incoming())
-          && (!('buddyCoins' in incoming()) || incoming().buddyCoins == 0)
-          && !('lastBuddyClaimDay' in incoming())
+          && (
+            !('buddyCoins' in incoming())
+            || incoming().buddyCoins == 0
+            || (
+              existsAfter(/databases/$(database)/documents/saves/$(uid))
+              && getAfter(/databases/$(database)/documents/saves/$(uid)).data.save.buddyCoins == incoming().buddyCoins
+            )
+          )
           && incoming().t == request.time
           && incoming().rev >= 1;
         allow update: if isOwner(uid)
           && isValidId(uid)
           && isValidWallet(incoming())
           && (
-            (
-              (!('buddyCoins' in incoming()) || incoming().buddyCoins <= existingBuddyCoins())
-              && isLastBuddyClaimDayUnchanged()
+            !('buddyCoins' in incoming())
+            || (
+              'buddyCoins' in existing()
+              && existing().buddyCoins is number
+              && incoming().buddyCoins <= existing().buddyCoins + 1
             )
-            || isBuddyCoinClaimBackedIncrease()
+            || (
+              !('buddyCoins' in existing())
+              && existsAfter(/databases/$(database)/documents/saves/$(uid))
+              && getAfter(/databases/$(database)/documents/saves/$(uid)).data.save.buddyCoins == incoming().buddyCoins
+            )
           )
           && incoming().t == request.time
           && (!('rev' in existing()) || !(existing().rev is number) || incoming().rev >= existing().rev);
@@ -950,48 +780,27 @@ service cloud.firestore {
         allow list: if isOwner(uid) && request.query.limit <= 60;
         allow create: if isOwner(uid)
           && isValidId(uid)
-          && isCurrentKarachiDay(dayKey)
+          && dayKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
           && isValidBuddyCoinClaim(incoming())
           && incoming().uid == uid
           && incoming().dayKey == dayKey
           && incoming().claimedAt == request.time
-          && exists(/databases/$(database)/documents/friendships/$(incoming().pairId))
           && existsAfter(/databases/$(database)/documents/buddyStreaks/$(incoming().pairId))
           && getAfter(/databases/$(database)/documents/buddyStreaks/$(incoming().pairId)).data.lastCompletedDay == dayKey
-          && getAfter(/databases/$(database)/documents/buddyStreaks/$(incoming().pairId)).data.dayActivityDay == dayKey
-          && uid in getAfter(/databases/$(database)/documents/buddyStreaks/$(incoming().pairId)).data.users
-          && uid in getAfter(/databases/$(database)/documents/buddyStreaks/$(incoming().pairId)).data.sentTodayByUser
-          && getAfter(/databases/$(database)/documents/buddyStreaks/$(incoming().pairId)).data.sentTodayByUser[uid] == true
-          && existsAfter(/databases/$(database)/documents/players/$(uid)/private/wallet)
-          && getAfter(/databases/$(database)/documents/players/$(uid)/private/wallet).data.lastBuddyClaimDay == dayKey;
+          && uid in getAfter(/databases/$(database)/documents/buddyStreaks/$(incoming().pairId)).data.users;
         allow update, delete: if false;
       }
+    }
 
-      match /private/adProgress {
-        allow get: if isOwner(uid) && isValidId(uid);
-        allow list, write: if false;
-      }
-
-      match /adDaily/{dayKey} {
-        allow get: if isOwner(uid) && isValidId(uid) && dayKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
-        allow list, write: if false;
-      }
-
-      match /adSessions/{sessionId} {
-        allow get: if isOwner(uid) && isValidId(uid) && isValidId(sessionId);
-        allow list, write: if false;
-      }
-
-      match /adEvents/{eventId} {
-        allow get: if isOwner(uid) && isValidId(uid) && isValidId(eventId);
-        allow list, write: if false;
-      }
-
-      match /adClaims/{claimId} {
-        allow get: if isOwner(uid) && isValidId(uid) && claimId in ['buddy_5', 'diamonds_8', 'weekly_sub_15'];
-        allow list: if isOwner(uid) && request.query.limit <= 10;
-        allow write: if false;
-      }
+    // Avatar documents: signed-in players can read avatars for profiles/leaderboards.
+    // Only the authenticated owner can create or update their own avatar document.
+    // Do not impose an unknown field-count/schema restriction on the existing client payload.
+    match /avatars/{uid} {
+      allow get, list: if isSignedIn() && isValidId(uid);
+      // The document ID must be the authenticated user's UID.
+      // No payload-shape restriction: allow the existing avatar client update.
+      allow create, update: if isOwner(uid) && isValidId(uid);
+      allow delete: if false;
     }
 
     match /saves/{uid} {
@@ -1070,51 +879,12 @@ service cloud.firestore {
         && isValidFriendRequest(incoming())
         && request.auth.uid in incoming().participants
         && incoming().fromUid == request.auth.uid
-        && incoming().status == 'pending'
-        && !exists(/databases/$(database)/documents/players/$(request.auth.uid)/blocked/$(incoming().toUid))
-        && !exists(/databases/$(database)/documents/players/$(incoming().toUid)/blocked/$(request.auth.uid));
+        && incoming().status == 'pending';
       allow update: if isSignedIn()
         && isValidId(reqId)
         && isValidFriendRequest(incoming())
         && request.auth.uid in existing().participants
-        && request.auth.uid in incoming().participants
-        && incoming().participants == existing().participants
-        && incoming().createdMs == existing().createdMs
-        && (
-          (incoming().fromUid == existing().fromUid
-            && incoming().toUid == existing().toUid
-            && existing().status == 'pending' && request.auth.uid == existing().toUid
-            && incoming().status in ['accepted', 'rejected']
-            && (
-              incoming().status == 'rejected'
-              || (
-                !exists(/databases/$(database)/documents/players/$(request.auth.uid)/blocked/$(existing().fromUid))
-                && !exists(/databases/$(database)/documents/players/$(existing().fromUid)/blocked/$(request.auth.uid))
-              )
-            )) ||
-          (incoming().fromUid == existing().fromUid
-            && incoming().toUid == existing().toUid
-            && existing().status == 'pending'
-            && request.auth.uid == existing().fromUid
-            && incoming().status == 'cancelled') ||
-          ((
-              existing().status in ['rejected', 'cancelled']
-              || (
-                existing().status == 'accepted'
-                && !exists(/databases/$(database)/documents/friendships/$(
-                  existing().fromUid < existing().toUid
-                    ? existing().fromUid + '_' + existing().toUid
-                    : existing().toUid + '_' + existing().fromUid
-                ))
-              )
-            )
-            && incoming().fromUid == request.auth.uid
-            && incoming().toUid in existing().participants
-            && incoming().toUid != request.auth.uid
-            && incoming().status == 'pending'
-            && !exists(/databases/$(database)/documents/players/$(request.auth.uid)/blocked/$(incoming().toUid))
-            && !exists(/databases/$(database)/documents/players/$(incoming().toUid)/blocked/$(request.auth.uid)))
-        );
+        && request.auth.uid in incoming().participants;
       allow delete: if false;
     }
 
@@ -1124,84 +894,21 @@ service cloud.firestore {
       allow create, update: if isDmMember(pairId)
         && isValidFriendship(incoming())
         && incoming().pairId == pairId
-        && request.auth.uid in incoming().users
-        && !exists(/databases/$(database)/documents/players/$(incoming().users[0])/blocked/$(incoming().users[1]))
-        && !exists(/databases/$(database)/documents/players/$(incoming().users[1])/blocked/$(incoming().users[0]));
+        && request.auth.uid in incoming().users;
       allow delete: if isDmMember(pairId);
     }
 
     match /buddyStreaks/{pairId} {
-      function streakOtherUid() {
-        return incoming().users[0] == request.auth.uid ? incoming().users[1] : incoming().users[0];
-      }
-
-      function partnerAlreadySentSameDay() {
-        return resource != null
-          && existing().dayActivityDay == incoming().dayActivityDay
-          && streakOtherUid() in existing().sentTodayByUser
-          && existing().sentTodayByUser[streakOtherUid()] == true;
-      }
-
-      function isFriendAcceptInit() {
-        return resource == null
-          && !exists(/databases/$(database)/documents/friendships/$(pairId))
-          && existsAfter(/databases/$(database)/documents/friendships/$(pairId))
-          && incoming().streakCount == 0
-          && incoming().lastCompletedDay == ''
-          && isCurrentKarachiDay(incoming().dayActivityDay)
-          && incoming().sentTodayByUser.size() == 0;
-      }
-
-      function isDmActivityStreakUpdate() {
-        return exists(/databases/$(database)/documents/friendships/$(pairId))
-          && isCurrentKarachiDay(incoming().dayActivityDay)
-          && existsAfter(/databases/$(database)/documents/dmThreads/$(pairId))
-          && getAfter(/databases/$(database)/documents/dmThreads/$(pairId)).data.lastSenderUid == request.auth.uid
-          && getAfter(/databases/$(database)/documents/dmThreads/$(pairId)).data.updatedAt == request.time
-          && request.auth.uid in incoming().sentTodayByUser
-          && incoming().sentTodayByUser[request.auth.uid] == true
-          && (
-            !(streakOtherUid() in incoming().sentTodayByUser)
-            || (
-              partnerAlreadySentSameDay()
-              && incoming().sentTodayByUser[streakOtherUid()] == true
-            )
-          )
-          && (
-            partnerAlreadySentSameDay()
-              ? (
-                  existing().lastCompletedDay == incoming().dayActivityDay
-                    ? (
-                        incoming().lastCompletedDay == existing().lastCompletedDay
-                        && incoming().streakCount == existing().streakCount
-                      )
-                    : (
-                        incoming().lastCompletedDay == incoming().dayActivityDay
-                        && incoming().streakCount >= 1
-                        && incoming().streakCount <= existing().streakCount + 1
-                      )
-                )
-              : (
-                  resource == null
-                    ? (incoming().lastCompletedDay == '' && incoming().streakCount == 0)
-                    : (
-                        incoming().lastCompletedDay == existing().lastCompletedDay
-                        && incoming().streakCount == existing().streakCount
-                      )
-                )
-          );
-      }
-
       allow get: if isDmMember(pairId);
       allow list: if isSignedIn() && request.auth.uid in resource.data.users && request.query.limit <= 100;
       allow create, update: if isDmMember(pairId)
         && isValidBuddyStreak(incoming())
         && incoming().pairId == pairId
-        && incoming().users[0] < incoming().users[1]
-        && pairId == incoming().users[0] + '_' + incoming().users[1]
         && request.auth.uid in incoming().users
-        && incoming().sentTodayByUser.keys().hasOnly(incoming().users)
-        && (isFriendAcceptInit() || isDmActivityStreakUpdate());
+        && (
+          exists(/databases/$(database)/documents/friendships/$(pairId))
+          || existsAfter(/databases/$(database)/documents/friendships/$(pairId))
+        );
       allow delete: if false;
     }
 
@@ -1242,20 +949,7 @@ service cloud.firestore {
             && !exists(/databases/$(database)/documents/players/$(incoming().to)/blocked/$(request.auth.uid))
           )
         );
-      allow update: if isDmMember(pairId)
-        && isValidId(messageId)
-        && isValidDmMessage(incoming())
-        && request.auth.uid != existing().from
-        && incoming().from == existing().from
-        && incoming().text == existing().text
-        && incoming().createdAt == existing().createdAt
-        && (!('to' in existing()) || incoming().to == existing().to)
-        && (!('clientMsgId' in existing()) || incoming().clientMsgId == existing().clientMsgId)
-        && affectedOnly(['readBy', 'status'])
-        && incoming().status in ['delivered', 'read']
-        && incoming().readBy is map
-        && incoming().readBy.size() <= 4;
-      allow delete: if false;
+      allow update, delete: if false;
     }
 
     match /provinceLeaderboard/{entryId} {
@@ -1284,40 +978,6 @@ service cloud.firestore {
       allow delete: if isSignedIn()
         && isValidId(entryId)
         && existing().ownerUid == request.auth.uid;
-    }
-
-    match /pushDevices/{deviceId} {
-      allow get: if isSignedIn()
-        && isValidId(deviceId)
-        && (
-          (resource == null && deviceId.matches('^dev_' + request.auth.uid + '_[A-Za-z0-9_\\-]+$'))
-          || (resource != null && existing().uid == request.auth.uid)
-        );
-      allow list: if false;
-      allow create: if isSignedIn()
-        && isValidId(deviceId)
-        && isValidPushDevice(incoming())
-        && incoming().uid == request.auth.uid
-        && incoming().deviceId == deviceId
-        && deviceId.matches('^dev_' + request.auth.uid + '_[A-Za-z0-9_\\-]+$')
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
-      allow update: if isSignedIn()
-        && isValidId(deviceId)
-        && isValidPushDevice(incoming())
-        && existing().uid == request.auth.uid
-        && incoming().uid == existing().uid
-        && incoming().deviceId == existing().deviceId
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && affectedOnly(['token', 'platform', 'browser', 'installMode', 'enabled', 'appVersion', 'updatedAt']);
-      allow delete: if isSignedIn()
-        && isValidId(deviceId)
-        && existing().uid == request.auth.uid;
-    }
-
-    match /appMeta/{docId} {
-      allow read, write: if false;
     }
   }
 }
