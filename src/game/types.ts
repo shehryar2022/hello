@@ -740,6 +740,8 @@ export interface GameState {
   dynEvent?: { id: string; expiresAt: number; resolved?: boolean } | null;
   techLvls?: Record<string, number>;
   viewedChangelogVersion?: string;
+  offClaimT?: number;
+  taxColT?: number;
 }
 
 export interface PlayerStats {

@@ -761,7 +761,7 @@ export async function createGiftOffer(params: {
     const newGems = wGems - og;
     const prevStats = sanitizeStats(meData.stats);
     tx.update(meRef, {
-      gdp: Math.min(1e13, Math.max(1, capValue(meData.gdp, 1e13), newCash)),
+      gdp: Math.min(1e13, Math.max(1, capValue(meData.gdp, 1e13))),
       cash: newCash,
       gems: newGems,
       level: Math.max(1, Math.min(MAX_PLAYER_LEVEL, Math.floor(Number(meData.level) || 1))),
@@ -863,7 +863,7 @@ export async function acceptGiftOffer(
         const md = meSnap.data();
         const prevStats = sanitizeStats(md.stats);
         tx.update(meRef, {
-          gdp: Math.min(1e13, Math.max(1, capValue(md.gdp, 1e13), newCash)),
+          gdp: Math.min(1e13, Math.max(1, capValue(md.gdp, 1e13))),
           cash: newCash,
           gems: newGems,
           level: Math.max(1, Math.min(MAX_PLAYER_LEVEL, Math.floor(Number(md.level) || 1))),

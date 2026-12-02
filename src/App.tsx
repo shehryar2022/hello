@@ -688,6 +688,7 @@ export default function App() {
   const lastHeartbeatAttemptAtRef = useRef<number>(0);
   const ownLastSeenMsRef = useRef<number>(0);
   const lastActivityRef = useRef<number>(Date.now());
+  const lastTickAtRef = useRef<number>(0);
   const cloudSyncTimerRef = useRef<number | null>(null);
   const syncRetryTimerRef = useRef<number | null>(null);
   const cloudRetryTailTimerRef = useRef<number | null>(null);
@@ -1192,10 +1193,16 @@ export default function App() {
           });
           stateRef.current = conflict.nextState;
           saveLocal(conflict.nextState, currentUid);
-          setState((prev) => ({
-            ...conflict.nextState,
-            taxPool: Math.max(prev.taxPool, conflict.nextState.taxPool),
-          }));
+          setState((prev) => {
+            const prevTct = Number(prev.taxColT || 0);
+            const nextTct = Number(conflict.nextState.taxColT || 0);
+            const nextTaxPool = prevTct > nextTct ? prev.taxPool : conflict.nextState.taxPool;
+            return {
+              ...conflict.nextState,
+              taxPool: Math.max(0, Number(nextTaxPool) || 0),
+              ...(Math.max(prevTct, nextTct) > 0 ? { taxColT: Math.max(prevTct, nextTct) } : {}),
+            };
+          });
           if (!conflict.shouldFollowUpSync && !hasMutationsDuringWrite) {
             conflictRetryCountRef.current = 0;
             pendingDirtyRef.current = false;
@@ -1310,10 +1317,16 @@ export default function App() {
                   });
                   stateRef.current = conflict.nextState;
                   saveLocal(conflict.nextState, currentUid);
-                  setState((prev) => ({
-                    ...conflict.nextState,
-                    taxPool: Math.max(prev.taxPool, conflict.nextState.taxPool),
-                  }));
+                  setState((prev) => {
+                    const prevTct = Number(prev.taxColT || 0);
+                    const nextTct = Number(conflict.nextState.taxColT || 0);
+                    const nextTaxPool = prevTct > nextTct ? prev.taxPool : conflict.nextState.taxPool;
+                    return {
+                      ...conflict.nextState,
+                      taxPool: Math.max(0, Number(nextTaxPool) || 0),
+                      ...(Math.max(prevTct, nextTct) > 0 ? { taxColT: Math.max(prevTct, nextTct) } : {}),
+                    };
+                  });
                 }
               }
             } catch {
@@ -1455,6 +1468,15 @@ export default function App() {
 
   // Build Welcome / Daily Streak modal from pure daily & offline check outcome
   const buildEntryDialog = useCallback((res: DailyOfflineCheckResult): DialogConfig | null => {
+    const formatAwayDuration = (sec: number): string => {
+      const s = Math.max(0, Math.floor(sec));
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      if (h > 0 && m > 0) return `${h}h ${m}m`;
+      if (h > 0) return `${h}h`;
+      return `${Math.max(1, m)}m`;
+    };
+    const awayLabel = formatAwayDuration(res.offlineAwaySec);
     if (res.dailyGrant) {
       const g = res.dailyGrant;
       return {
@@ -1472,9 +1494,15 @@ export default function App() {
               </div>
             )}
             {res.offlineCredited >= 1 && (
-              <p className="ok" style={{ fontSize: 13 }}>
-                Plus +₨ {formatNumber(res.offlineCredited)} offline tax collected while away!
-              </p>
+              <div style={{ fontSize: 12.5, marginTop: 8, opacity: 0.92 }}>
+                <div className="ok" style={{ fontWeight: 700 }}>
+                  Plus +₨ {formatNumber(res.offlineCredited)} offline earnings added to Treasury Cash!
+                </div>
+                <div style={{ opacity: 0.8, marginTop: 2 }}>
+                  Away {awayLabel}{res.offlineWasCapped ? ' (8h cap)' : ''} · Equivalent online: ₨{' '}
+                  {formatNumber(res.offlineEquivalentOnlineEarnings)} × 20%
+                </div>
+              </div>
             )}
           </div>
         ),
@@ -1485,13 +1513,20 @@ export default function App() {
       return {
         title: 'Welcome Back!',
         body: (
-          <p>
-            Your economy kept running while away!{' '}
-            <b className="ok">+₨ {formatNumber(res.offlineCredited)}</b> added to your Tax Pool
-            {res.offlineWasCapped ? ' (30m offline cap reached)' : ''}.
-          </p>
+          <div>
+            <p style={{ margin: '0 0 8px' }}>
+              Your nation kept producing while you were away for <b>{awayLabel}</b>
+              {res.offlineWasCapped ? ' (8h offline cap reached)' : ''}.
+            </p>
+            <p style={{ margin: '0 0 6px', fontSize: 13, opacity: 0.88 }}>
+              Equivalent online earnings: ₨ {formatNumber(res.offlineEquivalentOnlineEarnings)} × 20% offline rate
+            </p>
+            <p style={{ margin: 0, fontSize: 16 }}>
+              <b className="ok">+₨ {formatNumber(res.offlineCredited)}</b> added to Treasury Cash
+            </p>
+          </div>
         ),
-        actions: [{ label: 'Awesome', variant: 'mint', onClick: () => setDialog(null) }],
+        actions: [{ label: 'Collect', variant: 'mint', onClick: () => setDialog(null) }],
       };
     }
     return null;
@@ -1547,6 +1582,7 @@ export default function App() {
       serverOffsetMsRef.current = 0;
       lastHeartbeatSuccessAtRef.current = 0;
       lastHeartbeatAttemptAtRef.current = 0;
+      lastTickAtRef.current = 0;
       ownLastSeenMsRef.current = 0;
       leaderboardRawRef.current = [];
       projBusyRef.current.clear();
@@ -1763,6 +1799,8 @@ export default function App() {
           if (
             checkedRes.changed ||
             finalState.lastDaily !== loaded.lastDaily ||
+            finalState.cash !== loaded.cash ||
+            finalState.offClaimT !== loaded.offClaimT ||
             finalState.taxPool !== loaded.taxPool ||
             finalState.questDay !== loaded.questDay ||
             finalState.subPromo !== loaded.subPromo
@@ -1797,6 +1835,7 @@ export default function App() {
         setAuthResolved(true);
         authResolvedRef.current = true;
         writeAccountSave(u.uid, finalState);
+        lastTickAtRef.current = Date.now();
         refreshCloudStatus();
       } catch (err) {
         if (isSessionStillValid(uidRef.current, u.uid, authSeqRef.current, seq)) {
@@ -1876,22 +1915,28 @@ export default function App() {
       }
     };
     document.body.classList.toggle('doc-hidden', document.visibilityState === 'hidden');
+    const flushStateOnBackground = () => {
+      saveLocal(stateRef.current, uidRef.current);
+      if (
+        isOnlineRef.current &&
+        uidRef.current &&
+        cloudReadyRef.current &&
+        !kickedRef.current &&
+        !needsOnboardingRef.current &&
+        !cloudSyncPermDeniedRef.current &&
+        !cloudSyncQuotaPausedRef.current &&
+        (pendingDirtyRef.current ||
+          cloudDirtyRef.current ||
+          Date.now() - lastSyncedAtRef.current >= 15_000)
+      ) {
+        pendingDirtyRef.current = true;
+        void performCloudSync(false);
+      }
+    };
     const onVisChange = () => {
       document.body.classList.toggle('doc-hidden', document.visibilityState === 'hidden');
       if (document.visibilityState === 'hidden') {
-        saveLocal(stateRef.current, uidRef.current);
-        if (
-          isOnlineRef.current &&
-          uidRef.current &&
-          cloudReadyRef.current &&
-          !kickedRef.current &&
-          !needsOnboardingRef.current &&
-          !cloudSyncPermDeniedRef.current &&
-          !cloudSyncQuotaPausedRef.current &&
-          (pendingDirtyRef.current || cloudDirtyRef.current)
-        ) {
-          void performCloudSync(false);
-        }
+        flushStateOnBackground();
       } else if (
         document.visibilityState === 'visible' &&
         uidRef.current &&
@@ -1908,13 +1953,18 @@ export default function App() {
         }
       }
     };
+    const onPageHide = () => {
+      flushStateOnBackground();
+    };
     window.addEventListener('offline', onOffline);
     window.addEventListener('online', onOnline);
+    window.addEventListener('pagehide', onPageHide);
     document.addEventListener('visibilitychange', onVisChange);
     return () => {
       document.body.classList.remove('doc-hidden');
       window.removeEventListener('offline', onOffline);
       window.removeEventListener('online', onOnline);
+      window.removeEventListener('pagehide', onPageHide);
       document.removeEventListener('visibilitychange', onVisChange);
     };
   }, [loadCloudSession, performCloudSync, refreshCloudStatus, saveLocal, triggerHeartbeat]);
@@ -2884,6 +2934,8 @@ export default function App() {
     const iv = window.setInterval(() => {
       const now = Date.now();
       const nowSrv = now + serverOffsetMsRef.current;
+      const prevTickWallMs = lastTickAtRef.current;
+      lastTickAtRef.current = now;
       const isUserActive = !document.hidden && now - lastActivityRef.current < 120_000;
       const activeTradeTier = tradeTierRef.current;
       tickCountRef.current += 1;
@@ -2892,6 +2944,13 @@ export default function App() {
       let triggerDecisionId: string | null = null;
       let passiveEvent: { kind: 'bonus' | 'fine'; amt: number } | null = null;
       const curSnap = stateRef.current;
+      let resumeOfflineRes: ReturnType<typeof applyOfflineEarnings> | null = null;
+      if (prevTickWallMs > 0 && now - prevTickWallMs > 60_000) {
+        const sleepRes = applyOfflineEarnings(curSnap, nowSrv, activeTradeTier);
+        if (sleepRes.credited >= 1) {
+          resumeOfflineRes = sleepRes;
+        }
+      }
       const queueCompleted = tickConstructionQueue(curSnap, nowSrv).completed;
       const upgradeCompleted = tickUpgradeQueue(curSnap, nowSrv).completed;
       const researchCompleted = tickResearchQueue(curSnap, nowSrv).completedName;
@@ -2955,7 +3014,15 @@ export default function App() {
           ),
         );
 
-        let nextCash = prev.cash;
+        const applyWakeOfflineCash =
+          resumeOfflineRes &&
+          (prev.offClaimT || 0) < (resumeOfflineRes.state.offClaimT || 0);
+        let nextCash = applyWakeOfflineCash
+          ? Math.min(1e13, Math.max(0, prev.cash) + resumeOfflineRes!.credited)
+          : prev.cash;
+        const nextOffClaimT = applyWakeOfflineCash
+          ? resumeOfflineRes!.state.offClaimT
+          : prev.offClaimT;
         let nextGx = prev.gx;
         const nextDay = prev.day + 1 / 12;
         let nextEv = prev.ev - 1;
@@ -3053,7 +3120,8 @@ export default function App() {
           sub: clearedSub,
           subPromo: nextSubPromo,
           finance: nextFinance,
-          t: now,
+          ...(nextOffClaimT ? { offClaimT: nextOffClaimT } : {}),
+          t: nowSrv,
         };
 
         let nextSim = tickConstructionQueue(nextNational, nowSrv).state;
@@ -3066,6 +3134,14 @@ export default function App() {
         }
         return nextSim;
       });
+
+      if (resumeOfflineRes) {
+        addToast(
+          `Welcome back! +₨ ${formatNumber(resumeOfflineRes.credited)} offline earnings (20% rate) added to Treasury Cash.`,
+        );
+        scheduleSaveLocal();
+        scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
+      }
 
       if (queueCompleted.length > 0) {
         const label = queueCompleted.map((c) => (c.qty > 1 ? `${c.name} ×${c.qty}` : c.name)).join(', ');
@@ -3447,7 +3523,10 @@ export default function App() {
         }
       }, 1000);
 
-      return () => window.clearInterval(iv);
+      return () => {
+        lastTickAtRef.current = 0;
+        window.clearInterval(iv);
+      };
     }, [
       gateOpen,
       otherTabLocked,

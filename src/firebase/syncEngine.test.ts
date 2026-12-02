@@ -508,3 +508,18 @@ test('15. Conflict merge adopts server Buddy Coin rewards while preserving local
   assert.equal(resolvedConcurrentSpend.nextState.buddyCoins, 2);
 });
 
+test('16. Tax collection timestamp (taxColT) prevents stale cloud taxPool resurrection and participates in save fingerprinting', () => {
+  const base = freshState();
+  const collected = { ...base, cash: 5000, taxPool: 0, taxColT: 20_000, t: 20_000 };
+  assert.notEqual(buildMeaningfulSaveFingerprint(collected), buildMeaningfulSaveFingerprint(base));
+
+  const resolved = resolveWalletRevisionConflict({
+    localState: collected,
+    serverWallet: { cash: 5000, gems: base.gems, stk: {} },
+    serverSave: { cash: 5000, taxPool: 45_000, taxColT: 10_000, t: 25_000 },
+    hasLocalMutationsDuringWrite: false,
+  });
+  assert.equal(resolved.nextState.taxPool, 0, 'stale server taxPool must not resurrect after newer local taxColT');
+  assert.equal(resolved.nextState.taxColT, 20_000);
+});
+

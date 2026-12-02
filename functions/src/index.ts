@@ -23,30 +23,30 @@ const MAX_RANK = 25;
 const MAX_BUILDING_LEVEL = 50;
 
 const RANK_RULES: Record<number, ServerRankRule> = {
-  2: { id: 2, name: 'Citizen', cost: 25_000, minGdp: 40_000, minBuildings: 6, minHap: 50, minTech: 0, rewardCoins: 2_500, rewardGems: 1 },
+  2: { id: 2, name: 'Citizen', cost: 25_000, minGdp: 14_000, minBuildings: 6, minHap: 50, minTech: 0, rewardCoins: 2_500, rewardGems: 1 },
   3: { id: 3, name: 'Town Founder', cost: 72_000, minGdp: 110_000, minBuildings: 10, minHap: 51, minTech: 0, rewardCoins: 7_500, rewardGems: 2 },
   4: { id: 4, name: 'Entrepreneur', cost: 185_000, minGdp: 280_000, minBuildings: 16, minHap: 52, minTech: 0, rewardCoins: 18_500, rewardGems: 2 },
   5: { id: 5, name: 'Business Owner', cost: 750_000, minGdp: 1_200_000, minBuildings: 24, minHap: 55, minTech: 1, rewardCoins: 75_000, rewardGems: 3 },
   6: { id: 6, name: 'Industrialist', cost: 3_500_000, minGdp: 6_000_000, minBuildings: 36, minHap: 56, minTech: 2, rewardCoins: 350_000, rewardGems: 4 },
   7: { id: 7, name: 'Regional Magnate', cost: 8_200_000, minGdp: 14_500_000, minBuildings: 44, minHap: 57, minTech: 3, rewardCoins: 820_000, rewardGems: 4 },
   8: { id: 8, name: 'Millionaire', cost: 18_000_000, minGdp: 32_000_000, minBuildings: 56, minHap: 58, minTech: 4, rewardCoins: 1_800_000, rewardGems: 5 },
-  9: { id: 9, name: 'Tycoon', cost: 60_000_000, minGdp: 110_000_000, minBuildings: 72, minHap: 60, minTech: 6, rewardCoins: 6_000_000, rewardGems: 6 },
-  10: { id: 10, name: 'Billionaire', cost: 220_000_000, minGdp: 420_000_000, minBuildings: 92, minHap: 62, minTech: 8, rewardCoins: 22_000_000, rewardGems: 7 },
-  11: { id: 11, name: 'Trillionaire Strategist', cost: 520_000_000, minGdp: 980_000_000, minBuildings: 110, minHap: 64, minTech: 10, rewardCoins: 52_000_000, rewardGems: 8 },
-  12: { id: 12, name: 'Economic Leader', cost: 1_100_000_000, minGdp: 2_100_000_000, minBuildings: 130, minHap: 65, minTech: 12, rewardCoins: 110_000_000, rewardGems: 9 },
-  13: { id: 13, name: 'National Legend', cost: 3_500_000_000, minGdp: 7_500_000_000, minBuildings: 155, minHap: 68, minTech: 15, rewardCoins: 350_000_000, rewardGems: 10 },
-  14: { id: 14, name: 'Continental Powerhouse', cost: 9_000_000_000, minGdp: 16_000_000_000, minBuildings: 185, minHap: 70, minTech: 18, rewardCoins: 900_000_000, rewardGems: 11 },
-  15: { id: 15, name: 'Global Magnate', cost: 22_000_000_000, minGdp: 36_000_000_000, minBuildings: 220, minHap: 72, minTech: 21, rewardCoins: 2_200_000_000, rewardGems: 12 },
-  16: { id: 16, name: 'Sovereign Architect', cost: 55_000_000_000, minGdp: 80_000_000_000, minBuildings: 260, minHap: 74, minTech: 24, rewardCoins: 5_500_000_000, rewardGems: 13 },
-  17: { id: 17, name: 'World Superpower', cost: 120_000_000_000, minGdp: 175_000_000_000, minBuildings: 305, minHap: 76, minTech: 28, rewardCoins: 12_000_000_000, rewardGems: 14 },
-  18: { id: 18, name: 'Eternal Chancellor', cost: 260_000_000_000, minGdp: 360_000_000_000, minBuildings: 350, minHap: 78, minTech: 32, rewardCoins: 26_000_000_000, rewardGems: 15 },
-  19: { id: 19, name: 'Planetary Economist', cost: 480_000_000_000, minGdp: 680_000_000_000, minBuildings: 400, minHap: 79, minTech: 35, rewardCoins: 48_000_000_000, rewardGems: 16 },
-  20: { id: 20, name: 'Orbital Industrialist', cost: 850_000_000_000, minGdp: 1_200_000_000_000, minBuildings: 455, minHap: 80, minTech: 38, rewardCoins: 85_000_000_000, rewardGems: 17 },
-  21: { id: 21, name: 'Stellar Hegemon', cost: 1_450_000_000_000, minGdp: 2_100_000_000_000, minBuildings: 515, minHap: 81, minTech: 41, rewardCoins: 145_000_000_000, rewardGems: 18 },
-  22: { id: 22, name: 'Galactic Sovereign', cost: 2_400_000_000_000, minGdp: 3_500_000_000_000, minBuildings: 580, minHap: 82, minTech: 44, rewardCoins: 240_000_000_000, rewardGems: 20 },
-  23: { id: 23, name: 'Quantum Architect', cost: 3_900_000_000_000, minGdp: 5_600_000_000_000, minBuildings: 650, minHap: 83, minTech: 46, rewardCoins: 390_000_000_000, rewardGems: 22 },
-  24: { id: 24, name: 'Cosmic Chancellor', cost: 6_200_000_000_000, minGdp: 8_800_000_000_000, minBuildings: 725, minHap: 84, minTech: 48, rewardCoins: 620_000_000_000, rewardGems: 24 },
-  25: { id: 25, name: 'Eternal Sovereign', cost: 9_800_000_000_000, minGdp: 9_800_000_000_000, minBuildings: 800, minHap: 85, minTech: 50, rewardCoins: 980_000_000_000, rewardGems: 25 },
+  9: { id: 9, name: 'Tycoon', cost: 60_000_000, minGdp: 75_000_000, minBuildings: 72, minHap: 60, minTech: 6, rewardCoins: 6_000_000, rewardGems: 6 },
+  10: { id: 10, name: 'Billionaire', cost: 220_000_000, minGdp: 150_000_000, minBuildings: 92, minHap: 62, minTech: 8, rewardCoins: 22_000_000, rewardGems: 7 },
+  11: { id: 11, name: 'Trillionaire Strategist', cost: 520_000_000, minGdp: 350_000_000, minBuildings: 110, minHap: 64, minTech: 10, rewardCoins: 52_000_000, rewardGems: 8 },
+  12: { id: 12, name: 'Economic Leader', cost: 1_100_000_000, minGdp: 650_000_000, minBuildings: 130, minHap: 65, minTech: 12, rewardCoins: 110_000_000, rewardGems: 9 },
+  13: { id: 13, name: 'National Legend', cost: 3_500_000_000, minGdp: 1_400_000_000, minBuildings: 155, minHap: 68, minTech: 15, rewardCoins: 350_000_000, rewardGems: 10 },
+  14: { id: 14, name: 'Continental Powerhouse', cost: 9_000_000_000, minGdp: 3_000_000_000, minBuildings: 185, minHap: 70, minTech: 18, rewardCoins: 900_000_000, rewardGems: 11 },
+  15: { id: 15, name: 'Global Magnate', cost: 22_000_000_000, minGdp: 5_500_000_000, minBuildings: 220, minHap: 72, minTech: 21, rewardCoins: 2_200_000_000, rewardGems: 12 },
+  16: { id: 16, name: 'Sovereign Architect', cost: 55_000_000_000, minGdp: 8_500_000_000, minBuildings: 260, minHap: 74, minTech: 24, rewardCoins: 5_500_000_000, rewardGems: 13 },
+  17: { id: 17, name: 'World Superpower', cost: 120_000_000_000, minGdp: 14_000_000_000, minBuildings: 305, minHap: 76, minTech: 28, rewardCoins: 12_000_000_000, rewardGems: 14 },
+  18: { id: 18, name: 'Eternal Chancellor', cost: 260_000_000_000, minGdp: 22_000_000_000, minBuildings: 350, minHap: 78, minTech: 32, rewardCoins: 26_000_000_000, rewardGems: 15 },
+  19: { id: 19, name: 'Planetary Economist', cost: 480_000_000_000, minGdp: 35_000_000_000, minBuildings: 400, minHap: 79, minTech: 35, rewardCoins: 48_000_000_000, rewardGems: 16 },
+  20: { id: 20, name: 'Orbital Industrialist', cost: 850_000_000_000, minGdp: 50_000_000_000, minBuildings: 455, minHap: 80, minTech: 38, rewardCoins: 85_000_000_000, rewardGems: 17 },
+  21: { id: 21, name: 'Stellar Hegemon', cost: 1_450_000_000_000, minGdp: 75_000_000_000, minBuildings: 515, minHap: 81, minTech: 41, rewardCoins: 145_000_000_000, rewardGems: 18 },
+  22: { id: 22, name: 'Galactic Sovereign', cost: 2_400_000_000_000, minGdp: 130_000_000_000, minBuildings: 580, minHap: 82, minTech: 44, rewardCoins: 240_000_000_000, rewardGems: 20 },
+  23: { id: 23, name: 'Quantum Architect', cost: 3_900_000_000_000, minGdp: 210_000_000_000, minBuildings: 650, minHap: 83, minTech: 46, rewardCoins: 390_000_000_000, rewardGems: 22 },
+  24: { id: 24, name: 'Cosmic Chancellor', cost: 6_200_000_000_000, minGdp: 320_000_000_000, minBuildings: 725, minHap: 84, minTech: 48, rewardCoins: 620_000_000_000, rewardGems: 24 },
+  25: { id: 25, name: 'Eternal Sovereign', cost: 9_800_000_000_000, minGdp: 600_000_000_000, minBuildings: 800, minHap: 85, minTech: 50, rewardCoins: 980_000_000_000, rewardGems: 25 },
 };
 
 const BUILDING_COSTS: Record<string, { cost: number; inc: number; jobs: number }> = {
@@ -70,13 +70,13 @@ const BUILDING_COSTS: Record<string, { cost: number; inc: number; jobs: number }
   tech_parks: { cost: 115_000, inc: 335, jobs: 145 },
   data_centers: { cost: 340_000, inc: 1_060, jobs: 95 },
   training_centers: { cost: 4_200, inc: 12, jobs: 38 },
-  hospitals: { cost: 19_500, inc: 48, jobs: 96 },
+  hospitals: { cost: 19_500, inc: 52, jobs: 96 },
   universities: { cost: 88_000, inc: 225, jobs: 135 },
   small_housing: { cost: 220, inc: 0.7, jobs: 4 },
-  apartments: { cost: 2_600, inc: 6.4, jobs: 14 },
-  residential_towers: { cost: 24_000, inc: 54, jobs: 32 },
-  luxury_residences: { cost: 165_000, inc: 375, jobs: 65 },
-  smart_housing: { cost: 620_000, inc: 1_320, jobs: 95 },
+  apartments: { cost: 2_600, inc: 7.4, jobs: 14 },
+  residential_towers: { cost: 24_000, inc: 62, jobs: 32 },
+  luxury_residences: { cost: 165_000, inc: 425, jobs: 65 },
+  smart_housing: { cost: 620_000, inc: 1_580, jobs: 95 },
   corporate_tower: { cost: 420_000, inc: 1_120, jobs: 240 },
   trade_center: { cost: 1_250_000, inc: 3_150, jobs: 360 },
   financial_center: { cost: 3_400_000, inc: 8_200, jobs: 420 },
@@ -90,12 +90,12 @@ const BUILDING_COSTS: Record<string, { cost: number; inc: number; jobs: number }
   highway_network: { cost: 46_000, inc: 128, jobs: 84 },
   logistics_center: { cost: 310_000, inc: 860, jobs: 195 },
   telecom_center: { cost: 880_000, inc: 2_380, jobs: 140 },
-  schools: { cost: 900, inc: 2.2, jobs: 20 },
+  schools: { cost: 900, inc: 2.6, jobs: 20 },
   adv_medical: { cost: 480_000, inc: 1_050, jobs: 240 },
   central_lab: { cost: 1_550_000, inc: 3_950, jobs: 175 },
-  police_hq: { cost: 11_000, inc: 22, jobs: 64 },
-  fire_dept: { cost: 8_500, inc: 17, jobs: 52 },
-  govt_admin: { cost: 65_000, inc: 145, jobs: 120 },
+  police_hq: { cost: 11_000, inc: 28, jobs: 64 },
+  fire_dept: { cost: 8_500, inc: 21, jobs: 52 },
+  govt_admin: { cost: 65_000, inc: 165, jobs: 120 },
   transit_hub: { cost: 34_000, inc: 88, jobs: 90 },
   national_stadium: { cost: 290_000, inc: 760, jobs: 180 },
   national_bank: { cost: 2_600_000, inc: 6_800, jobs: 260 },
@@ -107,7 +107,7 @@ const BUILDING_COSTS: Record<string, { cost: number; inc: number; jobs: number }
   affordable_housing: { cost: 7_500, inc: 17, jobs: 16 },
   luxury_district: { cost: 1_180_000, inc: 2_650, jobs: 110 },
   eco_homes: { cost: 88_000, inc: 195, jobs: 34 },
-  senior_living: { cost: 420_000, inc: 890, jobs: 84 },
+  senior_living: { cost: 420_000, inc: 1_080, jobs: 84 },
   intl_mall: { cost: 76_000, inc: 215, jobs: 130 },
   biz_convention: { cost: 295_000, inc: 820, jobs: 205 },
   trading_tower: { cost: 1_900_000, inc: 4_850, jobs: 310 },
@@ -151,7 +151,7 @@ const BUILDING_COSTS: Record<string, { cost: number; inc: number; jobs: number }
   smart_govt_complex: { cost: 460_000, inc: 1_120, jobs: 220 },
   public_safety_hq: { cost: 245_000, inc: 560, jobs: 185 },
   water_management_facility: { cost: 52_000, inc: 126, jobs: 78 },
-  civic_admin_center: { cost: 22_000, inc: 52, jobs: 76 },
+  civic_admin_center: { cost: 22_000, inc: 58, jobs: 76 },
   national_space_center: { cost: 14_500_000, inc: 35_200, jobs: 510 },
   intl_expo_complex: { cost: 6_400_000, inc: 15_800, jobs: 390 },
   intel_research_facility: { cost: 19_000_000, inc: 45_500, jobs: 440 },
@@ -666,7 +666,7 @@ function getBuildingLevelMultiplier(lvl: number): number {
   return Math.round((1 + 0.18 * Math.pow(clamped - 1, 0.7)) * 1000) / 1000;
 }
 
-function computeServerNationalMetrics(saveData: Record<string, unknown>, walletCash: number) {
+function computeServerNationalMetrics(saveData: Record<string, unknown>, _walletCash: number) {
   const baseB = (saveData.b && typeof saveData.b === 'object' ? saveData.b : {}) as Record<string, unknown>;
   const gx = (saveData.gx && typeof saveData.gx === 'object' ? saveData.gx : {}) as Record<string, unknown>;
   const baseLvlMap = (gx.lvl && typeof gx.lvl === 'object' ? gx.lvl : {}) as Record<string, unknown>;
@@ -710,7 +710,7 @@ function computeServerNationalMetrics(saveData: Record<string, unknown>, walletC
   let buildingsTotal = 0;
   let capitalEquity = 0;
   let jobsCreated = 0;
-  let baseFlow = 2;
+  let baseFlow = 0;
 
   for (const [id, spec] of Object.entries(BUILDING_COSTS)) {
     const count = Math.max(0, Math.min(10_000, Math.floor(Number(b[id]) || 0)));
@@ -727,11 +727,14 @@ function computeServerNationalMetrics(saveData: Record<string, unknown>, walletC
   const safeFlow = Math.max(0, baseFlow);
   const pop = Math.max(1, Math.min(100_000, Number(saveData.pop) || 48));
   const hap = Math.max(0, Math.min(100, Number(saveData.hap) || 0));
-  const humanCapital = pop * 220 + jobsCreated * 45 + techCount * 140_000;
-  const treasuryComponent = Math.min(1e12, Math.max(0, walletCash) * 0.35);
+  const humanCapital =
+    pop * 220 +
+    jobsCreated * 45 +
+    techCount * 2_500 +
+    Math.floor(safeFlow * 12 * Math.min(1, techCount / 30));
   const realGdp = Math.max(
     1000,
-    Math.min(1e13, Math.floor(capitalEquity + safeFlow * 180 + humanCapital + treasuryComponent)),
+    Math.min(1e13, Math.floor(capitalEquity + safeFlow * 180 + humanCapital)),
   );
 
   return { buildingsTotal, techCount, hap, realGdp, currentRank };

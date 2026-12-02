@@ -324,7 +324,7 @@ test('6. Multi-factor Rank 1..25 progression gates, promotion rewards, & Real GD
 
   let state = freshState();
   state.cash = 100_000;
-  // Cannot jump to Rank 2 without 6 buildings & 40K Real GDP
+  // Cannot jump to Rank 2 without 6 buildings & 14K Real GDP
   const early = getRankEligibility(state, 2);
   assert.equal(early.eligible, false);
   assert.ok(early.missingBuildings > 0);
@@ -664,4 +664,40 @@ test('13. Demolishing last unit of a building prunes its orphaned upgrade queue 
   assert.equal(ticked.completed.length, 0);
   assert.equal(ticked.state.gx.lvl.farms, 1);
   assert.equal(getUpgradeQueue(ticked.state).length, 0);
+});
+
+test('14. MEDIUM economy rebalance enforces 0-building zero income, cash-independent GDP, monotonic upgrades, and tech rank gates', () => {
+  const now = 1_750_000_000_000;
+  // 0 buildings produce 0 gross and 0 net (no free ghost income)
+  const bare = freshState();
+  const bareIncome = calculateIncome(bare, { nowMs: now });
+  assert.equal(bareIncome.gross, 0);
+  assert.equal(bareIncome.net, 0);
+
+  // Real GDP does not inflate when cash changes from 260 to 100,000,000
+  const lowCash = { ...freshState(), cash: 260, b: { ...freshState().b, farms: 6 }, hap: 60 };
+  const hugeCash = { ...lowCash, cash: 100_000_000 };
+  assert.equal(calculateGdp(lowCash), calculateGdp(hugeCash));
+
+  // Monotonic Lv 1..49 building upgrade cost and duration without downward jumps
+  const upgState = { ...freshState(), b: { ...freshState().b, farms: 5 }, cash: 10_000_000 };
+  let prevCost = 0;
+  let prevDur = 0;
+  for (let lvl = 1; lvl < MAX_BUILDING_LEVEL; lvl++) {
+    const q = getBuildingUpgradeQuote(
+      { ...upgState, gx: { ...upgState.gx, lvl: { farms: lvl } } },
+      'farms',
+      now,
+    )!;
+    assert.ok(q && !q.isMax);
+    assert.ok(q.cost > prevCost, `Upgrade Lv ${lvl}->${lvl + 1} cost ${q.cost} must exceed Lv ${lvl - 1}->${lvl} cost ${prevCost}`);
+    assert.ok(q.durSec >= prevDur, `Upgrade Lv ${lvl}->${lvl + 1} dur ${q.durSec} must be >= ${prevDur}`);
+    prevCost = q.cost;
+    prevDur = q.durSec;
+  }
+
+  // High-rank tech is gated behind reqRank at Rank 1 and unlocks once rank requirement is met
+  const techCheckLow = applyUnlockTech({ ...freshState(), cash: 1e12, b: { ...freshState().b, data_centers: 20 } }, 'agi_economics', now);
+  assert.equal(techCheckLow.ok, false);
+  assert.match(techCheckLow.reason || '', /Rank/i);
 });

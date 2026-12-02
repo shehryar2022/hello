@@ -36,7 +36,7 @@ import {
 } from './server/updatePushHandlers.js';
 import type { ApiRequest, ApiResponse } from './server/httpHelpers.js';
 
-const PORT = Number(process.env.PORT) || 3000;
+const PORT = 3000;
 const HOST = '0.0.0.0';
 const IS_PROD = process.env.NODE_ENV === 'production';
 

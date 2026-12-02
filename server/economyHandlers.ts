@@ -620,6 +620,30 @@ export async function handleClaimReward(
               ? `sub_daily_${activeDay}`
               : `${kind}_${rewardId}`;
 
+    let precomputedRankPos = 999;
+    if (kind === 'weekly_mission' || kind === 'daily_quest') {
+      try {
+        const playerPreSnap = await db.getDoc(`players/${auth.uid}`);
+        const preGdp = Number(playerPreSnap.data?.gdp || 0);
+        const topPlayers = await db.queryCollection('players', {
+          orderByField: 'gdp',
+          direction: 'DESC',
+          limit: 200,
+        });
+        if (topPlayers.length > 0) {
+          const idx = topPlayers.findIndex((row) => row.id === auth.uid);
+          if (idx >= 0) {
+            precomputedRankPos = idx + 1;
+          } else {
+            const ahead = topPlayers.filter((row) => Number(row.data?.gdp || 0) > preGdp).length;
+            precomputedRankPos = Math.max(1, ahead + 1);
+          }
+        }
+      } catch {
+        precomputedRankPos = 999;
+      }
+    }
+
     const out = await db.runTransaction(async (tx) => {
       const replay = await checkIdempotentReplay(tx, auth.uid, txId);
       if (replay) return replay;
@@ -655,7 +679,7 @@ export async function handleClaimReward(
         grantedStickerId = resDaily.sticker?.id;
         resolvedRewardId = `day_${resDaily.slot.day}`;
       } else if (kind === 'weekly_mission') {
-        const resWeekly = applyClaimWeeklyMission(ctx.state, rewardId, activeWeek, 999);
+        const resWeekly = applyClaimWeeklyMission(ctx.state, rewardId, activeWeek, precomputedRankPos);
         if (!resWeekly.ok) {
           throw new EconomyError('REWARD_CLAIM_REJECTED', resWeekly.reason || 'Weekly mission claim rejected.', 400);
         }
@@ -677,7 +701,7 @@ export async function handleClaimReward(
         nextState = resMs.state;
         gemsAdded = resMs.gemsAdded;
       } else if (kind === 'daily_quest') {
-        const resDq = applyClaimDailyQuest(ctx.state, rewardId, activeDay, 999);
+        const resDq = applyClaimDailyQuest(ctx.state, rewardId, activeDay, precomputedRankPos);
         if (!resDq.ok) {
           throw new EconomyError('REWARD_CLAIM_REJECTED', resDq.reason || 'Daily quest claim rejected.', 400);
         }

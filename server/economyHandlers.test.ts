@@ -21,6 +21,7 @@ import type { ApiRequest, ApiResponse } from './httpHelpers';
 
 interface MockStore {
   docs: Map<string, Record<string, unknown>>;
+  lastQuery?: { colPath: string; opts?: { orderByField?: string; direction?: string; limit?: number } };
 }
 
 function makeMockDb(store: MockStore): DbAdapter {
@@ -51,7 +52,15 @@ function makeMockDb(store: MockStore): DbAdapter {
     async deleteDoc(docPath) {
       store.docs.delete(docPath);
     },
-    async queryCollection() {
+    async queryCollection(colPath, opts) {
+      store.lastQuery = { colPath, opts };
+      if (colPath === 'players') {
+        const rows = [...store.docs.entries()]
+          .filter(([k]) => /^players\/[^/]+$/.test(k))
+          .map(([k, data]) => ({ id: k.slice('players/'.length), data: clone(data) }))
+          .sort((a, b) => Number(b.data.gdp || 0) - Number(a.data.gdp || 0));
+        return rows.slice(0, opts?.limit ?? 200);
+      }
       return [];
     },
     async deleteCollectionDocs() {},
@@ -439,3 +448,34 @@ test('subscription (Buddy Coins), queue pass (Diamonds), booster, and sticker ro
   assert.equal(unlockReq.result().status, 200);
   assert.deepEqual(unlockReq.result().json?.grantedIds, [unownedSticker.id]);
 });
+
+test('claimReward queries ordered players leaderboard for daily_quest and weekly_mission rank checks', async () => {
+  const uid = 'u_lb_rank';
+  const nowMs = 1_780_000_000_000;
+  const store = seedPlayerStore(uid, { cash: 5_000_000, gems: 20, rank: 6, buildings: 100, gdp: 5_000_000 });
+  store.docs.set('players/u_top', {
+    username: 'TopNation',
+    usernameLower: 'topnation',
+    countryCode: 'US',
+    countryName: 'United States',
+    gdp: 10_000_000,
+    cash: 1_000_000,
+    gems: 10,
+    level: 10,
+    rank: 8,
+    lastSeen: new Date().toISOString(),
+    stats: { buildings: 150, completedTrades: 0, tradesSent: 0, tradesReceived: 0, cashTraded: 0, gemsTraded: 0 },
+  });
+
+  const qReq = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { kind: 'daily_quest', rewardId: 'dq_rank_5', txId: 'rew_dq_rank5_01' },
+  });
+  await handleClaimReward(qReq.req, qReq.res, makeDeps(uid, store, nowMs));
+  assert.equal(qReq.result().status, 200);
+  assert.deepEqual(store.lastQuery, {
+    colPath: 'players',
+    opts: { orderByField: 'gdp', direction: 'DESC', limit: 200 },
+  });
+});
+

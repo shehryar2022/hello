@@ -10,6 +10,8 @@ import {
   MAX_BUILDING_LEVEL,
   MAX_RANK,
   MIN_RANK,
+  OFFLINE_CAP_SEC,
+  OFFLINE_RATE,
   QUEUE_SUBSCRIPTIONS,
   RANKS,
   STICKERS,
@@ -180,10 +182,12 @@ test('ranks 1..25 progress strictly in sequential order after meeting multi-fact
     state.b[b.id] = 45;
     state.gx.lvl[b.id] = MAX_BUILDING_LEVEL;
   }
+  assert.equal(applyUnlockTech(state, 'agi_economics').ok, false, 'High-rank tech blocked at Rank 1');
   for (const t of TECH_TREE) {
-    state = applyUnlockTech(state, t.id).state;
+    if ((t.reqRank ?? 1) <= state.rank) {
+      state = applyUnlockTech(state, t.id).state;
+    }
   }
-  const baseSnap = calculateIncome(state);
 
   const skip = applyBuyRank(state, 3);
   assert.equal(skip.ok, false);
@@ -193,8 +197,14 @@ test('ranks 1..25 progress strictly in sequential order after meeting multi-fact
     const res = applyBuyRank(state, r);
     assert.equal(res.ok, true, `Failed promoting to rank ${r}: ${res.reason}`);
     state = res.state;
+    for (const t of TECH_TREE) {
+      if (!state.tech?.[t.id] && (t.reqRank ?? 1) <= state.rank) {
+        state = applyUnlockTech(state, t.id).state;
+      }
+    }
   }
   assert.equal(state.rank, 25);
+  const baseSnap = calculateIncome({ ...state, rank: 1 });
   const rankedSnap = calculateIncome(state);
   assert.ok(Math.abs(rankedSnap.gross / baseSnap.gross - 1.8) < 0.001, 'Rank 25 gives +80% national income bonus');
   assert.ok(rankedSnap.net > baseSnap.net);
@@ -248,24 +258,43 @@ test('trade port export drops gems or stickers on meaningful tax collection', ()
   assert.ok(stkDrop.sticker !== null);
 });
 
-test('offline earnings credit 20% to taxPool capped at 30 minutes and ignore temp boosters', () => {
+test('offline earnings credit 20% of equivalent online earnings directly to cash capped at 8 hours and deduplicate claims', () => {
   const now = 1_700_000_000_000;
   const state = freshState();
+  const initialCash = state.cash;
   state.b.factories = 2;
   state.b.solar_plants = 2;
   state.boost = 30;
-  state.t = now - 3_600_000;
+  state.t = now - (OFFLINE_CAP_SEC + 3600) * 1000;
   const baseNet = calculateIncome(state, { nowMs: now, ignoreTempBoosters: true }).net;
+  const expectedOnline = Math.floor(baseNet * OFFLINE_CAP_SEC);
+  const expectedOffline = Math.floor(expectedOnline * OFFLINE_RATE);
+
   const res = applyOfflineEarnings(state, now);
   assert.equal(res.wasCapped, true);
-  assert.equal(res.awaySec, 1800);
-  assert.ok(Math.abs(res.credited - baseNet * 1800 * 0.2) < 0.01);
+  assert.equal(res.awaySec, OFFLINE_CAP_SEC);
+  assert.equal(res.equivalentOnlineEarnings, expectedOnline);
+  assert.equal(res.credited, expectedOffline);
+  assert.equal(res.state.cash, initialCash + expectedOffline);
+  assert.equal(res.state.taxPool, 0);
+  assert.equal(res.state.offClaimT, now);
   assert.equal(totalBuildings(res.state), 4);
+
+  // Duplicate claim immediately afterward must yield 0
+  const replay = applyOfflineEarnings(res.state, now + 10_000);
+  assert.equal(replay.credited, 0);
+  assert.equal(replay.state.cash, res.state.cash);
+
+  // Zero-building nations earn 0 offline coins
+  const empty = freshState();
+  empty.t = now - 3_600_000;
+  assert.equal(applyOfflineEarnings(empty, now).credited, 0);
 });
 
 test('fiscal reform drafts, milestones, target happiness, and daily quests', () => {
   const state = freshState();
   state.cash = 100_000;
+  state.b.farms = 5;
   state.tax = 45;
   state.prop = 15;
   state.wel = 0;
@@ -1049,7 +1078,7 @@ test('computeDailyAndOfflineChecks is strictly idempotent, handles clock skew, a
   assert.equal(first.dailyGrant?.streak, 1);
   assert.equal(first.dailyGrant?.cashAdded, 300);
   assert.ok(first.offlineCredited > 0);
-  assert.equal(first.state.cash, 260 + 300);
+  assert.equal(first.state.cash, 260 + 300 + first.offlineCredited);
 
   const replay = computeDailyAndOfflineChecks(first.state, 0, day1Ms + 2_000, () => 0);
   assert.equal(replay.changed, false);
@@ -1067,7 +1096,8 @@ test('computeDailyAndOfflineChecks is strictly idempotent, handles clock skew, a
   const day2 = computeDailyAndOfflineChecks(first.state, 0, day2Ms, () => 0);
   assert.equal(day2.dailyGrant?.streak, 2);
   assert.equal(day2.dailyGrant?.cashAdded, DAILY_REWARDS[1].c);
-  assert.equal(day2.state.cash, first.state.cash + DAILY_REWARDS[1].c);
+  assert.ok(day2.offlineCredited > 0);
+  assert.equal(day2.state.cash, first.state.cash + DAILY_REWARDS[1].c + day2.offlineCredited);
 
   const skippedMs = day2Ms + 3 * 86_400_000;
   const skipped = computeDailyAndOfflineChecks(day2.state, 0, skippedMs, () => 0);

@@ -197,6 +197,8 @@ export function buildMeaningfulSaveFingerprint(state: GameState, nowSrvMs?: numb
     qHistLen: state.qHist?.length || 0,
     mig: state.mig,
     fused: state.fused,
+    offClaimT: Math.floor(Number(cleaned.offClaimT) || 0),
+    taxColT: Math.floor(Number(cleaned.taxColT) || 0),
   });
 }
 
@@ -276,8 +278,22 @@ export function resolveWalletRevisionConflict(params: {
     }
   }
 
+  const locTaxColT = Math.floor(Number(localState.taxColT) || 0);
+  const srvTaxColT = Math.floor(Number(serverSave?.taxColT) || 0);
+  const mergedTaxColT = Math.max(locTaxColT, srvTaxColT);
+  const resolvedTaxPool = adoptServerSave
+    ? (locTaxColT > srvTaxColT ? localState.taxPool : (base.taxPool ?? localState.taxPool))
+    : localState.taxPool;
+  const mergedOffClaimT = Math.max(
+    Math.floor(Number(localState.offClaimT) || 0),
+    Math.floor(Number(serverSave?.offClaimT) || 0),
+  );
+
   const nextState: GameState = {
     ...base,
+    taxPool: Math.max(0, Number(resolvedTaxPool) || 0),
+    ...(mergedTaxColT > 0 ? { taxColT: mergedTaxColT } : {}),
+    ...(mergedOffClaimT > 0 ? { offClaimT: mergedOffClaimT } : {}),
     cash: mergedCash,
     gems: mergedGems,
     buddyCoins: mergedBuddyCoins,

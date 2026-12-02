@@ -19,12 +19,58 @@ export interface ChangelogEntry {
   sections: ChangelogSection[];
 }
 
-export const CURRENT_APP_VERSION = '2.6.3';
+export const CURRENT_APP_VERSION = '2.6.4';
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
-    version: '2.6.3',
+    version: '2.6.4',
     badgeLabel: 'New',
+    title: 'Economy Audit & MEDIUM Balance Update v2.6.4',
+    summary:
+      'Fixed 20% offline earnings delivery and 8-hour cap recovery, corrected tax pool and Real GDP calculations, resolved leaderboard rank checks, and rebalanced buildings, upgrades, technologies, and ranks to MEDIUM difficulty.',
+    releaseDate: 'Dec 2, 2026',
+    sections: [
+      {
+        category: 'fixes',
+        title: 'Offline Earnings, Tax & Sync Fixes',
+        items: [
+          {
+            id: 'v264-offline-earnings',
+            title: '20% Offline Earnings Formula & 8-Hour Recovery Fix',
+            description:
+              'Fixed offline earnings calculation and cloud clock-skew handling so eligible players always receive exactly 20% of their legitimate online production for away periods over 60 seconds up to 8 hours (28,800s), credited directly to Coins without duplicate claims or temp-booster inflation.',
+          },
+          {
+            id: 'v264-tax-gdp-sync',
+            title: 'Tax Pool Persistence, Real GDP & UI Sync Fixes',
+            description:
+              'Prevented already-collected tax pools from resurrecting across cloud sync conflicts, removed treasury cash hoarding and cash gift inflation from Real GDP, resolved live leaderboard rank queries on server reward claims, and refreshed Build tab pricing when tech upgrades complete.',
+          },
+        ],
+      },
+      {
+        category: 'improvements',
+        title: 'MEDIUM Difficulty Economy Rebalance',
+        items: [
+          {
+            id: 'v264-buildings-upgrades',
+            title: 'Zero-Building Baseline, Buffed Civic Buildings & Smooth Lv 1–50 Upgrades',
+            description:
+              'Removed free passive income at 0 buildings, buffed residential, hospitals, schools, and civic services income, and smoothed Level 1–50 building upgrade costs into a predictable monotonic curve without sudden tier jumps.',
+          },
+          {
+            id: 'v264-tech-ranks-subs',
+            title: 'Balanced 101 Technologies, Ranks 1–25 & Unchanged Passes',
+            description:
+              'Rebalanced stacked tech bonus caps and progressive rank gates across all 101 technologies to MEDIUM difficulty, and recalibrated Rank 2–25 GDP targets to match production-based Real GDP while keeping every Rank cost, Buddy Coin pass (2 / 5 / 12), and Diamond Queue Pass (25 / 150 / 350) unchanged.',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    version: '2.6.3',
+    badgeLabel: 'Archive',
     title: 'Patch Update v2.6.3',
     summary:
       'Added a detailed public About page, expanded the Privacy Policy for Firebase and Google AdSense transparency, verified ads.txt delivery, and polished public pages for mobile and desktop.',

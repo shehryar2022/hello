@@ -995,6 +995,7 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
   if (prev.state.bPolicies !== next.state.bPolicies) return false;
   if (prev.state.pol !== next.state.pol) return false;
   if (prev.state.tech !== next.state.tech) return false;
+  if (prev.state.techLvls !== next.state.techLvls) return false;
   if ((prev.state.boosterCd?.ba_build_speed_boost || 0) !== (next.state.boosterCd?.ba_build_speed_boost || 0)) {
     return false;
   }

@@ -312,7 +312,7 @@ export function getTechMaintReduction(s: GameState): number {
     const lvl = getTechLevel(s, t.id);
     if (t.maintReductionPct && lvl > 0) pct += t.maintReductionPct * lvl;
   }
-  return Math.min(0.42, pct / 100);
+  return Math.min(0.34, pct / 100);
 }
 
 export function getTechEnergyBonus(s: GameState): number {
@@ -321,7 +321,7 @@ export function getTechEnergyBonus(s: GameState): number {
     const lvl = getTechLevel(s, t.id);
     if (t.energyBonusPct && lvl > 0) pct += t.energyBonusPct * lvl;
   }
-  return Math.min(0.75, pct / 100);
+  return Math.min(0.6, pct / 100);
 }
 
 export function getTechHapBonus(s: GameState): number {
@@ -330,7 +330,7 @@ export function getTechHapBonus(s: GameState): number {
     const lvl = getTechLevel(s, t.id);
     if (t.hapBonus && lvl > 0) hap += t.hapBonus * lvl;
   }
-  return Math.min(32, hap);
+  return Math.min(24, hap);
 }
 
 export function getTechTradeBonus(s: GameState): number {
@@ -339,7 +339,7 @@ export function getTechTradeBonus(s: GameState): number {
     const lvl = getTechLevel(s, t.id);
     if (t.tradeBonusPct && lvl > 0) pct += t.tradeBonusPct * lvl;
   }
-  return Math.min(0.6, pct / 100);
+  return Math.min(0.42, pct / 100);
 }
 
 export function getTechBuildSpeedBonus(s: GameState): number {
@@ -348,7 +348,7 @@ export function getTechBuildSpeedBonus(s: GameState): number {
     const lvl = getTechLevel(s, t.id);
     if (t.buildSpeedPct && lvl > 0) pct += t.buildSpeedPct * lvl;
   }
-  return Math.min(0.75, pct / 100);
+  return Math.min(0.65, pct / 100);
 }
 
 export function getTechResearchSpeedBonus(s: GameState): number {
@@ -357,7 +357,7 @@ export function getTechResearchSpeedBonus(s: GameState): number {
     const lvl = getTechLevel(s, t.id);
     if (t.researchSpeedPct && lvl > 0) pct += t.researchSpeedPct * lvl;
   }
-  return Math.min(0.85, pct / 100);
+  return Math.min(0.7, pct / 100);
 }
 
 export function getDevelopmentDiscount(s: GameState, nowMs = Date.now()): number {
@@ -1015,25 +1015,14 @@ export function getBuildingUpgradeCostAndDur(
   nowMs = Date.now(),
 ): { cost: number; durSec: number } {
   if (curLevel >= MAX_BUILDING_LEVEL || count < 1) return { cost: 0, durSec: 0 };
-  const tier = getBuildingUpgradeTier(curLevel + 1);
   const disc = getDevelopmentDiscount(s, nowMs);
   const countFactor = Math.max(1, Math.pow(count, 0.72));
-  const lvlInTier = Math.max(0, curLevel - tier.minLvl + 1);
-  const tierJump =
-    curLevel < 10
-      ? 0.42
-      : curLevel < 20
-        ? 1.15
-        : curLevel < 30
-          ? 3.2
-          : curLevel < 40
-            ? 9.0
-            : 24.0;
-  const rawCost = def.cost * countFactor * tierJump * Math.pow(tier.costFactor, lvlInTier);
+  const lvlIdx = Math.max(0, Math.floor(curLevel) - 1);
+  const rawCost = def.cost * countFactor * 0.48 * Math.pow(1.095, lvlIdx);
   const cost = Math.max(25, Math.ceil(rawCost * (1 - disc)));
 
   const speed = getBuildSpeedMultiplier(s, nowMs);
-  const rawDur = tier.baseDurSec + lvlInTier * (curLevel < 10 ? 1 : curLevel < 30 ? 2 : 3);
+  const rawDur = 8 + lvlIdx * 4;
   const durSec = Math.max(3, Math.ceil(rawDur / speed));
   return { cost, durSec };
 }
@@ -1982,7 +1971,7 @@ export function getTechIncomeMult(s: GameState): number {
     }
   }
   // Controlled diminishing cap so unlocking all 101 techs scales fairly without runaway inflation
-  return 1 + Math.min(2.2, bonusPct / 100);
+  return 1 + Math.min(1.05, bonusPct / 100);
 }
 
 export function getResearchCostMult(s: GameState, nowMs = Date.now()): number {
@@ -2027,7 +2016,10 @@ function buildSnapshotCacheKey(
   bldSpeedBoost: boolean,
   gemBoost: boolean,
 ): string {
-  return `${tradeTier}|${ignoreTemp ? 1 : 0}|${worldEvKey}|${dynEvId}|${subTier}|${shopBoostId}:${shopBoostMult}|${prodBoost ? 1 : 0}${empBoost ? 1 : 0}${resBoost ? 1 : 0}${bldSpeedBoost ? 1 : 0}${gemBoost ? 1 : 0}`;
+  const bTotal = totalBuildings(s);
+  const tCount = Object.keys(s.tech || {}).length;
+  const lvlSum = Object.values(s.gx?.lvl || {}).reduce((acc, v) => acc + (Number(v) || 0), 0);
+  return `${tradeTier}|${ignoreTemp ? 1 : 0}|${worldEvKey}|${dynEvId}|${subTier}|${shopBoostId}:${shopBoostMult}|${prodBoost ? 1 : 0}${empBoost ? 1 : 0}${resBoost ? 1 : 0}${bldSpeedBoost ? 1 : 0}${gemBoost ? 1 : 0}|${bTotal}:${s.rank}:${s.hap}:${s.pop}:${s.tax}:${s.wel}:${s.edu}:${s.gov}:${tCount}:${lvlSum}`;
 }
 
 function sameEconomyInputs(a: GameState, b: GameState): boolean {
@@ -2169,6 +2161,8 @@ export function computeEconomySnapshot(
   let pollutionRaw = 0;
   let cleanPoints = 0;
 
+  let totalOwnedBuildings = 0;
+
   const techMaintMult = 1 - getTechMaintReduction(s);
   const techEnergyMult = 1 + getTechEnergyBonus(s);
   const b = s.b || {};
@@ -2176,6 +2170,7 @@ export function computeEconomySnapshot(
   for (const d of BUILDINGS) {
     const count = Math.max(0, Math.floor(Number(b[d.id]) || 0));
     if (count <= 0) continue;
+    totalOwnedBuildings += count;
     const lvl = Math.max(1, Math.min(MAX_BUILDING_LEVEL, Math.floor(Number(s.gx?.lvl?.[d.id]) || 1)));
     const lvlMult = getBuildingLevelMultiplier(lvl);
     const bPol = getBuildingPolicyDef(getActiveBuildingPolicyId(s, d.id));
@@ -2348,7 +2343,7 @@ export function computeEconomySnapshot(
   }
 
   const rawBuildingSum = Object.values(sectorRaw).reduce((a, x) => a + x, 0);
-  const baseGross = 2 + rawBuildingSum;
+  const baseGross = totalOwnedBuildings > 0 ? rawBuildingSum : 0;
 
   const energyRatio = energyDemand <= 0 ? 1.2 : energySupply / energyDemand;
   const energyFactor =
@@ -2385,7 +2380,7 @@ export function computeEconomySnapshot(
   const consumerDemandMult =
     1 +
     Math.min(
-      0.38,
+      0.28,
       (b.markets || 0) * 0.012 +
         (b.shopping_centers || 0) * 0.025 +
         (b.intl_mall || 0) * 0.028 +
@@ -2406,7 +2401,7 @@ export function computeEconomySnapshot(
     getTechTradeBonus(s) +
     dip.tradeBonusPct / 100 +
     Math.min(
-      0.48,
+      0.38,
       (b.ports || 0) * 0.02 +
         (b.airports || 0) * 0.03 +
         (b.intl_airport_terminal || 0) * 0.035 +
@@ -2427,10 +2422,10 @@ export function computeEconomySnapshot(
   if (pEnv === 2) baseTradeExportBonus += 0.04;
   if (pMar === 1) baseTradeExportBonus += 0.18;
   baseTradeExportBonus += assetBonuses.tradeBonus;
-  baseTradeExportBonus = Math.max(-0.08, Math.min(0.95, baseTradeExportBonus));
+  baseTradeExportBonus = Math.max(-0.08, Math.min(0.72, baseTradeExportBonus));
   const tradeExportBonus = Math.max(
     -0.08,
-    Math.min(0.95, baseTradeExportBonus + (growthBoostActive ? 0.2 : 0)),
+    Math.min(0.72, baseTradeExportBonus + (growthBoostActive ? 0.2 : 0)),
   );
   const growthTradeLift = (1 + tradeExportBonus) / Math.max(0.5, 1 + baseTradeExportBonus);
   const tradeImportDrag = pTrd === 1 ? 0.03 : 0;
@@ -2494,7 +2489,7 @@ export function computeEconomySnapshot(
     (b.concentrated_solar_tower || 0);
   const greenSynergy = 1 + Math.min(0.42, greenCount * (s.green || 0) * 0.0025);
   const transitSynergy = 1 + Math.min(0.4, ((b.roads || 0) + (b.railways || 0) + (b.highway_network || 0) + (b.transit_hub || 0) + (b.hs_railway_station || 0) + (b.smart_transit_hub || 0) + (b.maglev_corridor || 0)) * (s.transitSub || 0) * 0.002);
-  const rAndDSynergy = 1 + Math.min(0.5, ((b.research_centers || 0) + (b.universities || 0) + (b.central_lab || 0) + (b.space_center || 0) + (b.ai_research_campus || 0) + (b.quantum_lab || 0) + (b.national_space_center || 0) + (b.singularity_rnd_citadel || 0)) * 0.014);
+  const rAndDSynergy = 1 + Math.min(0.35, ((b.research_centers || 0) + (b.universities || 0) + (b.central_lab || 0) + (b.space_center || 0) + (b.ai_research_campus || 0) + (b.quantum_lab || 0) + (b.national_space_center || 0) + (b.singularity_rnd_citadel || 0)) * 0.014);
   const fdiMult = 1 + dip.fdiBonusPct / 100;
 
   const macroMult =
@@ -2537,11 +2532,15 @@ export function computeEconomySnapshot(
 
   const preDebtNet = buildingGross - maintCost - salaryCost - welfareCost - Math.min(buildingGross * 0.05, ecoRes.storageMaintCost) - megaMaintCost;
   const preDebtFlow = Math.max(0, preDebtNet);
-  const humanCapital = (s.pop || 48) * 220 + jobsCreated * 45 + techCount(s) * 140_000;
-  const treasuryComponent = Math.min(1e12, Math.max(0, Number(s.cash) || 0) * 0.35);
+  const tCnt = techCount(s);
+  const humanCapital =
+    (s.pop || 48) * 220 +
+    jobsCreated * 45 +
+    tCnt * 2_500 +
+    Math.floor(preDebtFlow * 12 * Math.min(1, tCnt / 30));
   const realGdp = Math.max(
     1000,
-    Math.min(1e13, Math.floor(capitalEquity + preDebtFlow * 180 + humanCapital + treasuryComponent)),
+    Math.min(1e13, Math.floor(capitalEquity + preDebtFlow * 180 + humanCapital)),
   );
 
   const stabilityScore = computeNationalStability(s, energyRatio, inflationRate, realGdp);

@@ -461,6 +461,8 @@ interface PackedV2Extension {
   dp?: { r: Record<string, number>; t: string[]; rep: number; j?: string[]; s?: string };
   ev16?: { id: string; exp: number; res?: boolean };
   vcv?: string;
+  oct?: number;
+  tct?: number;
 }
 
 function unpackV2FromProvBudgetLog(rawLog: unknown): PackedV2Extension | null {
@@ -1112,6 +1114,23 @@ export function migrateState(
     s.viewedChangelogVersion = rawVcv.slice(0, 32);
   }
 
+  const rawOffClaimT = Number(raw?.offClaimT ?? v2Pack?.oct);
+  if (Number.isFinite(rawOffClaimT) && rawOffClaimT > 0) {
+    s.offClaimT = Math.min(1e13, Math.floor(rawOffClaimT));
+  } else {
+    delete s.offClaimT;
+  }
+
+  const rawTaxColT = Number(raw?.taxColT ?? v2Pack?.tct);
+  if (Number.isFinite(rawTaxColT) && rawTaxColT > 0) {
+    s.taxColT = Math.min(1e13, Math.floor(rawTaxColT));
+  } else {
+    delete s.taxColT;
+  }
+
+  const rawLastT = Number(s.t);
+  s.t = Number.isFinite(rawLastT) && rawLastT >= 0 ? Math.min(1e13, Math.floor(rawLastT)) : 0;
+
   const migrated = migrateLegacySaveToNational(raw || {}, s);
   delete (migrated as unknown as Record<string, unknown>).provinces;
   delete (migrated as unknown as Record<string, unknown>).provBudgetLog;
@@ -1330,6 +1349,12 @@ export function cleanSavePayload(s: GameState, nowMs = Date.now()): Record<strin
   }
   if (normalized.viewedChangelogVersion) {
     pack.vcv = String(normalized.viewedChangelogVersion).slice(0, 32);
+  }
+  if ((normalized.offClaimT || 0) > 0) {
+    pack.oct = Math.min(1e13, Math.floor(normalized.offClaimT!));
+  }
+  if ((normalized.taxColT || 0) > 0) {
+    pack.tct = Math.min(1e13, Math.floor(normalized.taxColT!));
   }
 
   normalized.b = primaryB;
@@ -1733,32 +1758,61 @@ export function applyOfflineEarnings(
   s: GameState,
   nowMs = Date.now(),
   tradeTier = 0,
-): { state: GameState; credited: number; awaySec: number; wasCapped: boolean } {
+): {
+  state: GameState;
+  credited: number;
+  equivalentOnlineEarnings: number;
+  awaySec: number;
+  wasCapped: boolean;
+} {
   let working = tickConstructionQueue(s, nowMs).state;
   working = tickUpgradeQueue(working, nowMs).state;
   working = tickResearchQueue(working, nowMs).state;
   working = tickLocalMegaProjects(working, nowMs).state;
 
-  const clampedT = !working.t || working.t > nowMs + 60_000 ? nowMs : working.t;
-  const rawAway = Math.max(0, (nowMs - clampedT) / 1000);
+  const rawT = Number(working.t);
+  const clampedT = !Number.isFinite(rawT) || rawT <= 0 || rawT > nowMs + 60_000 ? nowMs : rawT;
+  const rawOct = Number(working.offClaimT);
+  const validOffClaimT =
+    Number.isFinite(rawOct) && rawOct > 0 && rawOct <= nowMs + 60_000 ? rawOct : 0;
+  const effectiveLastT = Math.min(nowMs, Math.max(clampedT, validOffClaimT));
+  const rawAway = Math.max(0, (nowMs - effectiveLastT) / 1000);
   if (!Number.isFinite(rawAway) || rawAway <= 60 || totalBuildings(working) === 0) {
-    return { state: { ...working, t: nowMs }, credited: 0, awaySec: 0, wasCapped: false };
+    return {
+      state: { ...working, t: nowMs },
+      credited: 0,
+      equivalentOnlineEarnings: 0,
+      awaySec: 0,
+      wasCapped: false,
+    };
   }
 
   const away = Math.min(OFFLINE_CAP_SEC, rawAway);
   const net = Math.max(0, calculateIncome(working, { tradeTier, nowMs, ignoreTempBoosters: true }).net);
-  const credited = net * away * OFFLINE_RATE;
+  const equivalentOnlineEarnings = Math.floor(net * away);
+  const credited = Math.floor(equivalentOnlineEarnings * OFFLINE_RATE);
   if (net <= 0 || credited < 1) {
-    return { state: { ...working, t: nowMs }, credited: 0, awaySec: away, wasCapped: rawAway > OFFLINE_CAP_SEC };
+    return {
+      state: { ...working, t: nowMs },
+      credited: 0,
+      equivalentOnlineEarnings: 0,
+      awaySec: away,
+      wasCapped: rawAway > OFFLINE_CAP_SEC,
+    };
   }
 
-  const capPool = net * getTaxPoolCapSeconds(working);
-  const prevPool = working.taxPool || 0;
-  const newPool = prevPool >= capPool ? prevPool : Math.min(capPool, prevPool + credited);
+  const safeCash = Number.isFinite(working.cash) ? Math.max(0, working.cash) : 0;
+  const nextCash = Math.min(1e13, safeCash + credited);
 
   return {
-    state: { ...working, taxPool: newPool, t: nowMs },
+    state: {
+      ...working,
+      cash: nextCash,
+      offClaimT: Math.floor(nowMs),
+      t: nowMs,
+    },
     credited,
+    equivalentOnlineEarnings,
     awaySec: away,
     wasCapped: rawAway > OFFLINE_CAP_SEC,
   };
@@ -2499,6 +2553,7 @@ export function applyCollectTax(
       gems: Math.min(1e9, safeGems + portDrop.gems),
       stk: nextStk,
       taxPool: 0,
+      taxColT: Math.max(Math.floor(Number(s.taxColT) || 0), Math.floor(nowMs)),
       activeFx: res.bonusApplied ? { ...(s.activeFx || {}), taxSurge: 0 } : s.activeFx,
     },
   };
@@ -2826,6 +2881,8 @@ export interface DailyOfflineCheckResult {
   state: GameState;
   changed: boolean;
   offlineCredited: number;
+  offlineEquivalentOnlineEarnings: number;
+  offlineAwaySec: number;
   offlineWasCapped: boolean;
   dailyGrant: {
     streak: number;
@@ -2913,6 +2970,8 @@ export function computeDailyAndOfflineChecks(
     state: working,
     changed,
     offlineCredited: off.credited,
+    offlineEquivalentOnlineEarnings: off.equivalentOnlineEarnings,
+    offlineAwaySec: off.awaySec,
     offlineWasCapped: off.wasCapped,
     dailyGrant,
     promoBannerText,
