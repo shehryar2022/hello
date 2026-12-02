@@ -11,7 +11,7 @@ import {
 test('changelog defines current version and truthful non-empty sections', () => {
   const latest = getLatestChangelogEntry();
   assert.equal(latest.version, CURRENT_APP_VERSION);
-  assert.equal(CURRENT_APP_VERSION, '2.6.4');
+  assert.equal(CURRENT_APP_VERSION, '2.6.5');
   assert.equal(latest.releaseDate, 'Dec 2, 2026');
   assert.ok(CHANGELOG_ENTRIES.length >= 2);
   assert.ok(latest.sections.length >= 1);
@@ -27,9 +27,20 @@ test('changelog defines current version and truthful non-empty sections', () => 
     .map((i) => `${i.title} ${i.description}`)
     .join(' ')
     .toLowerCase();
-  assert.match(latestCopy, /offline earnings/);
-  assert.match(latestCopy, /real gdp/);
-  assert.match(latestCopy, /medium/);
+  assert.match(latestCopy, /avatarver/);
+  assert.match(latestCopy, /\/avatars\/\{uid\}/);
+  assert.match(latestCopy, /permission-denied/);
+
+  const v264 = CHANGELOG_ENTRIES.find((e) => e.version === '2.6.4');
+  assert.ok(v264);
+  const v264Copy = v264.sections
+    .flatMap((s) => s.items)
+    .map((i) => `${i.title} ${i.description}`)
+    .join(' ')
+    .toLowerCase();
+  assert.match(v264Copy, /offline earnings/);
+  assert.match(v264Copy, /real gdp/);
+  assert.match(v264Copy, /medium/);
 
   const v262 = CHANGELOG_ENTRIES.find((e) => e.version === '2.6.2');
   assert.ok(v262);

@@ -19,12 +19,40 @@ export interface ChangelogEntry {
   sections: ChangelogSection[];
 }
 
-export const CURRENT_APP_VERSION = '2.6.4';
+export const CURRENT_APP_VERSION = '2.6.5';
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
-    version: '2.6.4',
+    version: '2.6.5',
     badgeLabel: 'New',
+    title: 'Profile Photo Rules & Sync Fix v2.6.5',
+    summary:
+      'Fixed Firestore security rules blocking profile photo saves and removals by allowing avatarVer metadata updates on player profiles alongside dedicated /avatars/{uid} writes, keeping custom photos synced across all screens and page refreshes.',
+    releaseDate: 'Dec 2, 2026',
+    sections: [
+      {
+        category: 'fixes',
+        title: 'Profile Photo Save, Removal & Cross-Account Sync Fixes',
+        items: [
+          {
+            id: 'v265-avatar-batch-rules',
+            title: 'Fixed Firestore Permission-Denied Error on Profile Photo Save & Remove',
+            description:
+              'Updated Firestore rules on players/{uid} and /avatars/{uid} to permit owner-only avatarUrl and avatarVer updates without requiring lastSeen and allow owner avatar deletions, resolving atomic batch rejections when saving or clearing profile photos.',
+          },
+          {
+            id: 'v265-avatar-sync-persistence',
+            title: 'Persistent Profile Photos Across Refreshes & Screens',
+            description:
+              'Preserved saved profile photos across cloud syncs, page refreshes, Leaderboard, Friends, Direct Messages, Gifting, Notifications, and Profile Previews, and updated batch error logging to report both affected paths accurately.',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    version: '2.6.4',
+    badgeLabel: 'Archive',
     title: 'Economy Audit & MEDIUM Balance Update v2.6.4',
     summary:
       'Fixed 20% offline earnings delivery and 8-hour cap recovery, corrected tax pool and Real GDP calculations, resolved leaderboard rank checks, and rebalanced buildings, upgrades, technologies, and ranks to MEDIUM difficulty.',

@@ -1647,13 +1647,41 @@ test('Avatar-only Firestore updates allow HTTPS Storage URLs and clearing for Go
     );
   }
 
-  // Dedicated /avatars/{uid} + players/{uid}.avatarVer saves work without modifying cash/gems/gdp
+  // Dedicated /avatars/{uid} + players/{uid}.avatarVer saves work without modifying cash/gems/gdp or lastSeen
+  assert.match(
+    rules,
+    /function isValidPlayerProfile\(data\)[\s\S]*'avatarUrl', 'avatarVer'[\s\S]*isValidAvatarVer\(data\.avatarVer\)/,
+  );
+  assert.match(
+    rules,
+    /affectedOnly\(\['avatarUrl', 'avatarVer'\]\)[\s\S]*incoming\(\)\.lastSeen == request\.time/,
+  );
   assert.equal(
     evalPlayerUpdate(
       { auth: { uid: uidEmail, emailVerified: false }, time: now },
       uidEmail,
       { ...baseProfile, avatarUrl: '', avatarVer: now },
       baseProfile,
+    ),
+    true,
+  );
+  // Subsequent full metrics sync after avatarVer has been saved succeeds without error
+  assert.equal(
+    evalPlayerUpdate(
+      { auth: { uid: uidEmail, emailVerified: false }, time: now + 1000 },
+      uidEmail,
+      { ...baseProfile, avatarUrl: '', avatarVer: now, gdp: 12_000, lastSeen: now + 1000 },
+      { ...baseProfile, avatarUrl: '', avatarVer: now },
+    ),
+    true,
+  );
+  // Clearing avatar back to default (avatarUrl: '', avatarVer: 0) without lastSeen succeeds
+  assert.equal(
+    evalPlayerUpdate(
+      { auth: { uid: uidEmail, emailVerified: false }, time: now + 2000 },
+      uidEmail,
+      { ...baseProfile, avatarUrl: '', avatarVer: 0 },
+      { ...baseProfile, avatarUrl: '', avatarVer: now },
     ),
     true,
   );

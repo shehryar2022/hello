@@ -6815,7 +6815,7 @@ export default function App() {
               syncPlayerAvatarMeta(curUid, prevAvatarUrl.startsWith('https://') ? prevAvatarUrl : '', prevAvatarVer);
               emitAvatarChange(curUid, prevAvatarUrl, prevAvatarVer);
             }
-            recordFirestoreError(err, OperationType.UPDATE, `avatars/${curUid}`);
+            recordFirestoreError(err, OperationType.WRITE, `avatars/${curUid} & players/${curUid}`);
             const msg = formatFirebaseError(err);
             addToast(msg);
             return { ok: false, error: msg };
@@ -6856,7 +6856,7 @@ export default function App() {
               : prev,
           );
         } catch (err) {
-          recordFirestoreError(err, OperationType.DELETE, `avatars/${curUid}`);
+          recordFirestoreError(err, OperationType.WRITE, `avatars/${curUid} & players/${curUid}`);
           const msg = formatFirebaseError(err);
           addToast(msg);
           return { ok: false, error: msg };
