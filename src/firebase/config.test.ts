@@ -231,3 +231,35 @@ test('Firebase Storage and Cloudinary are completely removed from client runtime
   assert.match(formatFirebaseError({ code: 'avatar/invalid-format' }), /JPG, PNG, or WEBP/i);
   assert.match(formatFirebaseError({ code: 'avatar/canceled' }), /cancelled/i);
 });
+
+test('Firebase Blaze Cloud Functions and VITE_FUNCTIONS_BASE_URL are completely removed for Spark + Vercel Hobby compatibility', () => {
+  const functionsDir = path.resolve(process.cwd(), 'functions');
+  assert.equal(
+    fs.existsSync(path.join(functionsDir, 'package.json')),
+    false,
+    'functions/package.json must not exist on Spark-only deployment',
+  );
+  assert.equal(
+    fs.existsSync(path.join(functionsDir, 'src', 'index.ts')),
+    false,
+    'functions/src/index.ts must not exist on Spark-only deployment',
+  );
+
+  const firebaseJson = JSON.parse(
+    fs.readFileSync(path.resolve(process.cwd(), 'firebase.json'), 'utf8'),
+  ) as Record<string, unknown>;
+  assert.equal('functions' in firebaseJson, false, 'firebase.json must not configure functions');
+  assert.equal('storage' in firebaseJson, false, 'firebase.json must not configure storage');
+
+  const envExample = fs.readFileSync(path.resolve(process.cwd(), '.env.example'), 'utf8');
+  assert.equal(envExample.includes('VITE_FUNCTIONS_BASE_URL'), false);
+
+  const srcFiles = collectRuntimeFiles(path.resolve(process.cwd(), 'src'));
+  for (const filePath of srcFiles) {
+    const content = fs.readFileSync(filePath, 'utf8');
+    assert.equal(content.includes('VITE_FUNCTIONS_BASE_URL'), false, `Found VITE_FUNCTIONS_BASE_URL in ${filePath}`);
+    assert.equal(content.includes('verifyNationalRankPromotion'), false, `Found Cloud Function name in ${filePath}`);
+    assert.equal(content.includes('verifyCosmeticPurchase'), false, `Found Cloud Function name in ${filePath}`);
+    assert.equal(content.includes('verifyRewardClaim'), false, `Found Cloud Function name in ${filePath}`);
+  }
+});

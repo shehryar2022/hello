@@ -1500,7 +1500,6 @@ function createClientTxId(prefix: string): string {
 
 async function postEconomyEndpoint<T extends Record<string, unknown>>(
   localPath: string,
-  cloudFunctionName: string | null,
   payload: Record<string, unknown>,
   defaultError: string,
 ): Promise<
@@ -1508,22 +1507,16 @@ async function postEconomyEndpoint<T extends Record<string, unknown>>(
   | { usedServer: true; rejected: true; error: string }
   | { usedServer: false; rejected?: false }
 > {
-  const fnBase =
-    typeof import.meta !== 'undefined' && import.meta.env
-      ? (import.meta.env.VITE_FUNCTIONS_BASE_URL as string | undefined)
-      : undefined;
   const headers = await getBearerAuthHeaders({ 'Content-Type': 'application/json' });
   if (!headers) {
     return { usedServer: false };
   }
-  const targetUrl =
-    cloudFunctionName && fnBase ? `${fnBase.replace(/\/$/, '')}/${cloudFunctionName}` : localPath;
   const txId =
     typeof payload.txId === 'string' && payload.txId
       ? payload.txId
       : createClientTxId(localPath.split('/').pop() || 'eco');
   try {
-    const res = await fetch(targetUrl, {
+    const res = await fetch(localPath, {
       method: 'POST',
       headers,
       body: JSON.stringify({ ...payload, txId }),
@@ -1579,7 +1572,6 @@ export async function promoteRankOnline(params: {
     gdp?: number;
   }>(
     '/api/economy/promote-rank',
-    'verifyNationalRankPromotion',
     { targetRank: params.targetRank, sid: params.sid, txId: params.txId },
     'RANK_PROMOTION_REJECTED',
   );
@@ -1609,7 +1601,6 @@ export async function purchaseCosmeticOnline(params: {
     nextTheme?: GameState['theme'];
   }>(
     '/api/economy/purchase-cosmetic',
-    'verifyCosmeticPurchase',
     { itemId: params.itemId, sid: params.sid, txId: params.txId },
     'COSMETIC_PURCHASE_REJECTED',
   );
@@ -1641,7 +1632,6 @@ export async function purchaseBundleOnline(params: {
     nextTheme?: GameState['theme'];
   }>(
     '/api/economy/purchase-bundle',
-    null,
     { bundleId: params.bundleId, sid: params.sid, txId: params.txId },
     'BUNDLE_PURCHASE_REJECTED',
   );
@@ -1672,10 +1662,6 @@ export async function claimRewardOnline(params: {
   nextStk?: Record<string, number>;
   walletRev?: number;
 }> {
-  const cloudFn =
-    params.kind === 'daily_quest' || params.kind === 'challenge' || params.kind === 'sub_daily'
-      ? null
-      : 'verifyRewardClaim';
   return postEconomyEndpoint<{
     gemsAdded?: number;
     cashAdded?: number;
@@ -1684,7 +1670,7 @@ export async function claimRewardOnline(params: {
     nextGems?: number;
     nextStk?: Record<string, number>;
     walletRev?: number;
-  }>('/api/economy/claim-reward', cloudFn, params, 'REWARD_CLAIM_REJECTED');
+  }>('/api/economy/claim-reward', params, 'REWARD_CLAIM_REJECTED');
 }
 
 export async function purchaseSubscriptionOnline(params: {
@@ -1715,7 +1701,6 @@ export async function purchaseSubscriptionOnline(params: {
     walletRev?: number;
   }>(
     '/api/economy/purchase-subscription',
-    null,
     { tierId: params.tierId, sid: params.sid, txId: params.txId },
     'SUBSCRIPTION_REJECTED',
   );
@@ -1753,7 +1738,6 @@ export async function purchaseQueueSubscriptionOnline(params: {
     walletRev?: number;
   }>(
     '/api/economy/purchase-queue-subscription',
-    null,
     { tierId: params.tierId, sid: params.sid, txId: params.txId },
     'QUEUE_SUBSCRIPTION_REJECTED',
   );
@@ -1781,7 +1765,6 @@ export async function purchaseBoosterOnline(params: {
     walletRev?: number;
   }>(
     '/api/economy/purchase-booster',
-    null,
     { boosterId: params.boosterId, sid: params.sid, txId: params.txId },
     'BOOSTER_REJECTED',
   );
@@ -1812,7 +1795,6 @@ export async function purchaseStickerOnline(params: {
     walletRev?: number;
   }>(
     '/api/economy/purchase-sticker',
-    null,
     { mode: params.mode, stickerId: params.stickerId, sid: params.sid, txId: params.txId },
     'STICKER_PURCHASE_REJECTED',
   );

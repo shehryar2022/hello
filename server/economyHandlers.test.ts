@@ -1,10 +1,31 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { cleanSavePayload, freshState, selectWeeklyMissionIds, weekKeyFor } from '../src/game/rules';
-import { ACHIEVEMENTS, BOOSTERS, QUEUE_SUBSCRIPTIONS, RANKS, STICKERS, SUBSCRIPTIONS, TECH_TREE, WEEKLY_MISSIONS } from '../src/game/constants';
+import {
+  applyCollectTax,
+  applyOfflineEarnings,
+  calculateGdp,
+  calculateIncome,
+  cleanSavePayload,
+  freshState,
+  selectWeeklyMissionIds,
+  weekKeyFor,
+} from '../src/game/rules';
+import {
+  ACHIEVEMENTS,
+  BOOSTERS,
+  OFFLINE_CAP_SEC,
+  OFFLINE_RATE,
+  QUEUE_SUBSCRIPTIONS,
+  RANKS,
+  STICKERS,
+  SUBSCRIPTIONS,
+  TECH_TREE,
+  WEEKLY_MISSIONS,
+} from '../src/game/constants';
 import { COSMETIC_BUNDLES } from '../src/game/cosmetics';
 import { DAILY_QUEST_POOL, rewardsDayKey } from '../src/game/rewards';
+import { computeAuthoritativeCountryGdp } from './economyGdp';
 import {
   handleClaimReward,
   handlePromoteRank,
@@ -478,4 +499,56 @@ test('claimReward queries ordered players leaderboard for daily_quest and weekly
     opts: { orderByField: 'gdp', direction: 'DESC', limit: 200 },
   });
 });
+
+test('economy preservation: 20% offline earnings, locked subscription prices/durations, tax pool clearing, and client/server GDP parity', () => {
+  assert.equal(OFFLINE_RATE, 0.2);
+  assert.equal(OFFLINE_CAP_SEC, 28_800);
+
+  assert.deepEqual(
+    SUBSCRIPTIONS.map((s) => ({ id: s.id, currency: s.currency, cost: s.cost, durMs: s.durMs })),
+    [
+      { id: 'daily', currency: 'buddyCoins', cost: 2, durMs: 7_200_000 },
+      { id: 'weekly', currency: 'buddyCoins', cost: 5, durMs: 259_200_000 },
+      { id: 'monthly', currency: 'buddyCoins', cost: 12, durMs: 604_800_000 },
+    ],
+  );
+  assert.deepEqual(
+    QUEUE_SUBSCRIPTIONS.map((q) => ({ id: q.id, currency: q.currency, cost: q.cost, durMs: q.durMs })),
+    [
+      { id: 'q_2h', currency: 'diamonds', cost: 25, durMs: 7_200_000 },
+      { id: 'q_3d', currency: 'diamonds', cost: 150, durMs: 259_200_000 },
+      { id: 'q_7d', currency: 'diamonds', cost: 350, durMs: 604_800_000 },
+    ],
+  );
+
+  const nowMs = 1_780_000_000_000;
+  const base = freshState();
+  base.b.farms = 10;
+  base.hap = 75;
+  base.cash = 1_000;
+  base.taxPool = 500;
+  base.t = nowMs - 10 * 3_600_000; // 10h away -> capped to 8h (28,800s)
+
+  const netPerSec = Math.max(0, calculateIncome(base, { tradeTier: 0, nowMs, ignoreTempBoosters: true }).net);
+  const off = applyOfflineEarnings(base, nowMs, 0);
+  assert.equal(off.wasCapped, true);
+  assert.equal(off.awaySec, OFFLINE_CAP_SEC);
+  assert.equal(off.equivalentOnlineEarnings, Math.floor(netPerSec * OFFLINE_CAP_SEC));
+  assert.equal(off.credited, Math.floor(off.equivalentOnlineEarnings * 0.2));
+
+  const taxRes = applyCollectTax(off.state, 0, nowMs, () => 0.99);
+  assert.equal(taxRes.ok, true);
+  assert.equal(taxRes.state.taxPool, 0);
+  assert.equal(taxRes.state.taxColT, Math.floor(nowMs));
+
+  const clientGdp = Math.round(calculateGdp(taxRes.state));
+  const serverGdp = computeAuthoritativeCountryGdp({
+    saveData: cleanSavePayload(taxRes.state, nowMs) as Record<string, unknown>,
+    walletData: { cash: taxRes.state.cash, gems: taxRes.state.gems, buddyCoins: taxRes.state.buddyCoins },
+    playerData: null,
+    nowMs,
+  });
+  assert.equal(serverGdp, Math.max(1_000, clientGdp));
+});
+
 
