@@ -155,7 +155,7 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
   const rdAvg = useMemo(() => gxAverageCondition(state, GX_ROADS), [state]);
   const exp = gx.exp;
   const builtBuildings = useMemo(() => BUILDINGS.filter((d) => (state.b[d.id] || 0) > 0), [state.b]);
-  const nowSrv = (state.t || Date.now()) + serverOffsetMs;
+  const nowSrv = state.t || Date.now() + serverOffsetMs;
   const activeCount = useMemo(() => projects.filter((p) => p.status === 'active').length, [projects]);
   const localMegaProjects = state.megaProjects || [];
   const activeLocalProjectsCount = useMemo(
@@ -1626,8 +1626,8 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
   ) {
     return false;
   }
-  const pNow = (p.t || 0) + prev.serverOffsetMs;
-  const nNow = (n.t || 0) + next.serverOffsetMs;
+  const pNow = p.t || 0;
+  const nNow = n.t || 0;
   const pSubActive = !!(p.sub?.tier && (p.sub?.exp || 0) > pNow);
   const nSubActive = !!(n.sub?.tier && (n.sub?.exp || 0) > nNow);
   if (pSubActive !== nSubActive) return false;

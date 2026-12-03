@@ -2931,7 +2931,8 @@ export function computeDailyAndOfflineChecks(
   }
 
   let dailyGrant: DailyOfflineCheckResult['dailyGrant'] = null;
-  const lastTs = working.lastDaily || 0;
+  const rawLastDaily = Number(working.lastDaily);
+  const lastTs = Number.isFinite(rawLastDaily) && rawLastDaily > 0 ? Math.floor(rawLastDaily) : 0;
   const lastKey = lastTs > 0 ? dayKeyFor(lastTs) : '';
   const alreadyClaimedToday =
     lastKey === todayKey || (lastTs > nowMs && lastTs - nowMs < 86_400_000);

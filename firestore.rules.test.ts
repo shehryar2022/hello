@@ -1901,6 +1901,18 @@ test('/pushDevices/{deviceId} enforces owner-only Android & Windows push device 
   assert.match(rules, /match \/appMeta\/\{docId\}\s*\{\s*allow read, write: if false;\s*\}/);
 });
 
+test('dailyLimits/{limitId} enforces current Asia/Karachi day key via isCurrentDailyLimitId', () => {
+  assert.ok(rules.includes('function isCurrentDailyLimitId(limitId)'));
+  assert.match(
+    rules,
+    /match \/dailyLimits\/\{limitId\}[\s\S]*allow create:[\s\S]*isCurrentDailyLimitId\(limitId\)/,
+  );
+  assert.match(
+    rules,
+    /match \/dailyLimits\/\{limitId\}[\s\S]*allow update:[\s\S]*isCurrentDailyLimitId\(limitId\)/,
+  );
+});
+
 
 
 

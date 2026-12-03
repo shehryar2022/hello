@@ -600,7 +600,7 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
     );
   }
 
-  const nowSrv = (state.t || Date.now()) + serverOffsetMs;
+  const nowSrv = state.t || Date.now() + serverOffsetMs;
   const todayKey = karachiDayKey(nowSrv);
 
   const handleSendDm = async () => {
@@ -1307,7 +1307,7 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
   ) {
     return false;
   }
-  const pBucket = Math.floor(((p.t || 0) + (prev.serverOffsetMs || 0)) / 30_000);
-  const nBucket = Math.floor(((n.t || 0) + (next.serverOffsetMs || 0)) / 30_000);
+  const pBucket = Math.floor((p.t || 0) / 30_000);
+  const nBucket = Math.floor((n.t || 0) / 30_000);
   return pBucket === nBucket;
 });

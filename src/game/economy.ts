@@ -791,10 +791,15 @@ export function bulkBuildingCost(
   qty: number,
   discountRate = 0,
 ): number {
+  if (!Number.isFinite(qty) || qty < 1 || !Number.isFinite(startCount) || startCount < 0) {
+    return Number.MAX_SAFE_INTEGER;
+  }
+  const safeStart = Math.max(0, Math.floor(startCount));
   const count = Math.max(1, Math.min(50, Math.floor(qty)));
+  const safeDisc = Number.isFinite(discountRate) ? discountRate : 0;
   let total = 0;
   for (let i = 0; i < count; i++) {
-    total += buildingCost(def, startCount + i, discountRate);
+    total += buildingCost(def, safeStart + i, safeDisc);
   }
   return total;
 }
@@ -825,6 +830,9 @@ export function canStartBuildingConstruction(
 ): { ok: boolean; reason?: string; cost: number; durationSec: number } {
   const def = BUILDINGS_BY_ID.get(id);
   if (!def) return { ok: false, reason: 'Unknown building', cost: 0, durationSec: 0 };
+  if (!Number.isFinite(qty) || Math.floor(qty) !== qty || qty < 1 || qty > 50) {
+    return { ok: false, reason: 'Invalid quantity', cost: 0, durationSec: 0 };
+  }
 
   const currentRank = Math.max(MIN_RANK, Math.floor(Number(s.rank) || MIN_RANK));
   if (currentRank < def.reqRank) {
@@ -1224,8 +1232,11 @@ export function tickUpgradeQueue(
 // ---------- Building Demolition ----------
 
 export function getDemolishRefund(def: BuildingDef, qty = 1): number {
-  const pct = def.demolishRefundPct ?? 0.45;
-  return Math.max(1, Math.floor(def.cost * pct * Math.max(1, Math.floor(qty))));
+  if (!Number.isFinite(qty) || qty < 1 || !Number.isFinite(def.cost) || def.cost <= 0) {
+    return 0;
+  }
+  const pct = Number.isFinite(def.demolishRefundPct) ? (def.demolishRefundPct as number) : 0.45;
+  return Math.max(1, Math.floor(def.cost * pct * Math.floor(qty)));
 }
 
 export function canDemolishBuilding(
@@ -1235,8 +1246,11 @@ export function canDemolishBuilding(
 ): { ok: boolean; reason?: string; refund: number } {
   const def = BUILDINGS_BY_ID.get(id);
   if (!def) return { ok: false, reason: 'Unknown building', refund: 0 };
+  if (!Number.isFinite(qty) || qty < 1 || Math.floor(qty) !== qty) {
+    return { ok: false, reason: 'Invalid demolish quantity', refund: 0 };
+  }
   const count = Math.max(0, Math.floor(Number(s.b?.[id]) || 0));
-  const clamped = Math.max(1, Math.floor(qty));
+  const clamped = Math.floor(qty);
   if (count < clamped) {
     return { ok: false, reason: 'Not enough owned buildings to demolish', refund: 0 };
   }
@@ -1253,7 +1267,7 @@ export function applyDemolishBuilding(
     return { ok: false, state: s, refund: 0, newCount: s.b?.[id] || 0, reason: check.reason };
   }
   const cur = Math.max(0, Math.floor(Number(s.b?.[id]) || 0));
-  const clamped = Math.max(1, Math.floor(qty));
+  const clamped = Math.floor(qty);
   const newCount = Math.max(0, cur - clamped);
   const nextB = { ...(s.b || {}), [id]: newCount };
   const nextPolicies = { ...(s.bPolicies || {}) };
@@ -2001,6 +2015,22 @@ interface StructuralSnapshotEntry {
 
 let lastStructuralSnapshot: StructuralSnapshotEntry | null = null;
 
+function hashMapValues(rec?: Record<string, unknown>): string {
+  if (!rec) return '';
+  const keys = Object.keys(rec);
+  if (keys.length === 0) return '';
+  keys.sort();
+  let out = '';
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    const v = rec[k];
+    if (v !== undefined && v !== null && v !== 0 && v !== false && v !== '') {
+      out += `${k}=${v};`;
+    }
+  }
+  return out;
+}
+
 function buildSnapshotCacheKey(
   s: GameState,
   tradeTier: number,
@@ -2016,10 +2046,65 @@ function buildSnapshotCacheKey(
   bldSpeedBoost: boolean,
   gemBoost: boolean,
 ): string {
-  const bTotal = totalBuildings(s);
-  const tCount = Object.keys(s.tech || {}).length;
-  const lvlSum = Object.values(s.gx?.lvl || {}).reduce((acc, v) => acc + (Number(v) || 0), 0);
-  return `${tradeTier}|${ignoreTemp ? 1 : 0}|${worldEvKey}|${dynEvId}|${subTier}|${shopBoostId}:${shopBoostMult}|${prodBoost ? 1 : 0}${empBoost ? 1 : 0}${resBoost ? 1 : 0}${bldSpeedBoost ? 1 : 0}${gemBoost ? 1 : 0}|${bTotal}:${s.rank}:${s.hap}:${s.pop}:${s.tax}:${s.wel}:${s.edu}:${s.gov}:${tCount}:${lvlSum}`;
+  const bSig = hashMapValues(s.b);
+  const lvlSig = hashMapValues(s.gx?.lvl);
+  const condSig = hashMapValues(s.gx?.cond);
+  const polSig = hashMapValues(s.pol);
+  const bPolSig = hashMapValues(s.bPolicies);
+  const techSig = hashMapValues(s.tech);
+  const techLvlSig = hashMapValues(s.techLvls);
+  const stkSig = hashMapValues(s.stk);
+  const resSig = hashMapValues(s.resources);
+  const treatySig = Array.isArray(s.diplomacy?.treaties) ? s.diplomacy!.treaties.join(',') : '';
+  const cosSig = Array.isArray(s.cos) ? s.cos.join(',') : '';
+  const megaSig = Array.isArray(s.megaProjects)
+    ? s.megaProjects.map((m) => `${m.type}:${m.paid}:${m.claimed ? 1 : 0}`).join(',')
+    : '';
+  return [
+    tradeTier,
+    ignoreTemp ? 1 : 0,
+    worldEvKey,
+    dynEvId,
+    subTier,
+    `${shopBoostId}:${shopBoostMult}`,
+    `${prodBoost ? 1 : 0}${empBoost ? 1 : 0}${resBoost ? 1 : 0}${bldSpeedBoost ? 1 : 0}${gemBoost ? 1 : 0}`,
+    s.rank,
+    s.hap,
+    s.appr ?? 55,
+    s.pop,
+    s.gov,
+    s.tax,
+    s.wel,
+    s.edu,
+    s.fuel ?? 0,
+    s.carbon ?? 0,
+    s.luxury ?? 0,
+    s.corp ?? 0,
+    s.gst ?? 0,
+    s.prop ?? 0,
+    s.duty ?? 0,
+    s.tourism ?? 0,
+    s.digital ?? 0,
+    s.wealth ?? 0,
+    s.rd ?? 0,
+    s.green ?? 0,
+    s.transitSub ?? 0,
+    s.finance?.debt ?? 0,
+    s.diplomacy?.rep ?? 52,
+    s.diplomacy?.sanctionTarget ?? '',
+    bSig,
+    lvlSig,
+    condSig,
+    polSig,
+    bPolSig,
+    techSig,
+    techLvlSig,
+    stkSig,
+    resSig,
+    treatySig,
+    cosSig,
+    megaSig,
+  ].join('|');
 }
 
 function sameEconomyInputs(a: GameState, b: GameState): boolean {

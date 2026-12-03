@@ -523,3 +523,50 @@ test('16. Tax collection timestamp (taxColT) prevents stale cloud taxPool resurr
   assert.equal(resolved.nextState.taxColT, 20_000);
 });
 
+test('17. Conflict resolution preserves newer server lastDaily, streak, and offClaimT across multi-device claims', () => {
+  const base = freshState();
+  const local = { ...base, lastDaily: 100_000, streak: 1, offClaimT: 100_000, t: 200_000 };
+  const resolved = resolveWalletRevisionConflict({
+    localState: local,
+    serverWallet: { cash: 15_000, gems: 12, stk: {} },
+    serverSave: { cash: 15_000, gems: 12, lastDaily: 180_000, streak: 3, offClaimT: 180_000, t: 190_000 },
+    hasLocalMutationsDuringWrite: true,
+  });
+  assert.equal(resolved.nextState.lastDaily, 180_000);
+  assert.equal(resolved.nextState.streak, 3);
+  assert.equal(resolved.nextState.offClaimT, 180_000);
+});
+
+test('18. classifyEconomyResponse rejects active backend 5xx/4xx JSON failures instead of silent fallback', async () => {
+  const { classifyEconomyResponse } = await import('./api');
+
+  const active500 = classifyEconomyResponse({
+    status: 500,
+    ok: false,
+    contentType: 'application/json; charset=utf-8',
+    data: { ok: false, error: 'Database transient failure' },
+    defaultError: 'DEFAULT_ERR',
+  });
+  assert.equal(active500.usedServer, true);
+  assert.equal(active500.rejected, true);
+  assert.equal(active500.error, 'Database transient failure');
+
+  const html404 = classifyEconomyResponse({
+    status: 404,
+    ok: false,
+    contentType: 'text/html',
+    data: null,
+    defaultError: 'DEFAULT_ERR',
+  });
+  assert.deepEqual(html404, { usedServer: false });
+
+  const apiNotFound404 = classifyEconomyResponse({
+    status: 404,
+    ok: false,
+    contentType: 'application/json',
+    data: { ok: false, code: 'API_NOT_FOUND' },
+    defaultError: 'DEFAULT_ERR',
+  });
+  assert.deepEqual(apiNotFound404, { usedServer: false });
+});
+

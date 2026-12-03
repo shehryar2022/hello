@@ -288,12 +288,20 @@ export function resolveWalletRevisionConflict(params: {
     Math.floor(Number(localState.offClaimT) || 0),
     Math.floor(Number(serverSave?.offClaimT) || 0),
   );
+  const locLastDaily = Math.floor(Number(localState.lastDaily) || 0);
+  const srvLastDaily = Math.floor(Number(serverSave?.lastDaily) || 0);
+  const useSrvDaily = srvLastDaily > locLastDaily;
+  const mergedLastDaily = useSrvDaily ? srvLastDaily : locLastDaily;
+  const mergedStreak = useSrvDaily
+    ? Math.max(0, Math.floor(Number(serverSave?.streak) || 0))
+    : Math.max(0, Math.floor(Number(base.streak) || 0));
 
   const nextState: GameState = {
     ...base,
     taxPool: Math.max(0, Number(resolvedTaxPool) || 0),
     ...(mergedTaxColT > 0 ? { taxColT: mergedTaxColT } : {}),
     ...(mergedOffClaimT > 0 ? { offClaimT: mergedOffClaimT } : {}),
+    ...(mergedLastDaily > 0 ? { lastDaily: mergedLastDaily, streak: mergedStreak } : {}),
     cash: mergedCash,
     gems: mergedGems,
     buddyCoins: mergedBuddyCoins,

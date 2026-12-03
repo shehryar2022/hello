@@ -28,6 +28,17 @@ This audit covered the full **Country Economy Tycoon (`pakora-tab`)** codebaseâ€
    - **Finding**: Deprecated AI Economic Advisor UI, API routes (`/api/chat`, `/api/ai/status`, `/api/ai/upgrade`), Cloud Function (`geminiEconomyAssistant`), `@google/genai` dependencies, and `private/aiAssistant` / `aiTransactions` / `aiConversations` rules and blueprint schemas created unnecessary surface area and Gemini API key coupling.
    - **Remediation**: Deleted all AI Assistant frontend, backend, Cloud Function, test, CSS, and Firestore rule/schema artifacts while retaining all legitimate in-game simulation systems (`p_ai` policy, `ai_research_campus`, `ai_analytics`, `ai_corridor`) and non-AI Cloud Functions (`verifyNationalRankPromotion`, `verifyCosmeticPurchase`, `verifyRewardClaim`).
 
+## Autonomous Economy, Clock & Synchronization Hardening Audit
+1. **Offline Earnings Cap & Anti-Clock-Manipulation Hardening**:
+   - **Finding**: `OFFLINE_CAP_SEC` was set to `28_800` (8 hours) instead of the strict `1_800`s (30-minute) limit; sleep/wake offline credit in `src/App.tsx` read local clock elapsed time without re-validating Firestore server timestamp when signed in and waited for coalesced sync rather than flushing immediately; quick sign-in refreshes could replay offline/daily checks before `serverTimestamp()` calibration resolved; and `lastDaily` / `streak` lacked monotonic conflict preservation in `resolveWalletRevisionConflict`.
+   - **Remediation**: Enforced `OFFLINE_CAP_SEC = 1_800` (30 minutes) and strict `Math.min(actualOfflineSeconds, 1800)` * `0.20` (Rs. 100 online = Rs. 20 offline), re-verified server session timestamps asynchronously on tab/device wake before crediting offline earnings, deferred signed-in daily/offline entry checks until `serverTimeVerified` resolves, flushed immediate cloud sync (`performCloudSync(true)`) after entry checks and onboarding, and preserved newer server `lastDaily` / `streak` during sync conflicts.
+2. **Double Server-Clock Offset & Stale Cache Invalidation**:
+   - **Finding**: `App.tsx` (`giftsNowSrvMs`, `pendingIncomingGifts`, `GovtTab isUserActive`) and 10 UI components added `serverOffsetMs` a second time onto `state.t` (which already carries calibrated server time), distorting countdowns/cooldowns; and `buildSnapshotCacheKey` in `src/game/economy.ts` omitted secondary tax/spending sliders, approval, building counts, tech levels, infrastructure condition, and bond debt.
+   - **Remediation**: Removed duplicate `+ serverOffsetMs` across all affected components and `App.tsx` memos, compared wall-clock activity timestamps directly with `Date.now()`, and completed `buildSnapshotCacheKey` coverage across all economic inputs.
+3. **NaN/Invalid Quantity Guards, Synchronous Optimistic Rollback & Backend Rejection Parity**:
+   - **Finding**: `bulkBuildingCost` returned `0` for `NaN`/`<= 0` quantities and `applyDemolishBuilding` / `applyBuyBuilding` did not uniformly reject non-finite or non-integer quantities; 15 server-backed economy actions left optimistic state active after server rejection or unexpected errors; `postEconomyEndpoint` fell back to client sync on active backend JSON 5xx errors; and `handlePurchaseBundle` skipped `cosmeticReceipts` creation.
+   - **Remediation**: Guarded all purchase/demolish helpers against `NaN`/`Infinity`/non-positive/fractional inputs, captured `preOptimisticState` across all 15 server-backed economy handlers with synchronous `rollbackOptimisticMutation` on rejection or transport/unexpected errors, updated `classifyEconomyResponse` so active backend JSON errors return `rejected: true` while only missing static-host 404/HTML routes fall back, added per-item `cosmeticReceipts` creation in `handlePurchaseBundle`, and enforced current Asia/Karachi day keys on `dailyLimits/{limitId}` in `firestore.rules`.
+
 ## PoC Verification
 
 ### Verification Scope & Evidence
@@ -40,6 +51,11 @@ This audit covered the full **Country Economy Tycoon (`pakora-tab`)** codebaseâ€
   - Full test suite across `server/economyHandlers.test.ts`, `firestore.rules.test.ts`, `src/game/*.test.ts`, and `src/firebase/*.test.ts` executed cleanly with all tests passing.
 - **TypeScript, Production Build & Browser Smoke Verification**:
   - Verified full TypeScript check (`tsc --noEmit`), Vite production build, Firebase Functions TypeScript compilation (`npx --prefix functions tsc`), and live headless browser rendering at desktop (`1440x900`) and mobile (`390x844`) viewports with zero runtime page/console errors and verified absence of any AI Assistant tab or chatbot surface.
+- **Autonomous Economy, Clock & Synchronization Regression PoC Checks**:
+  - Verified in `src/game/rules.test.ts` and `server/economyHandlers.test.ts` that `OFFLINE_CAP_SEC === 1_800` (30m) and `OFFLINE_RATE === 0.20`, an 8-hour offline gap caps strictly at 30 minutes (`1800`s), Rs. 100 online earnings produce Rs. 20 offline earnings (never `1.20x`), immediate duplicate calls and `NaN` `lastDaily` do not re-grant rewards, and bundle purchases record immutable `cosmeticReceipts/{itemId}` per newly unlocked item.
+  - Verified in `src/game/economy.test.ts` that `NaN`, `0`, negative, `Infinity`, and fractional quantities fail safely with zero balance/building mutation, and `computeEconomySnapshot` invalidates cleanly on secondary tax sliders (`rd`) and approval (`appr`) changes.
+  - Verified in `src/firebase/syncEngine.test.ts` that `resolveWalletRevisionConflict` preserves newer server `lastDaily`/`streak`/`offClaimT`, and `classifyEconomyResponse` treats backend JSON 5xx errors as server rejections rather than falling back to client state.
+  - Verified in `firestore.rules.test.ts` + `npx eslint firestore.rules` that `/dailyLimits/{limitId}` enforces current Asia/Karachi day keys via `isCurrentDailyLimitId(limitId)`.
 
 ## Version 2.2 Release Hardening
 - **Vercel Serverless `/api/*` Routing Repair**:

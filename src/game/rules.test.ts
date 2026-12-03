@@ -258,21 +258,25 @@ test('trade port export drops gems or stickers on meaningful tax collection', ()
   assert.ok(stkDrop.sticker !== null);
 });
 
-test('offline earnings credit 20% of equivalent online earnings directly to cash capped at 8 hours and deduplicate claims', () => {
+test('offline earnings credit 20% of equivalent online earnings directly to cash capped at 30 minutes and deduplicate claims', () => {
+  assert.equal(OFFLINE_CAP_SEC, 1_800);
+  assert.equal(OFFLINE_RATE, 0.2);
+
   const now = 1_700_000_000_000;
   const state = freshState();
   const initialCash = state.cash;
   state.b.factories = 2;
   state.b.solar_plants = 2;
   state.boost = 30;
-  state.t = now - (OFFLINE_CAP_SEC + 3600) * 1000;
+  // Simulate 8 hours offline -> must still calculate strictly 30 minutes (1800s)
+  state.t = now - 8 * 3_600_000;
   const baseNet = calculateIncome(state, { nowMs: now, ignoreTempBoosters: true }).net;
-  const expectedOnline = Math.floor(baseNet * OFFLINE_CAP_SEC);
-  const expectedOffline = Math.floor(expectedOnline * OFFLINE_RATE);
+  const expectedOnline = Math.floor(baseNet * 1_800);
+  const expectedOffline = Math.floor(expectedOnline * 0.2);
 
   const res = applyOfflineEarnings(state, now);
   assert.equal(res.wasCapped, true);
-  assert.equal(res.awaySec, OFFLINE_CAP_SEC);
+  assert.equal(res.awaySec, 1_800);
   assert.equal(res.equivalentOnlineEarnings, expectedOnline);
   assert.equal(res.credited, expectedOffline);
   assert.equal(res.state.cash, initialCash + expectedOffline);
@@ -280,10 +284,35 @@ test('offline earnings credit 20% of equivalent online earnings directly to cash
   assert.equal(res.state.offClaimT, now);
   assert.equal(totalBuildings(res.state), 4);
 
+  // Explicit ratio check: Rs.100 equivalent online earning -> Rs.20 offline earning (never 1.20x)
+  const parityState = freshState();
+  parityState.b.farms = 1;
+  parityState.t = now - 600_000;
+  const parityNet = calculateIncome(parityState, { nowMs: now, ignoreTempBoosters: true }).net;
+  const parityOnline100Sec = Math.round(100 / Math.max(0.0001, parityNet));
+  assert.ok(parityOnline100Sec > 60 && parityOnline100Sec <= 1_800);
+  parityState.t = now - parityOnline100Sec * 1000;
+  const parityRes = applyOfflineEarnings(parityState, now);
+  assert.equal(parityRes.credited, Math.floor(parityRes.equivalentOnlineEarnings * 0.2));
+  assert.ok(parityRes.equivalentOnlineEarnings >= 95 && parityRes.equivalentOnlineEarnings <= 105);
+  assert.ok(parityRes.credited >= 19 && parityRes.credited <= 21);
+  assert.ok(parityRes.credited < parityRes.equivalentOnlineEarnings);
+
   // Duplicate claim immediately afterward must yield 0
   const replay = applyOfflineEarnings(res.state, now + 10_000);
   assert.equal(replay.credited, 0);
   assert.equal(replay.state.cash, res.state.cash);
+
+  // NaN / negative lastDaily must still preserve daily deduplication after initial claim
+  const nanDaily = computeDailyAndOfflineChecks(
+    { ...freshState(), lastDaily: Number.NaN, t: now - 10_000 },
+    0,
+    now,
+    () => 0,
+  );
+  assert.equal(Number.isFinite(nanDaily.state.lastDaily), true);
+  const nanReplay = computeDailyAndOfflineChecks(nanDaily.state, 0, now + 5_000, () => 0);
+  assert.equal(nanReplay.dailyGrant, null);
 
   // Zero-building nations earn 0 offline coins
   const empty = freshState();

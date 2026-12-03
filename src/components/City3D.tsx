@@ -215,7 +215,7 @@ const City3DInner: React.FC<City3DProps> = ({
     }
   }, [landmarkFocusRequest]);
 
-  const nowMs = (state.t || Date.now()) + serverOffsetMs;
+  const nowMs = state.t || Date.now() + serverOffsetMs;
   const selectedNowMs = selectedBuildingId ? Math.floor(nowMs / 1000) * 1000 : 0;
   const builtTotal = totalBuildings(state);
 
@@ -645,8 +645,7 @@ export const City3D = memo(City3DInner, (prev, next) => {
       p.rank === n.rank &&
       p.bPolicies === n.bPolicies &&
       p.sub === n.sub &&
-      Math.floor(((p.t || 0) + (prev.serverOffsetMs || 0)) / 1000) ===
-        Math.floor(((n.t || 0) + (next.serverOffsetMs || 0)) / 1000)
+      Math.floor((p.t || 0) / 1000) === Math.floor((n.t || 0) / 1000)
     );
   }
   return true;

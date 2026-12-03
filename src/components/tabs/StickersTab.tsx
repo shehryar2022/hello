@@ -66,7 +66,7 @@ export const StickersTab: React.FC<StickersTabProps> = memo(({
     });
   }, [collectionFilter, rarityFilter, searchQuery]);
 
-  const nowSrv = (state.t || Date.now()) + serverOffsetMs;
+  const nowSrv = state.t || Date.now() + serverOffsetMs;
   const cdLeftSec = Math.max(0, Math.ceil(((state.crateCd || 0) - nowSrv) / 1000));
   const canBuyCashCrate = cdLeftSec <= 0 && state.cash >= CRATE_COST_CASH;
   const canBuyGemCrate = state.gems >= CRATE_COST_GEMS;
@@ -318,8 +318,8 @@ export const StickersTab: React.FC<StickersTabProps> = memo(({
   ) {
     return false;
   }
-  const pNow = (prev.state.t || 0) + (prev.serverOffsetMs || 0);
-  const nNow = (next.state.t || 0) + (next.serverOffsetMs || 0);
+  const pNow = prev.state.t || 0;
+  const nNow = next.state.t || 0;
   const pCdSec = Math.max(0, Math.ceil(((prev.state.crateCd || 0) - pNow) / 1000));
   const nCdSec = Math.max(0, Math.ceil(((next.state.crateCd || 0) - nNow) / 1000));
   return pCdSec === nCdSec;

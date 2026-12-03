@@ -96,6 +96,14 @@ service cloud.firestore {
         );
     }
 
+    function isCurrentDailyLimitId(limitId) {
+      return limitId is string && (
+        limitId == request.auth.uid + '_' + karachiDayAt(request.time + duration.value(5, 'h'))
+        || limitId == request.auth.uid + '_' + karachiDayAt(request.time + duration.value(5, 'h') - duration.value(2, 'm'))
+        || limitId == request.auth.uid + '_' + karachiDayAt(request.time + duration.value(5, 'h') + duration.value(2, 'm'))
+      );
+    }
+
     // ==================== VALIDATION BLUEPRINTS ====================
     function isValidUsernameDoc(data) {
       return data.keys().hasAll(['uid'])
@@ -1038,13 +1046,13 @@ service cloud.firestore {
       allow list: if false;
       allow create: if isSignedIn()
         && isValidId(limitId)
-        && limitId.matches('^' + request.auth.uid + '_[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && isCurrentDailyLimitId(limitId)
         && isValidDailyLimit(incoming())
         && incoming().uid == request.auth.uid
         && incoming().count == 1;
       allow update: if isSignedIn()
         && isValidId(limitId)
-        && limitId.matches('^' + request.auth.uid + '_[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && isCurrentDailyLimitId(limitId)
         && isValidDailyLimit(incoming())
         && incoming().uid == existing().uid
         && affectedOnly(['count', 'uid'])

@@ -131,7 +131,7 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
   onEquipCosmetic,
   onSelectTheme,
 }) => {
-  const nowMs = (state.t || Date.now()) + serverOffsetMs;
+  const nowMs = state.t || Date.now() + serverOffsetMs;
   const currentRankNum = Math.max(1, Math.min(MAX_RANK, Math.floor(state.rank || 1)));
   const currentRank = RANKS[currentRankNum] || RANKS[1];
   const activeIncomeBoost = useMemo(() => getActiveShopIncomeBooster(state, nowMs), [state, nowMs]);
@@ -860,8 +860,8 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
   if (prev.subTab === 'diamond') {
     return true;
   }
-  const pNow = (p.t || 0) + (prev.serverOffsetMs || 0);
-  const nNow = (n.t || 0) + (next.serverOffsetMs || 0);
+  const pNow = p.t || 0;
+  const nNow = n.t || 0;
   const pSubActive = !!getActiveSubscription(p, pNow);
   const nSubActive = !!getActiveSubscription(n, nNow);
   if (pSubActive !== nSubActive) return false;

@@ -1,5 +1,6 @@
 import { BOOSTERS, CLOUD_MAX_RANK, QUEUE_SUBSCRIPTIONS, SUBSCRIPTIONS } from '../src/game/constants.js';
 import { applyBuyQueueSubscription, MAX_PLAYER_LEVEL } from '../src/game/economy.js';
+import { COSMETIC_BUNDLES } from '../src/game/cosmetics.js';
 import {
   applyBuyBooster,
   applyBuyCosmeticBundle,
@@ -526,10 +527,13 @@ export async function handlePurchaseBundle(
       const replay = await checkIdempotentReplay(tx, auth.uid, txId);
       if (replay) return replay;
 
-      const [saveSnap, walletSnap, playerSnap] = await Promise.all([
+      const bundleDef = COSMETIC_BUNDLES.find((b) => b.id === bundleId);
+      const memberIds = bundleDef ? bundleDef.itemIds : [];
+      const [saveSnap, walletSnap, playerSnap, ...receiptSnaps] = await Promise.all([
         tx.get(`saves/${auth.uid}`),
         tx.get(`players/${auth.uid}/private/wallet`),
         tx.get(`players/${auth.uid}`),
+        ...memberIds.map((id) => tx.get(`players/${auth.uid}/cosmeticReceipts/${id}`)),
       ]);
       if (!saveSnap.exists || !walletSnap.exists || !playerSnap.exists) {
         throw new EconomyError('PLAYER_NOT_READY', 'Player save or wallet not initialized.', 409);
@@ -539,6 +543,25 @@ export async function handlePurchaseBundle(
       const buyRes = applyBuyCosmeticBundle(ctx.state, bundleId, true, nowMs);
       if (!buyRes.ok || !buyRes.bundle) {
         throw new EconomyError('BUNDLE_PURCHASE_REJECTED', buyRes.reason || 'Bundle purchase rejected.', 400);
+      }
+
+      const receiptMap = new Map<string, boolean>();
+      memberIds.forEach((id, idx) => {
+        receiptMap.set(id, Boolean(receiptSnaps[idx]?.exists));
+      });
+      for (const unlockedId of buyRes.unlockedIds) {
+        if (receiptMap.get(unlockedId)) continue;
+        tx.set(
+          `players/${auth.uid}/cosmeticReceipts/${unlockedId}`,
+          {
+            uid: auth.uid,
+            itemId: unlockedId,
+            diamondsPaid: 0,
+            coinsPaid: 0,
+            purchasedAt: new Date(nowMs),
+          },
+          { requireMissing: true, serverTimestampFields: ['purchasedAt'] },
+        );
       }
 
       const committed = commitAuthoritativeMutation({

@@ -70,7 +70,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = memo(({
 }) => {
   const [lbFilter, setLbFilter] = useState<'global' | 'friends' | 'country'>('global');
 
-  const nowSrv = (state.t || Date.now()) + serverOffsetMs;
+  const nowSrv = state.t || Date.now() + serverOffsetMs;
   const snap = useMemo(() => computeEconomySnapshot(state, { nowMs: nowSrv }), [state, nowSrv]);
   const levelInfo = useMemo(() => getPlayerLevelInfo(state), [state]);
   const level = levelInfo.level;
@@ -597,7 +597,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = memo(({
   ) {
     return false;
   }
-  const pNow = (p.t || 0) + prev.serverOffsetMs;
-  const nNow = (n.t || 0) + next.serverOffsetMs;
+  const pNow = p.t || 0;
+  const nNow = n.t || 0;
   return Math.floor(pNow / 30_000) === Math.floor(nNow / 30_000);
 });

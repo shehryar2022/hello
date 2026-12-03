@@ -140,7 +140,7 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
   const [confirmDemoId, setConfirmDemoId] = useState<string | null>(null);
   const [inspectId, setInspectId] = useState<string | null>(null);
 
-  const nowSrv = (state.t || Date.now()) + serverOffsetMs;
+  const nowSrv = state.t || Date.now() + serverOffsetMs;
   const disc = useMemo(() => getDevelopmentDiscount(state, nowSrv), [state, nowSrv]);
   const speedMult = useMemo(() => getBuildSpeedMultiplier(state, nowSrv), [state, nowSrv]);
   const queue = useMemo(() => getConstructionQueue(state, nowSrv), [state, nowSrv]);
@@ -962,8 +962,8 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
   ) {
     return false;
   }
-  const pNow = (prev.state.t || 0) + (prev.serverOffsetMs || 0);
-  const nNow = (next.state.t || 0) + (next.serverOffsetMs || 0);
+  const pNow = prev.state.t || 0;
+  const nNow = next.state.t || 0;
   const pSubActive = !!(prev.state.sub?.tier && (prev.state.sub?.exp || 0) > pNow);
   const nSubActive = !!(next.state.sub?.tier && (next.state.sub?.exp || 0) > nNow);
   if (pSubActive !== nSubActive || prev.state.sub?.tier !== next.state.sub?.tier) return false;

@@ -500,9 +500,9 @@ test('claimReward queries ordered players leaderboard for daily_quest and weekly
   });
 });
 
-test('economy preservation: 20% offline earnings, locked subscription prices/durations, tax pool clearing, and client/server GDP parity', () => {
+test('economy preservation: 20% offline earnings (30m cap), locked subscription prices/durations, tax pool clearing, and client/server GDP parity', () => {
   assert.equal(OFFLINE_RATE, 0.2);
-  assert.equal(OFFLINE_CAP_SEC, 28_800);
+  assert.equal(OFFLINE_CAP_SEC, 1_800);
 
   assert.deepEqual(
     SUBSCRIPTIONS.map((s) => ({ id: s.id, currency: s.currency, cost: s.cost, durMs: s.durMs })),
@@ -527,13 +527,13 @@ test('economy preservation: 20% offline earnings, locked subscription prices/dur
   base.hap = 75;
   base.cash = 1_000;
   base.taxPool = 500;
-  base.t = nowMs - 10 * 3_600_000; // 10h away -> capped to 8h (28,800s)
+  base.t = nowMs - 8 * 3_600_000; // 8h away -> capped to 30m (1,800s)
 
   const netPerSec = Math.max(0, calculateIncome(base, { tradeTier: 0, nowMs, ignoreTempBoosters: true }).net);
   const off = applyOfflineEarnings(base, nowMs, 0);
   assert.equal(off.wasCapped, true);
-  assert.equal(off.awaySec, OFFLINE_CAP_SEC);
-  assert.equal(off.equivalentOnlineEarnings, Math.floor(netPerSec * OFFLINE_CAP_SEC));
+  assert.equal(off.awaySec, 1_800);
+  assert.equal(off.equivalentOnlineEarnings, Math.floor(netPerSec * 1_800));
   assert.equal(off.credited, Math.floor(off.equivalentOnlineEarnings * 0.2));
 
   const taxRes = applyCollectTax(off.state, 0, nowMs, () => 0.99);
@@ -549,6 +549,43 @@ test('economy preservation: 20% offline earnings, locked subscription prices/dur
     nowMs,
   });
   assert.equal(serverGdp, Math.max(1_000, clientGdp));
+});
+
+test('purchaseBundle writes per-item cosmeticReceipts for newly unlocked items and skips already-owned receipts', async () => {
+  const uid = 'u_bundle_rcpt';
+  const bundle = COSMETIC_BUNDLES[0];
+  assert.ok(bundle && bundle.itemIds.length >= 2);
+  const preOwnedId = bundle.itemIds[0];
+
+  const store = seedPlayerStore(uid, { cash: 500_000_000, gems: 10_000 });
+  const saveDoc = store.docs.get(`saves/${uid}`) as { save: Record<string, unknown> };
+  saveDoc.save.cos = [preOwnedId];
+  store.docs.set(`players/${uid}/cosmeticReceipts/${preOwnedId}`, {
+    uid,
+    itemId: preOwnedId,
+    diamondsPaid: 10,
+    coinsPaid: 0,
+    purchasedAt: new Date(1_770_000_000_000),
+  });
+
+  const req = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { bundleId: bundle.id, txId: 'bundle_rcpt_tx_01' },
+  });
+  await handlePurchaseBundle(req.req, req.res, makeDeps(uid, store));
+  const res = req.result();
+  assert.equal(res.status, 200);
+  assert.equal(res.json?.ok, true);
+  for (const itemId of bundle.itemIds) {
+    assert.ok(
+      store.docs.has(`players/${uid}/cosmeticReceipts/${itemId}`),
+      `Expected cosmeticReceipt for bundle item ${itemId}`,
+    );
+  }
+  assert.equal(
+    (store.docs.get(`players/${uid}/cosmeticReceipts/${preOwnedId}`) as Record<string, unknown>).diamondsPaid,
+    10,
+  );
 });
 
 

@@ -84,7 +84,7 @@ export const RewardsDashboard = memo(function RewardsDashboard({
   const [achTierFilter, setAchTierFilter] = useState<'all' | 'Bronze' | 'Silver' | 'Gold' | 'Diamond'>('all');
   const [showAllWeekly, setShowAllWeekly] = useState(false);
 
-  const nowMs = (state.t || Date.now()) + serverOffsetMs;
+  const nowMs = state.t || Date.now() + serverOffsetMs;
   const activeDayKey = dayKey || rewardsDayKey(nowMs);
   const dailyView = useMemo(() => {
     return getDailyRewardsView(state, nowMs);

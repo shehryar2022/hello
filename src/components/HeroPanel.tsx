@@ -95,7 +95,7 @@ export const HeroPanel: React.FC<HeroPanelProps> = memo(({
   onChangeWeather,
   onPerfStats,
 }) => {
-  const now = (state.t || Date.now()) + serverOffsetMs;
+  const now = state.t || Date.now() + serverOffsetMs;
   const equipped = getEquippedCosmetics(state);
   const heroAnimId = previewAnimId || equipped.anim;
   const snap = useMemo(
@@ -480,8 +480,8 @@ export const HeroPanel: React.FC<HeroPanelProps> = memo(({
   if (next.selectedBuildingId && Math.floor(p.cash) !== Math.floor(n.cash)) {
     return false;
   }
-  const pNow = (p.t || 0) + (prev.serverOffsetMs || 0);
-  const nNow = (n.t || 0) + (next.serverOffsetMs || 0);
+  const pNow = p.t || 0;
+  const nNow = n.t || 0;
   const hasActiveCountdown =
     (p.boost || 0) > 0 ||
     (n.boost || 0) > 0 ||

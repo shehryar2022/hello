@@ -112,7 +112,7 @@ export const PolicyTab: React.FC<PolicyTabProps> = memo(({
 
   const effectiveState = useMemo(() => ({ ...state, ...draft } as GameState), [state, draft]);
 
-  const nowSrv = (state.t || Date.now()) + serverOffsetMs;
+  const nowSrv = state.t || Date.now() + serverOffsetMs;
   const ti = useMemo(() => taxInfo(effectiveState), [effectiveState]);
   const snap = useMemo(() => computeEconomySnapshot(effectiveState, { nowMs: nowSrv }), [effectiveState, nowSrv]);
   const gov = useMemo(() => getGovDefinition(effectiveState), [effectiveState]);
@@ -577,8 +577,8 @@ export const PolicyTab: React.FC<PolicyTabProps> = memo(({
   for (const s of SPENDING_SLIDERS) {
     if (p[s.key] !== n[s.key]) return false;
   }
-  const pNow = (p.t || 0) + prev.serverOffsetMs;
-  const nNow = (n.t || 0) + next.serverOffsetMs;
+  const pNow = p.t || 0;
+  const nNow = n.t || 0;
   if (currentWorldEvent(pNow) !== null || currentWorldEvent(nNow) !== null) return false;
   if (getFiscalCooldownLeftMs(p, pNow) > 0 || getFiscalCooldownLeftMs(n, nNow) > 0) {
     return Math.floor(pNow / 1000) === Math.floor(nNow / 1000);

@@ -701,3 +701,36 @@ test('14. MEDIUM economy rebalance enforces 0-building zero income, cash-indepen
   assert.equal(techCheckLow.ok, false);
   assert.match(techCheckLow.reason || '', /Rank/i);
 });
+
+test('15. NaN/invalid quantity guards and complete computeEconomySnapshot cache invalidation', async () => {
+  const { bulkBuildingCost } = await import('./rules');
+  const farms = BUILDINGS.find((b) => b.id === 'farms')!;
+  assert.equal(bulkBuildingCost(farms, 0, Number.NaN), Number.MAX_SAFE_INTEGER);
+  assert.equal(bulkBuildingCost(farms, 0, 0), Number.MAX_SAFE_INTEGER);
+  assert.equal(bulkBuildingCost(farms, 0, -5), Number.MAX_SAFE_INTEGER);
+
+  const now = 1_750_000_000_000;
+  const s = { ...freshState(), cash: 50_000, b: { ...freshState().b, farms: 5 } };
+  for (const badQty of [Number.NaN, 0, -2, Number.POSITIVE_INFINITY, 1.5]) {
+    const buyBad = applyBuyBuilding(s, 'farms', badQty as 1 | 5, now);
+    assert.equal(buyBad.ok, false);
+    assert.equal(buyBad.state.cash, 50_000);
+    assert.equal(buyBad.state.b.farms, 5);
+
+    const demBad = applyDemolishBuilding(s, 'farms', badQty);
+    assert.equal(demBad.ok, false);
+    assert.equal(demBad.state.cash, 50_000);
+    assert.equal(demBad.state.b.farms, 5);
+  }
+
+  // Snapshot cache must reflect changes to secondary tax/spending sliders, approval, and buildings
+  const snap1 = computeEconomySnapshot(s, { nowMs: now });
+  const mutatedSlider = { ...s, rd: 25 };
+  const snap2 = computeEconomySnapshot(mutatedSlider, { nowMs: now });
+  assert.notEqual(snap2.gross, snap1.gross);
+
+  const taxHighState = { ...s, tax: 30, appr: 60 };
+  const snapHighAppr = computeEconomySnapshot(taxHighState, { nowMs: now });
+  const snapLowAppr = computeEconomySnapshot({ ...taxHighState, appr: 0 }, { nowMs: now });
+  assert.notEqual(snapLowAppr.net, snapHighAppr.net);
+});

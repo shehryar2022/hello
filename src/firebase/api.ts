@@ -1498,6 +1498,37 @@ function createClientTxId(prefix: string): string {
   return `${safePrefix}_${Date.now()}_${rand}`;
 }
 
+export function classifyEconomyResponse<T extends Record<string, unknown>>(params: {
+  status: number;
+  ok: boolean;
+  contentType: string;
+  data: (T & { ok?: boolean; error?: string; code?: string }) | null;
+  defaultError: string;
+}):
+  | ({ usedServer: true; rejected?: false } & T)
+  | { usedServer: true; rejected: true; error: string }
+  | { usedServer: false; rejected?: false } {
+  const isJson = params.contentType.toLowerCase().includes('application/json');
+  const data = params.data;
+  if (params.status === 404 && (!isJson || data?.code === 'API_NOT_FOUND')) {
+    return { usedServer: false };
+  }
+  if (isJson && data !== null && (!params.ok || data.ok === false)) {
+    return {
+      usedServer: true,
+      rejected: true,
+      error: data.error || params.defaultError,
+    };
+  }
+  if (!params.ok || !isJson || !data?.ok) {
+    return { usedServer: false };
+  }
+  return {
+    usedServer: true,
+    ...data,
+  };
+}
+
 async function postEconomyEndpoint<T extends Record<string, unknown>>(
   localPath: string,
   payload: Record<string, unknown>,
@@ -1524,22 +1555,15 @@ async function postEconomyEndpoint<T extends Record<string, unknown>>(
     const contentType = (res.headers.get('content-type') || '').toLowerCase();
     const isJson = contentType.includes('application/json');
     const data = isJson
-      ? ((await res.json().catch(() => null)) as (T & { ok?: boolean; error?: string }) | null)
+      ? ((await res.json().catch(() => null)) as (T & { ok?: boolean; error?: string; code?: string }) | null)
       : null;
-    if (isJson && data !== null && res.status >= 400 && res.status < 500) {
-      return {
-        usedServer: true,
-        rejected: true,
-        error: data.error || defaultError,
-      };
-    }
-    if (!res.ok || !isJson || !data?.ok) {
-      return { usedServer: false };
-    }
-    return {
-      usedServer: true,
-      ...data,
-    };
+    return classifyEconomyResponse({
+      status: res.status,
+      ok: res.ok,
+      contentType,
+      data,
+      defaultError,
+    });
   } catch {
     return { usedServer: false };
   }

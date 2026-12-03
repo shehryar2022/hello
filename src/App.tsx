@@ -680,9 +680,11 @@ export default function App() {
   const [unlockModal, setUnlockModal] = useState<UnlockCelebrationInfo | null>(null);
 
   const [serverOffsetMs, setServerOffsetMs] = useState(0);
+  const [serverTimeVerified, setServerTimeVerified] = useState(false);
   const [presenceQueryEpoch, setPresenceQueryEpoch] = useState(0);
   const serverOffsetMsRef = useRef<number>(0);
   const serverTimeVerifiedRef = useRef<boolean>(false);
+  const wakeOfflineBusyRef = useRef<boolean>(false);
   const leaderboardRawRef = useRef<PlayerProfile[]>([]);
   const lastHeartbeatSuccessAtRef = useRef<number>(0);
   const lastHeartbeatAttemptAtRef = useRef<number>(0);
@@ -766,6 +768,7 @@ export default function App() {
       const next = srvMs - Date.now();
       serverOffsetMsRef.current = next;
       serverTimeVerifiedRef.current = true;
+      setServerTimeVerified(true);
       setServerOffsetMs((prev) => (Math.abs(prev - next) >= 1000 ? next : prev));
       if (shouldRefreshPresenceQuery(prevOffset, next, wasVerified)) {
         setPresenceQueryEpoch((prev) => prev + 1);
@@ -1191,18 +1194,17 @@ export default function App() {
             hasLocalMutationsDuringWrite: hasMutationsDuringWrite,
             preWriteWallet,
           });
-          stateRef.current = conflict.nextState;
-          saveLocal(conflict.nextState, currentUid);
-          setState((prev) => {
-            const prevTct = Number(prev.taxColT || 0);
-            const nextTct = Number(conflict.nextState.taxColT || 0);
-            const nextTaxPool = prevTct > nextTct ? prev.taxPool : conflict.nextState.taxPool;
-            return {
-              ...conflict.nextState,
-              taxPool: Math.max(0, Number(nextTaxPool) || 0),
-              ...(Math.max(prevTct, nextTct) > 0 ? { taxColT: Math.max(prevTct, nextTct) } : {}),
-            };
-          });
+          const prevTct = Number(stateRef.current.taxColT || 0);
+          const nextTct = Number(conflict.nextState.taxColT || 0);
+          const nextTaxPool = prevTct > nextTct ? stateRef.current.taxPool : conflict.nextState.taxPool;
+          const mergedConflictState: GameState = {
+            ...conflict.nextState,
+            taxPool: Math.max(0, Number(nextTaxPool) || 0),
+            ...(Math.max(prevTct, nextTct) > 0 ? { taxColT: Math.max(prevTct, nextTct) } : {}),
+          };
+          stateRef.current = mergedConflictState;
+          saveLocal(mergedConflictState, currentUid);
+          setState(mergedConflictState);
           if (!conflict.shouldFollowUpSync && !hasMutationsDuringWrite) {
             conflictRetryCountRef.current = 0;
             pendingDirtyRef.current = false;
@@ -1315,18 +1317,17 @@ export default function App() {
                     hasLocalMutationsDuringWrite: true,
                     preWriteWallet,
                   });
-                  stateRef.current = conflict.nextState;
-                  saveLocal(conflict.nextState, currentUid);
-                  setState((prev) => {
-                    const prevTct = Number(prev.taxColT || 0);
-                    const nextTct = Number(conflict.nextState.taxColT || 0);
-                    const nextTaxPool = prevTct > nextTct ? prev.taxPool : conflict.nextState.taxPool;
-                    return {
-                      ...conflict.nextState,
-                      taxPool: Math.max(0, Number(nextTaxPool) || 0),
-                      ...(Math.max(prevTct, nextTct) > 0 ? { taxColT: Math.max(prevTct, nextTct) } : {}),
-                    };
-                  });
+                  const prevTct = Number(stateRef.current.taxColT || 0);
+                  const nextTct = Number(conflict.nextState.taxColT || 0);
+                  const nextTaxPool = prevTct > nextTct ? stateRef.current.taxPool : conflict.nextState.taxPool;
+                  const mergedConflictState: GameState = {
+                    ...conflict.nextState,
+                    taxPool: Math.max(0, Number(nextTaxPool) || 0),
+                    ...(Math.max(prevTct, nextTct) > 0 ? { taxColT: Math.max(prevTct, nextTct) } : {}),
+                  };
+                  stateRef.current = mergedConflictState;
+                  saveLocal(mergedConflictState, currentUid);
+                  setState(mergedConflictState);
                 }
               }
             } catch {
@@ -1499,7 +1500,7 @@ export default function App() {
                   Plus +₨ {formatNumber(res.offlineCredited)} offline earnings added to Treasury Cash!
                 </div>
                 <div style={{ opacity: 0.8, marginTop: 2 }}>
-                  Away {awayLabel}{res.offlineWasCapped ? ' (8h cap)' : ''} · Equivalent online: ₨{' '}
+                  Away {awayLabel}{res.offlineWasCapped ? ' (30m cap)' : ''} · Equivalent online: ₨{' '}
                   {formatNumber(res.offlineEquivalentOnlineEarnings)} × 20%
                 </div>
               </div>
@@ -1516,7 +1517,7 @@ export default function App() {
           <div>
             <p style={{ margin: '0 0 8px' }}>
               Your nation kept producing while you were away for <b>{awayLabel}</b>
-              {res.offlineWasCapped ? ' (8h offline cap reached)' : ''}.
+              {res.offlineWasCapped ? ' (30m offline cap reached)' : ''}.
             </p>
             <p style={{ margin: '0 0 6px', fontSize: 13, opacity: 0.88 }}>
               Equivalent online earnings: ₨ {formatNumber(res.offlineEquivalentOnlineEarnings)} × 20% offline rate
@@ -1579,6 +1580,8 @@ export default function App() {
       settlingTradesRef.current = false;
       lastSettledTradeCheckRef.current = 0;
       serverTimeVerifiedRef.current = false;
+      setServerTimeVerified(false);
+      wakeOfflineBusyRef.current = false;
       serverOffsetMsRef.current = 0;
       lastHeartbeatSuccessAtRef.current = 0;
       lastHeartbeatAttemptAtRef.current = 0;
@@ -1703,8 +1706,13 @@ export default function App() {
         if (!isSessionStillValid(uidRef.current, u.uid, authSeqRef.current, seq)) return;
 
         // Estimate server clock offset strictly from server (never fall back to stale cache)
-        const sesSnap = await getDocFromServer(doc(db, 'players', u.uid, 'private', 'session')).catch(() => null);
+        const sessionRef = doc(db, 'players', u.uid, 'private', 'session');
+        let sesSnap = await getDocFromServer(sessionRef).catch(() => null);
         if (!isSessionStillValid(uidRef.current, u.uid, authSeqRef.current, seq)) return;
+        if (!sesSnap?.exists() || !timestampToMs(sesSnap.data()?.t)) {
+          sesSnap = await getDocFromServer(sessionRef).catch(() => null);
+          if (!isSessionStillValid(uidRef.current, u.uid, authSeqRef.current, seq)) return;
+        }
         if (sesSnap && sesSnap.exists()) {
           const srvMs = timestampToMs(sesSnap.data()?.t);
           if (srvMs > 0) updateServerOffset(srvMs);
@@ -1789,10 +1797,10 @@ export default function App() {
         const tier = tierOfCompletedTrades(pData.stats?.completedTrades);
         completedTradesRef.current = pData.stats?.completedTrades || 0;
 
-        // Run daily & offline rewards at most once per entry for this cloud account using final cloud state
+        // Run daily & offline rewards at most once per entry once server clock is calibrated
         const cloudEntryKey = `cloud:${u.uid}`;
         let finalState = loaded;
-        if (entryCheckedKeyRef.current !== cloudEntryKey) {
+        if (entryCheckedKeyRef.current !== cloudEntryKey && (!HAS_FIREBASE_AUTH || serverTimeVerifiedRef.current)) {
           entryCheckedKeyRef.current = cloudEntryKey;
           const checkedRes = computeDailyAndOfflineChecks(loaded, tier, Date.now() + serverOffsetMsRef.current);
           finalState = checkedRes.state;
@@ -1837,6 +1845,9 @@ export default function App() {
         writeAccountSave(u.uid, finalState);
         lastTickAtRef.current = Date.now();
         refreshCloudStatus();
+        if (pendingDirtyRef.current) {
+          void performCloudSync(true);
+        }
       } catch (err) {
         if (isSessionStillValid(uidRef.current, u.uid, authSeqRef.current, seq)) {
           const classified = classifySyncError(
@@ -1862,7 +1873,28 @@ export default function App() {
         }
       }
     },
-    [addToast, buildEntryDialog, refreshCloudStatus, updateServerOffset],
+    [addToast, buildEntryDialog, performCloudSync, refreshCloudStatus, updateServerOffset],
+  );
+
+  const rollbackOptimisticMutation = useCallback(
+    (
+      preState: GameState,
+      expectedUid: string,
+      errorMessage: string,
+      onRollbackExtra?: (restored: GameState) => void,
+    ) => {
+      stateRef.current = preState;
+      saveLocal(preState, expectedUid);
+      onRollbackExtra?.(preState);
+      setState(preState);
+      pendingDirtyRef.current = false;
+      refreshCloudStatus();
+      addToast(errorMessage);
+      if (userRef.current) {
+        void loadCloudSession(userRef.current, authSeqRef.current);
+      }
+    },
+    [addToast, loadCloudSession, refreshCloudStatus, saveLocal],
   );
 
   // Automatically recover cloud sync, heartbeat, and presence listeners on connectivity or tab resume
@@ -2056,12 +2088,44 @@ export default function App() {
     if (entryDlg) setDialog(entryDlg);
   }, [authResolved, gateOpen, uid, buildEntryDialog, saveLocal, addToast]);
 
+  // Run deferred daily & offline check once server clock is calibrated if initial login read missed serverTimestamp
+  useEffect(() => {
+    if (!uid || !cloudReady || needsOnboarding || kicked || !serverTimeVerified) return;
+    const cloudEntryKey = `cloud:${uid}`;
+    if (entryCheckedKeyRef.current === cloudEntryKey) return;
+    entryCheckedKeyRef.current = cloudEntryKey;
+    const prev = stateRef.current;
+    const checkedRes = computeDailyAndOfflineChecks(
+      prev,
+      tradeTierRef.current,
+      Date.now() + serverOffsetMsRef.current,
+    );
+    if (
+      checkedRes.changed ||
+      checkedRes.state.lastDaily !== prev.lastDaily ||
+      checkedRes.state.cash !== prev.cash ||
+      checkedRes.state.offClaimT !== prev.offClaimT ||
+      checkedRes.state.taxPool !== prev.taxPool ||
+      checkedRes.state.questDay !== prev.questDay ||
+      checkedRes.state.subPromo !== prev.subPromo
+    ) {
+      stateRef.current = checkedRes.state;
+      setState(checkedRes.state);
+      saveLocal(checkedRes.state, uid);
+      pendingDirtyRef.current = true;
+      void performCloudSync(true);
+    }
+    if (checkedRes.promoBannerText) addToast(checkedRes.promoBannerText);
+    const entryDlg = buildEntryDialog(checkedRes);
+    if (entryDlg) setDialog(entryDlg);
+  }, [uid, cloudReady, needsOnboarding, kicked, serverTimeVerified, saveLocal, performCloudSync, addToast, buildEntryDialog]);
+
   // Trigger initial sync after sign-in if daily/offline rewards updated local state
   useEffect(() => {
     if (uid && cloudReady && !needsOnboarding && !kicked && pendingDirtyRef.current) {
-      scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
+      void performCloudSync(true);
     }
-  }, [uid, cloudReady, needsOnboarding, kicked, scheduleCloudSync]);
+  }, [uid, cloudReady, needsOnboarding, kicked, performCloudSync]);
 
   const handleSnapshotError = useCallback(
     (path: string, err: unknown) => {
@@ -2863,7 +2927,7 @@ export default function App() {
     }
   }, [dmLoadingOlder]);
 
-  const srvMinute = Math.floor((state.t + serverOffsetMs) / 60_000);
+  const srvMinute = Math.floor((state.t || Date.now() + serverOffsetMs) / 60_000);
   const dayKey = useMemo(() => dayKeyFor(srvMinute * 60_000), [srvMinute]);
   const weekKey = useMemo(() => weekKeyFor(srvMinute * 60_000), [srvMinute]);
 
@@ -2946,9 +3010,67 @@ export default function App() {
       const curSnap = stateRef.current;
       let resumeOfflineRes: ReturnType<typeof applyOfflineEarnings> | null = null;
       if (prevTickWallMs > 0 && now - prevTickWallMs > 60_000) {
-        const sleepRes = applyOfflineEarnings(curSnap, nowSrv, activeTradeTier);
-        if (sleepRes.credited >= 1) {
-          resumeOfflineRes = sleepRes;
+        const wakeUid = uidRef.current;
+        const wakeSeq = authSeqRef.current;
+        if (wakeUid && HAS_FIREBASE_AUTH) {
+          // Verify true server clock before crediting sleep/wake offline earnings to prevent local OS clock manipulation
+          if (isOnlineRef.current && db && !wakeOfflineBusyRef.current) {
+            wakeOfflineBusyRef.current = true;
+            const sessRef = doc(db, 'players', wakeUid, 'private', 'session');
+            void setDoc(sessRef, { sid: sidRef.current, t: serverTimestamp() })
+              .then(() => getDocFromServer(sessRef))
+              .then((sesSnap) => {
+                if (!isSessionStillValid(uidRef.current, wakeUid, authSeqRef.current, wakeSeq)) return;
+                const srvMs = sesSnap.exists() ? timestampToMs(sesSnap.data()?.t) : 0;
+                if (srvMs <= 0) return;
+                updateServerOffset(srvMs);
+                const verifiedNowSrv = Date.now() + serverOffsetMsRef.current;
+                const wakeRes = applyOfflineEarnings(
+                  stateRef.current,
+                  verifiedNowSrv,
+                  tradeTierRef.current,
+                );
+                if (
+                  wakeRes.credited >= 1 &&
+                  (stateRef.current.offClaimT || 0) < (wakeRes.state.offClaimT || 0)
+                ) {
+                  const nextState: GameState = {
+                    ...stateRef.current,
+                    cash: Math.min(1e13, Math.max(0, stateRef.current.cash) + wakeRes.credited),
+                    offClaimT: wakeRes.state.offClaimT,
+                    t: verifiedNowSrv,
+                  };
+                  stateRef.current = nextState;
+                  saveLocal(nextState, wakeUid);
+                  setState((prev) =>
+                    (prev.offClaimT || 0) < (wakeRes.state.offClaimT || 0)
+                      ? {
+                          ...prev,
+                          cash: Math.min(1e13, Math.max(0, prev.cash) + wakeRes.credited),
+                          offClaimT: wakeRes.state.offClaimT,
+                          t: verifiedNowSrv,
+                        }
+                      : prev,
+                  );
+                  pendingDirtyRef.current = true;
+                  addToast(
+                    `Welcome back! +₨ ${formatNumber(wakeRes.credited)} offline earnings (20% rate) added to Treasury Cash.`,
+                  );
+                  void performCloudSync(true);
+                }
+              })
+              .catch(() => {
+                // Ignore transient wake check failures; verified session listener will sync when back online
+              })
+              .finally(() => {
+                wakeOfflineBusyRef.current = false;
+              });
+          }
+        } else {
+          const sleepRes = applyOfflineEarnings(curSnap, nowSrv, activeTradeTier);
+          if (sleepRes.credited >= 1) {
+            resumeOfflineRes = sleepRes;
+          }
         }
       }
       const queueCompleted = tickConstructionQueue(curSnap, nowSrv).completed;
@@ -3136,11 +3258,20 @@ export default function App() {
       });
 
       if (resumeOfflineRes) {
+        if ((stateRef.current.offClaimT || 0) < (resumeOfflineRes.state.offClaimT || 0)) {
+          const patchedWake: GameState = {
+            ...stateRef.current,
+            cash: Math.min(1e13, Math.max(0, stateRef.current.cash) + resumeOfflineRes.credited),
+            offClaimT: resumeOfflineRes.state.offClaimT,
+            t: nowSrv,
+          };
+          stateRef.current = patchedWake;
+          saveLocal(patchedWake, uidRef.current);
+        }
         addToast(
           `Welcome back! +₨ ${formatNumber(resumeOfflineRes.credited)} offline earnings (20% rate) added to Treasury Cash.`,
         );
         scheduleSaveLocal();
-        scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
       }
 
       if (queueCompleted.length > 0) {
@@ -4021,6 +4152,7 @@ export default function App() {
         return;
       }
       rewardClaimBusyRef.current.add(lockKey);
+      const preOptimisticState = stateRef.current;
       stateRef.current = res.state;
       saveLocal(res.state);
       playSfx('win', !!res.state.set.sfx);
@@ -4081,10 +4213,11 @@ export default function App() {
               return 'server-ok' as const;
             }
             if (srv.usedServer && srv.rejected) {
-              addToast(srv.error || 'Sticker unlock rejected by server.');
-              if (userRef.current) {
-                void loadCloudSession(userRef.current, authSeqRef.current);
-              }
+              rollbackOptimisticMutation(
+                preOptimisticState,
+                currentUid,
+                srv.error || 'Sticker unlock rejected by server.',
+              );
               return 'rejected' as const;
             }
             return 'fallback' as const;
@@ -4097,9 +4230,13 @@ export default function App() {
               scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
             }
           })
-          .catch(() => {
+          .catch((err) => {
             if (isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
-              scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
+              rollbackOptimisticMutation(
+                preOptimisticState,
+                currentUid,
+                extractErrorMessage(err) || 'Sticker unlock could not be verified.',
+              );
             }
           })
           .finally(() => {
@@ -4116,7 +4253,7 @@ export default function App() {
       saveLocal,
       scheduleCloudSync,
       getWriteQueue,
-      loadCloudSession,
+      rollbackOptimisticMutation,
       refreshCloudStatus,
     ],
   );
@@ -4319,6 +4456,7 @@ export default function App() {
         return;
       }
       rewardClaimBusyRef.current.add(lockKey);
+      const preOptimisticState = stateRef.current;
       stateRef.current = res.state;
       saveLocal(res.state);
       playSfx('win', !!res.state.set.sfx);
@@ -4398,10 +4536,12 @@ export default function App() {
               return 'server-ok' as const;
             }
             if (srv.usedServer && srv.rejected) {
-              addToast(srv.error || 'Sticker crate purchase rejected by server.');
-              if (userRef.current) {
-                void loadCloudSession(userRef.current, authSeqRef.current);
-              }
+              rollbackOptimisticMutation(
+                preOptimisticState,
+                currentUid,
+                srv.error || 'Sticker crate purchase rejected by server.',
+                () => setDialog(null),
+              );
               return 'rejected' as const;
             }
             return 'fallback' as const;
@@ -4414,9 +4554,14 @@ export default function App() {
               scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
             }
           })
-          .catch(() => {
+          .catch((err) => {
             if (isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
-              scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
+              rollbackOptimisticMutation(
+                preOptimisticState,
+                currentUid,
+                extractErrorMessage(err) || 'Sticker crate purchase could not be verified.',
+                () => setDialog(null),
+              );
             }
           })
           .finally(() => {
@@ -4434,7 +4579,7 @@ export default function App() {
       saveLocal,
       scheduleCloudSync,
       getWriteQueue,
-      loadCloudSession,
+      rollbackOptimisticMutation,
       refreshCloudStatus,
     ],
   );
@@ -4450,6 +4595,7 @@ export default function App() {
         return;
       }
       rewardClaimBusyRef.current.add('daily_slot');
+      const preOptimisticState = stateRef.current;
       const daySlotId = `day_${res.slot.day}`;
       stateRef.current = res.state;
       saveLocal(res.state);
@@ -4525,10 +4671,11 @@ export default function App() {
               return 'server-ok' as const;
             }
             if (srv.usedServer && srv.rejected) {
-              addToast(srv.error || 'Daily reward claim rejected by server.');
-              if (userRef.current) {
-                void loadCloudSession(userRef.current, authSeqRef.current);
-              }
+              rollbackOptimisticMutation(
+                preOptimisticState,
+                currentUid,
+                srv.error || 'Daily reward claim rejected by server.',
+              );
               return 'rejected' as const;
             }
             return 'fallback' as const;
@@ -4541,9 +4688,13 @@ export default function App() {
               scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
             }
           })
-          .catch(() => {
+          .catch((err) => {
             if (isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
-              scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
+              rollbackOptimisticMutation(
+                preOptimisticState,
+                currentUid,
+                extractErrorMessage(err) || 'Daily reward claim could not be verified.',
+              );
             }
           })
           .finally(() => {
@@ -4558,7 +4709,7 @@ export default function App() {
       addToast,
       getWriteQueue,
       isGameplayBlocked,
-      loadCloudSession,
+      rollbackOptimisticMutation,
       refreshCloudStatus,
       saveLocal,
       scheduleCloudSync,
@@ -4628,6 +4779,7 @@ export default function App() {
         return;
       }
       cosmeticBuyBusyRef.current = true;
+      const preOptimisticState = stateRef.current;
       stateRef.current = res.state;
       saveLocal(res.state);
       syncLocalPubCosmetics(res.state);
@@ -4719,10 +4871,15 @@ export default function App() {
               return 'server-ok' as const;
             }
             if (srv.usedServer && srv.rejected) {
-              addToast(srv.error || 'Cosmetic purchase rejected by server.');
-              if (userRef.current) {
-                void loadCloudSession(userRef.current, authSeqRef.current);
-              }
+              rollbackOptimisticMutation(
+                preOptimisticState,
+                currentUid,
+                srv.error || 'Cosmetic purchase rejected by server.',
+                (restored) => {
+                  syncLocalPubCosmetics(restored);
+                  setUnlockModal(null);
+                },
+              );
               return 'rejected' as const;
             }
             return 'fallback' as const;
@@ -4735,9 +4892,17 @@ export default function App() {
               scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
             }
           })
-          .catch(() => {
+          .catch((err) => {
             if (isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
-              scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
+              rollbackOptimisticMutation(
+                preOptimisticState,
+                currentUid,
+                extractErrorMessage(err) || 'Cosmetic purchase could not be verified.',
+                (restored) => {
+                  syncLocalPubCosmetics(restored);
+                  setUnlockModal(null);
+                },
+              );
             }
           })
           .finally(() => {
@@ -4754,7 +4919,7 @@ export default function App() {
       addToast,
       getWriteQueue,
       isGameplayBlocked,
-      loadCloudSession,
+      rollbackOptimisticMutation,
       refreshCloudStatus,
       saveLocal,
       scheduleCloudSync,
@@ -4771,6 +4936,7 @@ export default function App() {
         return;
       }
       cosmeticBuyBusyRef.current = true;
+      const preOptimisticState = stateRef.current;
       stateRef.current = res.state;
       saveLocal(res.state);
       syncLocalPubCosmetics(res.state);
@@ -4844,10 +5010,15 @@ export default function App() {
               return 'server-ok' as const;
             }
             if (srv.usedServer && srv.rejected) {
-              addToast(srv.error || 'Bundle purchase rejected by server.');
-              if (userRef.current) {
-                void loadCloudSession(userRef.current, authSeqRef.current);
-              }
+              rollbackOptimisticMutation(
+                preOptimisticState,
+                currentUid,
+                srv.error || 'Bundle purchase rejected by server.',
+                (restored) => {
+                  syncLocalPubCosmetics(restored);
+                  setUnlockModal(null);
+                },
+              );
               return 'rejected' as const;
             }
             return 'fallback' as const;
@@ -4860,9 +5031,17 @@ export default function App() {
               scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
             }
           })
-          .catch(() => {
+          .catch((err) => {
             if (isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
-              scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
+              rollbackOptimisticMutation(
+                preOptimisticState,
+                currentUid,
+                extractErrorMessage(err) || 'Bundle purchase could not be verified.',
+                (restored) => {
+                  syncLocalPubCosmetics(restored);
+                  setUnlockModal(null);
+                },
+              );
             }
           })
           .finally(() => {
@@ -4879,7 +5058,7 @@ export default function App() {
       addToast,
       getWriteQueue,
       isGameplayBlocked,
-      loadCloudSession,
+      rollbackOptimisticMutation,
       refreshCloudStatus,
       saveLocal,
       scheduleCloudSync,
@@ -4982,6 +5161,7 @@ export default function App() {
         return;
       }
       rewardClaimBusyRef.current.add(lockKey);
+      const preOptimisticState = stateRef.current;
       stateRef.current = res.state;
       saveLocal(res.state);
       playSfx('win', !!res.state.set.sfx);
@@ -5027,10 +5207,11 @@ export default function App() {
               return 'server-ok' as const;
             }
             if (srv.usedServer && srv.rejected) {
-              addToast(srv.error || 'Milestone claim rejected by server.');
-              if (userRef.current) {
-                void loadCloudSession(userRef.current, authSeqRef.current);
-              }
+              rollbackOptimisticMutation(
+                preOptimisticState,
+                currentUid,
+                srv.error || 'Milestone claim rejected by server.',
+              );
               return 'rejected' as const;
             }
             return 'fallback' as const;
@@ -5043,9 +5224,13 @@ export default function App() {
               scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
             }
           })
-          .catch(() => {
+          .catch((err) => {
             if (isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
-              scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
+              rollbackOptimisticMutation(
+                preOptimisticState,
+                currentUid,
+                extractErrorMessage(err) || 'Milestone claim could not be verified.',
+              );
             }
           })
           .finally(() => {
@@ -5060,7 +5245,7 @@ export default function App() {
       addToast,
       getWriteQueue,
       isGameplayBlocked,
-      loadCloudSession,
+      rollbackOptimisticMutation,
       refreshCloudStatus,
       saveLocal,
       scheduleCloudSync,
@@ -5080,6 +5265,7 @@ export default function App() {
         return;
       }
       rewardClaimBusyRef.current.add(lockKey);
+      const preOptimisticState = stateRef.current;
       const wDef = WEEKLY_MISSIONS.find((m) => m.id === missionId);
       stateRef.current = res.state;
       saveLocal(res.state);
@@ -5127,10 +5313,11 @@ export default function App() {
               return 'server-ok' as const;
             }
             if (srv.usedServer && srv.rejected) {
-              addToast(srv.error || 'Weekly mission claim rejected by server.');
-              if (userRef.current) {
-                void loadCloudSession(userRef.current, authSeqRef.current);
-              }
+              rollbackOptimisticMutation(
+                preOptimisticState,
+                currentUid,
+                srv.error || 'Weekly mission claim rejected by server.',
+              );
               return 'rejected' as const;
             }
             return 'fallback' as const;
@@ -5143,9 +5330,13 @@ export default function App() {
               scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
             }
           })
-          .catch(() => {
+          .catch((err) => {
             if (isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
-              scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
+              rollbackOptimisticMutation(
+                preOptimisticState,
+                currentUid,
+                extractErrorMessage(err) || 'Weekly mission claim could not be verified.',
+              );
             }
           })
           .finally(() => {
@@ -5160,7 +5351,7 @@ export default function App() {
       addToast,
       getWriteQueue,
       isGameplayBlocked,
-      loadCloudSession,
+      rollbackOptimisticMutation,
       refreshCloudStatus,
       saveLocal,
       scheduleCloudSync,
@@ -5178,6 +5369,7 @@ export default function App() {
         return;
       }
       rewardClaimBusyRef.current.add(lockKey);
+      const preOptimisticState = stateRef.current;
       const aDef = ACHIEVEMENTS.find((a) => a.id === achievementId);
       stateRef.current = res.state;
       saveLocal(res.state);
@@ -5232,10 +5424,11 @@ export default function App() {
               return 'server-ok' as const;
             }
             if (srv.usedServer && srv.rejected) {
-              addToast(srv.error || 'Achievement claim rejected by server.');
-              if (userRef.current) {
-                void loadCloudSession(userRef.current, authSeqRef.current);
-              }
+              rollbackOptimisticMutation(
+                preOptimisticState,
+                currentUid,
+                srv.error || 'Achievement claim rejected by server.',
+              );
               return 'rejected' as const;
             }
             return 'fallback' as const;
@@ -5248,9 +5441,13 @@ export default function App() {
               scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
             }
           })
-          .catch(() => {
+          .catch((err) => {
             if (isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
-              scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
+              rollbackOptimisticMutation(
+                preOptimisticState,
+                currentUid,
+                extractErrorMessage(err) || 'Achievement claim could not be verified.',
+              );
             }
           })
           .finally(() => {
@@ -5265,7 +5462,7 @@ export default function App() {
       addToast,
       getWriteQueue,
       isGameplayBlocked,
-      loadCloudSession,
+      rollbackOptimisticMutation,
       refreshCloudStatus,
       saveLocal,
       scheduleCloudSync,
@@ -5286,6 +5483,7 @@ export default function App() {
         return;
       }
       rewardClaimBusyRef.current.add(lockKey);
+      const preOptimisticState = stateRef.current;
       stateRef.current = res.state;
       saveLocal(res.state);
       playSfx('win', !!res.state.set.sfx);
@@ -5349,10 +5547,11 @@ export default function App() {
               return 'server-ok' as const;
             }
             if (srv.usedServer && srv.rejected) {
-              addToast(srv.error || 'Daily quest claim rejected by server.');
-              if (userRef.current) {
-                void loadCloudSession(userRef.current, authSeqRef.current);
-              }
+              rollbackOptimisticMutation(
+                preOptimisticState,
+                currentUid,
+                srv.error || 'Daily quest claim rejected by server.',
+              );
               return 'rejected' as const;
             }
             return 'fallback' as const;
@@ -5365,9 +5564,13 @@ export default function App() {
               scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
             }
           })
-          .catch(() => {
+          .catch((err) => {
             if (isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
-              scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
+              rollbackOptimisticMutation(
+                preOptimisticState,
+                currentUid,
+                extractErrorMessage(err) || 'Daily quest claim could not be verified.',
+              );
             }
           })
           .finally(() => {
@@ -5382,7 +5585,7 @@ export default function App() {
       addToast,
       getWriteQueue,
       isGameplayBlocked,
-      loadCloudSession,
+      rollbackOptimisticMutation,
       refreshCloudStatus,
       saveLocal,
       scheduleCloudSync,
@@ -5400,6 +5603,7 @@ export default function App() {
         return;
       }
       rewardClaimBusyRef.current.add(lockKey);
+      const preOptimisticState = stateRef.current;
       stateRef.current = res.state;
       saveLocal(res.state);
       playSfx('win', !!res.state.set.sfx);
@@ -5463,10 +5667,11 @@ export default function App() {
               return 'server-ok' as const;
             }
             if (srv.usedServer && srv.rejected) {
-              addToast(srv.error || 'Challenge claim rejected by server.');
-              if (userRef.current) {
-                void loadCloudSession(userRef.current, authSeqRef.current);
-              }
+              rollbackOptimisticMutation(
+                preOptimisticState,
+                currentUid,
+                srv.error || 'Challenge claim rejected by server.',
+              );
               return 'rejected' as const;
             }
             return 'fallback' as const;
@@ -5479,9 +5684,13 @@ export default function App() {
               scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
             }
           })
-          .catch(() => {
+          .catch((err) => {
             if (isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
-              scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
+              rollbackOptimisticMutation(
+                preOptimisticState,
+                currentUid,
+                extractErrorMessage(err) || 'Challenge claim could not be verified.',
+              );
             }
           })
           .finally(() => {
@@ -5496,7 +5705,7 @@ export default function App() {
       addToast,
       getWriteQueue,
       isGameplayBlocked,
-      loadCloudSession,
+      rollbackOptimisticMutation,
       refreshCloudStatus,
       saveLocal,
       scheduleCloudSync,
@@ -5539,6 +5748,7 @@ export default function App() {
         return;
       }
       const rk = RANKS[rankId];
+      const preOptimisticState = stateRef.current;
       stateRef.current = res.state;
       saveLocal(res.state);
       playSfx('win', !!res.state.set.sfx);
@@ -5600,10 +5810,11 @@ export default function App() {
               return 'server-ok' as const;
             }
             if (srv.usedServer && srv.rejected) {
-              addToast(srv.error || 'Rank promotion rejected by server.');
-              if (userRef.current) {
-                void loadCloudSession(userRef.current, authSeqRef.current);
-              }
+              rollbackOptimisticMutation(
+                preOptimisticState,
+                currentUid,
+                srv.error || 'Rank promotion rejected by server.',
+              );
               return 'rejected' as const;
             }
             return 'fallback' as const;
@@ -5616,9 +5827,13 @@ export default function App() {
               scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
             }
           })
-          .catch(() => {
+          .catch((err) => {
             if (isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
-              scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
+              rollbackOptimisticMutation(
+                preOptimisticState,
+                currentUid,
+                extractErrorMessage(err) || 'Rank promotion could not be verified.',
+              );
             }
           });
       } else {
@@ -5629,7 +5844,7 @@ export default function App() {
       addToast,
       getWriteQueue,
       isGameplayBlocked,
-      loadCloudSession,
+      rollbackOptimisticMutation,
       refreshCloudStatus,
       saveLocal,
       scheduleCloudSync,
@@ -5695,6 +5910,7 @@ export default function App() {
                 subBuyBusyRef.current = false;
                 return;
               }
+              const preOptimisticState = stateRef.current;
               stateRef.current = res.state;
               saveLocal(res.state);
               playSfx('win', !!res.state.set.sfx);
@@ -5769,10 +5985,11 @@ export default function App() {
                       return 'server-ok' as const;
                     }
                     if (srv.usedServer && srv.rejected) {
-                      addToast(srv.error || 'Subscription purchase rejected by server.');
-                      if (userRef.current) {
-                        void loadCloudSession(userRef.current, authSeqRef.current);
-                      }
+                      rollbackOptimisticMutation(
+                        preOptimisticState,
+                        currentUid,
+                        srv.error || 'Subscription purchase rejected by server.',
+                      );
                       return 'rejected' as const;
                     }
                     return 'fallback' as const;
@@ -5785,9 +6002,13 @@ export default function App() {
                       void performCloudSync(true);
                     }
                   })
-                  .catch(() => {
+                  .catch((err) => {
                     if (isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
-                      void performCloudSync(true);
+                      rollbackOptimisticMutation(
+                        preOptimisticState,
+                        currentUid,
+                        extractErrorMessage(err) || 'Subscription purchase could not be verified.',
+                      );
                     }
                   })
                   .finally(() => {
@@ -5812,7 +6033,7 @@ export default function App() {
       addToast,
       getWriteQueue,
       isGameplayBlocked,
-      loadCloudSession,
+      rollbackOptimisticMutation,
       performCloudSync,
       refreshCloudStatus,
       saveLocal,
@@ -5873,6 +6094,7 @@ export default function App() {
                 queueSubBuyBusyRef.current = false;
                 return;
               }
+              const preOptimisticState = stateRef.current;
               stateRef.current = res.state;
               saveLocal(res.state);
               playSfx('win', !!res.state.set.sfx);
@@ -5938,10 +6160,11 @@ export default function App() {
                       return 'server-ok' as const;
                     }
                     if (srv.usedServer && srv.rejected) {
-                      addToast(srv.error || 'Queue Pass purchase rejected by server.');
-                      if (userRef.current) {
-                        void loadCloudSession(userRef.current, authSeqRef.current);
-                      }
+                      rollbackOptimisticMutation(
+                        preOptimisticState,
+                        currentUid,
+                        srv.error || 'Queue Pass purchase rejected by server.',
+                      );
                       return 'rejected' as const;
                     }
                     return 'fallback' as const;
@@ -5954,9 +6177,13 @@ export default function App() {
                       void performCloudSync(true);
                     }
                   })
-                  .catch(() => {
+                  .catch((err) => {
                     if (isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
-                      void performCloudSync(true);
+                      rollbackOptimisticMutation(
+                        preOptimisticState,
+                        currentUid,
+                        extractErrorMessage(err) || 'Queue Pass purchase could not be verified.',
+                      );
                     }
                   })
                   .finally(() => {
@@ -5981,7 +6208,7 @@ export default function App() {
       addToast,
       getWriteQueue,
       isGameplayBlocked,
-      loadCloudSession,
+      rollbackOptimisticMutation,
       performCloudSync,
       refreshCloudStatus,
       saveLocal,
@@ -6002,6 +6229,7 @@ export default function App() {
         return;
       }
       rewardClaimBusyRef.current.add(lockKey);
+      const preOptimisticState = stateRef.current;
       const activeTierRewardId = stateRef.current.sub?.tier || 'sub_daily';
       stateRef.current = res.state;
       saveLocal(res.state);
@@ -6073,10 +6301,11 @@ export default function App() {
               return 'server-ok' as const;
             }
             if (srv.usedServer && srv.rejected) {
-              addToast(srv.error || 'Charter stipend rejected by server.');
-              if (userRef.current) {
-                void loadCloudSession(userRef.current, authSeqRef.current);
-              }
+              rollbackOptimisticMutation(
+                preOptimisticState,
+                currentUid,
+                srv.error || 'Charter stipend rejected by server.',
+              );
               return 'rejected' as const;
             }
             return 'fallback' as const;
@@ -6089,9 +6318,13 @@ export default function App() {
               scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
             }
           })
-          .catch(() => {
+          .catch((err) => {
             if (isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
-              scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
+              rollbackOptimisticMutation(
+                preOptimisticState,
+                currentUid,
+                extractErrorMessage(err) || 'Charter stipend could not be verified.',
+              );
             }
           })
           .finally(() => {
@@ -6106,7 +6339,7 @@ export default function App() {
       addToast,
       getWriteQueue,
       isGameplayBlocked,
-      loadCloudSession,
+      rollbackOptimisticMutation,
       refreshCloudStatus,
       saveLocal,
       scheduleCloudSync,
@@ -6127,6 +6360,7 @@ export default function App() {
         return;
       }
       rewardClaimBusyRef.current.add(lockKey);
+      const preOptimisticState = stateRef.current;
       stateRef.current = res.state;
       saveLocal(res.state);
       playSfx('buy', !!res.state.set.sfx);
@@ -6190,10 +6424,11 @@ export default function App() {
               return 'server-ok' as const;
             }
             if (srv.usedServer && srv.rejected) {
-              addToast(srv.error || 'Booster purchase rejected by server.');
-              if (userRef.current) {
-                void loadCloudSession(userRef.current, authSeqRef.current);
-              }
+              rollbackOptimisticMutation(
+                preOptimisticState,
+                currentUid,
+                srv.error || 'Booster purchase rejected by server.',
+              );
               return 'rejected' as const;
             }
             return 'fallback' as const;
@@ -6206,9 +6441,13 @@ export default function App() {
               scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
             }
           })
-          .catch(() => {
+          .catch((err) => {
             if (isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
-              scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
+              rollbackOptimisticMutation(
+                preOptimisticState,
+                currentUid,
+                extractErrorMessage(err) || 'Booster purchase could not be verified.',
+              );
             }
           })
           .finally(() => {
@@ -6223,7 +6462,7 @@ export default function App() {
       addToast,
       getWriteQueue,
       isGameplayBlocked,
-      loadCloudSession,
+      rollbackOptimisticMutation,
       refreshCloudStatus,
       saveLocal,
       scheduleCloudSync,
@@ -6400,7 +6639,7 @@ export default function App() {
   );
   const activeGiftsSecond = hasPendingGifts ? currentSecond : 0;
   const giftsNowSrvMs = useMemo(
-    () => (activeGiftsSecond > 0 ? activeGiftsSecond * 1000 : Date.now()) + serverOffsetMs,
+    () => (activeGiftsSecond > 0 ? activeGiftsSecond * 1000 : Date.now() + serverOffsetMs),
     [activeGiftsSecond, serverOffsetMs],
   );
 
@@ -6411,9 +6650,9 @@ export default function App() {
   const activeIncomingSecond = hasPendingIncomingGifts ? currentSecond : 0;
   const pendingIncomingGifts = useMemo(() => {
     if (!uid || !hasPendingIncomingGifts) return 0;
-    const nowSrv = activeIncomingSecond * 1000 + serverOffsetMs;
+    const nowSrv = activeIncomingSecond * 1000;
     return trades.filter((t) => t.to === uid && t.status === 'pending' && t.expMs > nowSrv).length;
-  }, [uid, hasPendingIncomingGifts, trades, activeIncomingSecond, serverOffsetMs]);
+  }, [uid, hasPendingIncomingGifts, trades, activeIncomingSecond]);
 
   const unreadNotifs = useMemo(
     () => notifications.filter((n) => !n.read).length,
@@ -7884,7 +8123,7 @@ export default function App() {
                     projects={projects}
                     liveProjectProgress={liveProjectProgress}
                     serverOffsetMs={serverOffsetMs}
-                    isUserActive={state.t - lastActivityRef.current < 120_000}
+                    isUserActive={Date.now() - lastActivityRef.current < 120_000}
                     onChangeSubTab={setGovtSubTab}
                     onFixInfra={handleFixInfra}
                     onUpgradeBuilding={handleUpgradeBuilding}
@@ -8324,7 +8563,7 @@ export default function App() {
             setCloudReady(true);
             saveLocal(merged, currentUid);
             refreshCloudStatus();
-            scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
+            void performCloudSync(true);
             addToast(`Welcome, ${username}!`);
           } catch (err) {
             if (!isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) return;
