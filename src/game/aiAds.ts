@@ -114,6 +114,7 @@ export interface AiAdSystemStatePayload {
     dailyLimit: number;
     remainingToday: number;
     cumulativeCompletedAds: number;
+    completedVideoIdsToday?: string[];
     activeSession: AiAdActiveSessionInfo | null;
   };
   restriction: AiAdRestrictionInfo;

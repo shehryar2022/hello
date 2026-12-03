@@ -31,6 +31,7 @@ import {
   type AiAdSystemStatePayload,
   type AiAdVideoMeta,
 } from '../src/game/aiAds.js';
+import { getVerifiedBuiltInPromoVideos } from './cetyPromoCatalog.js';
 import {
   isFirebaseAdminCredentialError,
   isServiceAccountConfigured,
@@ -70,6 +71,7 @@ export interface AiAdsHandlerDeps {
   env?: Record<string, string | undefined>;
   fetchFn?: typeof fetch;
   publicDir?: string;
+  includeBuiltInCatalog?: boolean;
 }
 
 interface ReservationRecord {
@@ -683,6 +685,84 @@ async function listAllVideos(db: DbAdapter): Promise<AiAdVideoMeta[]> {
   }
 }
 
+async function listPublishedVideos(db: DbAdapter): Promise<AiAdVideoMeta[]> {
+  try {
+    const rows = db.queryPublishedAiVideos
+      ? await db.queryPublishedAiVideos(50)
+      : await db.queryCollection('aiAdVideos', {
+          orderByField: 'createdAtMs',
+          direction: 'DESC',
+          limit: 50,
+        });
+    return rows
+      .map((r) => hydrateVideoDoc(r.id, r.data))
+      .filter((v): v is AiAdVideoMeta => Boolean(v));
+  } catch (err) {
+    if (isFirestorePermissionDenied(err)) {
+      return [];
+    }
+    const msg = err instanceof Error ? err.message : String(err || '');
+    if (/FAILED_PRECONDITION|requires an index/i.test(msg)) {
+      return [];
+    }
+    throw err;
+  }
+}
+
+function mergeBuiltInAndFirestoreVideos(
+  firestoreVideos: AiAdVideoMeta[],
+  deps: AiAdsHandlerDeps | undefined,
+  onlyPublished: boolean,
+): AiAdVideoMeta[] {
+  const byId = new Map<string, AiAdVideoMeta>();
+  for (const v of firestoreVideos) {
+    byId.set(v.id, v);
+  }
+
+  const ordered: AiAdVideoMeta[] = [];
+  const seen = new Set<string>();
+
+  if (deps?.includeBuiltInCatalog !== false) {
+    const builtIn = getVerifiedBuiltInPromoVideos({ publicDir: deps?.publicDir });
+    for (const item of builtIn) {
+      const override = byId.get(item.id);
+      ordered.push(override || item);
+      seen.add(item.id);
+    }
+  }
+
+  for (const v of firestoreVideos) {
+    if (!seen.has(v.id)) {
+      ordered.push(v);
+      seen.add(v.id);
+    }
+  }
+
+  return onlyPublished
+    ? ordered.filter((v) => v.published && isVideoReadyForPublishing(v))
+    : ordered;
+}
+
+function findBuiltInVideo(videoId: string, deps?: AiAdsHandlerDeps): AiAdVideoMeta | null {
+  if (deps?.includeBuiltInCatalog === false) return null;
+  const builtIn = getVerifiedBuiltInPromoVideos({ publicDir: deps?.publicDir });
+  return builtIn.find((v) => v.id === videoId) || null;
+}
+
+function sanitizeCompletedVideoIds(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of raw) {
+    const id = String(entry || '').trim();
+    if (!isValidAiAdVideoId(id) || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+    if (out.length >= 50) break;
+  }
+  return out;
+}
+
 // ==================== GET /api/ads/ai-state ====================
 
 export async function handleGetAiAdsState(
@@ -743,10 +823,11 @@ export async function handleGetAiAdsState(
         dailyLimit: PLAYER_AI_AD_DAILY_LIMIT,
         remainingToday: PLAYER_AI_AD_DAILY_LIMIT,
         cumulativeCompletedAds: 0,
+        completedVideoIdsToday: [],
         activeSession: null,
       },
       restriction: emptyRestriction(0),
-      videos: [],
+      videos: mergeBuiltInAndFirestoreVideos([], deps, true),
     };
     sendJson(res, 200, payload);
     return;
@@ -756,13 +837,13 @@ export async function handleGetAiAdsState(
 
   try {
     const isAdmin = await isVerifiedAdmin(auth, db, env, adminConfigured);
-    const [globalSnap, allVideos] = await Promise.all([
+    const [globalSnap, firestoreVideos] = await Promise.all([
       db.getDoc(`aiAdGlobalDaily/${dayKey}`).catch(() => ({ exists: false } as DbDocSnapshot)),
-      listAllVideos(db),
+      adminConfigured ? listAllVideos(db) : listPublishedVideos(db),
     ]);
 
     const { inventory } = buildGlobalInventory(dayKey, globalSnap, nowMs);
-    const publishedVideos = allVideos.filter((v) => v.published && isVideoReadyForPublishing(v));
+    const publishedVideos = mergeBuiltInAndFirestoreVideos(firestoreVideos, deps, true);
 
     if (!auth?.uid) {
       const payload: AiAdSystemStatePayload = {
@@ -781,6 +862,7 @@ export async function handleGetAiAdsState(
           dailyLimit: PLAYER_AI_AD_DAILY_LIMIT,
           remainingToday: PLAYER_AI_AD_DAILY_LIMIT,
           cumulativeCompletedAds: 0,
+          completedVideoIdsToday: [],
           activeSession: null,
         },
         restriction: emptyRestriction(0),
@@ -821,6 +903,9 @@ export async function handleGetAiAdsState(
     const todayCompletedAds = playerDailySnap.exists
       ? Math.min(PLAYER_AI_AD_DAILY_LIMIT, capInt(playerDailySnap.data?.completedCount, DAILY_AD_LIMIT))
       : 0;
+    const completedVideoIdsToday = playerDailySnap.exists
+      ? sanitizeCompletedVideoIds(playerDailySnap.data?.completedVideoIds)
+      : [];
     const cumulativeCompletedAds = progressSnap.exists
       ? capInt(progressSnap.data?.cumulativeVerifiedAds, 1_000_000_000)
       : 0;
@@ -865,6 +950,7 @@ export async function handleGetAiAdsState(
         dailyLimit: PLAYER_AI_AD_DAILY_LIMIT,
         remainingToday: Math.max(0, PLAYER_AI_AD_DAILY_LIMIT - todayCompletedAds),
         cumulativeCompletedAds,
+        completedVideoIdsToday,
         activeSession,
       },
       restriction,
@@ -966,7 +1052,9 @@ export async function handleReserveAiAdSlot(
         ? await tx.get(`players/${auth.uid}/aiAdSessions/${existingActiveSid}`)
         : null;
 
-      const hydratedVideo = videoSnap.exists && videoSnap.data ? hydrateVideoDoc(videoId, videoSnap.data) : null;
+      const hydratedVideo = videoSnap.exists && videoSnap.data
+        ? hydrateVideoDoc(videoId, videoSnap.data)
+        : findBuiltInVideo(videoId, deps);
       if (!hydratedVideo || !hydratedVideo.published || !isVideoReadyForPublishing(hydratedVideo)) {
         return {
           __rejected: true,
@@ -1073,10 +1161,12 @@ export async function handleReserveAiAdSlot(
         updatedAtMs: nowMs,
       });
 
+      const existingCompletedVideoIds = sanitizeCompletedVideoIds(playerDailySnap.data?.completedVideoIds);
       tx.set(`players/${auth.uid}/aiAdDaily/${dayKey}`, {
         uid: auth.uid,
         dayKey,
         completedCount: playerCompleted,
+        completedVideoIds: existingCompletedVideoIds,
         activeSessionId: sessionId,
         activeVideoId: videoId,
         activeExpiresAtMs: expiresAtMs,
@@ -1687,10 +1777,18 @@ export async function handleCompleteAiAdSession(
         updatedAtMs: nowMs,
       });
 
+      const completedVideoId = String(session.videoId || '').trim();
+      const prevCompletedVideoIds = sanitizeCompletedVideoIds(currentPlayerDailySnap.data?.completedVideoIds);
+      const nextCompletedVideoIds =
+        completedVideoId && !prevCompletedVideoIds.includes(completedVideoId)
+          ? [...prevCompletedVideoIds, completedVideoId].slice(0, 50)
+          : prevCompletedVideoIds;
+
       tx.set(`players/${auth.uid}/aiAdDaily/${currentDayKey}`, {
         uid: auth.uid,
         dayKey: currentDayKey,
         completedCount: nextPlayerCompleted,
+        completedVideoIds: nextCompletedVideoIds,
         activeSessionId: null,
         activeVideoId: null,
         activeExpiresAtMs: 0,
@@ -1725,7 +1823,7 @@ export async function handleCompleteAiAdSession(
         {
           sessionId,
           uid: auth.uid,
-          videoId: String(session.videoId || ''),
+          videoId: completedVideoId,
           dayKey: currentDayKey,
           watchedSec: capFloat(reportedWatchedSec, durationSec + 2),
           completedAtMs: nowMs,
@@ -1744,7 +1842,7 @@ export async function handleCompleteAiAdSession(
         ok: true,
         message: 'Advertisement completed successfully.',
         sessionId,
-        videoId: String(session.videoId || ''),
+        videoId: completedVideoId,
         karachiDayKey: currentDayKey,
         nextResetAtMs,
         msUntilReset,
@@ -1761,6 +1859,7 @@ export async function handleCompleteAiAdSession(
           dailyLimit: PLAYER_AI_AD_DAILY_LIMIT,
           remainingToday: Math.max(0, PLAYER_AI_AD_DAILY_LIMIT - nextPlayerCompleted),
           cumulativeCompletedAds: nextCumulative,
+          completedVideoIdsToday: nextCompletedVideoIds,
         },
       };
     });
@@ -2100,10 +2199,11 @@ export async function handleAiAdAdmin(
 
   if (req.method === 'GET') {
     try {
-      const [videos, globalSnap] = await Promise.all([
+      const [firestoreVideos, globalSnap] = await Promise.all([
         listAllVideos(db),
         db.getDoc(`aiAdGlobalDaily/${dayKey}`),
       ]);
+      const videos = mergeBuiltInAndFirestoreVideos(firestoreVideos, deps, false);
       const { inventory } = buildGlobalInventory(dayKey, globalSnap, nowMs);
       sendJson(res, 200, {
         ok: true,
@@ -2132,10 +2232,11 @@ export async function handleAiAdAdmin(
 
   try {
     if (action === 'list') {
-      const [videos, globalSnap] = await Promise.all([
+      const [firestoreVideos, globalSnap] = await Promise.all([
         listAllVideos(db),
         db.getDoc(`aiAdGlobalDaily/${dayKey}`),
       ]);
+      const videos = mergeBuiltInAndFirestoreVideos(firestoreVideos, deps, false);
       const { inventory } = buildGlobalInventory(dayKey, globalSnap, nowMs);
       sendJson(res, 200, { ok: true, globalInventory: inventory, videos });
       return;
@@ -2241,7 +2342,7 @@ export async function handleAiAdAdmin(
         return;
       }
       const snap = await db.getDoc(`aiAdVideos/${videoId}`);
-      const video = snap.exists && snap.data ? hydrateVideoDoc(videoId, snap.data) : null;
+      const video = (snap.exists && snap.data ? hydrateVideoDoc(videoId, snap.data) : null) || findBuiltInVideo(videoId, deps);
       if (!video) {
         sendJson(res, 404, { ok: false, code: 'VIDEO_NOT_FOUND', error: 'Video entry not found.' });
         return;
@@ -2279,7 +2380,7 @@ export async function handleAiAdAdmin(
         return;
       }
       const snap = await db.getDoc(`aiAdVideos/${videoId}`);
-      const video = snap.exists && snap.data ? hydrateVideoDoc(videoId, snap.data) : null;
+      const video = (snap.exists && snap.data ? hydrateVideoDoc(videoId, snap.data) : null) || findBuiltInVideo(videoId, deps);
       if (!video) {
         sendJson(res, 404, { ok: false, code: 'VIDEO_NOT_FOUND', error: 'Video entry not found.' });
         return;
@@ -2349,7 +2450,7 @@ export async function handleAiAdAdmin(
         return;
       }
       const snap = await db.getDoc(`aiAdVideos/${videoId}`);
-      const video = snap.exists && snap.data ? hydrateVideoDoc(videoId, snap.data) : null;
+      const video = (snap.exists && snap.data ? hydrateVideoDoc(videoId, snap.data) : null) || findBuiltInVideo(videoId, deps);
       if (!video) {
         sendJson(res, 404, { ok: false, code: 'VIDEO_NOT_FOUND', error: 'Video entry not found.' });
         return;

@@ -87,6 +87,7 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
   const [reserveBusyId, setReserveBusyId] = useState<string | null>(null);
   const [activeVideo, setActiveVideo] = useState<AiAdVideoMeta | null>(null);
   const [activeSession, setActiveSession] = useState<AiAdActiveSessionInfo | null>(null);
+  const [isPreviewPlayback, setIsPreviewPlayback] = useState<boolean>(false);
   const [playerReady, setPlayerReady] = useState(false);
   const [playerPlaying, setPlayerPlaying] = useState(false);
   const [playerMuted, setPlayerMuted] = useState(false);
@@ -96,6 +97,8 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
   const [playerCompleteNote, setPlayerCompleteNote] = useState<string | null>(null);
   const [playerBusyComplete, setPlayerBusyComplete] = useState(false);
   const [sectionFeedback, setSectionFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [cardProgressPct, setCardProgressPct] = useState<Record<string, number>>({});
+  const [thumbFailedIds, setThumbFailedIds] = useState<Record<string, boolean>>({});
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const maxWatchedRef = useRef<number>(0);
@@ -178,17 +181,21 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
   const playerRemaining = playerProg?.remainingToday ?? PLAYER_AI_AD_DAILY_LIMIT;
   const playerLimitReached = playerRemaining <= 0;
   const cumulativeCompleted = playerProg?.cumulativeCompletedAds ?? 0;
+  const completedIdsSet = useMemo(
+    () => new Set(playerProg?.completedVideoIdsToday || []),
+    [playerProg?.completedVideoIdsToday],
+  );
   const activeRestriction = Boolean(aiState?.restriction?.restricted);
   const adminConfigured = aiState?.adminConfigured ?? false;
 
   const videos = useMemo(() => aiState?.videos || [], [aiState?.videos]);
 
   const eligibilityReason = !uid
-    ? 'Sign in with a cloud account to watch Original CETY Promotional Videos and track milestones.'
+    ? 'Sign in with a cloud account to earn reward credit from Original CETY Promotional Videos. Preview playback is available below.'
     : !isOnline
-      ? 'You are offline. Promotional video verification requires an active internet connection.'
+      ? 'You are offline. Promotional video streaming and verification require an active internet connection.'
       : !adminConfigured
-        ? 'Server Firebase Admin SDK configuration is pending. Global slot reservations are paused until configured.'
+        ? 'Firebase Admin SDK reward verification is not yet configured in environment variables. Preview playback is active without reward credit.'
         : activeRestriction
           ? 'Your account currently has an active Temporary Access Restriction.'
           : playerLimitReached
@@ -197,7 +204,7 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
               ? "Today's global AI advertisement inventory is exhausted. New slots will be available at midnight PKT."
               : null;
 
-  const canWatchAny = Boolean(
+  const canWatchVerified = Boolean(
     uid &&
       isOnline &&
       adminConfigured &&
@@ -205,7 +212,16 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
       !playerLimitReached &&
       !globalExhausted &&
       !reserveBusyId &&
-      !activeSession,
+      !activeSession &&
+      !activeVideo,
+  );
+
+  const canLaunchPreview = Boolean(
+    isOnline &&
+      !canWatchVerified &&
+      !activeRestriction &&
+      !reserveBusyId &&
+      !activeVideo,
   );
 
   // Release slot cleanly if component unmounts or offline happens mid-playback
@@ -224,8 +240,27 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
   }, [activeSession, loadAiState]);
 
   const handleStartVideo = async (video: AiAdVideoMeta) => {
-    if (!canWatchAny) return;
+    if (!isOnline || reserveBusyId || activeVideo || activeRestriction) return;
     setSectionFeedback(null);
+
+    if (!canWatchVerified) {
+      if (!canLaunchPreview) return;
+      sessionEndedRef.current = false;
+      maxWatchedRef.current = 0;
+      lastSyncedProgressAtRef.current = 0;
+      setIsPreviewPlayback(true);
+      setPlayerReady(false);
+      setPlayerPlaying(false);
+      setPlayerCurrentSec(0);
+      setPlayerDurationSec(video.durationSec);
+      setPlayerError(null);
+      setPlayerCompleteNote(null);
+      setPlayerBusyComplete(false);
+      setActiveSession(null);
+      setActiveVideo(video);
+      return;
+    }
+
     setReserveBusyId(video.id);
     try {
       const res = await reserveAiAdSlotOnline(video.id);
@@ -244,6 +279,7 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
       sessionEndedRef.current = false;
       maxWatchedRef.current = 0;
       lastSyncedProgressAtRef.current = 0;
+      setIsPreviewPlayback(false);
       setPlayerReady(false);
       setPlayerPlaying(false);
       setPlayerCurrentSec(0);
@@ -264,6 +300,7 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
     const wasCompleted = Boolean(playerCompleteNote);
     setActiveVideo(null);
     setActiveSession(null);
+    setIsPreviewPlayback(false);
     setPlayerError(null);
     setPlayerCompleteNote(null);
     setPlayerPlaying(false);
@@ -323,6 +360,7 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
           setPlayerError(res.error || 'Server could not verify video completion.');
           return;
         }
+        setCardProgressPct((prev) => ({ ...prev, [video.id]: 100 }));
         setPlayerCompleteNote(res.message || 'Advertisement completed successfully.');
         setSectionFeedback({
           ok: true,
@@ -339,14 +377,16 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
 
   // Playback timeout safeguard: fail gracefully if video stays stuck loading > 18s
   useEffect(() => {
-    if (!activeSession || !activeVideo || playerReady || playerError || playerCompleteNote) return;
+    if (!activeVideo || playerReady || playerError || playerCompleteNote) return;
     const timer = window.setTimeout(() => {
       if (sessionEndedRef.current) return;
       sessionEndedRef.current = true;
-      setPlayerError('Video failed to load within timeout. No penalty was applied and your slot has been released.');
-      void endAiAdSessionOnline(activeSession.sessionId, 'failed', 'load_timeout').then(() => {
-        void loadAiState();
-      });
+      setPlayerError('Video failed to load within timeout. No penalty was applied.');
+      if (activeSession) {
+        void endAiAdSessionOnline(activeSession.sessionId, 'failed', 'load_timeout').then(() => {
+          void loadAiState();
+        });
+      }
     }, 18_000);
     return () => window.clearTimeout(timer);
   }, [activeSession, activeVideo, loadAiState, playerCompleteNote, playerError, playerReady]);
@@ -662,7 +702,7 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
         </div>
       )}
 
-      {/* Video Grid OR Empty Unavailable State (Zero Blank Screen) */}
+      {/* Video Grid OR Empty Missing-Asset State (Zero Blank Screen) */}
       {loading && !aiState ? (
         <div className="ai-ads-loading-box" role="status">
           <LoaderSpinnerIcon size={20} />
@@ -673,40 +713,95 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
           <div className="ai-ads-empty-icon">
             <Play size={22} />
           </div>
-          <h3>AI Promotional Videos Temporarily Unavailable</h3>
-          <p>New CETY promotional videos will appear here once they are ready.</p>
+          <h3>No Validated Promotional Video Files Found</h3>
+          <p>
+            No playable MP4 and thumbnail files passed server asset checks under <code>/promo-videos/</code>.
+          </p>
           <small className="dim">
-            Videos are only published here after passing server asset verification and real browser playback checks.
+            Add validated MP4 (H.264/AAC) and WebP thumbnail assets and confirm browser playback before publishing.
           </small>
         </div>
       ) : (
         <div className="ai-ads-video-grid" data-testid="ai-ads-video-grid">
           {videos.map((v) => {
             const busyThis = reserveBusyId === v.id;
+            const isCompletedToday = completedIdsSet.has(v.id);
+            const isWatchingThis =
+              activeVideo?.id === v.id || playerProg?.activeSession?.videoId === v.id;
+            const activePctThis =
+              activeVideo?.id === v.id && (playerDurationSec || v.durationSec) > 0
+                ? Math.min(100, Math.round((playerCurrentSec / (playerDurationSec || v.durationSec)) * 100))
+                : 0;
+            const storedPct = cardProgressPct[v.id] ?? 0;
+            const cardPct = isWatchingThis
+              ? Math.max(activePctThis, storedPct)
+              : isCompletedToday
+                ? 100
+                : storedPct;
+            const statusLabel = isWatchingThis
+              ? 'Playing'
+              : isCompletedToday
+                ? 'Watched Today'
+                : cardPct > 0
+                  ? `${cardPct}% Watched`
+                  : 'Ready to Watch';
+            const buttonEnabled = canWatchVerified || canLaunchPreview;
+            const buttonText = canWatchVerified
+              ? isCompletedToday
+                ? 'Watch Again'
+                : 'Watch Video'
+              : 'Preview Video';
             return (
-              <article key={v.id} className="ai-ads-video-card">
+              <article key={v.id} className="ai-ads-video-card" data-testid={`ai-video-card-${v.id}`}>
                 <div className="ai-ads-thumb-wrap">
-                  <img
-                    src={v.thumbnailUrl}
-                    alt={`${v.title} poster`}
-                    loading="lazy"
-                    decoding="async"
-                    className="ai-ads-thumb"
-                  />
+                  {!thumbFailedIds[v.id] ? (
+                    <img
+                      src={v.thumbnailUrl}
+                      alt={`${v.title} poster`}
+                      loading="lazy"
+                      decoding="async"
+                      className="ai-ads-thumb"
+                      onError={() => setThumbFailedIds((prev) => ({ ...prev, [v.id]: true }))}
+                    />
+                  ) : (
+                    <div className="ai-ads-thumb-fallback" aria-hidden="true">
+                      <Play size={28} />
+                      <span>{v.title}</span>
+                    </div>
+                  )}
                   <span className="ai-ads-duration-tag">{formatVideoDuration(v.durationSec)}</span>
                   <span className="ai-ads-theme-tag">{AI_AD_THEME_LABELS[v.theme]}</span>
+                  <span
+                    className={`ai-ads-status-tag ${isCompletedToday ? 'is-done' : isWatchingThis ? 'is-live' : ''}`}
+                    data-testid={`ai-video-status-${v.id}`}
+                  >
+                    {isCompletedToday && <CheckCircle2 size={11} />}
+                    <span>{statusLabel}</span>
+                  </span>
                 </div>
 
                 <div className="ai-ads-video-body">
-                  <h4>{v.title}</h4>
-                  <p className="dim">{v.description || 'Original CETY promotional showcase video.'}</p>
+                  <div>
+                    <h4>{v.title}</h4>
+                    <p className="dim">{v.description || 'Original CETY promotional showcase video.'}</p>
+                  </div>
+
+                  <div className="ai-ads-card-progress" aria-label={`Playback progress for ${v.title}`}>
+                    <div className="ai-ads-card-progress-meta">
+                      <span>{statusLabel}</span>
+                      <span>{cardPct}%</span>
+                    </div>
+                    <div className="ai-ads-progress-bar is-card">
+                      <i style={{ width: `${cardPct}%` }} />
+                    </div>
+                  </div>
 
                   <div className="ai-ads-video-foot">
-                    <span className="ai-ads-origin-mini">Original CETY Promo</span>
+                    <span className="ai-ads-origin-mini">{v.resolution || '16:9 HD'} &middot; MP4</span>
                     <button
                       type="button"
                       className="btn sm primary"
-                      disabled={!canWatchAny}
+                      disabled={!buttonEnabled}
                       title={eligibilityReason || `Watch ${v.title}`}
                       onClick={() => void handleStartVideo(v)}
                       data-testid={`watch-ai-video-${v.id}`}
@@ -719,7 +814,7 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
                       ) : (
                         <>
                           <Play size={14} />
-                          <span>Watch Video</span>
+                          <span>{buttonText}</span>
                         </>
                       )}
                     </button>
@@ -984,7 +1079,7 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
       )}
 
       {/* Real Browser Video Playback Modal */}
-      {activeVideo && activeSession && (
+      {activeVideo && (activeSession || isPreviewPlayback) && (
         <div
           className="modal ai-ads-player-backdrop"
           role="dialog"
@@ -996,7 +1091,9 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
               <div>
                 <span className="ai-ads-origin-badge">
                   <Sparkles size={12} color="#059669" />
-                  <span>Original CETY Promotional Videos</span>
+                  <span>
+                    {isPreviewPlayback ? 'CETY Showcase Preview (No Reward Credit)' : 'Original CETY Promotional Videos'}
+                  </span>
                 </span>
                 <h3>{activeVideo.title}</h3>
               </div>
@@ -1007,9 +1104,24 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
                 onClick={() => void handleCloseOrCancelModal(false)}
               >
                 <X size={16} />
-                <span>{playerCompleteNote ? 'Close' : 'Cancel'}</span>
+                <span>{playerCompleteNote || isPreviewPlayback ? 'Close' : 'Cancel'}</span>
               </button>
             </div>
+
+            {isPreviewPlayback && (
+              <div className="ads-inline-notice">
+                <Info size={16} />
+                <div className="ads-notice-copy">
+                  <span>
+                    {!uid
+                      ? 'Preview mode: sign in with a cloud account to count completions toward daily limits and milestones.'
+                      : !adminConfigured
+                        ? 'Preview mode: server Firebase Admin SDK credentials are not configured yet, so this preview does not credit rewards.'
+                        : 'Preview mode: daily slot limit reached or global inventory full — playback runs without reward credit.'}
+                  </span>
+                </div>
+              </div>
+            )}
 
             <div className="ai-ads-video-stage">
               <video
@@ -1023,7 +1135,7 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
                 onLoadedMetadata={(e) => {
                   const el = e.currentTarget;
                   if (el.videoWidth <= 0 || el.videoHeight <= 0) {
-                    setPlayerError('Video has no visible video track. Releasing slot safely.');
+                    setPlayerError('Video has no visible video track.');
                     return;
                   }
                   if (Number.isFinite(el.duration) && el.duration > 0) {
@@ -1042,6 +1154,7 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
                 onPlay={() => setPlayerPlaying(true)}
                 onPause={() => setPlayerPlaying(false)}
                 onSeeking={(e) => {
+                  if (isPreviewPlayback || !activeSession) return;
                   const el = e.currentTarget;
                   if (el.currentTime > maxWatchedRef.current + 1.5) {
                     el.currentTime = maxWatchedRef.current;
@@ -1050,17 +1163,32 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
                 onTimeUpdate={(e) => {
                   const el = e.currentTarget;
                   const cur = el.currentTime || 0;
+                  const dur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : activeVideo.durationSec;
                   if (cur > maxWatchedRef.current) {
                     maxWatchedRef.current = cur;
                   }
                   setPlayerCurrentSec(cur);
-                  const now = Date.now();
-                  if (now - lastSyncedProgressAtRef.current >= 4000) {
-                    lastSyncedProgressAtRef.current = now;
-                    void syncProgressNow(activeSession.sessionId, cur);
+                  if (dur > 0) {
+                    const pct = Math.min(100, Math.round((cur / dur) * 100));
+                    setCardProgressPct((prev) => ({
+                      ...prev,
+                      [activeVideo.id]: Math.max(prev[activeVideo.id] ?? 0, pct),
+                    }));
+                  }
+                  if (activeSession && !isPreviewPlayback) {
+                    const now = Date.now();
+                    if (now - lastSyncedProgressAtRef.current >= 4000) {
+                      lastSyncedProgressAtRef.current = now;
+                      void syncProgressNow(activeSession.sessionId, cur);
+                    }
                   }
                 }}
                 onEnded={() => {
+                  setCardProgressPct((prev) => ({ ...prev, [activeVideo.id]: 100 }));
+                  if (isPreviewPlayback || !activeSession) {
+                    setPlayerCompleteNote('Preview playback finished cleanly (no reward claimed in preview mode).');
+                    return;
+                  }
                   const watched = Math.max(maxWatchedRef.current, playerCurrentSec, minReqWatchSec);
                   void attemptCompleteSession(activeSession, activeVideo, watched);
                 }}
@@ -1070,9 +1198,11 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
                   setPlayerError(
                     'This promotional video failed to load or your browser does not support its format. No penalty applied.',
                   );
-                  void endAiAdSessionOnline(activeSession.sessionId, 'failed', 'media_error').then(() => {
-                    void loadAiState();
-                  });
+                  if (activeSession && !isPreviewPlayback) {
+                    void endAiAdSessionOnline(activeSession.sessionId, 'failed', 'media_error').then(() => {
+                      void loadAiState();
+                    });
+                  }
                 }}
               />
 
@@ -1106,7 +1236,7 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
               <div className="ai-ads-player-meta">
                 <span>
                   {formatVideoDuration(playerCurrentSec)} / {formatVideoDuration(playerDurationSec || activeVideo.durationSec)}
-                  {' '}· Min required: {minReqWatchSec}s
+                  {!isPreviewPlayback && activeSession ? ` · Min required: ${minReqWatchSec}s` : ' · Preview'}
                 </span>
                 <button
                   type="button"
@@ -1133,7 +1263,11 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
                 <CheckCircle2 size={17} />
                 <div className="ads-notice-copy">
                   <b>{playerCompleteNote}</b>
-                  <span>Your daily limit and cumulative milestone counter have been updated on the server.</span>
+                  <span>
+                    {isPreviewPlayback
+                      ? 'Playback verified locally.'
+                      : 'Your daily limit and cumulative milestone counter have been updated on the server.'}
+                  </span>
                 </div>
                 <button
                   type="button"

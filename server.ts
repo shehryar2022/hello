@@ -205,6 +205,25 @@ async function startServer(): Promise<void> {
     });
   });
 
+  const promoDir = IS_PROD
+    ? path.resolve(process.cwd(), 'dist', 'promo-videos')
+    : path.resolve(process.cwd(), 'public', 'promo-videos');
+  const promoFallbackDir = path.resolve(process.cwd(), 'public', 'promo-videos');
+  const setPromoHeaders = (res: express.Response, filePath: string) => {
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    if (filePath.endsWith('.mp4')) {
+      res.setHeader('Content-Type', 'video/mp4');
+    } else if (filePath.endsWith('.webp')) {
+      res.setHeader('Content-Type', 'image/webp');
+    }
+  };
+  app.use('/promo-videos', express.static(promoDir, { acceptRanges: true, index: false, setHeaders: setPromoHeaders }));
+  if (promoFallbackDir !== promoDir) {
+    app.use('/promo-videos', express.static(promoFallbackDir, { acceptRanges: true, index: false, setHeaders: setPromoHeaders }));
+  }
+
   if (!IS_PROD) {
     const disableHmr = Boolean(
       process.env.DISABLE_HMR === 'true' || process.env.APPLET_ID || process.env.K_SERVICE,

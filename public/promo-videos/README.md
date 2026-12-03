@@ -1,19 +1,22 @@
 # CETY AI Promotional Videos Assets
 
-Place validated, browser-playable original Country Economy Tycoon (CETY) promotional videos and poster thumbnails here (or host them on any HTTPS static CDN/GitHub Pages/Cloudflare R2/Vercel static asset URL that serves proper `video/mp4` or `video/webm` MIME headers and `Content-Length` without paid billing).
+Original Country Economy Tycoon (CETY) promotional videos (`H.264 / AAC`, `960x540`, `16s`, `+faststart`) and poster thumbnails (`960x540` `.webp`) hosted statically under `/promo-videos/`.
 
-## Recommended Video Specifications (Zero-Cost Spark + Vercel Hobby)
+## Published Built-In CETY Library
 
-- **Format & Codec**: `.mp4` (H.264 / AVC + AAC audio, `+faststart` moov atom at start of file) or `.webm` (VP9/Opus)
-- **Aspect Ratio**: `16:9` (e.g. `1280x720` or `960x540`)
+| ID | Video File | Thumbnail | Duration |
+| :--- | :--- | :--- | :--- |
+| `cety_smart_city` | `/promo-videos/cety-smart-city.mp4` | `/promo-videos/cety-smart-city.webp` | 16s |
+| `cety_economic_growth` | `/promo-videos/cety-economic-growth.mp4` | `/promo-videos/cety-economic-growth.webp` | 16s |
+| `cety_industrial_revolution` | `/promo-videos/cety-industrial-revolution.mp4` | `/promo-videos/cety-industrial-revolution.webp` | 16s |
+| `cety_modern_transportation` | `/promo-videos/cety-modern-transportation.mp4` | `/promo-videos/cety-modern-transportation.webp` | 16s |
+| `cety_mega_construction` | `/promo-videos/cety-mega-construction.mp4` | `/promo-videos/cety-mega-construction.webp` | 16s |
+| `cety_gameplay_showcase` | `/promo-videos/cety-gameplay-showcase.mp4` | `/promo-videos/cety-gameplay-showcase.webp` | 16s |
+
+## Recommended Specifications for Additional Videos (Firebase Spark + Vercel Hobby FREE)
+
+- **Format & Codec**: `.mp4` (H.264 Main@4.0 / `yuv420p` + AAC audio, `+faststart` moov atom at start of file) or `.webm`
+- **Aspect Ratio**: `16:9` (`960x540` or `1280x720`)
 - **Duration**: `15s – 30s` (accepted range: `5s – 180s`)
-- **Recommended File Size**: `1 MB – 8 MB` per video so Vercel static builds stay fast and mobile players load smoothly
-- **Poster Thumbnail**: `.webp`, `.png`, or `.jpg` (`1280x720` or `640x360`, under `150 KB`)
-
-## Publishing Checklist
-
-1. Save the `.mp4` and `.webp`/`.jpg` thumbnail in `public/promo-videos/` (e.g. `/promo-videos/smart-city-showcase.mp4` and `/promo-videos/smart-city-poster.webp`) or upload to a verified HTTPS origin.
-2. Sign in with a verified admin account and open **Ads -> CETY AI Promotional Videos -> Admin Video Management**.
-3. Add the video entry, run **Stage 1: Server Asset Check**, run **Stage 2: Browser Playback Test**, preview playback, and click **Publish**.
-
-Videos remain unpublished and invisible to players until both server validation and real browser playback testing pass.
+- **File Size**: `1 MB – 8 MB` per video for mobile-friendly streaming and fast static deployments
+- **Poster Thumbnail**: `.webp`, `.png`, or `.jpg` (`960x540` or `640x360`)

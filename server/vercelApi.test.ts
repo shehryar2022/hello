@@ -367,6 +367,7 @@ test('/api/ads/* handles status, ads-txt, fail-closed verify, auth checks, and u
   assert.equal(aiStateJson.ok, true);
   assert.equal(aiStateJson.globalInventory.totalSlots, 50);
   assert.equal(Array.isArray(aiStateJson.videos), true);
+  assert.equal(aiStateJson.videos.length, 6);
 
   for (const postAction of [
     'ai-reserve',
@@ -387,9 +388,10 @@ test('/api/ads/* handles status, ads-txt, fail-closed verify, auth checks, and u
   }
 });
 
-test('vercel.json excludes /api routes, /ads.txt, /robots.txt, and /sw-push.js from SPA fallback rewrite', () => {
+test('vercel.json excludes /api routes, /promo-videos/, /ads.txt, /robots.txt, and /sw-push.js from SPA fallback rewrite', () => {
   const vercelCfg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'vercel.json'), 'utf8')) as {
     rewrites?: Array<{ source?: string; destination?: string }>;
+    headers?: Array<{ source?: string; headers?: Array<{ key?: string; value?: string }> }>;
   };
   const adsTxtExists = fs.existsSync(path.resolve(process.cwd(), 'public/ads.txt'));
   assert.equal(adsTxtExists, true, 'public/ads.txt must exist for static serving');
@@ -400,7 +402,10 @@ test('vercel.json excludes /api routes, /ads.txt, /robots.txt, and /sw-push.js f
   const spaRewrite = vercelCfg.rewrites?.find((r) => r.destination === '/index.html');
   assert.ok(spaRewrite?.source, 'vercel.json must configure SPA fallback rewrite');
   assert.match(spaRewrite.source, /\?!api/, 'vercel.json rewrite must exclude /api routes');
+  assert.match(spaRewrite.source, /promo-videos\//, 'vercel.json rewrite must exclude /promo-videos/');
   assert.match(spaRewrite.source, /ads\\\.txt/, 'vercel.json rewrite must exclude /ads.txt');
   assert.match(spaRewrite.source, /robots\\\.txt/, 'vercel.json rewrite must exclude /robots.txt');
   assert.match(spaRewrite.source, /sw-push\\\.js/, 'vercel.json rewrite must exclude /sw-push.js');
+  const promoHeaderRule = vercelCfg.headers?.find((h) => h.source === '/promo-videos/(.*)');
+  assert.ok(promoHeaderRule, 'vercel.json must set Accept-Ranges header for /promo-videos/(.*)');
 });

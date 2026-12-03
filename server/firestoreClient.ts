@@ -41,6 +41,7 @@ export interface DbAdapter {
   updateDoc(docPath: string, fields: Record<string, unknown>, opts?: DbWriteOpts): Promise<void>;
   deleteDoc(docPath: string): Promise<void>;
   queryCollection(colPath: string, opts: DbQueryOpts): Promise<DbQueryRow[]>;
+  queryPublishedAiVideos?(limit?: number): Promise<DbQueryRow[]>;
   queryArrayContains?(colPath: string, field: string, value: string, limit?: number): Promise<DbQueryRow[]>;
   deleteCollectionDocs(colPath: string): Promise<void>;
   runTransaction<T>(fn: (tx: DbTx) => Promise<T>): Promise<T>;
@@ -97,6 +98,19 @@ export function createAdminDbAdapter(db: Firestore): DbAdapter {
         .collection(colPath)
         .orderBy(opts.orderByField, opts.direction === 'DESC' ? 'desc' : 'asc')
         .limit(opts.limit)
+        .get();
+      return snap.docs.map((d) => ({
+        id: d.id,
+        data: (d.data() || {}) as Record<string, unknown>,
+      }));
+    },
+    async queryPublishedAiVideos(limit = 50) {
+      const safeLimit = Math.max(1, Math.min(50, Math.floor(limit)));
+      const snap = await db
+        .collection('aiAdVideos')
+        .where('published', '==', true)
+        .where('validationStatus', '==', 'validated')
+        .limit(safeLimit)
         .get();
       return snap.docs.map((d) => ({
         id: d.id,
@@ -437,6 +451,58 @@ export function createRestDbAdapter(projectId: string, idToken: string): DbAdapt
       });
       if (!resp.ok) {
         throw await parseFirestoreError(resp, `Failed to query ${colPath}`);
+      }
+      const rows = (await resp.json()) as Array<{
+        document?: { name?: string; fields?: Record<string, FirestoreRestValue> };
+      }>;
+      const out: DbQueryRow[] = [];
+      for (const row of rows) {
+        if (!row.document?.name) continue;
+        const id = row.document.name.split('/').pop() || '';
+        if (!id) continue;
+        out.push({
+          id,
+          data: decodeFirestoreFields(row.document.fields),
+        });
+      }
+      return out;
+    },
+
+    async queryPublishedAiVideos(limit = 50) {
+      const safeLimit = Math.max(1, Math.min(50, Math.floor(limit)));
+      const resp = await fetch(`${baseUrl}:runQuery`, {
+        method: 'POST',
+        headers: authHeaders(true),
+        body: JSON.stringify({
+          structuredQuery: {
+            from: [{ collectionId: 'aiAdVideos' }],
+            where: {
+              compositeFilter: {
+                op: 'AND',
+                filters: [
+                  {
+                    fieldFilter: {
+                      field: { fieldPath: 'published' },
+                      op: 'EQUAL',
+                      value: { booleanValue: true },
+                    },
+                  },
+                  {
+                    fieldFilter: {
+                      field: { fieldPath: 'validationStatus' },
+                      op: 'EQUAL',
+                      value: { stringValue: 'validated' },
+                    },
+                  },
+                ],
+              },
+            },
+            limit: safeLimit,
+          },
+        }),
+      });
+      if (!resp.ok) {
+        throw await parseFirestoreError(resp, 'Failed to query aiAdVideos');
       }
       const rows = (await resp.json()) as Array<{
         document?: { name?: string; fields?: Record<string, FirestoreRestValue> };

@@ -611,9 +611,141 @@ test('admin authorization, SSRF guard, and strict 2-stage validation before vide
   assert.equal((pub.out().json?.video as { published: boolean }).published, true);
 
   const playerState = makeReqRes({ method: 'GET', authHeader: 'Bearer player_viewer' });
-  await handleGetAiAdsState(playerState.req, playerState.res, deps);
+  await handleGetAiAdsState(playerState.req, playerState.res, { ...deps, includeBuiltInCatalog: false });
   assert.equal(playerState.out().status, 200);
   const vids = playerState.out().json?.videos as Array<{ id: string }>;
   assert.equal(vids.length, 1);
   assert.equal(vids[0].id, 'cety_skyline_01');
 });
+
+test('403 fix: ordinary player loads all 6 real built-in CETY videos via filtered query without Firestore PERMISSION_DENIED', async () => {
+  const store: MockStore = { docs: new Map() };
+  seedPlayer(store, 'normal_player');
+  let clockMs = Date.UTC(2026, 6, 12, 11, 0, 0);
+
+  const strictRulesDb: DbAdapter = {
+    ...makeMockDb(store),
+    async queryCollection(colPath) {
+      if (colPath === 'aiAdVideos') {
+        throw Object.assign(new Error('PERMISSION_DENIED: unfiltered list blocked by firestore.rules'), {
+          code: 'PERMISSION_DENIED',
+        });
+      }
+      return [];
+    },
+    async queryPublishedAiVideos() {
+      const rows: Array<{ id: string; data: Record<string, unknown> }> = [];
+      for (const [k, v] of store.docs.entries()) {
+        if (!k.startsWith('aiAdVideos/')) continue;
+        if (v.published === true && v.validationStatus === 'validated') {
+          rows.push({ id: k.slice('aiAdVideos/'.length), data: v });
+        }
+      }
+      return rows;
+    },
+  };
+
+  const strictRestDeps: AiAdsHandlerDeps = {
+    ...authDeps(store, () => clockMs, {
+      createDb: () => strictRulesDb,
+      isAdminConfigured: () => false,
+    }),
+  };
+  const adminSdkDeps: AiAdsHandlerDeps = {
+    ...authDeps(store, () => clockMs),
+  };
+
+  // Ordinary authenticated player via proxy forwarded host + googleusercontent preview origin gets HTTP 200 (REST strict rules)
+  const okReq = makeReqRes({
+    method: 'GET',
+    authHeader: 'Bearer normal_player',
+  });
+  okReq.req.headers.origin = 'https://aistudio-preview.googleusercontent.com';
+  okReq.req.headers['x-forwarded-host'] = 'countryeconomysimulator.vercel.app, edge-proxy.internal';
+
+  await handleGetAiAdsState(okReq.req, okReq.res, strictRestDeps);
+  assert.equal(okReq.out().status, 200);
+  const videos = okReq.out().json?.videos as Array<{
+    id: string;
+    videoUrl: string;
+    thumbnailUrl: string;
+    validationStatus: string;
+    published: boolean;
+  }>;
+  assert.equal(videos.length, 6);
+  const expectedIds = [
+    'cety_smart_city',
+    'cety_economic_growth',
+    'cety_industrial_revolution',
+    'cety_modern_transportation',
+    'cety_mega_construction',
+    'cety_gameplay_showcase',
+  ];
+  assert.deepEqual(
+    videos.map((v) => v.id),
+    expectedIds,
+  );
+  for (const v of videos) {
+    assert.equal(v.validationStatus, 'validated');
+    assert.equal(v.published, true);
+    assert.match(v.videoUrl, /^\/promo-videos\/cety-.*\.mp4$/);
+    assert.match(v.thumbnailUrl, /^\/promo-videos\/cety-.*\.webp$/);
+  }
+
+  // Untrusted origin is still blocked with 403 ORIGIN_NOT_ALLOWED
+  const evilReq = makeReqRes({ method: 'GET', authHeader: 'Bearer normal_player' });
+  evilReq.req.headers.origin = 'https://evil-attacker.example';
+  await handleGetAiAdsState(evilReq.req, evilReq.res, strictRestDeps);
+  assert.equal(evilReq.out().status, 403);
+  assert.equal(evilReq.out().json?.code, 'ORIGIN_NOT_ALLOWED');
+
+  // Ordinary player can reserve & complete a built-in video and see completedVideoIdsToday updated
+  const resCall = makeReqRes({
+    method: 'POST',
+    authHeader: 'Bearer normal_player',
+    body: { videoId: 'cety_smart_city' },
+  });
+  await handleReserveAiAdSlot(resCall.req, resCall.res, adminSdkDeps);
+  assert.equal(resCall.out().status, 200);
+  const sid = String((resCall.out().json?.session as { sessionId: string }).sessionId);
+
+  clockMs += 1000;
+  const progCall = makeReqRes({
+    method: 'POST',
+    authHeader: 'Bearer normal_player',
+    body: { sessionId: sid, currentTimeSec: 1 },
+  });
+  await handleReportAiAdProgress(progCall.req, progCall.res, adminSdkDeps);
+  assert.equal(progCall.out().status, 200);
+
+  clockMs += 14_000;
+  const compCall = makeReqRes({
+    method: 'POST',
+    authHeader: 'Bearer normal_player',
+    body: { sessionId: sid, videoId: 'cety_smart_city', watchedSec: 15 },
+  });
+  await handleCompleteAiAdSession(compCall.req, compCall.res, adminSdkDeps);
+  assert.equal(compCall.out().status, 200);
+  const compProg = compCall.out().json?.playerProgress as { completedVideoIdsToday: string[] };
+  assert.deepEqual(compProg.completedVideoIdsToday, ['cety_smart_city']);
+
+  // Admin can unpublish a built-in video and ordinary players immediately stop seeing it
+  const unpubCall = makeReqRes({
+    method: 'POST',
+    authHeader: 'Bearer admin_tok',
+    body: { action: 'unpublish', videoId: 'cety_smart_city' },
+  });
+  await handleAiAdAdmin(unpubCall.req, unpubCall.res, adminSdkDeps);
+  assert.equal(unpubCall.out().status, 200);
+
+  const afterUnpub = makeReqRes({ method: 'GET', authHeader: 'Bearer normal_player' });
+  await handleGetAiAdsState(afterUnpub.req, afterUnpub.res, adminSdkDeps);
+  assert.equal(afterUnpub.out().status, 200);
+  const afterVideos = afterUnpub.out().json?.videos as Array<{ id: string }>;
+  assert.equal(afterVideos.length, 5);
+  assert.equal(
+    afterVideos.some((v) => v.id === 'cety_smart_city'),
+    false,
+  );
+});
+

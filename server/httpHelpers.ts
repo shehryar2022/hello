@@ -38,18 +38,40 @@ export function isOriginAllowed(req: ApiRequest): { allowed: boolean; origin: st
     return { allowed: true, origin: rawOrigin };
   }
 
-  // Allow same-host origins and Vercel preview/production deployments
+  // Allow configured deployment origin env vars (Vercel / Firebase / custom)
+  for (const envOriginCandidate of [
+    process.env.APP_PUBLIC_ORIGIN,
+    process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : '',
+    process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : '',
+    process.env.VERCEL_BRANCH_URL ? `https://${process.env.VERCEL_BRANCH_URL}` : '',
+  ]) {
+    const clean = String(envOriginCandidate || '').trim().replace(/\/+$/, '');
+    if (clean && clean === rawOrigin) {
+      return { allowed: true, origin: rawOrigin };
+    }
+  }
+
+  // Allow same-host origins, localhost dev ports, and Vercel/Cloud Run/AI Studio preview deployments
   try {
     const parsed = new URL(rawOrigin);
-    const reqHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(':')[0];
-    if (reqHost && parsed.hostname === reqHost) {
+    const rawHostHeader = String(req.headers['x-forwarded-host'] || req.headers.host || '');
+    const firstHost = rawHostHeader.split(',')[0]?.trim().toLowerCase() || '';
+    const reqHost = firstHost.replace(/:\d+$/, '');
+    if (reqHost && parsed.hostname.toLowerCase() === reqHost) {
+      return { allowed: true, origin: rawOrigin };
+    }
+    if (
+      (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+    ) {
       return { allowed: true, origin: rawOrigin };
     }
     if (
       parsed.protocol === 'https:' &&
       (parsed.hostname.endsWith('.vercel.app') ||
         parsed.hostname.endsWith('.run.app') ||
-        parsed.hostname.endsWith('.scf.usercontent.goog'))
+        parsed.hostname.endsWith('.scf.usercontent.goog') ||
+        parsed.hostname.endsWith('.googleusercontent.com'))
     ) {
       return { allowed: true, origin: rawOrigin };
     }
