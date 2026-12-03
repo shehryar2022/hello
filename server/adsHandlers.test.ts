@@ -300,6 +300,34 @@ test('handleGetAdProgress reconciles legacy adDaily + aiAdDaily idempotently, re
   });
   assert.equal(progUnauth.out().status, 401);
   assert.equal(progUnauth.out().json?.ok, false);
+
+  // Missing Authorization header must return 401 UNAUTHENTICATED
+  const progMissingHdr = makeReqRes({ method: 'GET' });
+  await handleGetAdProgress(progMissingHdr.req, progMissingHdr.res, {
+    ...deps,
+    verifyAuth: async () => null,
+  });
+  assert.equal(progMissingHdr.out().status, 401);
+  assert.equal(progMissingHdr.out().json?.code, 'UNAUTHENTICATED');
+
+  // Firestore permission denied must map cleanly to 403 FIRESTORE_PERMISSION_DENIED
+  const permDeniedDb: DbAdapter = {
+    ...makeMockDb(store),
+    async getDoc() {
+      throw Object.assign(new Error('PERMISSION_DENIED: Missing or insufficient permissions.'), {
+        code: 'PERMISSION_DENIED',
+        httpStatus: 403,
+      });
+    },
+  };
+  const progDenied = makeReqRes({ method: 'GET', authHeader: 'Bearer tok' });
+  await handleGetAdProgress(progDenied.req, progDenied.res, {
+    ...deps,
+    createDb: () => permDeniedDb,
+  });
+  assert.equal(progDenied.out().status, 403);
+  assert.equal(progDenied.out().json?.code, 'FIRESTORE_PERMISSION_DENIED');
+  assert.equal(progDenied.out().json?.ok, false);
 });
 
 test('milestone claiming works at 5/5 daily cap, grants atomic rewards once, and supports idempotent txId replay', async () => {

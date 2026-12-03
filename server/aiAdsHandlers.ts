@@ -465,8 +465,7 @@ async function assertSafeRemoteUrl(rawUrl: string, skipDns: boolean): Promise<UR
 function resolveLocalStaticCandidate(relUrl: string, deps?: AiAdsHandlerDeps): string | null {
   const cleanRel = relUrl.split('?')[0].replace(/^\/+/, '');
   if (!cleanRel || cleanRel.includes('..')) return null;
-  const moduleRoot =
-    typeof import.meta.dirname === 'string' ? path.resolve(import.meta.dirname, '..') : null;
+  const moduleRoot = typeof __dirname === 'string' ? path.resolve(__dirname, '..') : null;
   const rawBases = [
     ...(deps?.publicDir ? [deps.publicDir] : []),
     path.resolve(process.cwd(), 'public'),

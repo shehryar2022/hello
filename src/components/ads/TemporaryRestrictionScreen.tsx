@@ -1,5 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { formatRestrictionCountdown, type AiAdRestrictionInfo } from '../../game/aiAds';
+import {
+  shouldAutoCheckRestrictionUnlock,
+  type RestrictionUnlockSchedulerState,
+} from '../../firebase/adsSync';
 import { submitAiAdAppealOnline } from '../../firebase/api';
 import {
   AlertTriangle,
@@ -14,7 +18,7 @@ interface TemporaryRestrictionScreenProps {
   restriction: AiAdRestrictionInfo;
   serverOffsetMs: number;
   email?: string | null;
-  onUnlocked: () => void;
+  onUnlocked: (options?: { force?: boolean }) => void | Promise<void>;
   onRestrictionUpdated: (next: AiAdRestrictionInfo) => void;
   onSignOut: () => void;
 }
@@ -33,6 +37,14 @@ export const TemporaryRestrictionScreen: React.FC<TemporaryRestrictionScreenProp
   const [appealFeedback, setAppealFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [unlockChecking, setUnlockChecking] = useState(false);
 
+  const onUnlockedRef = useRef(onUnlocked);
+  onUnlockedRef.current = onUnlocked;
+  const autoUnlockRef = useRef<RestrictionUnlockSchedulerState>({
+    checkedForUntilMs: null,
+    inFlight: false,
+    attempts: 0,
+  });
+
   const remainingMs = Math.max(0, restriction.restrictedUntilMs - nowMs);
   const expired = remainingMs <= 0;
 
@@ -44,17 +56,42 @@ export const TemporaryRestrictionScreen: React.FC<TemporaryRestrictionScreenProp
   }, [serverOffsetMs]);
 
   useEffect(() => {
-    if (!expired) return;
+    if (
+      !shouldAutoCheckRestrictionUnlock({
+        expired,
+        restrictedUntilMs: restriction.restrictedUntilMs,
+        state: autoUnlockRef.current,
+        maxAutoAttempts: 1,
+      })
+    ) {
+      return;
+    }
+    const targetUntilMs = restriction.restrictedUntilMs;
+    autoUnlockRef.current = {
+      checkedForUntilMs: targetUntilMs,
+      inFlight: true,
+      attempts:
+        autoUnlockRef.current.checkedForUntilMs === targetUntilMs
+          ? autoUnlockRef.current.attempts + 1
+          : 1,
+    };
     const t = window.setTimeout(() => {
-      onUnlocked();
+      void Promise.resolve(onUnlockedRef.current({ force: true })).finally(() => {
+        if (autoUnlockRef.current.checkedForUntilMs === targetUntilMs) {
+          autoUnlockRef.current = {
+            ...autoUnlockRef.current,
+            inFlight: false,
+          };
+        }
+      });
     }, 500);
     return () => window.clearTimeout(t);
-  }, [expired, onUnlocked]);
+  }, [expired, restriction.restrictedUntilMs]);
 
   const handleCheckUnlock = async () => {
     setUnlockChecking(true);
     try {
-      await onUnlocked();
+      await onUnlockedRef.current({ force: true });
     } finally {
       setUnlockChecking(false);
     }

@@ -11,7 +11,7 @@ import {
 test('changelog defines current version and truthful non-empty sections', () => {
   const latest = getLatestChangelogEntry();
   assert.equal(latest.version, CURRENT_APP_VERSION);
-  assert.equal(CURRENT_APP_VERSION, '2.8.0');
+  assert.equal(CURRENT_APP_VERSION, '2.8.1');
   assert.equal(latest.releaseDate, 'Dec 3, 2026');
   assert.ok(CHANGELOG_ENTRIES.length >= 2);
   assert.ok(latest.sections.length >= 1);
@@ -27,9 +27,20 @@ test('changelog defines current version and truthful non-empty sections', () => 
     .map((i) => `${i.title} ${i.description}`)
     .join(' ')
     .toLowerCase();
-  assert.match(latestCopy, /cety ai promotional videos/);
-  assert.match(latestCopy, /5-video|5 verified videos|5\/day/);
-  assert.match(latestCopy, /adsense/);
+  assert.match(latestCopy, /request spikes|deduplication/);
+  assert.match(latestCopy, /401\/403/);
+  assert.match(latestCopy, /firebase admin sdk/);
+
+  const v280 = CHANGELOG_ENTRIES.find((e) => e.version === '2.8.0');
+  assert.ok(v280);
+  const v280Copy = v280.sections
+    .flatMap((s) => s.items)
+    .map((i) => `${i.title} ${i.description}`)
+    .join(' ')
+    .toLowerCase();
+  assert.match(v280Copy, /cety ai promotional videos/);
+  assert.match(v280Copy, /5-video|5 verified videos|5\/day/);
+  assert.match(v280Copy, /adsense/);
 
   const v270 = CHANGELOG_ENTRIES.find((e) => e.version === '2.7.0');
   assert.ok(v270);

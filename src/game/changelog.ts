@@ -19,12 +19,46 @@ export interface ChangelogEntry {
   sections: ChangelogSection[];
 }
 
-export const CURRENT_APP_VERSION = '2.8.0';
+export const CURRENT_APP_VERSION = '2.8.1';
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
-    version: '2.8.0',
+    version: '2.8.1',
     badgeLabel: 'New',
+    title: 'Ads Serverless Stability & Request Spike Fix v2.8.1',
+    summary:
+      'Resolved /api/ads/* Vercel runtime invocation crashes, eliminated frontend request loops and duplicate fetches on the Ads page, tightened HTTP 401/403 error differentiation, and added explicit Loading, Unavailable, and Failed catalog states.',
+    releaseDate: 'Dec 3, 2026',
+    sections: [
+      {
+        category: 'fixes',
+        title: 'Serverless Cold-Start, Request Deduplication & Restriction Loop Fixes',
+        items: [
+          {
+            id: 'v281-serverless-admin-compat',
+            title: 'Fixed /api/ads/* Cold-Start Invocation Crashes & Asset Packaging',
+            description:
+              'Aligned Firebase Admin SDK to the CJS/Node-compatible v13 runtime with lazy dynamic imports, replaced ESM-only dirname lookups, and explicitly bundled firebase-applet-config.json and promotional video assets in Vercel serverless functions.',
+          },
+          {
+            id: 'v281-request-spike-elimination',
+            title: 'Eliminated Ads Request Spikes & Restriction Retry Loops',
+            description:
+              'Fixed an un-memoized restriction unlock callback that fired repeated API calls on every 1-second timer tick, added in-flight request deduplication and short cooldowns across Ads APIs, blocked auto-retries on HTTP 401/403 responses, and applied capped exponential backoff only to transient 5xx/network failures.',
+          },
+          {
+            id: 'v281-ui-states-status-codes',
+            title: 'Clear Auth/Permission Errors & Distinct Ads UI States',
+            description:
+              'Preserved strict HTTP 401/403/503 diagnostics without fabricating fake 0/5 progress or fake videos, removed premature 0 Published Showcases badges while loading or failed, and separated Loading, Unavailable, and Failed promotional video states.',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    version: '2.8.0',
+    badgeLabel: 'Archive',
     title: 'CETY AI Promotional Videos Overhaul v2.8.0',
     summary:
       'Replaced all external Google advertising integrations with a unified, self-contained CETY AI Promotional Videos system featuring a 5-video daily player cap, shared 50-slot global daily inventory, midnight Asia/Karachi resets, permanent 5/8/15 cumulative milestone rewards, and server hardening.',

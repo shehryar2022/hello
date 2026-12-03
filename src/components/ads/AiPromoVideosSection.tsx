@@ -48,7 +48,7 @@ interface AiPromoVideosSectionProps {
   overrideTodayCount?: number;
   onLoadingChange?: (loading: boolean) => void;
   onStateSync?: (state: AiAdSystemStatePayload | null) => void;
-  onRefreshAdsProgress: () => void;
+  onRefreshAdsProgress: (options?: { force?: boolean }) => void;
   onOpenLogin: () => void;
   onRestrictionTriggered: (info: AiAdRestrictionInfo) => void;
 }
@@ -170,6 +170,9 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
   const [testingVideo, setTestingVideo] = useState<AiAdVideoMeta | null>(null);
   const testVideoRef = useRef<HTMLVideoElement | null>(null);
 
+  const prevSyncNonceRef = useRef<number>(syncNonce);
+  const completingRef = useRef<boolean>(false);
+
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
@@ -185,7 +188,7 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
     };
   }, []);
 
-  const loadAiState = useCallback(async () => {
+  const loadAiState = useCallback(async (force = false) => {
     stateAbortRef.current?.abort();
     const controller = new AbortController();
     stateAbortRef.current = controller;
@@ -195,7 +198,7 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
     onLoadingChangeRef.current?.(true);
     setErrorMsg(null);
     try {
-      const res = await fetchAiAdsStateOnline({ signal: controller.signal });
+      const res = await fetchAiAdsStateOnline({ signal: controller.signal, force });
       if (!isMountedRef.current || res.aborted || controller.signal.aborted || seq !== fetchSeqRef.current) {
         return;
       }
@@ -217,7 +220,9 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
   }, []);
 
   useEffect(() => {
-    void loadAiState();
+    const force = syncNonce !== prevSyncNonceRef.current;
+    prevSyncNonceRef.current = syncNonce;
+    void loadAiState(force);
   }, [loadAiState, syncNonce, uid]);
 
   const loadAdminCatalog = useCallback(async () => {
@@ -315,7 +320,7 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
       sessionEndedRef.current = true;
       setPlayerError('Internet connection lost during playback. Slot released without penalty.');
       void endAiAdSessionOnline(activeSession.sessionId, 'failed', 'offline_during_playback').then(() => {
-        void loadAiState();
+        void loadAiState(true);
       });
     };
     window.addEventListener('offline', handleOffline);
@@ -355,7 +360,14 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
           ok: false,
           text: res.error || 'Unable to reserve a global advertisement slot right now.',
         });
-        void loadAiState();
+        if (
+          res.code === 'ACTIVE_SESSION_EXISTS' ||
+          res.code === 'GLOBAL_SLOTS_EXHAUSTED' ||
+          res.code === 'DAILY_LIMIT_REACHED' ||
+          res.code === 'VIDEO_NOT_AVAILABLE'
+        ) {
+          void loadAiState(true);
+        }
         return;
       }
 
@@ -372,7 +384,18 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
       setPlayerBusyComplete(false);
       setActiveVideo(video);
       setActiveSession(res.session);
-      void loadAiState();
+      setAiState((prev) =>
+        prev
+          ? {
+              ...prev,
+              ...(res.globalInventory ? { globalInventory: res.globalInventory } : {}),
+              playerProgress: {
+                ...prev.playerProgress,
+                activeSession: res.session || null,
+              },
+            }
+          : prev,
+      );
     } finally {
       setReserveBusyId(null);
     }
@@ -402,7 +425,7 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
           text: 'Video playback cancelled before completion. Your slot has been released and no completion was recorded.',
         });
       }
-      await loadAiState();
+      await loadAiState(true);
     }
   };
 
@@ -410,7 +433,7 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
     const sid = playerProg?.activeSession?.sessionId;
     if (!sid) return;
     await endAiAdSessionOnline(sid, 'cancelled', 'user_cleared_stale_session');
-    await loadAiState();
+    await loadAiState(true);
   };
 
   const syncProgressNow = useCallback(
@@ -425,7 +448,8 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
 
   const attemptCompleteSession = useCallback(
     async (session: AiAdActiveSessionInfo, video: AiAdVideoMeta, watchedSec: number) => {
-      if (sessionEndedRef.current || playerBusyComplete) return;
+      if (sessionEndedRef.current || completingRef.current) return;
+      completingRef.current = true;
       sessionEndedRef.current = true;
       setPlayerBusyComplete(true);
       setPlayerError(null);
@@ -449,13 +473,14 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
           ok: true,
           text: `${res.message || 'Advertisement completed successfully.'} Progress synced to today's limit and cumulative milestones.`,
         });
-        await loadAiState();
-        onRefreshAdsProgressRef.current();
+        await loadAiState(true);
+        onRefreshAdsProgressRef.current({ force: true });
       } finally {
+        completingRef.current = false;
         setPlayerBusyComplete(false);
       }
     },
-    [loadAiState, playerBusyComplete],
+    [loadAiState],
   );
 
   // Playback timeout safeguard: fail gracefully if video stays stuck loading > 18s
@@ -467,7 +492,7 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
       setPlayerError('Video failed to load within timeout. No penalty was applied.');
       if (activeSession) {
         void endAiAdSessionOnline(activeSession.sessionId, 'failed', 'load_timeout').then(() => {
-          void loadAiState();
+          void loadAiState(true);
         });
       }
     }, 18_000);
@@ -618,7 +643,7 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
         ok: true,
         text: video.published ? `Unpublished "${video.title}".` : `Published "${video.title}" live to players!`,
       });
-      await Promise.all([loadAdminCatalog(), loadAiState()]);
+      await Promise.all([loadAdminCatalog(), loadAiState(true)]);
     } finally {
       setAdminBusyKey(null);
     }
@@ -634,7 +659,7 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
         return;
       }
       setAdminFeedback({ ok: true, text: `Removed video "${videoId}".` });
-      await Promise.all([loadAdminCatalog(), loadAiState()]);
+      await Promise.all([loadAdminCatalog(), loadAiState(true)]);
     } finally {
       setAdminBusyKey(null);
     }
@@ -659,7 +684,7 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
                 type="button"
                 className="btn sm ghost ads-refresh-btn"
                 disabled={loading}
-                onClick={() => void loadAiState()}
+                onClick={() => void loadAiState(true)}
               >
                 {loading ? <LoaderSpinnerIcon size={14} /> : <RefreshCw size={14} />}
                 <span>{loading ? 'Refreshing…' : 'Sync Inventory'}</span>
@@ -729,7 +754,13 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
           </div>
           <span className="ai-ads-origin-badge">
             <Sparkles size={12} color="#059669" />
-            <span>{videos.length} Published Showcases</span>
+            <span>
+              {loading && !aiState
+                ? 'Loading Catalog…'
+                : !aiState && errorMsg
+                  ? 'Catalog Unavailable'
+                  : `${videos.length} Published Showcases`}
+            </span>
           </span>
         </div>
       )}
@@ -742,7 +773,12 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
             <b>Sync Issue</b>
             <span>{errorMsg}</span>
           </div>
-          <button type="button" className="btn sm ghost ads-retry-btn" onClick={() => void loadAiState()}>
+          <button
+            type="button"
+            className="btn sm ghost ads-retry-btn"
+            disabled={loading}
+            onClick={() => void loadAiState(true)}
+          >
             Retry
           </button>
         </div>
@@ -811,7 +847,7 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
           </div>
           <h3>Unable to Load Promotional Video Catalog</h3>
           <p>{errorMsg}</p>
-          <button type="button" className="btn sm primary" onClick={() => void loadAiState()}>
+          <button type="button" className="btn sm primary" disabled={loading} onClick={() => void loadAiState(true)}>
             <RefreshCw size={14} />
             <span>Retry Catalog Load</span>
           </button>

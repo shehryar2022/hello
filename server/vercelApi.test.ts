@@ -455,3 +455,56 @@ test('firebaseAdmin normalizes quoted/escaped PEM keys and reports clear diagnos
   }
 });
 
+test('Vercel /api and /server modules avoid import.meta, top-level firebase-admin runtime imports, and ESM-only jwks-rsa', () => {
+  const apiFiles = listFilesRecursive(path.resolve(process.cwd(), 'api')).filter((f) =>
+    f.endsWith('.ts'),
+  );
+  const serverFiles = listFilesRecursive(path.resolve(process.cwd(), 'server')).filter(
+    (f) => f.endsWith('.ts') && !f.endsWith('.test.ts'),
+  );
+
+  for (const filePath of [...apiFiles, ...serverFiles]) {
+    const content = fs.readFileSync(filePath, 'utf8');
+    const rel = path.relative(process.cwd(), filePath).replace(/\\/g, '/');
+    assert.doesNotMatch(
+      content,
+      /\bimport\.meta\b/,
+      `${rel} must not use import.meta so Vercel CJS/NodeNext serverless bundles stay portable`,
+    );
+
+    const lines = content.split('\n');
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (
+        trimmed.startsWith('import ') &&
+        !trimmed.startsWith('import type ') &&
+        /from\s+['"]firebase-admin(?:\/[^'"]+)?['"]/.test(trimmed)
+      ) {
+        assert.fail(
+          `${rel} has a top-level runtime import of firebase-admin ("${trimmed}"). Use import type + dynamic await import() instead.`,
+        );
+      }
+    }
+  }
+
+  const adminPkg = JSON.parse(
+    fs.readFileSync(path.resolve(process.cwd(), 'node_modules/firebase-admin/package.json'), 'utf8'),
+  ) as { version?: string; dependencies?: Record<string, string> };
+  const jwksPkg = JSON.parse(
+    fs.readFileSync(path.resolve(process.cwd(), 'node_modules/jwks-rsa/package.json'), 'utf8'),
+  ) as { version?: string };
+  const jwksMajor = Number(String(jwksPkg.version || '0').split('.')[0]);
+  assert.equal(
+    jwksMajor > 0 && jwksMajor < 4,
+    true,
+    `firebase-admin@${adminPkg.version} pulled jwks-rsa@${jwksPkg.version}; require jwks-rsa <4 to avoid ERR_REQUIRE_ESM in Vercel serverless`,
+  );
+
+  const vercelCfg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'vercel.json'), 'utf8')) as {
+    functions?: Record<string, { includeFiles?: string }>;
+  };
+  assert.match(vercelCfg.functions?.['api/**/*.ts']?.includeFiles || '', /firebase-applet-config\.json/);
+  assert.match(vercelCfg.functions?.['api/ads/[action].ts']?.includeFiles || '', /promo-videos/);
+});
+
+

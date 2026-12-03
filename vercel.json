@@ -1,4 +1,12 @@
 {
+  "functions": {
+    "api/**/*.ts": {
+      "includeFiles": "firebase-applet-config.json"
+    },
+    "api/ads/[action].ts": {
+      "includeFiles": "{firebase-applet-config.json,public/promo-videos/**}"
+    }
+  },
   "rewrites": [
     {
       "source": "/((?!api(?:/|$)|promo-videos/|robots\\.txt$|sw\\.js$|sw-push\\.js$|workbox-[^/]+\\.js$|manifest\\.webmanifest$|version\\.json$|assets/|pwa-.*\\.png$|icon\\.svg$).*)",

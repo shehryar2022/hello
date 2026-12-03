@@ -41,12 +41,14 @@ export function isOriginAllowed(req: ApiRequest): { allowed: boolean; origin: st
   // Allow configured deployment origin env vars (Vercel / Firebase / custom)
   for (const envOriginCandidate of [
     process.env.APP_PUBLIC_ORIGIN,
-    process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : '',
-    process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : '',
-    process.env.VERCEL_BRANCH_URL ? `https://${process.env.VERCEL_BRANCH_URL}` : '',
+    process.env.VERCEL_URL,
+    process.env.VERCEL_PROJECT_PRODUCTION_URL,
+    process.env.VERCEL_BRANCH_URL,
   ]) {
-    const clean = String(envOriginCandidate || '').trim().replace(/\/+$/, '');
-    if (clean && clean === rawOrigin) {
+    const raw = String(envOriginCandidate || '').trim().replace(/\/+$/, '');
+    if (!raw) continue;
+    const normalized = raw.startsWith('http://') || raw.startsWith('https://') ? raw : `https://${raw}`;
+    if (normalized.toLowerCase() === rawOrigin.toLowerCase()) {
       return { allowed: true, origin: rawOrigin };
     }
   }
@@ -60,18 +62,19 @@ export function isOriginAllowed(req: ApiRequest): { allowed: boolean; origin: st
     if (reqHost && parsed.hostname.toLowerCase() === reqHost) {
       return { allowed: true, origin: rawOrigin };
     }
+    const lowerHost = parsed.hostname.toLowerCase();
     if (
       (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
-      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+      (lowerHost === 'localhost' || lowerHost === '127.0.0.1' || lowerHost === '::1' || lowerHost === '[::1]')
     ) {
       return { allowed: true, origin: rawOrigin };
     }
     if (
       parsed.protocol === 'https:' &&
-      (parsed.hostname.endsWith('.vercel.app') ||
-        parsed.hostname.endsWith('.run.app') ||
-        parsed.hostname.endsWith('.scf.usercontent.goog') ||
-        parsed.hostname.endsWith('.googleusercontent.com'))
+      (lowerHost.endsWith('.vercel.app') ||
+        lowerHost.endsWith('.run.app') ||
+        lowerHost.endsWith('.scf.usercontent.goog') ||
+        lowerHost.endsWith('.googleusercontent.com'))
     ) {
       return { allowed: true, origin: rawOrigin };
     }

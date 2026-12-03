@@ -87,6 +87,7 @@ import {
   sendFriendRequestSpark,
   subscribeActivePeerProfiles,
 } from './socialSpark';
+import { sharedAdsCoordinator } from './adsSync';
 
 export { dayKeyFor };
 
@@ -1936,74 +1937,128 @@ function isAbortErr(err: unknown, signal?: AbortSignal): boolean {
   );
 }
 
+export function resetAdsSyncCache(keyPrefix?: string): void {
+  sharedAdsCoordinator.clear(keyPrefix);
+}
+
 export async function fetchAdsStatusOnline(options?: {
   signal?: AbortSignal;
+  force?: boolean;
 }): Promise<AdsStatusPayload | null> {
-  try {
-    const res = await fetch('/api/ads/status', {
-      method: 'GET',
-      cache: 'no-store',
-      signal: options?.signal,
-    });
-    const contentType = (res.headers.get('content-type') || '').toLowerCase();
-    if (!res.ok || !contentType.includes('application/json')) return null;
-    const data = (await res.json()) as AdsStatusPayload;
-    return data?.ok ? data : null;
-  } catch {
-    return null;
-  }
+  const res = await sharedAdsCoordinator.run<AdsStatusPayload>({
+    key: 'ads-status',
+    force: options?.force,
+    signal: options?.signal,
+    successTtlMs: 5_000,
+    errorCooldownMs: 15_000,
+    maxTransientRetries: 1,
+    execute: async (attemptSignal) => {
+      try {
+        const resp = await fetch('/api/ads/status', {
+          method: 'GET',
+          cache: 'no-store',
+          signal: attemptSignal,
+        });
+        const contentType = (resp.headers.get('content-type') || '').toLowerCase();
+        const isJson = contentType.includes('application/json');
+        const data = isJson ? ((await resp.json().catch(() => null)) as AdsStatusPayload | null) : null;
+        if (!resp.ok || !data?.ok) {
+          return {
+            ok: false,
+            status: resp.status,
+            code: `HTTP_${resp.status}`,
+            error: `Status unavailable (${resp.status}).`,
+          };
+        }
+        return { ok: true, status: resp.status, data };
+      } catch (err) {
+        if (isAbortErr(err, attemptSignal)) {
+          return { ok: false, aborted: true };
+        }
+        return { ok: false, code: 'NETWORK_ERROR', error: 'Network error fetching ads status.' };
+      }
+    },
+  });
+  return res.ok && res.data ? res.data : null;
 }
 
 export async function fetchAdsProgressOnline(options?: {
   signal?: AbortSignal;
+  force?: boolean;
 }): Promise<{
   ok: boolean;
   aborted?: boolean;
+  status?: number;
   code?: string;
   data?: AdsProgressPayload;
   error?: string;
 }> {
-  const headers = await getBearerAuthHeaders();
   if (options?.signal?.aborted) {
     return { ok: false, aborted: true };
   }
-  if (!headers) {
-    return { ok: false, code: 'UNAUTHENTICATED', error: 'Authentication required to fetch ads progress.' };
+  const currentUid = auth?.currentUser?.uid;
+  if (!currentUid) {
+    return { ok: false, status: 401, code: 'UNAUTHENTICATED', error: 'Authentication required to fetch ads progress.' };
   }
-  try {
-    const res = await fetch('/api/ads/progress', {
-      method: 'GET',
-      headers,
-      cache: 'no-store',
-      signal: options?.signal,
-    });
-    const contentType = (res.headers.get('content-type') || '').toLowerCase();
-    const isJson = contentType.includes('application/json');
-    const json = isJson
-      ? ((await res.json().catch(() => null)) as (AdsProgressPayload & { code?: string; error?: string }) | null)
-      : null;
-    if (!res.ok || !json?.ok) {
-      return {
-        ok: false,
-        code: json?.code || `HTTP_${res.status}`,
-        error:
-          json?.error ||
-          (res.status >= 500
-            ? `Unable to load ads progress (HTTP ${res.status}). The ads progress service is temporarily unavailable.`
-            : `Unable to load ads progress (${res.status}).`),
-      };
-    }
-    return { ok: true, data: json };
-  } catch (err) {
-    if (isAbortErr(err, options?.signal)) {
-      return { ok: false, aborted: true };
-    }
-    return {
-      ok: false,
-      code: 'NETWORK_ERROR',
-      error: 'Network error while loading ads progress. Please check your connection and try again.',
-    };
-  }
+
+  return sharedAdsCoordinator.run<AdsProgressPayload>({
+    key: `ads-progress:${currentUid}`,
+    force: options?.force,
+    signal: options?.signal,
+    successTtlMs: 2_000,
+    errorCooldownMs: 12_000,
+    maxTransientRetries: 2,
+    execute: async (attemptSignal) => {
+      const headers = await getBearerAuthHeaders();
+      if (!headers) {
+        return {
+          ok: false,
+          status: 401,
+          code: 'UNAUTHENTICATED',
+          error: 'Authentication required to fetch ads progress.',
+        };
+      }
+      try {
+        const res = await fetch('/api/ads/progress', {
+          method: 'GET',
+          headers,
+          cache: 'no-store',
+          signal: attemptSignal,
+        });
+        const contentType = (res.headers.get('content-type') || '').toLowerCase();
+        const isJson = contentType.includes('application/json');
+        const json = isJson
+          ? ((await res.json().catch(() => null)) as (AdsProgressPayload & { code?: string; error?: string }) | null)
+          : null;
+        if (!res.ok || !json?.ok) {
+          return {
+            ok: false,
+            status: res.status,
+            code: json?.code || `HTTP_${res.status}`,
+            error:
+              json?.error ||
+              (res.status === 401
+                ? 'Your authentication session expired or was rejected. Please sign in again.'
+                : res.status === 403
+                  ? 'Access to ads progress was denied (HTTP 403).'
+                  : res.status >= 500
+                    ? `Unable to load ads progress (HTTP ${res.status}). The ads progress service is temporarily unavailable.`
+                    : `Unable to load ads progress (${res.status}).`),
+          };
+        }
+        return { ok: true, status: res.status, data: json };
+      } catch (err) {
+        if (isAbortErr(err, attemptSignal)) {
+          return { ok: false, aborted: true };
+        }
+        return {
+          ok: false,
+          code: 'NETWORK_ERROR',
+          error: 'Network error while loading ads progress. Please check your connection and try again.',
+        };
+      }
+    },
+  });
 }
 
 export async function claimAdMilestoneOnline(params: {
@@ -2058,6 +2113,7 @@ export async function claimAdMilestoneOnline(params: {
         error: String(json?.error || `Ad milestone claim rejected (${res.status}).`),
       };
     }
+    sharedAdsCoordinator.clear('ads-progress:');
     return {
       ok: true,
       milestoneId: json.milestoneId as AdMilestoneId,
@@ -2087,42 +2143,62 @@ export async function claimAdMilestoneOnline(params: {
 
 export async function fetchAiAdsStateOnline(options?: {
   signal?: AbortSignal;
+  force?: boolean;
 }): Promise<{
   ok: boolean;
   aborted?: boolean;
+  status?: number;
   code?: string;
   data?: AiAdSystemStatePayload;
   error?: string;
 }> {
-  const headers = (await getBearerAuthHeaders()) || {};
   if (options?.signal?.aborted) {
     return { ok: false, aborted: true };
   }
-  try {
-    const res = await fetch('/api/ads/ai-state', {
-      method: 'GET',
-      headers,
-      cache: 'no-store',
-      signal: options?.signal,
-    });
-    const isJson = (res.headers.get('content-type') || '').toLowerCase().includes('application/json');
-    const json = isJson
-      ? ((await res.json().catch(() => null)) as (AiAdSystemStatePayload & { code?: string; error?: string }) | null)
-      : null;
-    if (!res.ok || !json?.ok) {
-      return {
-        ok: false,
-        code: json?.code || `HTTP_${res.status}`,
-        error: json?.error || `Unable to load CETY AI promotional videos (HTTP ${res.status}).`,
-      };
-    }
-    return { ok: true, data: json };
-  } catch (err) {
-    if (isAbortErr(err, options?.signal)) {
-      return { ok: false, aborted: true };
-    }
-    return { ok: false, code: 'NETWORK_ERROR', error: 'Network error while loading CETY AI promotional videos.' };
-  }
+  const currentUid = auth?.currentUser?.uid || 'anon';
+  return sharedAdsCoordinator.run<AiAdSystemStatePayload>({
+    key: `ai-state:${currentUid}`,
+    force: options?.force,
+    signal: options?.signal,
+    successTtlMs: 2_000,
+    errorCooldownMs: 12_000,
+    maxTransientRetries: 2,
+    execute: async (attemptSignal) => {
+      const headers = (await getBearerAuthHeaders()) || {};
+      try {
+        const res = await fetch('/api/ads/ai-state', {
+          method: 'GET',
+          headers,
+          cache: 'no-store',
+          signal: attemptSignal,
+        });
+        const isJson = (res.headers.get('content-type') || '').toLowerCase().includes('application/json');
+        const json = isJson
+          ? ((await res.json().catch(() => null)) as (AiAdSystemStatePayload & { code?: string; error?: string }) | null)
+          : null;
+        if (!res.ok || !json?.ok) {
+          return {
+            ok: false,
+            status: res.status,
+            code: json?.code || `HTTP_${res.status}`,
+            error:
+              json?.error ||
+              (res.status === 401
+                ? 'Your authentication session expired or was rejected. Please sign in again.'
+                : res.status === 403
+                  ? 'Access to promotional video state was denied (HTTP 403).'
+                  : `Unable to load CETY AI promotional videos (HTTP ${res.status}).`),
+          };
+        }
+        return { ok: true, status: res.status, data: json };
+      } catch (err) {
+        if (isAbortErr(err, attemptSignal)) {
+          return { ok: false, aborted: true };
+        }
+        return { ok: false, code: 'NETWORK_ERROR', error: 'Network error while loading CETY AI promotional videos.' };
+      }
+    },
+  });
 }
 
 export async function reserveAiAdSlotOnline(videoId: string): Promise<{
@@ -2153,6 +2229,7 @@ export async function reserveAiAdSlotOnline(videoId: string): Promise<{
         restriction: (json?.restriction as AiAdRestrictionInfo | undefined) || undefined,
       };
     }
+    sharedAdsCoordinator.clear('ai-state:');
     return {
       ok: true,
       session: json.session as AiAdActiveSessionInfo,
@@ -2231,6 +2308,8 @@ export async function completeAiAdSessionOnline(
         restriction: (json?.restriction as AiAdRestrictionInfo | undefined) || undefined,
       };
     }
+    sharedAdsCoordinator.clear('ai-state:');
+    sharedAdsCoordinator.clear('ads-progress:');
     return {
       ok: true,
       message: String(json.message || 'Advertisement completed successfully.'),
@@ -2256,9 +2335,11 @@ export async function endAiAdSessionOnline(
     });
     const isJson = (res.headers.get('content-type') || '').toLowerCase().includes('application/json');
     const json = isJson ? ((await res.json().catch(() => null)) as Record<string, unknown> | null) : null;
-    return res.ok && json?.ok
-      ? { ok: true }
-      : { ok: false, error: String(json?.error || `Failed to release ad slot (${res.status}).`) };
+    if (res.ok && json?.ok) {
+      sharedAdsCoordinator.clear('ai-state:');
+      return { ok: true };
+    }
+    return { ok: false, error: String(json?.error || `Failed to release ad slot (${res.status}).`) };
   } catch {
     return { ok: false, error: 'Network error while releasing advertisement slot.' };
   }
@@ -2286,6 +2367,7 @@ export async function submitAiAdAppealOnline(message: string): Promise<{
     if (!res.ok || !json?.ok) {
       return { ok: false, error: String(json?.error || `Unable to submit appeal (${res.status}).`) };
     }
+    sharedAdsCoordinator.clear('ai-state:');
     return {
       ok: true,
       unlocked: Boolean(json.unlocked),
@@ -2358,6 +2440,7 @@ export async function postAiAdAdminActionOnline(payload: {
         error: String(json?.error || `Admin action rejected (${res.status}).`),
       };
     }
+    sharedAdsCoordinator.clear('ai-state:');
     return {
       ok: true,
       video: (json.video as AiAdVideoMeta | undefined) || undefined,

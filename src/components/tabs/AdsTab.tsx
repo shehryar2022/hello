@@ -84,7 +84,7 @@ interface AdsTabProps {
   adsServerStatus?: AdsStatusPayload | null;
   adsLoading: boolean;
   adsError: string | null;
-  onRefreshProgress: () => void;
+  onRefreshProgress: (options?: { force?: boolean }) => void;
   onClaimMilestone: (
     milestoneId: AdMilestoneId,
     choice?: AdWeeklySubscriptionChoice,
@@ -175,7 +175,7 @@ export const AdsTab: React.FC<AdsTabProps> = ({
   const isBusyRefreshing = adsLoading || aiSyncing;
 
   const handleUnifiedRefresh = useCallback(() => {
-    onRefreshProgress();
+    onRefreshProgress({ force: true });
     setAiSyncNonce((n) => n + 1);
   }, [onRefreshProgress]);
 

@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type { Firestore } from 'firebase-admin/firestore';
-import { getMessaging, type Messaging, type MulticastMessage } from 'firebase-admin/messaging';
+import type { Messaging, MulticastMessage } from 'firebase-admin/messaging';
 import { parseVersionManifest, type VersionManifest } from '../src/game/versionCheck.js';
 import {
   getAdminDb,
@@ -373,8 +373,10 @@ export async function processProductionUpdateWebhook(
     };
   }
 
-  const db = deps.db ?? getAdminDb();
-  const messaging = deps.messaging ?? getMessaging(getFirebaseAdminApp());
+  const db = deps.db ?? (await getAdminDb());
+  const messaging =
+    deps.messaging ??
+    (await import('firebase-admin/messaging')).getMessaging(await getFirebaseAdminApp());
   const releaseDocRef = db.collection(RELEASE_META_COLLECTION).doc(RELEASE_META_DOC);
 
   const claimOutcome = await db.runTransaction(async (tx) => {

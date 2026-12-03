@@ -164,6 +164,7 @@ import {
   removeFriendOnline,
   removeOwnFirestoreAvatar,
   reportPlayerOnline,
+  resetAdsSyncCache,
   saveOwnFirestoreAvatar,
   searchPlayersByUsername,
   sendDirectMessageOnline,
@@ -590,6 +591,8 @@ export default function App() {
   const [legalModalDoc, setLegalModalDoc] = useState<LegalDocId | null>(null);
   const [adsProgress, setAdsProgress] = useState<AdsProgressPayload | null>(null);
   const [adsServerStatus, setAdsServerStatus] = useState<AdsStatusPayload | null>(null);
+  const adsServerStatusRef = useRef<AdsStatusPayload | null>(null);
+  adsServerStatusRef.current = adsServerStatus;
   const [adsLoading, setAdsLoading] = useState(false);
   const [adsError, setAdsError] = useState<string | null>(null);
   const [aiRestriction, setAiRestriction] = useState<AiAdRestrictionInfo | null>(null);
@@ -6909,54 +6912,65 @@ export default function App() {
     [],
   );
 
-  const refreshAdsProgress = useCallback(async () => {
-    adsProgressAbortRef.current?.abort();
-    const controller = new AbortController();
-    adsProgressAbortRef.current = controller;
-    const seq = ++adsFetchSeqRef.current;
-    const capturedUid = uidRef.current;
+  const refreshAdsProgress = useCallback(
+    async (options?: { force?: boolean }) => {
+      adsProgressAbortRef.current?.abort();
+      const controller = new AbortController();
+      adsProgressAbortRef.current = controller;
+      const seq = ++adsFetchSeqRef.current;
+      const capturedUid = uidRef.current;
 
-    setAdsLoading(true);
-    setAdsError(null);
-    try {
-      if (capturedUid) {
-        const res = await fetchAdsProgressOnline({ signal: controller.signal });
-        if (res.aborted || controller.signal.aborted || seq !== adsFetchSeqRef.current) {
-          return;
-        }
-        if (res.ok && res.data) {
-          setAdsProgress(res.data);
-          if (res.data.status) {
-            setAdsServerStatus(res.data.status);
+      setAdsLoading(true);
+      setAdsError(null);
+      try {
+        if (capturedUid) {
+          const res = await fetchAdsProgressOnline({
+            signal: controller.signal,
+            force: options?.force,
+          });
+          if (res.aborted || controller.signal.aborted || seq !== adsFetchSeqRef.current) {
+            return;
           }
-          if (res.data.serverNowMs > 0) {
-            updateServerOffset(res.data.serverNowMs);
+          if (res.ok && res.data) {
+            setAdsProgress(res.data);
+            if (res.data.status) {
+              setAdsServerStatus(res.data.status);
+            }
+            if (res.data.serverNowMs > 0) {
+              updateServerOffset(res.data.serverNowMs);
+            }
+            return;
           }
-          return;
+          if (res.error) {
+            setAdsError(res.error);
+          }
+        } else {
+          setAdsProgress(null);
         }
-        if (res.error) {
-          setAdsError(res.error);
-        }
-      } else {
-        setAdsProgress(null);
-      }
 
-      const statusOnly = await fetchAdsStatusOnline({ signal: controller.signal });
-      if (controller.signal.aborted || seq !== adsFetchSeqRef.current) {
-        return;
-      }
-      if (statusOnly) {
-        setAdsServerStatus(statusOnly);
-        if (statusOnly.serverNowMs > 0) {
-          updateServerOffset(statusOnly.serverNowMs);
+        if (!adsServerStatusRef.current || options?.force) {
+          const statusOnly = await fetchAdsStatusOnline({
+            signal: controller.signal,
+            force: options?.force,
+          });
+          if (controller.signal.aborted || seq !== adsFetchSeqRef.current) {
+            return;
+          }
+          if (statusOnly) {
+            setAdsServerStatus(statusOnly);
+            if (statusOnly.serverNowMs > 0) {
+              updateServerOffset(statusOnly.serverNowMs);
+            }
+          }
+        }
+      } finally {
+        if (seq === adsFetchSeqRef.current) {
+          setAdsLoading(false);
         }
       }
-    } finally {
-      if (seq === adsFetchSeqRef.current) {
-        setAdsLoading(false);
-      }
-    }
-  }, [updateServerOffset]);
+    },
+    [updateServerOffset],
+  );
 
   const handleAiRestrictionTriggered = useCallback((info: AiAdRestrictionInfo) => {
     if (info.restricted) setAiRestriction(info);
@@ -7024,28 +7038,31 @@ export default function App() {
               : 'Milestone claimed';
       const successMsg = `Ad milestone unlocked: ${rewardLabel}!`;
       addToast(successMsg);
-      void refreshAdsProgress();
+      void refreshAdsProgress({ force: true });
       return { ok: true, message: successMsg };
     },
     [addToast, refreshAdsProgress, saveLocal],
   );
 
-  const handleCheckRestrictionUnlock = useCallback(async () => {
-    const res = await fetchAiAdsStateOnline();
-    if (res.ok && res.data) {
-      if (res.data.serverNowMs > 0) {
-        updateServerOffset(res.data.serverNowMs);
-      }
-      if (res.data.restriction?.restricted) {
-        setAiRestriction(res.data.restriction);
+  const handleCheckRestrictionUnlock = useCallback(
+    async (options?: { force?: boolean }) => {
+      const res = await fetchAiAdsStateOnline({ force: options?.force });
+      if (res.ok && res.data) {
+        if (res.data.serverNowMs > 0) {
+          updateServerOffset(res.data.serverNowMs);
+        }
+        if (res.data.restriction?.restricted) {
+          setAiRestriction(res.data.restriction);
+          return;
+        }
+        setAiRestriction(null);
         return;
       }
-      setAiRestriction(null);
-      return;
-    }
-    const curNow = Date.now() + serverOffsetMsRef.current;
-    setAiRestriction((prev) => (prev && prev.restrictedUntilMs > curNow ? prev : null));
-  }, [updateServerOffset]);
+      const curNow = Date.now() + serverOffsetMsRef.current;
+      setAiRestriction((prev) => (prev && prev.restrictedUntilMs > curNow ? prev : null));
+    },
+    [updateServerOffset],
+  );
 
   const avatarSaveInFlightRef = useRef(false);
   const handleSaveAvatar = useCallback(
@@ -7923,6 +7940,7 @@ export default function App() {
   }, [uid, cloudReady, needsOnboarding, kicked, dayKey, listenerEpoch, handleSnapshotError, registerRealtimeUnsub]);
 
   useEffect(() => {
+    resetAdsSyncCache();
     setAdsProgress((prev) => (prev && prev.uid === (uid || '') ? prev : null));
     setAdsError(null);
   }, [uid]);
@@ -8066,8 +8084,8 @@ export default function App() {
           restriction={aiRestriction}
           serverOffsetMs={serverOffsetMs}
           email={user?.email}
-          onUnlocked={() => void handleCheckRestrictionUnlock()}
-          onRestrictionUpdated={(next) => setAiRestriction(next)}
+          onUnlocked={handleCheckRestrictionUnlock}
+          onRestrictionUpdated={setAiRestriction}
           onSignOut={() => void handleSignOut()}
         />
       ) : (

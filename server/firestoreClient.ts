@@ -1,4 +1,4 @@
-import { FieldValue, type Firestore } from 'firebase-admin/firestore';
+import type { FieldValue, Firestore } from 'firebase-admin/firestore';
 import {
   getAdminDb,
   isServiceAccountConfigured,
@@ -63,23 +63,37 @@ export function isFirestorePermissionDenied(err: unknown): boolean {
 
 // ==================== ADMIN SDK ADAPTER (WHEN SERVICE ACCOUNT PRESENT) ====================
 
+let cachedFieldValue: typeof FieldValue | null = null;
+
+async function getFieldValue(): Promise<typeof FieldValue> {
+  if (cachedFieldValue) return cachedFieldValue;
+  const mod = await import('firebase-admin/firestore');
+  cachedFieldValue = mod.FieldValue;
+  return cachedFieldValue;
+}
+
 function withAdminServerTimestamps(
   data: Record<string, unknown>,
-  serverTimestampFields?: string[],
+  serverTimestampFields: string[] | undefined,
+  fieldValue: typeof FieldValue | null,
 ): Record<string, unknown> {
-  if (!serverTimestampFields || serverTimestampFields.length === 0) {
+  if (!serverTimestampFields || serverTimestampFields.length === 0 || !fieldValue) {
     return data;
   }
   const copy = { ...data };
   for (const field of serverTimestampFields) {
-    copy[field] = FieldValue.serverTimestamp();
+    copy[field] = fieldValue.serverTimestamp();
   }
   return copy;
 }
 
-export function createAdminDbAdapter(db: Firestore): DbAdapter {
+export function createAdminDbAdapter(dbOrGetter: Firestore | (() => Promise<Firestore>)): DbAdapter {
+  const resolveDb = async (): Promise<Firestore> =>
+    typeof dbOrGetter === 'function' ? dbOrGetter() : dbOrGetter;
+
   return {
     async getDoc(docPath) {
+      const db = await resolveDb();
       const snap = await db.doc(docPath).get();
       return {
         exists: snap.exists,
@@ -87,17 +101,23 @@ export function createAdminDbAdapter(db: Firestore): DbAdapter {
       };
     },
     async setDoc(docPath, data, opts) {
-      const payload = withAdminServerTimestamps(data, opts?.serverTimestampFields);
+      const db = await resolveDb();
+      const fv = opts?.serverTimestampFields?.length ? await getFieldValue() : null;
+      const payload = withAdminServerTimestamps(data, opts?.serverTimestampFields, fv);
       await db.doc(docPath).set(payload, opts?.merge ? { merge: true } : {});
     },
     async updateDoc(docPath, fields, opts) {
-      const payload = withAdminServerTimestamps(fields, opts?.serverTimestampFields);
+      const db = await resolveDb();
+      const fv = opts?.serverTimestampFields?.length ? await getFieldValue() : null;
+      const payload = withAdminServerTimestamps(fields, opts?.serverTimestampFields, fv);
       await db.doc(docPath).update(payload);
     },
     async deleteDoc(docPath) {
+      const db = await resolveDb();
       await db.doc(docPath).delete();
     },
     async queryCollection(colPath, opts) {
+      const db = await resolveDb();
       const snap = await db
         .collection(colPath)
         .orderBy(opts.orderByField, opts.direction === 'DESC' ? 'desc' : 'asc')
@@ -109,6 +129,7 @@ export function createAdminDbAdapter(db: Firestore): DbAdapter {
       }));
     },
     async queryPublishedAiVideos(limit = 50) {
+      const db = await resolveDb();
       const safeLimit = Math.max(1, Math.min(50, Math.floor(limit)));
       const snap = await db
         .collection('aiAdVideos')
@@ -122,6 +143,7 @@ export function createAdminDbAdapter(db: Firestore): DbAdapter {
       }));
     },
     async queryArrayContains(colPath, field, value, limit = 100) {
+      const db = await resolveDb();
       const snap = await db
         .collection(colPath)
         .where(field, 'array-contains', value)
@@ -133,6 +155,7 @@ export function createAdminDbAdapter(db: Firestore): DbAdapter {
       }));
     },
     async deleteCollectionDocs(colPath) {
+      const db = await resolveDb();
       const colRef = db.collection(colPath);
       while (true) {
         const snap = await colRef.limit(100).get();
@@ -145,6 +168,7 @@ export function createAdminDbAdapter(db: Firestore): DbAdapter {
       }
     },
     async runTransaction<T>(fn: (tx: DbTx) => Promise<T>): Promise<T> {
+      const [db, fv] = await Promise.all([resolveDb(), getFieldValue()]);
       return db.runTransaction(async (adminTx) => {
         const wrapped: DbTx = {
           async get(docPath) {
@@ -155,11 +179,11 @@ export function createAdminDbAdapter(db: Firestore): DbAdapter {
             };
           },
           set(docPath, data, opts) {
-            const payload = withAdminServerTimestamps(data, opts?.serverTimestampFields);
+            const payload = withAdminServerTimestamps(data, opts?.serverTimestampFields, fv);
             adminTx.set(db.doc(docPath), payload, opts?.merge ? { merge: true } : {});
           },
           update(docPath, fields, opts) {
-            const payload = withAdminServerTimestamps(fields, opts?.serverTimestampFields);
+            const payload = withAdminServerTimestamps(fields, opts?.serverTimestampFields, fv);
             adminTx.update(db.doc(docPath), payload);
           },
           delete(docPath) {
@@ -682,7 +706,7 @@ export function createRestDbAdapter(projectId: string, idToken: string): DbAdapt
 
 export function getServerFirestoreAdapter(idToken: string): DbAdapter {
   if (isServiceAccountConfigured()) {
-    return createAdminDbAdapter(getAdminDb());
+    return createAdminDbAdapter(getAdminDb);
   }
   const { projectId } = loadFirebasePublicConfig();
   return createRestDbAdapter(projectId, idToken);

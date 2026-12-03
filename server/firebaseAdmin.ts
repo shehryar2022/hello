@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { cert, getApp, getApps, initializeApp, type App } from 'firebase-admin/app';
-import { getAuth, type Auth } from 'firebase-admin/auth';
-import { getFirestore, type Firestore } from 'firebase-admin/firestore';
+import type { App } from 'firebase-admin/app';
+import type { Auth } from 'firebase-admin/auth';
+import type { Firestore } from 'firebase-admin/firestore';
 
 export interface FirebasePublicConfig {
   projectId: string;
@@ -10,11 +10,10 @@ export interface FirebasePublicConfig {
 }
 
 function readAppletConfigFile(): { projectId?: string; apiKey?: string } | null {
+  const dirnameFallback = typeof __dirname === 'string' ? path.resolve(__dirname, '..') : '';
   const candidates = [
     path.resolve(process.cwd(), 'firebase-applet-config.json'),
-    ...(typeof import.meta.dirname === 'string'
-      ? [path.resolve(import.meta.dirname, '..', 'firebase-applet-config.json')]
-      : []),
+    ...(dirnameFallback ? [path.resolve(dirnameFallback, 'firebase-applet-config.json')] : []),
   ];
   const seen = new Set<string>();
   for (const cfgPath of candidates) {
@@ -161,8 +160,9 @@ function hasAdcCredentialsEnv(): boolean {
   }
 }
 
-export function getFirebaseAdminApp(): App {
+export async function getFirebaseAdminApp(): Promise<App> {
   if (cachedApp) return cachedApp;
+  const { cert, getApp, getApps, initializeApp } = await import('firebase-admin/app');
   const parsed = parseServiceAccountFromEnvDetailed();
   if (getApps().length > 0) {
     cachedApp = getApp();
@@ -210,20 +210,35 @@ export function getFirebaseAdminApp(): App {
   return cachedApp;
 }
 
-export function getAdminAuth(): Auth {
-  return getAuth(getFirebaseAdminApp());
+export async function getAdminAuth(): Promise<Auth> {
+  const [{ getAuth }, app] = await Promise.all([
+    import('firebase-admin/auth'),
+    getFirebaseAdminApp(),
+  ]);
+  return getAuth(app);
 }
 
-export function getAdminDb(): Firestore {
-  return getFirestore(getFirebaseAdminApp());
+export async function getAdminDb(): Promise<Firestore> {
+  const [{ getFirestore }, app] = await Promise.all([
+    import('firebase-admin/firestore'),
+    getFirebaseAdminApp(),
+  ]);
+  return getFirestore(app);
 }
 
 export function isServiceAccountConfigured(): boolean {
   try {
-    getFirebaseAdminApp();
     if (hasExplicitCertCredential) return true;
-    // Allow dynamic re-evaluation if env vars were injected after initial boot in tests/dev
-    return Boolean(parseServiceAccountFromEnvDetailed().account) || hasAdcCredentialsEnv();
+    const parsed = parseServiceAccountFromEnvDetailed();
+    lastAdminConfigIssue = parsed.issue;
+    if (parsed.account || hasAdcCredentialsEnv()) {
+      return true;
+    }
+    if (cachedApp) {
+      const credName = cachedApp.options?.credential?.constructor?.name || '';
+      return Boolean(cachedApp.options?.credential) && credName !== 'ApplicationDefaultCredential';
+    }
+    return false;
   } catch {
     return false;
   }
@@ -287,7 +302,8 @@ export async function verifyBearerAuth(authHeader: string | undefined): Promise<
   }
 
   try {
-    const decoded = await getAdminAuth().verifyIdToken(token);
+    const adminAuth = await getAdminAuth();
+    const decoded = await adminAuth.verifyIdToken(token);
     return decoded.uid
       ? {
           uid: decoded.uid,

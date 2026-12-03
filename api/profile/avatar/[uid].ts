@@ -1,5 +1,11 @@
 import { handleGetAvatar } from '../../../server/avatarRoutes.js';
-import { getQueryParam, type ApiRequest, type ApiResponse } from '../../../server/httpHelpers.js';
+import {
+  applyCorsHeaders,
+  getQueryParam,
+  sendJson,
+  type ApiRequest,
+  type ApiResponse,
+} from '../../../server/httpHelpers.js';
 
 function extractUidFromRequest(req: ApiRequest): string {
   const fromQuery = getQueryParam(req, 'uid').trim();
@@ -18,5 +24,17 @@ function extractUidFromRequest(req: ApiRequest): string {
 
 export default async function handler(req: ApiRequest, res: ApiResponse): Promise<void> {
   const uid = extractUidFromRequest(req);
-  await handleGetAvatar(uid, req, res);
+  try {
+    await handleGetAvatar(uid, req, res);
+  } catch (err) {
+    console.error('[api/profile/avatar/uid] Unhandled exception:', err);
+    if (!res.headersSent && !res.writableEnded) {
+      applyCorsHeaders(req, res);
+      sendJson(res, 500, {
+        ok: false,
+        code: 'AVATAR_UNHANDLED_ERROR',
+        error: 'Avatar service encountered an unexpected server error.',
+      });
+    }
+  }
 }

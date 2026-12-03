@@ -114,8 +114,7 @@ function resolvePromoAssetPath(relUrl: string, publicDir?: string): { path: stri
   const cleanRel = relUrl.split('?')[0].replace(/^\/+/, '');
   if (!cleanRel || cleanRel.includes('..')) return null;
 
-  const moduleRoot =
-    typeof import.meta.dirname === 'string' ? path.resolve(import.meta.dirname, '..') : null;
+  const moduleRoot = typeof __dirname === 'string' ? path.resolve(__dirname, '..') : null;
   const rawBases = publicDir
     ? [publicDir]
     : [
