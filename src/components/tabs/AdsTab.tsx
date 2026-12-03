@@ -6,11 +6,15 @@ import {
   type AdMilestoneId,
   type AdWeeklySubscriptionChoice,
 } from '../../game/ads';
+import {
+  GLOBAL_AI_AD_DAILY_LIMIT,
+  type AiAdRestrictionInfo,
+  type AiAdSystemStatePayload,
+} from '../../game/aiAds';
 import { QUEUE_SUBSCRIPTIONS, SUBSCRIPTIONS } from '../../game/constants';
 import { getActiveQueueSubscription, getActiveSubscription } from '../../game/rules';
 import type { GameState } from '../../game/types';
 import type { AdsProgressPayload } from '../../firebase/api';
-import type { AiAdRestrictionInfo } from '../../game/aiAds';
 import type { LegalDocId } from '../legal/LegalPages';
 import { AiPromoVideosSection } from '../ads/AiPromoVideosSection';
 import {
@@ -20,17 +24,12 @@ import {
   Clock,
   Crown,
   GemDiamondIcon,
-  Info,
   LoaderSpinnerIcon,
   Lock,
-  Play,
   RefreshCw,
-  ShieldAlert,
   ShieldCheck,
   Sparkles,
 } from '../GameIcons';
-import { runGptRewardedSlot, type RewardedAdOutcome } from '../../ads/gptRewardedClient';
-import { getClientAdsReadiness } from '../../ads/adsConfig';
 
 interface AdsTabProps {
   state: GameState;
@@ -65,10 +64,10 @@ export const AdsTab: React.FC<AdsTabProps> = ({
   onRestrictionTriggered,
 }) => {
   const [nowTickMs, setNowTickMs] = useState<number>(() => Date.now() + serverOffsetMs);
-  const [optInOpen, setOptInOpen] = useState(false);
-  const [optInResolver, setOptInResolver] = useState<((ok: boolean) => void) | null>(null);
-  const [adPlaybackBusy, setAdPlaybackBusy] = useState(false);
-  const [adOutcomeNote, setAdOutcomeNote] = useState<string | null>(null);
+  const [aiStateSnapshot, setAiStateSnapshot] = useState<AiAdSystemStatePayload | null>(null);
+  const [aiSyncNonce, setAiSyncNonce] = useState(0);
+  const [aiSyncing, setAiSyncing] = useState(false);
+
   const [weeklyModalOpen, setWeeklyModalOpen] = useState(false);
   const [selectedChoice, setSelectedChoice] = useState<AdWeeklySubscriptionChoice>('monthly');
   const [weeklyConfirmStep, setWeeklyConfirmStep] = useState(false);
@@ -82,83 +81,55 @@ export const AdsTab: React.FC<AdsTabProps> = ({
     return () => window.clearInterval(id);
   }, [serverOffsetMs]);
 
-  const clientAds = useMemo(() => getClientAdsReadiness(), []);
   const serverStatus = adsProgress?.status;
-  const cumulativeVerifiedAds = adsProgress?.cumulativeVerifiedAds ?? 0;
-  const todayVerifiedAds = adsProgress?.todayVerifiedAds ?? 0;
-  const dailyLimit = adsProgress?.dailyLimit ?? DAILY_AD_LIMIT;
-  const remainingToday = adsProgress?.remainingToday ?? Math.max(0, dailyLimit - todayVerifiedAds);
-  const nextResetAtMs = adsProgress?.nextResetAtMs ?? 0;
+  const dailyLimit =
+    aiStateSnapshot?.playerProgress?.dailyLimit ??
+    adsProgress?.dailyLimit ??
+    DAILY_AD_LIMIT;
+
+  const todayViewedVideos = Math.min(
+    dailyLimit,
+    Math.max(
+      adsProgress?.todayVerifiedAds ?? 0,
+      aiStateSnapshot?.playerProgress?.todayCompletedAds ?? 0,
+    ),
+  );
+  const remainingToday = Math.max(0, dailyLimit - todayViewedVideos);
+  const cumulativeCompleted = Math.max(
+    adsProgress?.cumulativeVerifiedAds ?? 0,
+    aiStateSnapshot?.playerProgress?.cumulativeCompletedAds ?? 0,
+    todayViewedVideos,
+  );
+
+  const globalInv = aiStateSnapshot?.globalInventory;
+  const globalLimit = globalInv?.totalSlots ?? serverStatus?.globalDailyLimit ?? GLOBAL_AI_AD_DAILY_LIMIT;
+  const globalCompleted = globalInv?.completedCount ?? 0;
+  const globalReserved = globalInv?.activeReservedCount ?? 0;
+  const globalRemaining = globalInv?.remainingSlots ?? globalLimit;
+  const globalExhausted = Boolean(globalInv?.exhausted);
+
+  const nextResetAtMs = Math.max(
+    adsProgress?.nextResetAtMs ?? 0,
+    aiStateSnapshot?.nextResetAtMs ?? 0,
+  );
+  const karachiDayKey = aiStateSnapshot?.karachiDayKey || adsProgress?.karachiDayKey || '--';
   const msUntilReset = nextResetAtMs > 0 ? Math.max(0, nextResetAtMs - nowTickMs) : 0;
   const countdownText = nextResetAtMs > 0 ? formatAdCountdown(msUntilReset) : '--h --m --s';
 
-  const verificationOperational = Boolean(serverStatus?.rewardVerificationOperational);
-  const gamConfigured = Boolean(serverStatus?.gamConfigured || clientAds.gamAdUnitPath);
-  const adsenseConfigured = Boolean(serverStatus?.adsenseConfigured || clientAds.adsenseClient);
-  const adminConfigured = Boolean(serverStatus?.adminConfigured);
+  const adminConfigured = Boolean(
+    aiStateSnapshot?.adminConfigured ?? serverStatus?.adminConfigured,
+  );
 
   const ultimatePlanDef = useMemo(() => SUBSCRIPTIONS.find((x) => x.id === 'monthly'), []);
   const weeklyQueueDef = useMemo(() => QUEUE_SUBSCRIPTIONS.find((x) => x.id === 'q_7d'), []);
   const activeSub = getActiveSubscription(state, nowTickMs);
   const activeQueue = getActiveQueueSubscription(state, nowTickMs);
 
-  const canAttemptWatch =
-    Boolean(uid) &&
-    isOnline &&
-    verificationOperational &&
-    gamConfigured &&
-    adminConfigured &&
-    remainingToday > 0 &&
-    !adPlaybackBusy;
+  const isBusyRefreshing = adsLoading || aiSyncing;
 
-  const watchDisabledReason = !uid
-    ? 'Sign in with a cloud account to track verified rewarded ads.'
-    : !isOnline
-      ? 'You are offline. Rewarded ads require an active internet connection.'
-      : !verificationOperational
-        ? 'Reward verification is currently unavailable on web (GPT Web lacks cryptographic server-side verification signatures). Rewards cannot be credited from browser callbacks.'
-        : !adminConfigured
-          ? 'Server Firebase Admin configuration is pending.'
-          : !gamConfigured
-            ? 'Google Ad Manager rewarded ad unit path is not configured yet.'
-            : remainingToday <= 0
-              ? `Daily limit reached (${dailyLimit}/${dailyLimit}). Resets at 00:00 Asia/Karachi.`
-              : null;
-
-  const handleWatchRewardedAd = async () => {
-    if (!canAttemptWatch) return;
-    setAdOutcomeNote(null);
-    setAdPlaybackBusy(true);
-    try {
-      const outcome: RewardedAdOutcome = await runGptRewardedSlot({
-        adUnitPath: clientAds.gamAdUnitPath,
-        confirmOptIn: () =>
-          new Promise<boolean>((resolve) => {
-            setOptInResolver(() => resolve);
-            setOptInOpen(true);
-          }),
-      });
-      if (outcome.status === 'declined_opt_in') {
-        setAdOutcomeNote('You declined watching the rewarded ad. No reward was issued.');
-      } else if (outcome.status === 'no_fill') {
-        setAdOutcomeNote('No rewarded ad inventory is currently available (no fill). Please try again later.');
-      } else if (outcome.status === 'unsupported_browser') {
-        setAdOutcomeNote('Your browser or environment does not support GPT Web rewarded ad slots.');
-      } else if (outcome.status === 'closed_early') {
-        setAdOutcomeNote('Ad closed before completion. No verified ad view was recorded.');
-      } else if (outcome.status === 'not_configured') {
-        setAdOutcomeNote('Google Ad Manager ad unit path is not configured yet.');
-      } else if (outcome.status === 'load_error') {
-        setAdOutcomeNote(outcome.message);
-      } else if (outcome.status === 'granted_client_only') {
-        setAdOutcomeNote(
-          'Browser slot finished, awaiting verified server-side confirmation before counting toward milestones.',
-        );
-        onRefreshProgress();
-      }
-    } finally {
-      setAdPlaybackBusy(false);
-    }
+  const handleUnifiedRefresh = () => {
+    onRefreshProgress();
+    setAiSyncNonce((n) => n + 1);
   };
 
   const handleDirectMilestoneClaim = async (milestoneId: AdMilestoneId) => {
@@ -194,72 +165,106 @@ export const AdsTab: React.FC<AdsTabProps> = ({
 
   return (
     <div className="ads-dash" data-testid="ads-dashboard">
-      {/* Hero Status Banner */}
+      {/* Unified Header Card */}
       <section className="ads-hero-card">
         <div className="ads-hero-top-row">
           <div className="ads-hero-kicker">
-            <Sparkles size={14} color="#2563eb" />
-            <span>Voluntary Rewarded Ads &middot; Separate From Rewards Centre</span>
+            <Sparkles size={14} color="#059669" />
+            <span>Original CETY Promotional Videos &middot; Separate From Rewards Centre</span>
           </div>
           <button
             type="button"
             className="btn sm ghost ads-refresh-btn"
-            disabled={adsLoading}
-            onClick={onRefreshProgress}
-            aria-label="Refresh ads progress"
+            disabled={isBusyRefreshing}
+            onClick={handleUnifiedRefresh}
+            aria-label="Sync CETY AI promotional videos and milestone progress"
           >
-            {adsLoading ? <LoaderSpinnerIcon size={14} /> : <RefreshCw size={14} />}
-            <span>{adsLoading ? 'Syncing…' : 'Refresh'}</span>
+            {isBusyRefreshing ? <LoaderSpinnerIcon size={14} /> : <RefreshCw size={14} />}
+            <span>{isBusyRefreshing ? 'Syncing…' : 'Refresh'}</span>
           </button>
         </div>
 
         <div className="ads-hero-main">
           <div className="ads-hero-copy">
-            <h2>Verified Ad Milestones</h2>
+            <h1 className="ads-hero-title">CETY AI Promotional Videos</h1>
             <p>
-              Watch voluntary advertisements when verified inventory is available to unlock Buddy Coins and
-              Diamonds. At 15 cumulative verified views, choose one 7-day subscription.
+              Watch original Country Economy Tycoon showcases and unlock rewards. Earn +5 Buddy Coins at 5
+              videos, +50 Diamonds at 8 videos, and choose one free 7-day subscription at 15 cumulative videos.
             </p>
           </div>
 
-          <div className="ads-hero-actions">
-            {uid ? (
-              <button
-                type="button"
-                className="btn primary ads-watch-cta"
-                disabled={!canAttemptWatch}
-                title={watchDisabledReason || 'Watch Rewarded Ad'}
-                onClick={() => void handleWatchRewardedAd()}
-                data-testid="ads-watch-btn"
-              >
-                {adPlaybackBusy ? <LoaderSpinnerIcon size={15} /> : <Play size={15} />}
-                <span>
-                  {adPlaybackBusy
-                    ? 'Loading Ad…'
-                    : remainingToday <= 0
-                      ? `Daily Limit Reached (${todayVerifiedAds}/${dailyLimit})`
-                      : verificationOperational
-                        ? 'Watch Rewarded Ad'
-                        : 'Ad Verification Unavailable'}
-                </span>
-              </button>
-            ) : (
+          {!uid && (
+            <div className="ads-hero-actions">
               <button type="button" className="btn primary ads-watch-cta" onClick={onOpenLogin}>
                 <Lock size={15} />
-                <span>Sign In to Track Ads</span>
+                <span>Sign In to Track Rewards</span>
               </button>
-            )}
-          </div>
+            </div>
+          )}
         </div>
       </section>
 
-      {/* Error & Loading Feedback Banners */}
-      {adsLoading && !adsProgress && (
-        <div className="ads-inline-notice is-loading" role="status" aria-live="polite">
-          <LoaderSpinnerIcon size={16} />
+      {/* Unified KPI Grid */}
+      <section className="ads-stats-grid" aria-label="CETY AI Promotional Video Progress & Limits">
+        <div className="ads-stat-card">
+          <small>Today&apos;s Viewed</small>
+          <b className="ads-stat-val-num" data-testid="ads-today-progress">
+            {todayViewedVideos} / {dailyLimit}
+          </b>
+          <span>Max {dailyLimit} videos per PKT day</span>
+        </div>
+
+        <div className="ads-stat-card">
+          <small>Remaining Today</small>
+          <b className="ads-stat-val-num" data-testid="ads-remaining-today">
+            {remainingToday}
+          </b>
+          <span>
+            {remainingToday <= 0 ? 'Daily cap reached' : `${remainingToday} available for credit`}
+          </span>
+        </div>
+
+        <div className="ads-stat-card">
+          <small>Global Daily Pool</small>
+          <b className="ads-stat-val-num" data-testid="ai-ads-global-inventory">
+            {globalCompleted + globalReserved} / {globalLimit}
+          </b>
+          <span>
+            {globalExhausted
+              ? 'Full until midnight PKT'
+              : `${globalRemaining} global ${globalRemaining === 1 ? 'slot' : 'slots'} left`}
+          </span>
+        </div>
+
+        <div className="ads-stat-card">
+          <small>Cumulative Videos</small>
+          <b className="ads-stat-val-num" data-testid="ads-cumulative-progress">
+            {cumulativeCompleted}
+          </b>
+          <span>Carries permanently across days</span>
+        </div>
+
+        <div className="ads-stat-card ads-stat-card-wide">
+          <small>Next Reset (Asia/Karachi)</small>
+          <b className="ads-countdown-val" data-testid="ads-reset-countdown">
+            <Clock size={15} />
+            <span>{countdownText}</span>
+          </b>
+          <span>00:00 PKT ({karachiDayKey})</span>
+        </div>
+      </section>
+
+      {/* Daily Limit / Global Exhausted / Error Feedback Banners */}
+      {uid && remainingToday <= 0 && (
+        <div className="ads-inline-notice is-limit" role="status" data-testid="ads-daily-limit-banner">
+          <Clock size={17} />
           <div className="ads-notice-copy">
-            <b>Loading Ads Progress</b>
-            <span>Checking server time, verification status, and daily milestone progress…</span>
+            <b>Daily Viewing Limit Reached ({todayViewedVideos}/{dailyLimit})</b>
+            <span>
+              You have completed today&apos;s {dailyLimit}-video reward limit. New reward views unlock in{' '}
+              <b>{countdownText}</b> (00:00 Asia/Karachi). Unlocked milestones below remain claimable anytime,
+              and preview playback stays available.
+            </span>
           </div>
         </div>
       )}
@@ -268,14 +273,14 @@ export const AdsTab: React.FC<AdsTabProps> = ({
         <div className="ads-inline-notice is-error" role="alert">
           <AlertTriangle size={17} />
           <div className="ads-notice-copy">
-            <b>Ads Progress Sync Issue</b>
+            <b>Progress Sync Issue</b>
             <span>{adsError}</span>
           </div>
-          {!adsLoading && (
+          {!isBusyRefreshing && (
             <button
               type="button"
               className="btn sm ghost ads-retry-btn"
-              onClick={onRefreshProgress}
+              onClick={handleUnifiedRefresh}
             >
               Retry
             </button>
@@ -283,87 +288,8 @@ export const AdsTab: React.FC<AdsTabProps> = ({
         </div>
       )}
 
-      {/* Honest Verification & Setup Status Banner */}
-      <section
-        className={`ads-status-banner ${verificationOperational ? 'is-ready' : 'is-blocked'}`}
-        role="status"
-      >
-        <div className="ads-status-head">
-          <div className="ads-status-ic">
-            {verificationOperational ? (
-              <ShieldCheck size={20} color="#059669" />
-            ) : (
-              <ShieldAlert size={20} color="#d97706" />
-            )}
-          </div>
-          <div className="ads-status-title-wrap">
-            <b>
-              {verificationOperational
-                ? 'Server-Side Ad Verification Active'
-                : 'Ad Verification & Serving Safeguard Active (Fail-Closed)'}
-            </b>
-            <p>
-              {serverStatus?.verificationUnavailableReason ||
-                'Rewarded ad completion requires cryptographic server-side verification. Browser-side callbacks alone cannot credit ad counts or issue milestone rewards.'}
-            </p>
-          </div>
-        </div>
-
-        <div className="ads-status-grid" role="list" aria-label="Advertising integration status">
-          <div className="ads-status-item" role="listitem">
-            <span className="ads-status-label">AdSense ID</span>
-            <span className={adsenseConfigured ? 'ads-chip ok' : 'ads-chip wait'}>
-              {adsenseConfigured ? 'Configured' : 'Pending'}
-            </span>
-          </div>
-          <div className="ads-status-item" role="listitem">
-            <span className="ads-status-label">GAM Rewarded Slot</span>
-            <span className={gamConfigured ? 'ads-chip ok' : 'ads-chip wait'}>
-              {gamConfigured ? 'Configured' : 'Pending'}
-            </span>
-          </div>
-          <div className="ads-status-item" role="listitem">
-            <span className="ads-status-label">Server Admin SDK</span>
-            <span className={adminConfigured ? 'ads-chip ok' : 'ads-chip wait'}>
-              {adminConfigured ? 'Configured' : 'Pending'}
-            </span>
-          </div>
-          <div className="ads-status-item" role="listitem">
-            <span className="ads-status-label">Cryptographic Verification</span>
-            <span className={verificationOperational ? 'ads-chip ok' : 'ads-chip warn'}>
-              {verificationOperational ? 'Operational' : 'Disabled on GPT Web'}
-            </span>
-          </div>
-        </div>
-
-        {!verificationOperational && (
-          <small className="ads-alt-note">
-            {serverStatus?.recommendedAlternative ||
-              'Minimum viable alternative: integrate Google Mobile Ads SDK SSV with ECDSA key verification inside a native Android wrapper (TWA/Play Store), or use a web rewarded-ad network that signs server-to-server (S2S) completion webhooks.'}
-          </small>
-        )}
-      </section>
-
-      {watchDisabledReason && (
-        <div className="ads-inline-notice">
-          <Info size={16} />
-          <div className="ads-notice-copy">
-            <span>{watchDisabledReason}</span>
-          </div>
-        </div>
-      )}
-
-      {adOutcomeNote && (
-        <div className="ads-inline-notice">
-          <AlertTriangle size={16} />
-          <div className="ads-notice-copy">
-            <span>{adOutcomeNote}</span>
-          </div>
-        </div>
-      )}
-
       {claimFeedback && (
-        <div className={`ads-inline-notice ${claimFeedback.ok ? 'is-ok' : 'is-error'}`}>
+        <div className={`ads-inline-notice ${claimFeedback.ok ? 'is-ok' : 'is-error'}`} role="status">
           {claimFeedback.ok ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
           <div className="ads-notice-copy">
             <span>{claimFeedback.text}</span>
@@ -371,59 +297,48 @@ export const AdsTab: React.FC<AdsTabProps> = ({
         </div>
       )}
 
-      {/* KPI Grid */}
-      <section className="ads-stats-grid" aria-label="Rewarded advertisement progress">
-        <div className="ads-stat-card">
-          <small>Today&apos;s Verified Ads</small>
-          <b data-testid="ads-today-progress">
-            {todayVerifiedAds} / {dailyLimit}
-          </b>
-          <span>Server-verified today</span>
-        </div>
-        <div className="ads-stat-card">
-          <small>Remaining Today</small>
-          <b>{remainingToday}</b>
-          <span>Max {dailyLimit} per PKT day</span>
-        </div>
-        <div className="ads-stat-card">
-          <small>Cumulative Verified Ads</small>
-          <b data-testid="ads-cumulative-progress">{cumulativeVerifiedAds}</b>
-          <span>Carries across days</span>
-        </div>
-        <div className="ads-stat-card">
-          <small>Next Reset (Asia/Karachi)</small>
-          <b className="ads-countdown-val" data-testid="ads-reset-countdown">
-            <Clock size={15} />
-            <span>{countdownText}</span>
-          </b>
-          <span>00:00 PKT server time</span>
-        </div>
-      </section>
-
-      {/* Original CETY AI Promotional Videos (Strictly separate from Google Ads) */}
+      {/* Original CETY AI Promotional Videos Library, HTML5 Player & Admin Studio */}
       <AiPromoVideosSection
         uid={uid}
         isOnline={isOnline}
         serverOffsetMs={serverOffsetMs}
+        hideHeaderAndStats
+        syncNonce={aiSyncNonce}
+        overrideTodayCount={todayViewedVideos}
+        onLoadingChange={setAiSyncing}
+        onStateSync={setAiStateSnapshot}
         onRefreshAdsProgress={onRefreshProgress}
         onOpenLogin={onOpenLogin}
         onRestrictionTriggered={(info) => onRestrictionTriggered?.(info)}
       />
 
-      {/* Milestone Cards */}
+      {/* Cumulative Milestone Cards (Permanent across daily resets; claimable even at 5/5) */}
       <section className="ads-milestones-sec">
         <div className="ads-sec-head">
-          <h3>Verified Ad Milestones</h3>
-          <small className="dim">Each milestone can be claimed once per account after verification.</small>
+          <div className="ads-sec-title-wrap">
+            <h3>Verified Video Milestones</h3>
+            <small className="dim">
+              Cumulative across all days (5, 8, and 15 verified videos). Claim unlocked rewards even if today&apos;s
+              5/5 limit is reached.
+            </small>
+          </div>
+          {adminConfigured && (
+            <span className="ads-verified-chip">
+              <ShieldCheck size={13} />
+              <span>Server Verified</span>
+            </span>
+          )}
         </div>
 
         <div className="ads-milestones-grid">
           {AD_MILESTONES.map((m) => {
             const claimState = adsProgress?.claims?.[m.id];
             const claimed = Boolean(claimState?.claimed);
-            const pct = Math.min(100, Math.round((cumulativeVerifiedAds / m.requiredAds) * 100));
-            const unlocked = cumulativeVerifiedAds >= m.requiredAds;
-            const canClaim = Boolean(uid && isOnline && adminConfigured && unlocked && !claimed && claimBusyId !== m.id);
+            const pct = Math.min(100, Math.round((cumulativeCompleted / m.requiredAds) * 100));
+            const unlocked = cumulativeCompleted >= m.requiredAds;
+            const canClaim = Boolean(
+              uid && isOnline && adminConfigured && unlocked && !claimed && claimBusyId !== m.id,
+            );
 
             return (
               <article
@@ -432,9 +347,9 @@ export const AdsTab: React.FC<AdsTabProps> = ({
                 data-testid={`ads-milestone-${m.id}`}
               >
                 <div className="ads-milestone-top">
-                  <span className="ads-milestone-req">{m.requiredAds} Ads</span>
+                  <span className="ads-milestone-req">{m.requiredAds} Videos</span>
                   <span className={`ads-milestone-badge ${claimed ? 'claimed' : unlocked ? 'ready' : 'locked'}`}>
-                    {claimed ? 'Claimed' : unlocked ? 'Ready to Claim' : `${cumulativeVerifiedAds}/${m.requiredAds}`}
+                    {claimed ? 'Claimed' : unlocked ? 'Ready to Claim' : `${cumulativeCompleted}/${m.requiredAds}`}
                   </span>
                 </div>
 
@@ -457,7 +372,7 @@ export const AdsTab: React.FC<AdsTabProps> = ({
                   {m.rewardKind === 'weekly_subscription' && (
                     <>
                       <Crown size={20} color="#d97706" className={unlocked && !claimed ? 'li-reward-ready' : undefined} />
-                      <b>Choose 1 Weekly Plan (7 Days · Free)</b>
+                      <b>Choose 1 Weekly Plan (7 Days &middot; Free)</b>
                     </>
                   )}
                 </div>
@@ -484,7 +399,7 @@ export const AdsTab: React.FC<AdsTabProps> = ({
 
                 <button
                   type="button"
-                  className={`btn sm ${claimed ? 'ghost' : unlocked ? 'mint' : 'ghost'}`}
+                  className={`btn sm ads-claim-btn ${claimed ? 'ghost' : unlocked ? 'mint' : 'ghost'}`}
                   disabled={!canClaim}
                   onClick={() => void handleDirectMilestoneClaim(m.id)}
                 >
@@ -503,7 +418,7 @@ export const AdsTab: React.FC<AdsTabProps> = ({
                   ) : (
                     <>
                       <Lock size={14} />
-                      <span>Need {Math.max(0, m.requiredAds - cumulativeVerifiedAds)} more</span>
+                      <span>Need {Math.max(0, m.requiredAds - cumulativeCompleted)} more</span>
                     </>
                   )}
                 </button>
@@ -515,7 +430,7 @@ export const AdsTab: React.FC<AdsTabProps> = ({
 
       {/* Transparency Footer */}
       <footer className="ads-footer-links">
-        <span>Advertising &amp; Legal Information:</span>
+        <span>CETY Promotional Program &amp; Legal Information:</span>
         <div>
           <button type="button" className="legal-inline-link" onClick={() => onOpenLegalDoc('about')}>
             About
@@ -535,56 +450,13 @@ export const AdsTab: React.FC<AdsTabProps> = ({
         </div>
       </footer>
 
-      {/* Voluntary Pre-View Opt-In Modal */}
-      {optInOpen && (
-        <div
-          className="modal"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Voluntary Rewarded Advertisement"
-        >
-          <div className="card ads-modal-card">
-            <h2>Watch Rewarded Advertisement?</h2>
-            <p className="dim">
-              Ads are completely optional. You may decline with no penalty. A verified view counts toward
-              today&apos;s 15-ad limit (resets midnight Asia/Karachi) and cumulative ad milestones only after
-              server-side verification completes.
-            </p>
-            <div className="acts">
-              <button
-                type="button"
-                className="btn ghost"
-                onClick={() => {
-                  setOptInOpen(false);
-                  optInResolver?.(false);
-                  setOptInResolver(null);
-                }}
-              >
-                Decline
-              </button>
-              <button
-                type="button"
-                className="btn primary"
-                onClick={() => {
-                  setOptInOpen(false);
-                  optInResolver?.(true);
-                  setOptInResolver(null);
-                }}
-              >
-                Watch Ad Now
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 15-Ad Milestone Weekly Subscription Selector & Confirmation Modal */}
+      {/* 15-Video Milestone Weekly Subscription Selector & Confirmation Modal */}
       {weeklyModalOpen && (
         <div
           className="modal"
           role="dialog"
           aria-modal="true"
-          aria-label="Choose Your 7-Day Ad Milestone Subscription"
+          aria-label="Choose Your 7-Day Milestone Subscription"
           onClick={() => {
             if (claimBusyId) return;
             setWeeklyModalOpen(false);
@@ -592,7 +464,7 @@ export const AdsTab: React.FC<AdsTabProps> = ({
           }}
         >
           <div className="card ads-modal-card" onClick={(e) => e.stopPropagation()}>
-            <h2>{weeklyConfirmStep ? 'Confirm Subscription Choice' : '15-Ad Milestone · Choose ONE Weekly Plan'}</h2>
+            <h2>{weeklyConfirmStep ? 'Confirm Subscription Choice' : '15-Video Milestone · Choose ONE Weekly Plan'}</h2>
             {!weeklyConfirmStep ? (
               <>
                 <p className="dim">
@@ -611,7 +483,7 @@ export const AdsTab: React.FC<AdsTabProps> = ({
                     <div className="ads-choice-body">
                       <div className="ads-choice-head">
                         <b>{ultimatePlanDef?.n || 'Ultimate Plan'}</b>
-                        <span>7 Days · Free</span>
+                        <span>7 Days &middot; Free</span>
                       </div>
                       <p>{ultimatePlanDef?.d}</p>
                       {activeSub?.def.id === 'monthly' && (
@@ -632,7 +504,7 @@ export const AdsTab: React.FC<AdsTabProps> = ({
                     <div className="ads-choice-body">
                       <div className="ads-choice-head">
                         <b>{weeklyQueueDef?.n || 'Weekly Mega Queue'}</b>
-                        <span>7 Days · Free</span>
+                        <span>7 Days &middot; Free</span>
                       </div>
                       <p>{weeklyQueueDef?.d}</p>
                       {activeQueue?.def.id === 'q_7d' && (
@@ -670,11 +542,11 @@ export const AdsTab: React.FC<AdsTabProps> = ({
                       : weeklyQueueDef?.n || 'Weekly Mega Queue'}
                   </b>
                   <p>
-                    Duration: <b>7 Days</b> · Cost: <b>0 Buddy Coins / 0 Diamonds</b>
+                    Duration: <b>7 Days</b> &middot; Cost: <b>0 Buddy Coins / 0 Diamonds</b>
                   </p>
                   <p className="dim">
-                    Once claimed, the 15-Ad milestone is permanently marked claimed and the other plan cannot be claimed
-                    for this milestone.
+                    Once claimed, the 15-Video milestone is permanently marked claimed and the other plan cannot be
+                    claimed for this milestone.
                   </p>
                 </div>
                 <div className="acts">

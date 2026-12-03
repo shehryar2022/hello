@@ -12,7 +12,7 @@ import {
 } from './ads';
 
 test('Asia/Karachi day key and midnight reset boundaries roll over at 19:00:00 UTC', () => {
-  assert.equal(DAILY_AD_LIMIT, 15);
+  assert.equal(DAILY_AD_LIMIT, 5);
   assert.equal(AD_MILESTONES.length, 3);
 
   // 2026-06-15 18:59:59 UTC == 2026-06-15 23:59:59 Asia/Karachi

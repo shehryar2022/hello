@@ -11,7 +11,7 @@ import {
 test('changelog defines current version and truthful non-empty sections', () => {
   const latest = getLatestChangelogEntry();
   assert.equal(latest.version, CURRENT_APP_VERSION);
-  assert.equal(CURRENT_APP_VERSION, '2.6.6');
+  assert.equal(CURRENT_APP_VERSION, '2.8.0');
   assert.equal(latest.releaseDate, 'Dec 3, 2026');
   assert.ok(CHANGELOG_ENTRIES.length >= 2);
   assert.ok(latest.sections.length >= 1);
@@ -28,8 +28,30 @@ test('changelog defines current version and truthful non-empty sections', () => 
     .join(' ')
     .toLowerCase();
   assert.match(latestCopy, /cety ai promotional videos/);
-  assert.match(latestCopy, /50/);
-  assert.match(latestCopy, /asia\/karachi/);
+  assert.match(latestCopy, /5-video|5 verified videos|5\/day/);
+  assert.match(latestCopy, /adsense/);
+
+  const v270 = CHANGELOG_ENTRIES.find((e) => e.version === '2.7.0');
+  assert.ok(v270);
+  const v270Copy = v270.sections
+    .flatMap((s) => s.items)
+    .map((i) => `${i.title} ${i.description}`)
+    .join(' ')
+    .toLowerCase();
+  assert.match(v270Copy, /low-poly/);
+  assert.match(v270Copy, /5-stage|5 stages/);
+  assert.match(v270Copy, /227/);
+
+  const v266 = CHANGELOG_ENTRIES.find((e) => e.version === '2.6.6');
+  assert.ok(v266);
+  const v266Copy = v266.sections
+    .flatMap((s) => s.items)
+    .map((i) => `${i.title} ${i.description}`)
+    .join(' ')
+    .toLowerCase();
+  assert.match(v266Copy, /cety ai promotional videos/);
+  assert.match(v266Copy, /50/);
+  assert.match(v266Copy, /asia\/karachi/);
 
   const v265 = CHANGELOG_ENTRIES.find((e) => e.version === '2.6.5');
   assert.ok(v265);

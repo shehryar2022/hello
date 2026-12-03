@@ -19,12 +19,110 @@ export interface ChangelogEntry {
   sections: ChangelogSection[];
 }
 
-export const CURRENT_APP_VERSION = '2.6.6';
+export const CURRENT_APP_VERSION = '2.8.0';
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
-    version: '2.6.6',
+    version: '2.8.0',
     badgeLabel: 'New',
+    title: 'CETY AI Promotional Videos Overhaul v2.8.0',
+    summary:
+      'Replaced all external Google advertising integrations with a unified, self-contained CETY AI Promotional Videos system featuring a 5-video daily player cap, shared 50-slot global daily inventory, midnight Asia/Karachi resets, permanent 5/8/15 cumulative milestone rewards, and server hardening.',
+    releaseDate: 'Dec 3, 2026',
+    sections: [
+      {
+        category: 'features',
+        title: 'Unified CETY AI Promotional Videos & Fair 5/Day Limits',
+        items: [
+          {
+            id: 'v280-unified-cety-ads',
+            title: 'Single Cohesive Ads Hub & Liquid Glass Cards',
+            description:
+              'Unified the Ads page around original CETY AI Promotional Videos with live Today (0/5), Global Daily Pool (50/day), Cumulative progress, and Asia/Karachi reset countdown cards plus HTML5 showcase playback.',
+          },
+          {
+            id: 'v280-five-daily-and-milestones',
+            title: '5-Video Daily Cap & Permanent 5 / 8 / 15 Milestones',
+            description:
+              'Set the individual viewing cap to 5 verified videos per Asia/Karachi day alongside the 50-slot shared global daily pool while keeping cumulative progress permanent for +5 Buddy Coins, +50 Diamonds, and a free 7-day subscription choice.',
+          },
+        ],
+      },
+      {
+        category: 'fixes',
+        title: 'HTTP 500 Fixes & Legacy Reconciliation',
+        items: [
+          {
+            id: 'v280-http500-reconciliation',
+            title: 'Resilient Server Auth, Catalog Fallback & Continuity Sync',
+            description:
+              'Hardened /api/ads/progress and /api/ads/ai-state against Firebase Admin credential or Firestore index failures and reconciled legacy daily records without resetting player saves or double-counting.',
+          },
+        ],
+      },
+      {
+        category: 'removed',
+        title: 'Complete Google Advertising Removal',
+        items: [
+          {
+            id: 'v280-google-ads-removed',
+            title: 'Removed AdSense, GAM, AdMob & SSV Webhooks',
+            description:
+              'Removed all Google AdSense scripts and meta tags, Google Ad Manager slots, ads.txt routing, and legacy advertiser webhook endpoints across client, server, legal disclosures, and build configuration.',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    version: '2.7.0',
+    badgeLabel: 'Archive',
+    title: 'Futuristic Low-Poly 3D City v2.7.0',
+    summary:
+      'Redesigned all 227 3D buildings, roads, crosswalks, waterfront harbor, emerald parks, low-poly trees, and perimeter hills into a sunlit Futuristic Low-Poly Style No. 11 metropolis with 5-stage visual upgrade progression across Levels 1–50 while preserving all player data and game balance.',
+    releaseDate: 'Dec 3, 2026',
+    sections: [
+      {
+        category: 'features',
+        title: 'Futuristic Low-Poly 3D City & 5-Stage Upgrade Visuals',
+        items: [
+          {
+            id: 'v270-lowpoly-architecture',
+            title: 'Identity-Preserving Low-Poly Models Across All 227 Buildings',
+            description:
+              'Converted every industrial plant, hospital, school, shopping center, transit station, power plant, airport, seaport, and skyscraper to clean geometric Style No. 11 low-poly architecture with clear silhouettes.',
+          },
+          {
+            id: 'v270-five-stage-upgrades',
+            title: '5-Stage Visual Upgrade Progression (Lv 1–50)',
+            description:
+              'Upgrading buildings now unlocks visible structural expansions across 5 stages (Lv 1, Lv 2, Lv 3–10, Lv 11–30, Lv 31–50) such as extra bays, wings, chimneys, canopies, solar arrays, and rooftop helipads while persisting across saves.',
+          },
+        ],
+      },
+      {
+        category: 'improvements',
+        title: 'Environment, Roads & Rendering Performance',
+        items: [
+          {
+            id: 'v270-city-environment',
+            title: 'Daylight Sky, Intersections, Parks & Low-Poly Horizon',
+            description:
+              'Added flicker-free road intersections and zebra crosswalks, an emerald park fountain, two species of low-poly trees, coastal bay harbor ships, northern highway tunnel, and faceted green mountain hills.',
+          },
+          {
+            id: 'v270-perf-lod-instancing',
+            title: 'Merged Geometry, 2-Level LOD & Instanced Vacant Plots',
+            description:
+              'Consolidated per-building materials with BufferGeometry merging, 2-level Level-of-Detail switching, and instanced vacant survey pads and vehicles for smooth desktop and mobile performance.',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    version: '2.6.6',
+    badgeLabel: 'Archive',
     title: 'CETY AI Promotional Videos System v2.6.6',
     summary:
       'Added the server-authoritative CETY AI Promotional Videos section inside Ads (strictly separate from Google Ads) with a shared 50-slot daily global cap, 15-per-player daily cap resetting at midnight Asia/Karachi, cumulative milestone sync, 2-stage video validation, and anti-abuse safeguards.',

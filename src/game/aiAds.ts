@@ -1,5 +1,5 @@
 export const GLOBAL_AI_AD_DAILY_LIMIT = 50;
-export const PLAYER_AI_AD_DAILY_LIMIT = 15;
+export const PLAYER_AI_AD_DAILY_LIMIT = 5;
 export const AI_AD_MIN_DURATION_SEC = 5;
 export const AI_AD_MAX_DURATION_SEC = 180;
 export const AI_AD_RESERVATION_BUFFER_MS = 90_000;

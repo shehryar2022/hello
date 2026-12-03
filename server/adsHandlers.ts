@@ -1,6 +1,3 @@
-import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
 import {
   AD_MILESTONES,
   AD_TIMEZONE,
@@ -12,6 +9,7 @@ import {
   isValidAdWeeklyChoice,
   type AdMilestoneId,
 } from '../src/game/ads.js';
+import { GLOBAL_AI_AD_DAILY_LIMIT } from '../src/game/aiAds.js';
 import { CLOUD_MAX_RANK } from '../src/game/constants.js';
 import { MAX_PLAYER_LEVEL } from '../src/game/economy.js';
 import {
@@ -33,12 +31,13 @@ import {
 } from './firebaseAdmin.js';
 import {
   getServerFirestoreAdapter,
+  isFirestorePermissionDenied,
   type DbAdapter,
+  type DbDocSnapshot,
   type DbTx,
 } from './firestoreClient.js';
 import {
   applyCorsHeaders,
-  getQueryParam,
   readJsonBody,
   sendEmpty,
   sendJson,
@@ -46,34 +45,13 @@ import {
   type ApiResponse,
 } from './httpHelpers.js';
 
-export interface SsvVerificationResult {
-  verified: boolean;
-  sessionId?: string;
-  uid?: string;
-  eventId?: string;
-  reason?: string;
-}
-
 export interface AdsHandlerDeps {
   verifyAuth?: (authHeader: string | undefined) => Promise<VerifiedBearerAuth | null>;
   createDb?: (idToken: string) => DbAdapter;
   isAdminConfigured?: () => boolean;
   nowFn?: () => number;
   env?: Record<string, string | undefined>;
-  readStaticAdsTxt?: () => string | null;
-  /**
-   * Cryptographic server-side verification hook.
-   * Remains undefined in production for GPT Web (which lacks cryptographic SSV signatures),
-   * causing rewardable ad session creation and completion verification to fail closed.
-   */
-  ssvVerifier?: (params: {
-    method: string;
-    body: Record<string, unknown>;
-    query: Record<string, string>;
-  }) => Promise<SsvVerificationResult>;
 }
-
-const ADS_TXT_CERT_AUTHORITY_ID = 'f08c47fec0942fa0';
 
 class AdsError extends Error {
   public readonly status: number;
@@ -86,115 +64,18 @@ class AdsError extends Error {
   }
 }
 
-export interface ParsedPublisherInfo {
-  adsenseClient: string;
-  adsTxtPublisherId: string;
-}
-
-export function parseAdSensePublisherId(rawValue: unknown): ParsedPublisherInfo | null {
-  const raw = String(rawValue ?? '').trim();
-  if (!raw) return null;
-  if (/^ca-pub-\d{10,20}$/.test(raw)) {
-    return {
-      adsenseClient: raw,
-      adsTxtPublisherId: raw.slice(3),
-    };
-  }
-  if (/^pub-\d{10,20}$/.test(raw)) {
-    return {
-      adsenseClient: `ca-${raw}`,
-      adsTxtPublisherId: raw,
-    };
-  }
-  return null;
-}
-
-export function parseGamAdUnitPath(rawValue: unknown): string | null {
-  const raw = String(rawValue ?? '').trim();
-  if (!raw) return null;
-  if (/^\/\d{4,16}\/[A-Za-z0-9_./-]{1,120}$/.test(raw)) {
-    return raw;
-  }
-  return null;
-}
-
 export interface AdsConfigStatusSnapshot {
-  adsenseConfigured: boolean;
-  adsTxtConfigured: boolean;
-  gamConfigured: boolean;
   adminConfigured: boolean;
-  rewardVerificationOperational: boolean;
-  adsReadyToServe: boolean;
-  verificationUnavailableReason: string;
-  recommendedAlternative: string;
+  aiPromoOperational: boolean;
   freePlanOnly: true;
   dailyLimit: number;
+  globalDailyLimit: number;
   timezone: string;
   serverNowMs: number;
   karachiDayKey: string;
   nextResetAtMs: number;
   msUntilReset: number;
   contactEmailConfigured: boolean;
-}
-
-function readDefaultStaticAdsTxt(): string | null {
-  const candidates = [
-    path.resolve(process.cwd(), 'public/ads.txt'),
-    path.resolve(process.cwd(), 'dist/ads.txt'),
-  ];
-  for (const filePath of candidates) {
-    try {
-      if (fs.existsSync(filePath)) {
-        return fs.readFileSync(filePath, 'utf8');
-      }
-    } catch {
-      // Ignore read errors and fall through
-    }
-  }
-  return null;
-}
-
-function getEffectiveAdsTxtLines(deps?: AdsHandlerDeps): string[] {
-  const env = deps?.env || process.env;
-  const rawStatic = deps?.readStaticAdsTxt ? deps.readStaticAdsTxt() : readDefaultStaticAdsTxt();
-  const lines: string[] = [];
-  const seenKeys = new Set<string>();
-
-  const pushUniqueLine = (rawLine: string) => {
-    const trimmed = rawLine.trim();
-    if (!trimmed) return;
-    if (trimmed.startsWith('#')) {
-      lines.push(trimmed);
-      return;
-    }
-    const parts = trimmed.split(',').map((p) => p.trim());
-    const key =
-      parts.length >= 3
-        ? `${parts[0].toLowerCase()},${parts[1].toLowerCase()},${parts[2].toUpperCase()}`
-        : trimmed.toLowerCase();
-    if (seenKeys.has(key)) return;
-    seenKeys.add(key);
-    lines.push(parts.length >= 3 ? parts.join(', ') : trimmed);
-  };
-
-  if (rawStatic) {
-    for (const rawLine of rawStatic.split(/\r?\n/)) {
-      pushUniqueLine(rawLine);
-    }
-  }
-
-  const pub = parseAdSensePublisherId(
-    env.ADSENSE_PUBLISHER_ID || env.VITE_GOOGLE_ADSENSE_CLIENT,
-  );
-  if (pub) {
-    pushUniqueLine(`google.com, ${pub.adsTxtPublisherId}, DIRECT, ${ADS_TXT_CERT_AUTHORITY_ID}`);
-  }
-
-  return lines;
-}
-
-function hasValidAdsTxtPublisherRecord(lines: string[]): boolean {
-  return lines.some((line) => /^google\.com,\s*pub-\d{10,20},\s*(DIRECT|RESELLER)/i.test(line));
 }
 
 export function getAdsConfigStatus(deps?: AdsHandlerDeps, nowMsOverride?: number): AdsConfigStatusSnapshot {
@@ -204,33 +85,25 @@ export function getAdsConfigStatus(deps?: AdsHandlerDeps, nowMsOverride?: number
   const nextResetAtMs = getNextKarachiMidnightMs(nowMs);
   const msUntilReset = Math.max(0, nextResetAtMs - nowMs);
 
-  const pub = parseAdSensePublisherId(
-    env.ADSENSE_PUBLISHER_ID || env.VITE_GOOGLE_ADSENSE_CLIENT,
-  );
-  const adsTxtLines = getEffectiveAdsTxtLines(deps);
-  const hasAdsTxtRecord = hasValidAdsTxtPublisherRecord(adsTxtLines);
-  const gamPath = parseGamAdUnitPath(env.VITE_GAM_AD_UNIT_PATH || env.GAM_AD_UNIT_PATH);
   const contactEmail = String(
     env.ADS_CONTACT_EMAIL || env.VITE_ADS_CONTACT_EMAIL || 'itxmuhammad2022@gmail.com',
   ).trim();
-  const adminConfigured = deps?.isAdminConfigured
-    ? deps.isAdminConfigured()
-    : isServiceAccountConfigured();
-  const rewardVerificationOperational = Boolean(deps?.ssvVerifier);
+
+  let adminConfigured = false;
+  try {
+    adminConfigured = deps?.isAdminConfigured
+      ? Boolean(deps.isAdminConfigured())
+      : isServiceAccountConfigured();
+  } catch {
+    adminConfigured = false;
+  }
 
   return {
-    adsenseConfigured: Boolean(pub || hasAdsTxtRecord),
-    adsTxtConfigured: Boolean(pub || hasAdsTxtRecord),
-    gamConfigured: Boolean(gamPath),
     adminConfigured,
-    rewardVerificationOperational,
-    adsReadyToServe: Boolean((pub || hasAdsTxtRecord) && gamPath && rewardVerificationOperational),
-    verificationUnavailableReason:
-      'Google Publisher Tag (GPT) Web emits only client-side RewardedSlotGrantedEvent callbacks and does not provide cryptographic Server-Side Verification (SSV) signatures. To prevent client spoofing, server reward verification and ad credit issuance remain disabled (fail-closed) until a server-verifiable ad verification integration is active.',
-    recommendedAlternative:
-      'Minimum viable alternative: integrate Google Mobile Ads SDK SSV with ECDSA key verification inside a native Android wrapper (TWA/Play Store), or use a web rewarded-ad network that signs server-to-server (S2S) completion webhooks.',
+    aiPromoOperational: true,
     freePlanOnly: true,
     dailyLimit: DAILY_AD_LIMIT,
+    globalDailyLimit: GLOBAL_AI_AD_DAILY_LIMIT,
     timezone: AD_TIMEZONE,
     serverNowMs: nowMs,
     karachiDayKey,
@@ -272,28 +145,6 @@ function capBuddyCoins(v: unknown): number {
   return Math.max(0, Math.min(1_000_000, Math.round(n * 10) / 10));
 }
 
-function sendPlainText(
-  res: ApiResponse,
-  statusCode: number,
-  text: string,
-  cacheControl = 'public, max-age=300',
-  headOnly = false,
-): void {
-  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-  res.setHeader('Cache-Control', cacheControl);
-  const statusFn = res.status;
-  const sendFn = res.send;
-  if (typeof statusFn === 'function' && typeof sendFn === 'function') {
-    const chained = statusFn.call(res, statusCode);
-    if (typeof chained?.send === 'function') {
-      chained.send(headOnly ? '' : text);
-      return;
-    }
-  }
-  res.statusCode = statusCode;
-  res.end(headOnly ? '' : text);
-}
-
 function handleAdsFailure(res: ApiResponse, err: unknown, fallbackCode: string): void {
   if (err instanceof AdsError) {
     sendJson(res, err.status, {
@@ -303,9 +154,7 @@ function handleAdsFailure(res: ApiResponse, err: unknown, fallbackCode: string):
     });
     return;
   }
-  const msg = err instanceof Error ? err.message : fallbackCode;
-  const code = (err as { code?: string })?.code || fallbackCode;
-  if (/PERMISSION_DENIED|Missing or insufficient permissions/i.test(`${code} ${msg}`)) {
+  if (isFirestorePermissionDenied(err)) {
     sendJson(res, 403, {
       ok: false,
       code: 'FIRESTORE_PERMISSION_DENIED',
@@ -325,37 +174,20 @@ function handleAdsFailure(res: ApiResponse, err: unknown, fallbackCode: string):
   sendJson(res, 500, { ok: false, code: 'ADS_SERVER_ERROR', error: 'Failed to process ads request.' });
 }
 
-// ==================== PUBLIC: /ads.txt & /api/ads/ads-txt ====================
-
-export async function handleAdsTxt(
-  req: ApiRequest,
-  res: ApiResponse,
-  deps?: AdsHandlerDeps,
-): Promise<void> {
-  const method = String(req.method || 'GET').toUpperCase();
-  if (method === 'OPTIONS') {
-    const corsAllowed = applyCorsHeaders(req, res);
-    sendEmpty(res, corsAllowed ? 204 : 403);
-    return;
+async function readDocSafe(
+  db: DbAdapter,
+  docPath: string,
+): Promise<{ snap: DbDocSnapshot; fatalError: unknown }> {
+  try {
+    const snap = await db.getDoc(docPath);
+    return { snap, fatalError: null };
+  } catch (err) {
+    if (isFirestorePermissionDenied(err) || isFirebaseAdminCredentialError(err)) {
+      return { snap: { exists: false }, fatalError: err };
+    }
+    console.warn('[ads] Non-fatal Firestore read issue for', docPath, err instanceof Error ? err.message : err);
+    return { snap: { exists: false }, fatalError: null };
   }
-  if (method !== 'GET' && method !== 'HEAD') {
-    sendPlainText(res, 405, 'Method not allowed\n', 'no-store');
-    return;
-  }
-
-  const lines = getEffectiveAdsTxtLines(deps);
-  if (lines.length === 0) {
-    sendPlainText(
-      res,
-      404,
-      '# ads.txt is not active yet: AdSense Publisher ID (ADSENSE_PUBLISHER_ID / VITE_GOOGLE_ADSENSE_CLIENT) has not been configured.\n',
-      'no-store, no-cache, must-revalidate, max-age=0',
-      method === 'HEAD',
-    );
-    return;
-  }
-
-  sendPlainText(res, 200, `${lines.join('\n')}\n`, 'public, max-age=300', method === 'HEAD');
 }
 
 // ==================== PUBLIC: /api/ads/status ====================
@@ -407,8 +239,15 @@ export async function handleGetAdProgress(
     return;
   }
 
-  const verifyAuth = deps?.verifyAuth || verifyBearerAuth;
-  const auth = await verifyAuth(req.headers.authorization);
+  let auth: VerifiedBearerAuth | null = null;
+  try {
+    const verifyAuth = deps?.verifyAuth || verifyBearerAuth;
+    auth = await verifyAuth(req.headers.authorization);
+  } catch (err) {
+    console.warn('[ads] Auth lookup failed in progress:', err instanceof Error ? err.message : err);
+    auth = null;
+  }
+
   if (!auth?.uid) {
     sendJson(res, 401, { ok: false, code: 'UNAUTHENTICATED', error: 'Authentication required.' });
     return;
@@ -416,23 +255,52 @@ export async function handleGetAdProgress(
 
   const nowMs = Math.floor((deps?.nowFn || Date.now)());
   const status = getAdsConfigStatus(deps, nowMs);
-  const createDb = deps?.createDb || getServerFirestoreAdapter;
-  const db = createDb(auth.idToken);
 
   try {
-    const [progressSnap, dailySnap, ...claimSnaps] = await Promise.all([
-      db.getDoc(`players/${auth.uid}/private/adProgress`),
-      db.getDoc(`players/${auth.uid}/adDaily/${status.karachiDayKey}`),
-      ...AD_MILESTONES.map((m) => db.getDoc(`players/${auth.uid}/adClaims/${m.id}`)),
+    const createDb = deps?.createDb || getServerFirestoreAdapter;
+    const db = createDb(auth.idToken);
+
+    const [progressRes, aiDailyRes, legacyDailyRes, ...claimResults] = await Promise.all([
+      readDocSafe(db, `players/${auth.uid}/private/adProgress`),
+      readDocSafe(db, `players/${auth.uid}/aiAdDaily/${status.karachiDayKey}`),
+      readDocSafe(db, `players/${auth.uid}/adDaily/${status.karachiDayKey}`),
+      ...AD_MILESTONES.map((m) => readDocSafe(db, `players/${auth.uid}/adClaims/${m.id}`)),
     ]);
 
-    const cumulativeVerifiedAds = progressSnap.exists
+    const firstFatal =
+      progressRes.fatalError ||
+      aiDailyRes.fatalError ||
+      legacyDailyRes.fatalError ||
+      claimResults.find((r) => r.fatalError)?.fatalError;
+
+    // Only surface Firestore permission-denied when Admin SDK is unconfigured AND REST denied owner reads;
+    // if Admin SDK threw a credential error, degrade gracefully on GET progress or let client know cleanly.
+    if (firstFatal && isFirestorePermissionDenied(firstFatal)) {
+      handleAdsFailure(res, firstFatal, 'AD_PROGRESS_PERMISSION_DENIED');
+      return;
+    }
+
+    const progressSnap = progressRes.snap;
+    const aiDailySnap = aiDailyRes.snap;
+    const legacyDailySnap = legacyDailyRes.snap;
+
+    const aiToday = aiDailySnap.exists
+      ? Math.min(DAILY_AD_LIMIT, capNum(aiDailySnap.data?.completedCount, DAILY_AD_LIMIT))
+      : 0;
+    const legacyToday = legacyDailySnap.exists
+      ? Math.min(DAILY_AD_LIMIT, capNum(legacyDailySnap.data?.verifiedCount, DAILY_AD_LIMIT))
+      : 0;
+    // Idempotent unified daily count (prevents double-counting across legacy + AI daily records)
+    const todayVerifiedAds = Math.min(DAILY_AD_LIMIT, Math.max(aiToday, legacyToday));
+    const remainingToday = Math.max(0, DAILY_AD_LIMIT - todayVerifiedAds);
+
+    const rawCum = progressSnap.exists
       ? capNum(progressSnap.data?.cumulativeVerifiedAds, 1_000_000_000)
       : 0;
-    const todayVerifiedAds = dailySnap.exists
-      ? Math.min(DAILY_AD_LIMIT, capNum(dailySnap.data?.verifiedCount, DAILY_AD_LIMIT))
+    const rawAiCum = progressSnap.exists
+      ? capNum(progressSnap.data?.aiCompletedAds, 1_000_000_000)
       : 0;
-    const remainingToday = Math.max(0, DAILY_AD_LIMIT - todayVerifiedAds);
+    const cumulativeVerifiedAds = Math.max(rawCum, rawAiCum, todayVerifiedAds);
 
     const claims: Record<
       AdMilestoneId,
@@ -444,7 +312,7 @@ export async function handleGetAdProgress(
     };
 
     AD_MILESTONES.forEach((m, idx) => {
-      const snap = claimSnaps[idx];
+      const snap = claimResults[idx]?.snap;
       if (snap?.exists && snap.data) {
         claims[m.id] = {
           claimed: true,
@@ -470,312 +338,6 @@ export async function handleGetAdProgress(
     });
   } catch (err) {
     handleAdsFailure(res, err, 'AD_PROGRESS_READ_FAILED');
-  }
-}
-
-// ==================== AUTHED: /api/ads/create-session (FAIL-CLOSED) ====================
-
-export async function handleCreateAdSession(
-  req: ApiRequest,
-  res: ApiResponse,
-  deps?: AdsHandlerDeps,
-): Promise<void> {
-  const corsAllowed = applyCorsHeaders(req, res);
-  if (req.method === 'OPTIONS') {
-    sendEmpty(res, corsAllowed ? 204 : 403);
-    return;
-  }
-  if (!corsAllowed) {
-    sendJson(res, 403, { ok: false, code: 'ORIGIN_NOT_ALLOWED', error: 'Origin not allowed.' });
-    return;
-  }
-  if (req.method !== 'POST') {
-    sendJson(res, 405, { ok: false, code: 'METHOD_NOT_ALLOWED', error: 'Method not allowed.' });
-    return;
-  }
-
-  const verifyAuth = deps?.verifyAuth || verifyBearerAuth;
-  const auth = await verifyAuth(req.headers.authorization);
-  if (!auth?.uid) {
-    sendJson(res, 401, { ok: false, code: 'UNAUTHENTICATED', error: 'Authentication required.' });
-    return;
-  }
-
-  const nowMs = Math.floor((deps?.nowFn || Date.now)());
-  const status = getAdsConfigStatus(deps, nowMs);
-
-  if (!status.adminConfigured) {
-    sendJson(res, 503, {
-      ok: false,
-      code: 'ADMIN_NOT_CONFIGURED',
-      error: 'Firebase Admin SDK service account is not configured on the server; authoritative ad sessions cannot be created.',
-    });
-    return;
-  }
-
-  try {
-    await readJsonBody(req);
-  } catch (err) {
-    if (err instanceof Error && err.message === 'PAYLOAD_TOO_LARGE') {
-      sendJson(res, 413, { ok: false, code: 'PAYLOAD_TOO_LARGE', error: 'Request body too large.' });
-      return;
-    }
-    sendJson(res, 400, { ok: false, code: 'INVALID_BODY', error: 'Invalid JSON payload.' });
-    return;
-  }
-
-  const createDb = deps?.createDb || getServerFirestoreAdapter;
-  const db = createDb(auth.idToken);
-
-  try {
-    const dailySnap = await db.getDoc(`players/${auth.uid}/adDaily/${status.karachiDayKey}`);
-    const todayVerifiedAds = dailySnap.exists
-      ? Math.min(DAILY_AD_LIMIT, capNum(dailySnap.data?.verifiedCount, DAILY_AD_LIMIT))
-      : 0;
-
-    if (todayVerifiedAds >= DAILY_AD_LIMIT) {
-      sendJson(res, 429, {
-        ok: false,
-        code: 'DAILY_AD_LIMIT_REACHED',
-        error: `Daily rewarded advertisement limit (${DAILY_AD_LIMIT}/${DAILY_AD_LIMIT}) reached. Resets at 00:00 Asia/Karachi.`,
-        karachiDayKey: status.karachiDayKey,
-        nextResetAtMs: status.nextResetAtMs,
-        msUntilReset: status.msUntilReset,
-      });
-      return;
-    }
-
-    // Strict fail-closed verification gate: do not create rewardable sessions when SSV is unavailable.
-    if (!deps?.ssvVerifier) {
-      sendJson(res, 503, {
-        ok: false,
-        code: 'VERIFICATION_UNAVAILABLE',
-        error: status.verificationUnavailableReason,
-        recommendedAlternative: status.recommendedAlternative,
-      });
-      return;
-    }
-
-    const sessionId = `ads_${crypto.randomBytes(12).toString('hex')}`;
-    const expiresAtMs = nowMs + 5 * 60_000;
-    await db.setDoc(
-      `players/${auth.uid}/adSessions/${sessionId}`,
-      {
-        sessionId,
-        uid: auth.uid,
-        dayKey: status.karachiDayKey,
-        status: 'pending',
-        createdAtMs: nowMs,
-        expiresAtMs,
-        createdAt: new Date(nowMs),
-      },
-      { requireMissing: true, serverTimestampFields: ['createdAt'] },
-    );
-
-    sendJson(res, 200, {
-      ok: true,
-      sessionId,
-      dayKey: status.karachiDayKey,
-      expiresAtMs,
-      todayVerifiedAds,
-      dailyLimit: DAILY_AD_LIMIT,
-    });
-  } catch (err) {
-    handleAdsFailure(res, err, 'AD_SESSION_CREATE_FAILED');
-  }
-}
-
-// ==================== VERIFICATION / SSV CALLBACK (FAIL-CLOSED) ====================
-
-export async function handleVerifyAdCallback(
-  req: ApiRequest,
-  res: ApiResponse,
-  deps?: AdsHandlerDeps,
-): Promise<void> {
-  const corsAllowed = applyCorsHeaders(req, res);
-  if (req.method === 'OPTIONS') {
-    sendEmpty(res, corsAllowed ? 204 : 403);
-    return;
-  }
-  if (!corsAllowed) {
-    sendJson(res, 403, { ok: false, code: 'ORIGIN_NOT_ALLOWED', error: 'Origin not allowed.' });
-    return;
-  }
-  if (req.method !== 'POST' && req.method !== 'GET') {
-    sendJson(res, 405, { ok: false, code: 'METHOD_NOT_ALLOWED', error: 'Method not allowed.' });
-    return;
-  }
-
-  const nowMs = Math.floor((deps?.nowFn || Date.now)());
-  const status = getAdsConfigStatus(deps, nowMs);
-
-  let body: Record<string, unknown> = {};
-  if (req.method === 'POST') {
-    try {
-      body = await readJsonBody(req);
-    } catch {
-      sendJson(res, 400, { ok: false, code: 'INVALID_BODY', error: 'Invalid JSON payload.' });
-      return;
-    }
-  }
-
-  // Always fail closed if no real cryptographic SSV verifier is configured.
-  if (!deps?.ssvVerifier) {
-    sendJson(res, 503, {
-      ok: false,
-      code: 'VERIFICATION_UNAVAILABLE',
-      error: status.verificationUnavailableReason,
-      recommendedAlternative: status.recommendedAlternative,
-    });
-    return;
-  }
-
-  if (!status.adminConfigured) {
-    sendJson(res, 503, {
-      ok: false,
-      code: 'ADMIN_NOT_CONFIGURED',
-      error: 'Firebase Admin SDK service account is not configured.',
-    });
-    return;
-  }
-
-  const queryObj: Record<string, string> = {};
-  for (const key of ['sessionId', 'uid', 'transaction_id', 'signature', 'key_id', 'custom_data']) {
-    const val = getQueryParam(req, key);
-    if (val) queryObj[key] = val;
-  }
-
-  try {
-    const ssv = await deps.ssvVerifier({
-      method: req.method || 'GET',
-      body,
-      query: queryObj,
-    });
-    if (!ssv.verified || !ssv.uid || !ssv.sessionId || !ssv.eventId) {
-      sendJson(res, 403, {
-        ok: false,
-        code: 'SSV_SIGNATURE_INVALID',
-        error: ssv.reason || 'Cryptographic SSV verification failed.',
-      });
-      return;
-    }
-
-    const uid = sanitizeDocId(ssv.uid, 128);
-    const sessionId = sanitizeDocId(ssv.sessionId, 96);
-    const eventId = sanitizeDocId(ssv.eventId, 128);
-    if (!uid || !sessionId || !eventId) {
-      throw new AdsError('INVALID_SSV_PARAMS', 'Invalid verified callback identifiers.', 400);
-    }
-
-    const createDb = deps.createDb || getServerFirestoreAdapter;
-    const db = createDb('');
-
-    const out = await db.runTransaction(async (tx) => {
-      const [eventSnap, sessionSnap, progressSnap, dailySnap] = await Promise.all([
-        tx.get(`players/${uid}/adEvents/${eventId}`),
-        tx.get(`players/${uid}/adSessions/${sessionId}`),
-        tx.get(`players/${uid}/private/adProgress`),
-        tx.get(`players/${uid}/adDaily/${status.karachiDayKey}`),
-      ]);
-
-      if (eventSnap.exists) {
-        return {
-          ok: true,
-          duplicateEvent: true,
-          cumulativeVerifiedAds: progressSnap.exists
-            ? capNum(progressSnap.data?.cumulativeVerifiedAds, 1_000_000_000)
-            : 0,
-          todayVerifiedAds: dailySnap.exists
-            ? Math.min(DAILY_AD_LIMIT, capNum(dailySnap.data?.verifiedCount, DAILY_AD_LIMIT))
-            : 0,
-        };
-      }
-
-      if (!sessionSnap.exists || !sessionSnap.data) {
-        throw new AdsError('AD_SESSION_NOT_FOUND', 'Ad session does not exist.', 404);
-      }
-      if (sessionSnap.data.uid !== uid) {
-        throw new AdsError('AD_SESSION_UID_MISMATCH', 'Session ownership mismatch.', 403);
-      }
-      if (sessionSnap.data.status !== 'pending') {
-        throw new AdsError('AD_SESSION_ALREADY_CONSUMED', 'Ad session already completed or expired.', 409);
-      }
-      const expiresAtMs = Number(sessionSnap.data.expiresAtMs || 0);
-      if (expiresAtMs > 0 && nowMs > expiresAtMs) {
-        throw new AdsError('AD_SESSION_EXPIRED', 'Ad session expired before verification.', 410);
-      }
-
-      const prevToday = dailySnap.exists
-        ? capNum(dailySnap.data?.verifiedCount, DAILY_AD_LIMIT)
-        : 0;
-      if (prevToday >= DAILY_AD_LIMIT) {
-        throw new AdsError(
-          'DAILY_AD_LIMIT_REACHED',
-          `Daily rewarded advertisement limit (${DAILY_AD_LIMIT}/${DAILY_AD_LIMIT}) reached.`,
-          429,
-        );
-      }
-
-      const prevCumulative = progressSnap.exists
-        ? capNum(progressSnap.data?.cumulativeVerifiedAds, 1_000_000_000)
-        : 0;
-      const nextCumulative = prevCumulative + 1;
-      const nextToday = prevToday + 1;
-
-      tx.set(
-        `players/${uid}/adEvents/${eventId}`,
-        {
-          eventId,
-          uid,
-          sessionId,
-          dayKey: status.karachiDayKey,
-          verifiedAtMs: nowMs,
-          verifiedAt: new Date(nowMs),
-        },
-        { requireMissing: true, serverTimestampFields: ['verifiedAt'] },
-      );
-
-      tx.update(`players/${uid}/adSessions/${sessionId}`, {
-        status: 'verified',
-        verifiedEventId: eventId,
-        verifiedAtMs: nowMs,
-      });
-
-      tx.set(
-        `players/${uid}/adDaily/${status.karachiDayKey}`,
-        {
-          uid,
-          dayKey: status.karachiDayKey,
-          verifiedCount: nextToday,
-          updatedAtMs: nowMs,
-          updatedAt: new Date(nowMs),
-        },
-        { serverTimestampFields: ['updatedAt'] },
-      );
-
-      tx.set(
-        `players/${uid}/private/adProgress`,
-        {
-          uid,
-          cumulativeVerifiedAds: nextCumulative,
-          lastVerifiedDay: status.karachiDayKey,
-          lastVerifiedAtMs: nowMs,
-          updatedAt: new Date(nowMs),
-        },
-        { serverTimestampFields: ['updatedAt'] },
-      );
-
-      return {
-        ok: true,
-        cumulativeVerifiedAds: nextCumulative,
-        todayVerifiedAds: nextToday,
-        remainingToday: Math.max(0, DAILY_AD_LIMIT - nextToday),
-      };
-    });
-
-    sendJson(res, 200, out);
-  } catch (err) {
-    handleAdsFailure(res, err, 'AD_VERIFICATION_FAILED');
   }
 }
 
@@ -821,8 +383,14 @@ export async function handleClaimAdMilestone(
     return;
   }
 
-  const verifyAuth = deps?.verifyAuth || verifyBearerAuth;
-  const auth = await verifyAuth(req.headers.authorization);
+  let auth: VerifiedBearerAuth | null = null;
+  try {
+    const verifyAuth = deps?.verifyAuth || verifyBearerAuth;
+    auth = await verifyAuth(req.headers.authorization);
+  } catch {
+    auth = null;
+  }
+
   if (!auth?.uid) {
     sendJson(res, 401, { ok: false, code: 'UNAUTHENTICATED', error: 'Authentication required.' });
     return;
@@ -855,7 +423,7 @@ export async function handleClaimAdMilestone(
   try {
     const milestoneIdRaw = String(body.milestoneId ?? '').trim();
     if (!isValidAdMilestoneId(milestoneIdRaw)) {
-      throw new AdsError('INVALID_AD_MILESTONE', 'Unknown ad milestone ID.', 400);
+      throw new AdsError('INVALID_AD_MILESTONE', 'Unknown milestone ID.', 400);
     }
     const choiceRaw = body.choice;
     if (milestoneIdRaw === 'weekly_sub_15' && !isValidAdWeeklyChoice(choiceRaw)) {
@@ -900,12 +468,16 @@ export async function handleClaimAdMilestone(
         throw new AdsError('PLAYER_NOT_READY', 'Player save or wallet not initialized.', 409);
       }
 
-      const cumulativeVerifiedAds = progressSnap.exists
+      const rawCum = progressSnap.exists
         ? capNum(progressSnap.data?.cumulativeVerifiedAds, 1_000_000_000)
         : 0;
+      const rawAiCum = progressSnap.exists
+        ? capNum(progressSnap.data?.aiCompletedAds, 1_000_000_000)
+        : 0;
+      const cumulativeVerifiedAds = Math.max(rawCum, rawAiCum);
 
       if (claimSnap.exists) {
-        throw new AdsError('AD_MILESTONE_ALREADY_CLAIMED', 'This ad milestone has already been claimed.', 409);
+        throw new AdsError('AD_MILESTONE_ALREADY_CLAIMED', 'This milestone has already been claimed.', 409);
       }
 
       const rawSave = (saveSnap.data?.save && typeof saveSnap.data.save === 'object'

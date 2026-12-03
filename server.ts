@@ -24,11 +24,8 @@ import {
 } from './server/socialHandlers.js';
 import {
   handleAdsStatus,
-  handleAdsTxt,
   handleClaimAdMilestone,
-  handleCreateAdSession,
   handleGetAdProgress,
-  handleVerifyAdCallback,
 } from './server/adsHandlers.js';
 import {
   handleAiAdAdmin,
@@ -135,32 +132,12 @@ async function startServer(): Promise<void> {
     void handleUpdatePushStatus(req as unknown as ApiRequest, res as unknown as ApiResponse);
   });
 
-  app.all('/ads.txt', (req, res) => {
-    void handleAdsTxt(req as unknown as ApiRequest, res as unknown as ApiResponse);
-  });
-
-  app.all('/api/ads/ads-txt', (req, res) => {
-    void handleAdsTxt(req as unknown as ApiRequest, res as unknown as ApiResponse);
-  });
-
   app.all('/api/ads/status', (req, res) => {
     void handleAdsStatus(req as unknown as ApiRequest, res as unknown as ApiResponse);
   });
 
   app.all('/api/ads/progress', (req, res) => {
     void handleGetAdProgress(req as unknown as ApiRequest, res as unknown as ApiResponse);
-  });
-
-  app.all('/api/ads/create-session', (req, res) => {
-    void handleCreateAdSession(req as unknown as ApiRequest, res as unknown as ApiResponse);
-  });
-
-  app.all('/api/ads/verify', (req, res) => {
-    void handleVerifyAdCallback(req as unknown as ApiRequest, res as unknown as ApiResponse);
-  });
-
-  app.all('/api/ads/ssv-callback', (req, res) => {
-    void handleVerifyAdCallback(req as unknown as ApiRequest, res as unknown as ApiResponse);
   });
 
   app.all('/api/ads/claim-milestone', (req, res) => {

@@ -1892,20 +1892,15 @@ export async function checkBuddyStreaksOnline(
   });
 }
 
-// ==================== GOOGLE REWARDED ADS API ====================
+// ==================== CETY REWARDED AI PROMO ADS & MILESTONES API ====================
 
 export interface AdsStatusPayload {
   ok: boolean;
-  adsenseConfigured: boolean;
-  adsTxtConfigured: boolean;
-  gamConfigured: boolean;
   adminConfigured: boolean;
-  rewardVerificationOperational: boolean;
-  adsReadyToServe: boolean;
-  verificationUnavailableReason: string;
-  recommendedAlternative: string;
+  aiPromoOperational: boolean;
   freePlanOnly: boolean;
   dailyLimit: number;
+  globalDailyLimit: number;
   timezone: string;
   serverNowMs: number;
   karachiDayKey: string;

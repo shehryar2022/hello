@@ -287,7 +287,7 @@ test('/api/updates/* handles status GET/OPTIONS, deploy-webhook auth/405, and un
   assert.equal(JSON.parse(missingAction.out.body).code, 'API_NOT_FOUND');
 });
 
-test('/api/ads/* handles status, ads-txt, fail-closed verify, auth checks, and unknown action 404', async () => {
+test('/api/ads/* handles status, auth checks, AI promo state, and rejects removed Google Ads routes with 404', async () => {
   const pre = createMockReqRes({
     method: 'OPTIONS',
     url: '/api/ads/status',
@@ -308,12 +308,14 @@ test('/api/ads/* handles status, ads-txt, fail-closed verify, auth checks, and u
     ok: boolean;
     freePlanOnly: boolean;
     dailyLimit: number;
-    rewardVerificationOperational: boolean;
+    globalDailyLimit: number;
+    aiPromoOperational: boolean;
   };
   assert.equal(statusJson.ok, true);
   assert.equal(statusJson.freePlanOnly, true);
-  assert.equal(statusJson.dailyLimit, 15);
-  assert.equal(statusJson.rewardVerificationOperational, false);
+  assert.equal(statusJson.dailyLimit, 5);
+  assert.equal(statusJson.globalDailyLimit, 50);
+  assert.equal(statusJson.aiPromoOperational, true);
 
   const unauthProg = createMockReqRes({
     method: 'GET',
@@ -332,24 +334,16 @@ test('/api/ads/* handles status, ads-txt, fail-closed verify, auth checks, and u
   await adsActionHandler(unauthClaim.req, unauthClaim.res);
   assert.equal(unauthClaim.out.statusCode, 401);
 
-  const verifyFailClosed = createMockReqRes({
-    method: 'POST',
-    url: '/api/ads/verify',
-    query: { action: 'verify' },
-    body: { event: 'rewardedSlotGranted' },
-  });
-  await adsActionHandler(verifyFailClosed.req, verifyFailClosed.res);
-  assert.equal(verifyFailClosed.out.statusCode, 503);
-  assert.equal(JSON.parse(verifyFailClosed.out.body).code, 'VERIFICATION_UNAVAILABLE');
-
-  const missingAction = createMockReqRes({
-    method: 'GET',
-    url: '/api/ads/unknown-route',
-    query: { action: 'unknown-route' },
-  });
-  await adsActionHandler(missingAction.req, missingAction.res);
-  assert.equal(missingAction.out.statusCode, 404);
-  assert.equal(JSON.parse(missingAction.out.body).code, 'API_NOT_FOUND');
+  for (const removedGoogleRoute of ['ads-txt', 'create-session', 'verify', 'ssv-callback', 'unknown-route']) {
+    const gone = createMockReqRes({
+      method: removedGoogleRoute === 'ads-txt' ? 'GET' : 'POST',
+      url: `/api/ads/${removedGoogleRoute}`,
+      query: { action: removedGoogleRoute },
+    });
+    await adsActionHandler(gone.req, gone.res);
+    assert.equal(gone.out.statusCode, 404, `/api/ads/${removedGoogleRoute} should return 404`);
+    assert.equal(JSON.parse(gone.out.body).code, 'API_NOT_FOUND');
+  }
 
   // AI Promotional Video Ads consolidated actions (inside existing api/ads/[action].ts function)
   const aiStateCall = createMockReqRes({
@@ -388,22 +382,20 @@ test('/api/ads/* handles status, ads-txt, fail-closed verify, auth checks, and u
   }
 });
 
-test('vercel.json excludes /api routes, /promo-videos/, /ads.txt, /robots.txt, and /sw-push.js from SPA fallback rewrite', () => {
+test('vercel.json excludes /api routes, /promo-videos/, /robots.txt, and /sw-push.js from SPA fallback rewrite without ads.txt', () => {
   const vercelCfg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'vercel.json'), 'utf8')) as {
     rewrites?: Array<{ source?: string; destination?: string }>;
     headers?: Array<{ source?: string; headers?: Array<{ key?: string; value?: string }> }>;
   };
   const adsTxtExists = fs.existsSync(path.resolve(process.cwd(), 'public/ads.txt'));
-  assert.equal(adsTxtExists, true, 'public/ads.txt must exist for static serving');
+  assert.equal(adsTxtExists, false, 'public/ads.txt must be removed alongside AdSense');
   const robotsTxtExists = fs.existsSync(path.resolve(process.cwd(), 'public/robots.txt'));
   assert.equal(robotsTxtExists, true, 'public/robots.txt must exist for crawler directives');
-  const adsRewrite = vercelCfg.rewrites?.find((r) => r.source === '/ads.txt');
-  assert.equal(adsRewrite, undefined, '/ads.txt must be served directly as a static file without rewrite override');
   const spaRewrite = vercelCfg.rewrites?.find((r) => r.destination === '/index.html');
   assert.ok(spaRewrite?.source, 'vercel.json must configure SPA fallback rewrite');
   assert.match(spaRewrite.source, /\?!api/, 'vercel.json rewrite must exclude /api routes');
   assert.match(spaRewrite.source, /promo-videos\//, 'vercel.json rewrite must exclude /promo-videos/');
-  assert.match(spaRewrite.source, /ads\\\.txt/, 'vercel.json rewrite must exclude /ads.txt');
+  assert.doesNotMatch(spaRewrite.source, /ads\\\.txt/, 'vercel.json must no longer reference ads.txt');
   assert.match(spaRewrite.source, /robots\\\.txt/, 'vercel.json rewrite must exclude /robots.txt');
   assert.match(spaRewrite.source, /sw-push\\\.js/, 'vercel.json rewrite must exclude /sw-push.js');
   const promoHeaderRule = vercelCfg.headers?.find((h) => h.source === '/promo-videos/(.*)');

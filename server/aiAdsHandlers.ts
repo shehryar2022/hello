@@ -4,7 +4,6 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import {
-  DAILY_AD_LIMIT,
   getKarachiDayKey,
   getNextKarachiMidnightMs,
 } from '../src/game/ads.js';
@@ -709,6 +708,15 @@ async function listPublishedVideos(db: DbAdapter): Promise<AiAdVideoMeta[]> {
   }
 }
 
+async function listVideosSafeForState(db: DbAdapter, adminConfigured: boolean): Promise<AiAdVideoMeta[]> {
+  try {
+    return adminConfigured ? await listAllVideos(db) : await listPublishedVideos(db);
+  } catch (err) {
+    console.warn('[ai-ads] Video catalog query fell back to built-in CETY showcases:', err instanceof Error ? err.message : err);
+    return [];
+  }
+}
+
 function mergeBuiltInAndFirestoreVideos(
   firestoreVideos: AiAdVideoMeta[],
   deps: AiAdsHandlerDeps | undefined,
@@ -785,15 +793,27 @@ export async function handleGetAiAdsState(
   }
 
   const env = deps?.env || process.env;
-  const adminConfigured = deps?.isAdminConfigured
-    ? deps.isAdminConfigured()
-    : isServiceAccountConfigured();
+  let adminConfigured = false;
+  try {
+    adminConfigured = deps?.isAdminConfigured
+      ? Boolean(deps.isAdminConfigured())
+      : isServiceAccountConfigured();
+  } catch {
+    adminConfigured = false;
+  }
   const rawAuthHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization.trim() : '';
   const verifyAuth = deps?.verifyAuth || verifyBearerAuth;
-  const auth = rawAuthHeader ? await verifyAuth(rawAuthHeader) : null;
-  if (rawAuthHeader && !auth?.uid) {
-    sendJson(res, 401, { ok: false, code: 'UNAUTHENTICATED', error: 'Authentication token is invalid or expired.' });
-    return;
+  let auth: VerifiedBearerAuth | null = null;
+  if (rawAuthHeader) {
+    try {
+      auth = await verifyAuth(rawAuthHeader);
+    } catch {
+      auth = null;
+    }
+    if (!auth?.uid) {
+      sendJson(res, 401, { ok: false, code: 'UNAUTHENTICATED', error: 'Authentication token is invalid or expired.' });
+      return;
+    }
   }
 
   const { nowMs, dayKey, nextResetAtMs, msUntilReset } = computeResetClock(deps);
@@ -833,13 +853,12 @@ export async function handleGetAiAdsState(
     return;
   }
 
-  const db = createDb(auth?.idToken || '');
-
   try {
+    const db = createDb(auth?.idToken || '');
     const isAdmin = await isVerifiedAdmin(auth, db, env, adminConfigured);
     const [globalSnap, firestoreVideos] = await Promise.all([
       db.getDoc(`aiAdGlobalDaily/${dayKey}`).catch(() => ({ exists: false } as DbDocSnapshot)),
-      adminConfigured ? listAllVideos(db) : listPublishedVideos(db),
+      listVideosSafeForState(db, adminConfigured),
     ]);
 
     const { inventory } = buildGlobalInventory(dayKey, globalSnap, nowMs);
@@ -872,8 +891,9 @@ export async function handleGetAiAdsState(
       return;
     }
 
-    const [playerDailySnap, progressSnap, restrictionSnap, abuseSnap] = await Promise.all([
+    const [playerDailySnap, legacyDailySnap, progressSnap, restrictionSnap, abuseSnap] = await Promise.all([
       db.getDoc(`players/${auth.uid}/aiAdDaily/${dayKey}`).catch(() => ({ exists: false } as DbDocSnapshot)),
+      db.getDoc(`players/${auth.uid}/adDaily/${dayKey}`).catch(() => ({ exists: false } as DbDocSnapshot)),
       db.getDoc(`players/${auth.uid}/private/adProgress`).catch(() => ({ exists: false } as DbDocSnapshot)),
       db.getDoc(`players/${auth.uid}/private/aiAdRestriction`).catch(() => ({ exists: false } as DbDocSnapshot)),
       db.getDoc(`players/${auth.uid}/private/aiAdAbuse`).catch(() => ({ exists: false } as DbDocSnapshot)),
@@ -900,15 +920,23 @@ export async function handleGetAiAdsState(
     }
 
     const restriction = parseRestrictionSnapshot(restrictionSnap, abuseSnap, nowMs);
-    const todayCompletedAds = playerDailySnap.exists
-      ? Math.min(PLAYER_AI_AD_DAILY_LIMIT, capInt(playerDailySnap.data?.completedCount, DAILY_AD_LIMIT))
+    const aiToday = playerDailySnap.exists
+      ? Math.min(PLAYER_AI_AD_DAILY_LIMIT, capInt(playerDailySnap.data?.completedCount, PLAYER_AI_AD_DAILY_LIMIT))
       : 0;
+    const legacyToday = legacyDailySnap.exists
+      ? Math.min(PLAYER_AI_AD_DAILY_LIMIT, capInt(legacyDailySnap.data?.verifiedCount, PLAYER_AI_AD_DAILY_LIMIT))
+      : 0;
+    const todayCompletedAds = Math.min(PLAYER_AI_AD_DAILY_LIMIT, Math.max(aiToday, legacyToday));
     const completedVideoIdsToday = playerDailySnap.exists
       ? sanitizeCompletedVideoIds(playerDailySnap.data?.completedVideoIds)
       : [];
-    const cumulativeCompletedAds = progressSnap.exists
+    const rawCum = progressSnap.exists
       ? capInt(progressSnap.data?.cumulativeVerifiedAds, 1_000_000_000)
       : 0;
+    const rawAiCum = progressSnap.exists
+      ? capInt(progressSnap.data?.aiCompletedAds, 1_000_000_000)
+      : 0;
+    const cumulativeCompletedAds = Math.max(rawCum, rawAiCum, todayCompletedAds);
 
     let activeSession: AiAdActiveSessionInfo | null = null;
     const activeSid = sanitizeDocId(playerDailySnap.data?.activeSessionId, 96);
@@ -958,6 +986,39 @@ export async function handleGetAiAdsState(
     };
     sendJson(res, 200, payload);
   } catch (err) {
+    if (isFirebaseAdminCredentialError(err)) {
+      const payload: AiAdSystemStatePayload = {
+        ok: true,
+        adminConfigured: false,
+        isAdmin: false,
+        karachiDayKey: dayKey,
+        serverNowMs: nowMs,
+        nextResetAtMs,
+        msUntilReset,
+        globalInventory: {
+          dayKey,
+          totalSlots: GLOBAL_AI_AD_DAILY_LIMIT,
+          completedCount: 0,
+          activeReservedCount: 0,
+          remainingSlots: GLOBAL_AI_AD_DAILY_LIMIT,
+          exhausted: false,
+        },
+        playerProgress: {
+          authenticated: Boolean(auth?.uid),
+          uid: auth?.uid || '',
+          todayCompletedAds: 0,
+          dailyLimit: PLAYER_AI_AD_DAILY_LIMIT,
+          remainingToday: PLAYER_AI_AD_DAILY_LIMIT,
+          cumulativeCompletedAds: 0,
+          completedVideoIdsToday: [],
+          activeSession: null,
+        },
+        restriction: emptyRestriction(0),
+        videos: mergeBuiltInAndFirestoreVideos([], deps, true),
+      };
+      sendJson(res, 200, payload);
+      return;
+    }
     handleAiAdsFailure(res, err, 'AI_ADS_STATE_FAILED');
   }
 }
@@ -983,16 +1044,26 @@ export async function handleReserveAiAdSlot(
     return;
   }
 
-  const verifyAuth = deps?.verifyAuth || verifyBearerAuth;
-  const auth = await verifyAuth(req.headers.authorization);
+  let auth: VerifiedBearerAuth | null = null;
+  try {
+    const verifyAuth = deps?.verifyAuth || verifyBearerAuth;
+    auth = await verifyAuth(req.headers.authorization);
+  } catch {
+    auth = null;
+  }
   if (!auth?.uid) {
     sendJson(res, 401, { ok: false, code: 'UNAUTHENTICATED', error: 'Authentication required.' });
     return;
   }
 
-  const adminConfigured = deps?.isAdminConfigured
-    ? deps.isAdminConfigured()
-    : isServiceAccountConfigured();
+  let adminConfigured = false;
+  try {
+    adminConfigured = deps?.isAdminConfigured
+      ? Boolean(deps.isAdminConfigured())
+      : isServiceAccountConfigured();
+  } catch {
+    adminConfigured = false;
+  }
   if (!adminConfigured) {
     sendJson(res, 503, {
       ok: false,
@@ -1022,16 +1093,17 @@ export async function handleReserveAiAdSlot(
 
   const { nowMs, dayKey, nextResetAtMs, msUntilReset } = computeResetClock(deps);
   const createDb = deps?.createDb || getServerFirestoreAdapter;
-  const db = createDb(auth.idToken);
 
   try {
+    const db = createDb(auth.idToken);
     const out = await db.runTransaction(async (tx) => {
-      const [restrictionSnap, abuseSnap, videoSnap, globalSnap, playerDailySnap] = await Promise.all([
+      const [restrictionSnap, abuseSnap, videoSnap, globalSnap, playerDailySnap, legacyDailySnap] = await Promise.all([
         tx.get(`players/${auth.uid}/private/aiAdRestriction`),
         tx.get(`players/${auth.uid}/private/aiAdAbuse`),
         tx.get(`aiAdVideos/${videoId}`),
         tx.get(`aiAdGlobalDaily/${dayKey}`),
         tx.get(`players/${auth.uid}/aiAdDaily/${dayKey}`),
+        tx.get(`players/${auth.uid}/adDaily/${dayKey}`),
       ]);
 
       const restriction = parseRestrictionSnapshot(restrictionSnap, abuseSnap, nowMs);
@@ -1106,9 +1178,16 @@ export async function handleReserveAiAdSlot(
         } as TxRejection;
       }
 
-      const playerCompleted = playerDailySnap.exists
+      const aiPlayerCompleted = playerDailySnap.exists
         ? capInt(playerDailySnap.data?.completedCount, PLAYER_AI_AD_DAILY_LIMIT)
         : 0;
+      const legacyPlayerCompleted = legacyDailySnap.exists
+        ? capInt(legacyDailySnap.data?.verifiedCount, PLAYER_AI_AD_DAILY_LIMIT)
+        : 0;
+      const playerCompleted = Math.min(
+        PLAYER_AI_AD_DAILY_LIMIT,
+        Math.max(aiPlayerCompleted, legacyPlayerCompleted),
+      );
       if (playerCompleted >= PLAYER_AI_AD_DAILY_LIMIT) {
         return {
           __rejected: true,
@@ -1261,16 +1340,26 @@ export async function handleReportAiAdProgress(
     return;
   }
 
-  const verifyAuth = deps?.verifyAuth || verifyBearerAuth;
-  const auth = await verifyAuth(req.headers.authorization);
+  let auth: VerifiedBearerAuth | null = null;
+  try {
+    const verifyAuth = deps?.verifyAuth || verifyBearerAuth;
+    auth = await verifyAuth(req.headers.authorization);
+  } catch {
+    auth = null;
+  }
   if (!auth?.uid) {
     sendJson(res, 401, { ok: false, code: 'UNAUTHENTICATED', error: 'Authentication required.' });
     return;
   }
 
-  const adminConfigured = deps?.isAdminConfigured
-    ? deps.isAdminConfigured()
-    : isServiceAccountConfigured();
+  let adminConfigured = false;
+  try {
+    adminConfigured = deps?.isAdminConfigured
+      ? Boolean(deps.isAdminConfigured())
+      : isServiceAccountConfigured();
+  } catch {
+    adminConfigured = false;
+  }
   if (!adminConfigured) {
     sendJson(res, 503, { ok: false, code: 'ADMIN_NOT_CONFIGURED', error: 'Server Firebase Admin SDK is not configured.' });
     return;
@@ -1293,9 +1382,9 @@ export async function handleReportAiAdProgress(
 
   const { nowMs } = computeResetClock(deps);
   const createDb = deps?.createDb || getServerFirestoreAdapter;
-  const db = createDb(auth.idToken);
 
   try {
+    const db = createDb(auth.idToken);
     const out = await db.runTransaction(async (tx) => {
       const [restrictionSnap, abuseSnap, sessionSnap] = await Promise.all([
         tx.get(`players/${auth.uid}/private/aiAdRestriction`),
@@ -1479,16 +1568,26 @@ export async function handleCompleteAiAdSession(
     return;
   }
 
-  const verifyAuth = deps?.verifyAuth || verifyBearerAuth;
-  const auth = await verifyAuth(req.headers.authorization);
+  let auth: VerifiedBearerAuth | null = null;
+  try {
+    const verifyAuth = deps?.verifyAuth || verifyBearerAuth;
+    auth = await verifyAuth(req.headers.authorization);
+  } catch {
+    auth = null;
+  }
   if (!auth?.uid) {
     sendJson(res, 401, { ok: false, code: 'UNAUTHENTICATED', error: 'Authentication required.' });
     return;
   }
 
-  const adminConfigured = deps?.isAdminConfigured
-    ? deps.isAdminConfigured()
-    : isServiceAccountConfigured();
+  let adminConfigured = false;
+  try {
+    adminConfigured = deps?.isAdminConfigured
+      ? Boolean(deps.isAdminConfigured())
+      : isServiceAccountConfigured();
+  } catch {
+    adminConfigured = false;
+  }
   if (!adminConfigured) {
     sendJson(res, 503, { ok: false, code: 'ADMIN_NOT_CONFIGURED', error: 'Server Firebase Admin SDK is not configured.' });
     return;
@@ -1513,9 +1612,9 @@ export async function handleCompleteAiAdSession(
 
   const { nowMs, dayKey: currentDayKey, nextResetAtMs, msUntilReset } = computeResetClock(deps);
   const createDb = deps?.createDb || getServerFirestoreAdapter;
-  const db = createDb(auth.idToken);
 
   try {
+    const db = createDb(auth.idToken);
     const out = await db.runTransaction(async (tx) => {
       const [
         restrictionSnap,
@@ -1524,6 +1623,7 @@ export async function handleCompleteAiAdSession(
         completionSnap,
         currentGlobalSnap,
         currentPlayerDailySnap,
+        currentLegacyDailySnap,
         progressSnap,
       ] = await Promise.all([
         tx.get(`players/${auth.uid}/private/aiAdRestriction`),
@@ -1532,6 +1632,7 @@ export async function handleCompleteAiAdSession(
         tx.get(`players/${auth.uid}/aiAdCompletions/${sessionId}`),
         tx.get(`aiAdGlobalDaily/${currentDayKey}`),
         tx.get(`players/${auth.uid}/aiAdDaily/${currentDayKey}`),
+        tx.get(`players/${auth.uid}/adDaily/${currentDayKey}`),
         tx.get(`players/${auth.uid}/private/adProgress`),
       ]);
 
@@ -1709,9 +1810,16 @@ export async function handleCompleteAiAdSession(
         } as TxRejection;
       }
 
-      const currentPlayerCompleted = currentPlayerDailySnap.exists
+      const currentAiPlayerCompleted = currentPlayerDailySnap.exists
         ? capInt(currentPlayerDailySnap.data?.completedCount, PLAYER_AI_AD_DAILY_LIMIT)
         : 0;
+      const currentLegacyPlayerCompleted = currentLegacyDailySnap.exists
+        ? capInt(currentLegacyDailySnap.data?.verifiedCount, PLAYER_AI_AD_DAILY_LIMIT)
+        : 0;
+      const currentPlayerCompleted = Math.min(
+        PLAYER_AI_AD_DAILY_LIMIT,
+        Math.max(currentAiPlayerCompleted, currentLegacyPlayerCompleted),
+      );
       if (currentPlayerCompleted >= PLAYER_AI_AD_DAILY_LIMIT) {
         return {
           __rejected: true,
@@ -1766,8 +1874,9 @@ export async function handleCompleteAiAdSession(
       const prevAiCumulative = progressSnap.exists
         ? capInt(progressSnap.data?.aiCompletedAds, 1_000_000_000)
         : 0;
-      const nextCumulative = prevCumulative + 1;
-      const nextAiCumulative = prevAiCumulative + 1;
+      const baseCumulative = Math.max(prevCumulative, prevAiCumulative, currentPlayerCompleted);
+      const nextCumulative = baseCumulative + 1;
+      const nextAiCumulative = baseCumulative + 1;
 
       tx.set(`aiAdGlobalDaily/${currentDayKey}`, {
         dayKey: currentDayKey,
@@ -1901,16 +2010,26 @@ export async function handleEndAiAdSession(
     return;
   }
 
-  const verifyAuth = deps?.verifyAuth || verifyBearerAuth;
-  const auth = await verifyAuth(req.headers.authorization);
+  let auth: VerifiedBearerAuth | null = null;
+  try {
+    const verifyAuth = deps?.verifyAuth || verifyBearerAuth;
+    auth = await verifyAuth(req.headers.authorization);
+  } catch {
+    auth = null;
+  }
   if (!auth?.uid) {
     sendJson(res, 401, { ok: false, code: 'UNAUTHENTICATED', error: 'Authentication required.' });
     return;
   }
 
-  const adminConfigured = deps?.isAdminConfigured
-    ? deps.isAdminConfigured()
-    : isServiceAccountConfigured();
+  let adminConfigured = false;
+  try {
+    adminConfigured = deps?.isAdminConfigured
+      ? Boolean(deps.isAdminConfigured())
+      : isServiceAccountConfigured();
+  } catch {
+    adminConfigured = false;
+  }
   if (!adminConfigured) {
     sendJson(res, 503, { ok: false, code: 'ADMIN_NOT_CONFIGURED', error: 'Server Firebase Admin SDK is not configured.' });
     return;
@@ -1936,9 +2055,9 @@ export async function handleEndAiAdSession(
 
   const { nowMs } = computeResetClock(deps);
   const createDb = deps?.createDb || getServerFirestoreAdapter;
-  const db = createDb(auth.idToken);
 
   try {
+    const db = createDb(auth.idToken);
     const out = await db.runTransaction(async (tx) => {
       const sessionSnap = await tx.get(`players/${auth.uid}/aiAdSessions/${sessionId}`);
       if (!sessionSnap.exists || !sessionSnap.data) {
@@ -2049,16 +2168,26 @@ export async function handleAiAdAppeal(
     return;
   }
 
-  const verifyAuth = deps?.verifyAuth || verifyBearerAuth;
-  const auth = await verifyAuth(req.headers.authorization);
+  let auth: VerifiedBearerAuth | null = null;
+  try {
+    const verifyAuth = deps?.verifyAuth || verifyBearerAuth;
+    auth = await verifyAuth(req.headers.authorization);
+  } catch {
+    auth = null;
+  }
   if (!auth?.uid) {
     sendJson(res, 401, { ok: false, code: 'UNAUTHENTICATED', error: 'Authentication required.' });
     return;
   }
 
-  const adminConfigured = deps?.isAdminConfigured
-    ? deps.isAdminConfigured()
-    : isServiceAccountConfigured();
+  let adminConfigured = false;
+  try {
+    adminConfigured = deps?.isAdminConfigured
+      ? Boolean(deps.isAdminConfigured())
+      : isServiceAccountConfigured();
+  } catch {
+    adminConfigured = false;
+  }
   if (!adminConfigured) {
     sendJson(res, 503, { ok: false, code: 'ADMIN_NOT_CONFIGURED', error: 'Server Firebase Admin SDK is not configured.' });
     return;
@@ -2084,9 +2213,9 @@ export async function handleAiAdAppeal(
 
   const { nowMs } = computeResetClock(deps);
   const createDb = deps?.createDb || getServerFirestoreAdapter;
-  const db = createDb(auth.idToken);
 
   try {
+    const db = createDb(auth.idToken);
     const out = await db.runTransaction(async (tx) => {
       const [restrictionSnap, abuseSnap] = await Promise.all([
         tx.get(`players/${auth.uid}/private/aiAdRestriction`),
@@ -2166,39 +2295,50 @@ export async function handleAiAdAdmin(
     return;
   }
 
-  const verifyAuth = deps?.verifyAuth || verifyBearerAuth;
-  const auth = await verifyAuth(req.headers.authorization);
+  let auth: VerifiedBearerAuth | null = null;
+  try {
+    const verifyAuth = deps?.verifyAuth || verifyBearerAuth;
+    auth = await verifyAuth(req.headers.authorization);
+  } catch {
+    auth = null;
+  }
   if (!auth?.uid) {
     sendJson(res, 401, { ok: false, code: 'UNAUTHENTICATED', error: 'Authentication required.' });
     return;
   }
 
   const env = deps?.env || process.env;
-  const adminConfigured = deps?.isAdminConfigured
-    ? deps.isAdminConfigured()
-    : isServiceAccountConfigured();
-  const createDb = deps?.createDb || getServerFirestoreAdapter;
-  const db = createDb(auth.idToken);
-
-  const authorizedAdmin = await isVerifiedAdmin(auth, db, env, adminConfigured);
-  if (!authorizedAdmin) {
-    sendJson(res, 403, { ok: false, code: 'ADMIN_FORBIDDEN', error: 'Admin privileges required.' });
-    return;
+  let adminConfigured = false;
+  try {
+    adminConfigured = deps?.isAdminConfigured
+      ? Boolean(deps.isAdminConfigured())
+      : isServiceAccountConfigured();
+  } catch {
+    adminConfigured = false;
   }
 
-  if (!adminConfigured) {
-    sendJson(res, 503, {
-      ok: false,
-      code: 'ADMIN_NOT_CONFIGURED',
-      error: 'Firebase Admin SDK service account is not configured on the server.',
-    });
-    return;
-  }
+  try {
+    const createDb = deps?.createDb || getServerFirestoreAdapter;
+    const db = createDb(auth.idToken);
 
-  const { nowMs, dayKey, nextResetAtMs, msUntilReset } = computeResetClock(deps);
+    const authorizedAdmin = await isVerifiedAdmin(auth, db, env, adminConfigured);
+    if (!authorizedAdmin) {
+      sendJson(res, 403, { ok: false, code: 'ADMIN_FORBIDDEN', error: 'Admin privileges required.' });
+      return;
+    }
 
-  if (req.method === 'GET') {
-    try {
+    if (!adminConfigured) {
+      sendJson(res, 503, {
+        ok: false,
+        code: 'ADMIN_NOT_CONFIGURED',
+        error: 'Firebase Admin SDK service account is not configured on the server.',
+      });
+      return;
+    }
+
+    const { nowMs, dayKey, nextResetAtMs, msUntilReset } = computeResetClock(deps);
+
+    if (req.method === 'GET') {
       const [firestoreVideos, globalSnap] = await Promise.all([
         listAllVideos(db),
         db.getDoc(`aiAdGlobalDaily/${dayKey}`),
@@ -2214,23 +2354,18 @@ export async function handleAiAdAdmin(
         globalInventory: inventory,
         videos,
       });
-    } catch (err) {
-      handleAiAdsFailure(res, err, 'AI_AD_ADMIN_READ_FAILED');
+      return;
     }
-    return;
-  }
 
-  let body: Record<string, unknown>;
-  try {
-    body = await readJsonBody(req);
-  } catch {
-    sendJson(res, 400, { ok: false, code: 'INVALID_BODY', error: 'Invalid JSON payload.' });
-    return;
-  }
+    let body: Record<string, unknown>;
+    try {
+      body = await readJsonBody(req);
+    } catch {
+      sendJson(res, 400, { ok: false, code: 'INVALID_BODY', error: 'Invalid JSON payload.' });
+      return;
+    }
 
-  const action = String(body.action || 'list').trim();
-
-  try {
+    const action = String(body.action || 'list').trim();
     if (action === 'list') {
       const [firestoreVideos, globalSnap] = await Promise.all([
         listAllVideos(db),

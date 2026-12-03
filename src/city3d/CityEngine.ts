@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { BUILDINGS, GX_PROJECT_TYPES } from '../game/constants';
 import { DEFAULT_PERF_STATS, resolveNumericFpsCap } from '../game/graphics';
 import { getConstructionQueue, getUpgradeQueue } from '../game/rules';
@@ -19,6 +20,7 @@ import {
   buildPlotGroup,
   createCityMaterialLibrary,
   DIAMOND_LANDMARK_SLOTS,
+  getVisualUpgradeStage,
   type AnimatedCityPart,
   type CityMaterialLibrary,
 } from './buildingModels';
@@ -42,12 +44,13 @@ const _quat = new THREE.Quaternion();
 const _euler = new THREE.Euler();
 const _scale = new THREE.Vector3();
 const _color = new THREE.Color();
-const _sunsetColor = new THREE.Color(0xd97d6b);
-const _nightColor = new THREE.Color(0x13102e);
-const _overcastColor = new THREE.Color(0x4f5b75);
+const _sunsetColor = new THREE.Color(0xf2a372);
+const _nightColor = new THREE.Color(0x131936);
+const _overcastColor = new THREE.Color(0x7c90ab);
 const _rayMouse = new THREE.Vector2();
 
 const BUILDING_BY_ID = Object.fromEntries(BUILDINGS.map((b) => [b.id, b]));
+const PLOT_INDEX_BY_ID = new Map(CITY_PLOTS.map((p, idx) => [p.id, idx]));
 
 function detectSoftwareWebGL(): { isSoftware: boolean; rendererName: string; webglSupported: boolean } {
   try {
@@ -65,6 +68,31 @@ function detectSoftwareWebGL(): { isSoftware: boolean; rendererName: string; web
   } catch {
     return { isSoftware: true, rendererName: 'WebGL Unavailable', webglSupported: false };
   }
+}
+
+function isClearOfPlotsAndRoads(tx: number, tz: number, margin = 1.6): boolean {
+  for (const p of CITY_PLOTS) {
+    if (Math.abs(tx - p.x) < p.w * 0.5 + margin && Math.abs(tz - p.z) < p.d * 0.5 + margin) {
+      return false;
+    }
+  }
+  for (const r of CITY_ROADS) {
+    if (Math.abs(tx - r.x) < r.w * 0.5 + margin && Math.abs(tz - r.z) < r.d * 0.5 + margin) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function buildCompositeCarGeometry(): THREE.BufferGeometry {
+  const body = new THREE.BoxGeometry(1.3, 0.36, 0.66).toNonIndexed();
+  body.translate(0, 0.24, 0);
+  const cabin = new THREE.BoxGeometry(0.7, 0.28, 0.56).toNonIndexed();
+  cabin.translate(-0.05, 0.54, 0);
+  const merged = mergeGeometries([body, cabin], false);
+  body.dispose();
+  cabin.dispose();
+  return merged;
 }
 
 interface VehicleActor {
@@ -100,6 +128,8 @@ export class CityEngine {
   private plotGroups = new Map<string, THREE.Group>();
   private plotSignatures = new Map<string, string>();
   private staticGroup = new THREE.Group();
+  private vacantPadMesh!: THREE.InstancedMesh;
+  private vacantRimMesh!: THREE.InstancedMesh;
   private diamondLandmarkGroups = new Map<string, THREE.Group>();
   private diamondAssetSig = '';
   private megaProjectGroups = new Map<string, THREE.Group>();
@@ -125,7 +155,7 @@ export class CityEngine {
   private settings: GraphicsSettings;
   private timeMode: CityTimeMode = 'auto';
   private weatherMode: CityWeatherMode = 'clear';
-  private activeTimePhase = 0.28; // 0..1 day cycle (0.25 noon, 0.52 sunset, 0.78 night)
+  private activeTimePhase = 0.25; // Sunny Style No. 11 daylight default
   private paused = false;
   private visible = true;
   private disposed = false;
@@ -190,7 +220,7 @@ export class CityEngine {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 1.06;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.setSize(width, height, false);
     this.renderer.domElement.style.width = '100%';
@@ -200,8 +230,8 @@ export class CityEngine {
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x88b4e6);
-    this.fog = new THREE.FogExp2(0x88b4e6, 0.0028);
+    this.scene.background = new THREE.Color(0x6cb8f8);
+    this.fog = new THREE.FogExp2(0x6cb8f8, 0.0021);
     this.scene.fog = this.fog;
 
     this.camera = new THREE.PerspectiveCamera(45, width / height, 0.8, 650);
@@ -219,24 +249,23 @@ export class CityEngine {
     this.controls.rotateSpeed = 0.85;
     this.controls.zoomSpeed = 0.95;
     this.controls.addEventListener('start', () => {
-      // Cancel automated preset fly-to if user touches controls
       this.camGoalPos = null;
       this.camGoalTarget = null;
     });
 
-    // Studio IBL environment map (required for realistic PBR metals/glass on ALL devices)
+    // Studio IBL environment map (required for clean reflective glass & water)
     const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
     this.envRt = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
     this.pmremTex = this.envRt.texture;
     this.scene.environment = this.pmremTex;
     pmremGenerator.dispose();
 
-    // Warm key + Cool fill + Rim 3-point atmospheric lighting rig
-    this.hemiLight = new THREE.HemisphereLight(0xaad2ff, 0x3b3556, 0.72);
+    // Sunny Style No. 11 3-point atmospheric lighting rig
+    this.hemiLight = new THREE.HemisphereLight(0xc2e6ff, 0x7bc44c, 0.92);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xfff1d6, 2.1);
-    this.sunLight.position.set(58, 76, 44);
+    this.sunLight = new THREE.DirectionalLight(0xfff5e0, 2.2);
+    this.sunLight.position.set(62, 84, 48);
     this.sunLight.shadow.camera.left = -175;
     this.sunLight.shadow.camera.right = 175;
     this.sunLight.shadow.camera.top = 170;
@@ -247,8 +276,8 @@ export class CityEngine {
     this.sunLight.shadow.normalBias = 0.02;
     this.scene.add(this.sunLight);
 
-    this.rimLight = new THREE.DirectionalLight(0x9b8bff, 0.55);
-    this.rimLight.position.set(-60, 32, -55);
+    this.rimLight = new THREE.DirectionalLight(0xbce4ff, 0.55);
+    this.rimLight.position.set(-60, 34, -55);
     this.scene.add(this.rimLight);
 
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
@@ -256,35 +285,36 @@ export class CityEngine {
 
     this.scene.add(this.staticGroup);
     this.buildStaticTerrainAndInfrastructure();
+    this.initVacantLotInstances();
 
-    // Hover & Selection ring markers
+    // Hover & Selection corner-ring markers
     const ringGeo = new THREE.RingGeometry(4.8, 5.5, 32);
     ringGeo.rotateX(-Math.PI * 0.5);
     this.hoverRing = new THREE.Mesh(
       ringGeo,
-      new THREE.MeshBasicMaterial({ color: 0x5ccbff, transparent: true, opacity: 0.72, side: THREE.DoubleSide }),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.78, side: THREE.DoubleSide }),
     );
     this.hoverRing.visible = false;
-    this.hoverRing.position.y = 0.24;
+    this.hoverRing.position.y = 0.26;
     this.scene.add(this.hoverRing);
 
     const selGeo = new THREE.RingGeometry(5.2, 6.1, 32);
     selGeo.rotateX(-Math.PI * 0.5);
     this.selectRing = new THREE.Mesh(
       selGeo,
-      new THREE.MeshBasicMaterial({ color: 0xffc23d, transparent: true, opacity: 0.92, side: THREE.DoubleSide }),
+      new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.95, side: THREE.DoubleSide }),
     );
     this.selectRing.visible = false;
-    this.selectRing.position.y = 0.27;
+    this.selectRing.position.y = 0.29;
     this.scene.add(this.selectRing);
 
-    // Instanced dynamic vehicles
-    const carGeo = new THREE.BoxGeometry(1.15, 0.52, 0.62);
-    const carMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3, metalness: 0.55 });
+    // Instanced composite low-poly vehicles (2-part merged sedan geometry)
+    const carGeo = buildCompositeCarGeometry();
+    const carMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.28, metalness: 0.35 });
     this.carMesh = new THREE.InstancedMesh(carGeo, carMat, 48);
     this.carMesh.frustumCulled = false;
     this.carMesh.castShadow = false;
-    const carPalette = [0x5ccbff, 0xffc23d, 0xf8fafc, 0xff6fa5, 0x3fe0b0, 0xa58cff];
+    const carPalette = [0xe04248, 0xfacc15, 0x2899f0, 0xf8fafc, 0x18b494, 0xf97316];
     for (let i = 0; i < 48; i++) {
       this.cars.push({
         laneIdx: i % VEHICLE_LANES.length,
@@ -298,7 +328,7 @@ export class CityEngine {
 
     // Instanced pedestrians around civic plaza & boulevards
     const pedGeo = new THREE.CapsuleGeometry(0.16, 0.36, 4, 6);
-    const pedMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.7 });
+    const pedMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.7 });
     this.pedMesh = new THREE.InstancedMesh(pedGeo, pedMat, 40);
     this.pedMesh.frustumCulled = false;
     for (let i = 0; i < 40; i++) {
@@ -312,7 +342,7 @@ export class CityEngine {
         angle: (i * 0.7) % (Math.PI * 2),
         speed: (i % 2 === 0 ? 1 : -1) * (0.35 + (i % 4) * 0.12),
       });
-      _color.setHex(i % 3 === 0 ? 0xffc23d : i % 3 === 1 ? 0x9bd6ff : 0xf1f5f9);
+      _color.setHex(i % 3 === 0 ? 0xfacc15 : i % 3 === 1 ? 0x38bdf8 : 0xf8fafc);
       this.pedMesh.setColorAt(i, _color);
     }
     this.scene.add(this.pedMesh);
@@ -341,7 +371,6 @@ export class CityEngine {
     // Raycaster strictly on layer 1 (invisible plot hitboxes only)
     this.raycaster.layers.set(1);
 
-    // Bind events cleanly
     this.onPointerDownBound = (e) => this.handlePointerDown(e);
     this.onPointerMoveBound = (e) => this.handlePointerMove(e);
     this.onPointerUpBound = (e) => this.handlePointerUp(e);
@@ -398,160 +427,317 @@ export class CityEngine {
     this.resumeLoop(true);
   }
 
+  private initVacantLotInstances(): void {
+    const padGeo = new THREE.BoxGeometry(1, 0.12, 1);
+    this.vacantPadMesh = new THREE.InstancedMesh(padGeo, this.lib.plotPadMat, CITY_PLOTS.length);
+    this.vacantPadMesh.receiveShadow = true;
+
+    const rimGeo = new THREE.BoxGeometry(1, 0.08, 1);
+    this.vacantRimMesh = new THREE.InstancedMesh(rimGeo, this.lib.plotOutlineMat, CITY_PLOTS.length);
+
+    for (let i = 0; i < CITY_PLOTS.length; i++) {
+      const p = CITY_PLOTS[i];
+      _v1.set(p.x, 0.06, p.z);
+      _quat.identity();
+      _scale.set(p.w - 0.8, 1, p.d - 0.8);
+      _mat4.compose(_v1, _quat, _scale);
+      this.vacantPadMesh.setMatrixAt(i, _mat4);
+
+      _v1.set(p.x, 0.12, p.z);
+      _scale.set(p.w - 0.5, 1, p.d - 0.5);
+      _mat4.compose(_v1, _quat, _scale);
+      this.vacantRimMesh.setMatrixAt(i, _mat4);
+    }
+    this.vacantPadMesh.instanceMatrix.needsUpdate = true;
+    this.vacantRimMesh.instanceMatrix.needsUpdate = true;
+    this.vacantPadMesh.computeBoundingSphere();
+    this.vacantRimMesh.computeBoundingSphere();
+    this.staticGroup.add(this.vacantPadMesh, this.vacantRimMesh);
+  }
+
   private buildStaticTerrainAndInfrastructure(): void {
-    // Expansive grass / urban ground plane + outer rolling hills
-    const groundGeo = new THREE.PlaneGeometry(760, 760);
+    // 1. Sunlit Emerald Low-Poly Meadow Ground
+    const groundGeo = new THREE.PlaneGeometry(780, 780);
     groundGeo.rotateX(-Math.PI * 0.5);
-    const groundMat = new THREE.MeshStandardMaterial({
-      color: 0x355c47,
-      roughness: 0.94,
-      metalness: 0.02,
-    });
-    this.lib.materials.push(groundMat);
-    const ground = new THREE.Mesh(groundGeo, groundMat);
+    const ground = new THREE.Mesh(groundGeo, this.lib.grassMat);
     ground.position.y = -0.02;
     ground.receiveShadow = true;
     this.staticGroup.add(ground);
 
-    // Urban concrete district slab under main 227-plot metropolis grid (y=0.01)
+    // 2. Crisp Light Concrete Urban District Slab under 227-plot grid (y = 0.01)
     const citySlabGeo = new THREE.PlaneGeometry(348, 212);
     citySlabGeo.rotateX(-Math.PI * 0.5);
-    const citySlabMat = new THREE.MeshStandardMaterial({
-      color: 0x2c2748,
-      roughness: 0.9,
-      metalness: 0.05,
+    const slabMat = new THREE.MeshStandardMaterial({
+      color: 0xdce4ef,
+      roughness: 0.88,
+      metalness: 0.02,
       polygonOffset: true,
       polygonOffsetFactor: 1,
       polygonOffsetUnits: 1,
     });
-    this.lib.materials.push(citySlabMat);
-    const citySlab = new THREE.Mesh(citySlabGeo, citySlabMat);
+    this.lib.materials.push(slabMat);
+    const citySlab = new THREE.Mesh(citySlabGeo, slabMat);
     citySlab.position.set(0, 0.01, -58);
     citySlab.receiveShadow = true;
     this.staticGroup.add(citySlab);
 
-    // Waterfront sea bay (South z = 47..280)
-    const seaGeo = new THREE.PlaneGeometry(760, 260);
+    // 3. Vibrant Turquoise Harbor Bay (South z = 47..290)
+    const seaGeo = new THREE.PlaneGeometry(780, 260);
     seaGeo.rotateX(-Math.PI * 0.5);
     const sea = new THREE.Mesh(seaGeo, this.lib.waterMat);
     sea.position.set(0, -0.08, 177);
     sea.receiveShadow = true;
     this.staticGroup.add(sea);
 
-    // Concrete harbor seawall promenade
-    const wall = new THREE.Mesh(new THREE.BoxGeometry(348, 0.9, 2.0), this.lib.concreteBase);
+    // Crisp Light Harbor Seawall Promenade
+    const wall = new THREE.Mesh(new THREE.BoxGeometry(348, 0.9, 2.2), this.lib.sidewalkMat);
     wall.position.set(0, 0.35, 47.2);
     wall.receiveShadow = true;
     this.staticGroup.add(wall);
 
-    // Coastal Suspension Bridge spanning southern bay at x = 23
+    // Coastal Suspension Bridge spanning Southern Bay at x = 23
     const bridgeDeck = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.55, 58), this.lib.tarmacMat);
     bridgeDeck.position.set(23, 2.8, 72);
     bridgeDeck.castShadow = true;
     this.staticGroup.add(bridgeDeck);
     for (const bz of [56, 86]) {
-      const pylonL = new THREE.Mesh(new THREE.BoxGeometry(0.65, 11, 0.65), this.lib.goldAccent);
+      const pylonL = new THREE.Mesh(new THREE.BoxGeometry(0.65, 11, 0.65), this.lib.wallWhite);
       pylonL.position.set(21.1, 5.5, bz);
-      const pylonR = new THREE.Mesh(new THREE.BoxGeometry(0.65, 11, 0.65), this.lib.goldAccent);
+      const pylonR = new THREE.Mesh(new THREE.BoxGeometry(0.65, 11, 0.65), this.lib.wallWhite);
       pylonR.position.set(24.9, 5.5, bz);
-      this.staticGroup.add(pylonL, pylonR);
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.6, 0.8), this.lib.roofYellow);
+      cap.position.set(23, 10.7, bz);
+      this.staticGroup.add(pylonL, pylonR, cap);
     }
 
-    // Road segments at y = 0.035 (disjoint Y offset eliminates Z-fighting)
-    for (const r of CITY_ROADS) {
-      const roadMesh = new THREE.Mesh(new THREE.BoxGeometry(r.w, 0.05, r.d), this.lib.roadMat);
-      roadMesh.position.set(r.x, 0.035, r.z);
-      if (r.axis === 'z') {
-        roadMesh.rotation.y = Math.PI * 0.5;
-        roadMesh.geometry.dispose();
-        roadMesh.geometry = new THREE.BoxGeometry(r.d, 0.05, r.w);
-      }
+    // 4. Clean Non-Overlapping Roads + Instanced Intersections + White Zebra Crosswalks
+    const ewRoads = CITY_ROADS.filter((r) => r.axis === 'x');
+    const nsRoads = CITY_ROADS.filter((r) => r.axis === 'z');
+
+    for (const r of ewRoads) {
+      const roadMesh = new THREE.Mesh(new THREE.BoxGeometry(r.w, 0.04, r.d), this.lib.roadMat);
+      roadMesh.position.set(r.x, 0.032, r.z);
+      roadMesh.receiveShadow = true;
+      this.staticGroup.add(roadMesh);
+    }
+    for (const r of nsRoads) {
+      const roadMesh = new THREE.Mesh(new THREE.BoxGeometry(r.w, 0.04, r.d), this.lib.roadMat);
+      roadMesh.position.set(r.x, 0.036, r.z);
+      roadMesh.rotation.y = Math.PI * 0.5;
+      roadMesh.geometry.dispose();
+      roadMesh.geometry = new THREE.BoxGeometry(r.d, 0.04, r.w);
       roadMesh.receiveShadow = true;
       this.staticGroup.add(roadMesh);
     }
 
-    // Elevated Railway Viaduct along North corridor (z = -30)
-    const viaduct = new THREE.Mesh(new THREE.BoxGeometry(330, 0.45, 1.8), this.lib.darkSteel);
+    // Instanced clean intersection squares (zero Z-fighting, no lane lines crossing boxes)
+    const interCount = ewRoads.length * nsRoads.length;
+    const interGeo = new THREE.BoxGeometry(1, 0.03, 1);
+    const interMesh = new THREE.InstancedMesh(interGeo, this.lib.tarmacMat, interCount);
+    interMesh.receiveShadow = true;
+    const stripePositions: [number, number, boolean][] = [];
+    let interIdx = 0;
+    for (const ew of ewRoads) {
+      for (const ns of nsRoads) {
+        _v1.set(ns.x, 0.045, ew.z);
+        _quat.identity();
+        _scale.set(ns.w + 0.15, 1, ew.d + 0.15);
+        _mat4.compose(_v1, _quat, _scale);
+        interMesh.setMatrixAt(interIdx++, _mat4);
+
+        // Add crisp white zebra crosswalk bars on major downtown & boulevard intersections
+        if (Math.abs(ns.x) <= 72 && ew.z >= -64 && ew.z <= 34) {
+          for (let s = -1; s <= 1; s++) {
+            stripePositions.push([ns.x + s * 0.72, ew.z + ew.d * 0.5 + 0.55, false]);
+            stripePositions.push([ns.x + s * 0.72, ew.z - ew.d * 0.5 - 0.55, false]);
+            stripePositions.push([ns.x + ns.w * 0.5 + 0.55, ew.z + s * 0.72, true]);
+            stripePositions.push([ns.x - ns.w * 0.5 - 0.55, ew.z + s * 0.72, true]);
+          }
+        }
+      }
+    }
+    interMesh.instanceMatrix.needsUpdate = true;
+    interMesh.computeBoundingSphere();
+    this.staticGroup.add(interMesh);
+
+    if (stripePositions.length > 0) {
+      const cwGeo = new THREE.BoxGeometry(0.32, 0.025, 0.85);
+      const cwMesh = new THREE.InstancedMesh(cwGeo, this.lib.crosswalkMat, stripePositions.length);
+      stripePositions.forEach(([sx, sz, rot], idx) => {
+        _v1.set(sx, 0.052, sz);
+        _euler.set(0, rot ? Math.PI * 0.5 : 0, 0);
+        _quat.setFromEuler(_euler);
+        _scale.set(1, 1, 1);
+        _mat4.compose(_v1, _quat, _scale);
+        cwMesh.setMatrixAt(idx, _mat4);
+      });
+      cwMesh.instanceMatrix.needsUpdate = true;
+      cwMesh.computeBoundingSphere();
+      this.staticGroup.add(cwMesh);
+    }
+
+    // 5. Elevated Railway Viaduct along North Corridor (z = -30)
+    const viaduct = new THREE.Mesh(new THREE.BoxGeometry(330, 0.42, 1.75), this.lib.roofSlate);
     viaduct.position.set(0, 2.35, -30);
     viaduct.castShadow = true;
     this.staticGroup.add(viaduct);
     for (let px = -160; px <= 160; px += 16) {
-      const pier = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.42, 2.35, 6), this.lib.concreteBase);
+      const pier = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.4, 2.35, 6), this.lib.wallWhite);
       pier.position.set(px, 1.17, -30);
       this.staticGroup.add(pier);
     }
 
-    // Central National Emerald Park (x = 30, z = 25)
-    const park = new THREE.Mesh(new THREE.BoxGeometry(12, 0.14, 10), this.lib.foliageGreen);
-    park.position.set(30, 0.07, 25);
-    park.receiveShadow = true;
-    this.staticGroup.add(park);
-    const pond = new THREE.Mesh(new THREE.CylinderGeometry(2.3, 2.3, 0.12, 18), this.lib.waterMat);
-    pond.position.set(30, 0.12, 25);
-    this.staticGroup.add(pond);
+    // 6. Central National Emerald Park + Sculpted Two-Tier Fountain (x = 30, z = 25)
+    const parkGrass = new THREE.Mesh(new THREE.BoxGeometry(12, 0.16, 10), this.lib.grassMat);
+    parkGrass.position.set(30, 0.08, 25);
+    parkGrass.receiveShadow = true;
+    this.staticGroup.add(parkGrass);
 
-    // Instanced foliage trees around parks, suburbs, and perimeter ridges (110 trees)
-    const treePositions: [number, number, number][] = [];
-    for (let i = 0; i < 110; i++) {
+    const parkPathX = new THREE.Mesh(new THREE.BoxGeometry(11.6, 0.04, 1.4), this.lib.sidewalkMat);
+    parkPathX.position.set(30, 0.17, 25);
+    const parkPathZ = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.04, 9.6), this.lib.sidewalkMat);
+    parkPathZ.position.set(30, 0.17, 25);
+    this.staticGroup.add(parkPathX, parkPathZ);
+
+    const fountainRim = new THREE.Mesh(new THREE.CylinderGeometry(2.3, 2.45, 0.35, 16), this.lib.wallWhite);
+    fountainRim.position.set(30, 0.3, 25);
+    const fountainWater = new THREE.Mesh(new THREE.CylinderGeometry(2.05, 2.05, 0.38, 16), this.lib.waterMat);
+    fountainWater.position.set(30, 0.32, 25);
+    const fountainPillar = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.42, 1.1, 10), this.lib.wallWhite);
+    fountainPillar.position.set(30, 0.9, 25);
+    const fountainBowl = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.35, 0.3, 12), this.lib.wallWhite);
+    fountainBowl.position.set(30, 1.35, 25);
+    const fountainJet = new THREE.Mesh(new THREE.ConeGeometry(0.38, 0.95, 8), this.lib.emissiveGlassMat);
+    fountainJet.position.set(30, 1.85, 25);
+    this.staticGroup.add(fountainRim, fountainWater, fountainPillar, fountainBowl, fountainJet);
+
+    // 7. Faceted Low-Poly Green Perimeter Hills + Northern Highway Tunnel Portal
+    const hillPalette = [0x58b442, 0x72c84a, 0x4ca23c, 0x82d152];
+    const hillMeshes: THREE.Mesh[] = [];
+    for (let h = 0; h < 22; h++) {
+      const a = (h / 21) * Math.PI * 1.34 + Math.PI * 0.83;
+      const dist = 228 + (h % 3) * 16;
+      const rad = 26 + (h % 4) * 8;
+      const height = 18 + (h % 4) * 7.5;
+      const hillMat = new THREE.MeshStandardMaterial({
+        color: hillPalette[h % hillPalette.length],
+        roughness: 0.88,
+        metalness: 0,
+        flatShading: true,
+      });
+      this.lib.materials.push(hillMat);
+      const mound = new THREE.Mesh(new THREE.ConeGeometry(rad, height, 6), hillMat);
+      mound.position.set(Math.cos(a) * dist, height * 0.42, Math.sin(a) * dist * 0.86 - 52);
+      mound.rotation.y = (h * 0.55) % Math.PI;
+      mound.receiveShadow = true;
+      hillMeshes.push(mound);
+    }
+    this.staticGroup.add(...hillMeshes);
+
+    // Northern Boulevard Mountain Tunnel Portal (at x = 8, z = -146)
+    const tunnelHill = new THREE.Mesh(new THREE.ConeGeometry(13, 12, 6), this.lib.mountainMat);
+    tunnelHill.position.set(8, 5.0, -150);
+    const portalArch = new THREE.Mesh(new THREE.BoxGeometry(5.6, 3.8, 3.2), this.lib.concreteBase);
+    portalArch.position.set(8, 1.9, -145);
+    const portalCavity = new THREE.Mesh(new THREE.BoxGeometry(3.4, 2.4, 3.4), this.lib.darkSteel);
+    portalCavity.position.set(8, 1.2, -144.8);
+    this.staticGroup.add(tunnelHill, portalArch, portalCavity);
+
+    // 8. Two-Species Composite Low-Poly Trees via InstancedMesh (Pine + Rounded Deciduous)
+    const pineTrees: [number, number, number][] = [];
+    const roundTrees: [number, number, number][] = [];
+
+    // Park trees safely outside fountain
+    const parkCoords: [number, number][] = [
+      [25.2, 21.4],
+      [34.8, 21.4],
+      [25.2, 28.6],
+      [34.8, 28.6],
+      [26.5, 25],
+      [33.5, 25],
+    ];
+    parkCoords.forEach(([tx, tz], idx) => {
+      if (idx % 2 === 0) roundTrees.push([tx, tz, 0.92]);
+      else pineTrees.push([tx, tz, 0.95]);
+    });
+
+    // Perimeter hills & greenbelt boulevard trees (strictly validated clear of plots & roads)
+    for (let i = 0; i < 120; i++) {
       let tx = 0;
       let tz = 0;
-      if (i < 16) {
-        // Park & civic trees
-        tx = 25 + (i % 4) * 3.2;
-        tz = 21 + Math.floor(i / 4) * 2.5;
-        if (Math.hypot(tx - 30, tz - 25) < 2.8) continue;
-      } else if (i < 54) {
-        // Perimeter green hills (North, West, East outside 348x212 slab)
-        const angle = ((i - 16) / 38) * Math.PI * 1.45 + Math.PI * 0.78;
-        const rad = 192 + (i % 5) * 9.5;
+      if (i < 68) {
+        const angle = (i / 67) * Math.PI * 1.42 + Math.PI * 0.79;
+        const rad = 186 + (i % 5) * 9.0;
         tx = Math.cos(angle) * rad;
-        tz = Math.sin(angle) * rad * 0.85 - 52;
+        tz = Math.sin(angle) * rad * 0.84 - 52;
       } else {
-        // Boulevard avenue medians
-        tx = -152 + ((i - 54) % 24) * 13;
-        tz = Math.floor((i - 54) / 24) * 36 - 68;
+        tx = -164 + ((i - 68) % 26) * 13;
+        tz = Math.floor((i - 68) / 26) * 32 - 144;
       }
-      treePositions.push([tx, tz, 0.85 + (i % 5) * 0.11]);
+      if (!isClearOfPlotsAndRoads(tx, tz, 1.5)) continue;
+      if (tz > 44) continue;
+      const sc = 0.85 + (i % 4) * 0.12;
+      if (i % 2 === 0) pineTrees.push([tx, tz, sc]);
+      else roundTrees.push([tx, tz, sc]);
     }
 
-    const trunkMesh = new THREE.InstancedMesh(
-      new THREE.CylinderGeometry(0.16, 0.24, 1.3, 6),
-      this.lib.trunkBrown,
-      treePositions.length,
-    );
-    const canopyMesh = new THREE.InstancedMesh(
-      new THREE.ConeGeometry(0.95, 2.2, 7),
-      this.lib.foliageGreen,
-      treePositions.length,
-    );
-    treePositions.forEach(([tx, tz, sc], idx) => {
-      _v1.set(tx, 0.65 * sc, tz);
-      _quat.identity();
-      _scale.set(sc, sc, sc);
-      _mat4.compose(_v1, _quat, _scale);
-      trunkMesh.setMatrixAt(idx, _mat4);
+    const totalTrees = pineTrees.length + roundTrees.length;
+    if (totalTrees > 0) {
+      const trunkMesh = new THREE.InstancedMesh(
+        new THREE.CylinderGeometry(0.15, 0.22, 1.15, 6),
+        this.lib.trunkBrown,
+        totalTrees,
+      );
+      const allTrees = [...pineTrees, ...roundTrees];
+      allTrees.forEach(([tx, tz, sc], idx) => {
+        _v1.set(tx, 0.56 * sc, tz);
+        _quat.identity();
+        _scale.set(sc, sc, sc);
+        _mat4.compose(_v1, _quat, _scale);
+        trunkMesh.setMatrixAt(idx, _mat4);
+      });
+      trunkMesh.computeBoundingSphere();
+      this.staticGroup.add(trunkMesh);
+    }
 
-      _v1.set(tx, 1.9 * sc, tz);
-      _mat4.compose(_v1, _quat, _scale);
-      canopyMesh.setMatrixAt(idx, _mat4);
-      _color.setHSL(0.39 + (idx % 4) * 0.015, 0.56, 0.34 + (idx % 3) * 0.05);
-      canopyMesh.setColorAt(idx, _color);
-    });
-    trunkMesh.computeBoundingSphere();
-    canopyMesh.computeBoundingSphere();
-    canopyMesh.castShadow = true;
-    this.staticGroup.add(trunkMesh, canopyMesh);
+    if (pineTrees.length > 0) {
+      const pineMesh = new THREE.InstancedMesh(
+        new THREE.ConeGeometry(0.92, 2.25, 6),
+        this.lib.foliageGreen,
+        pineTrees.length,
+      );
+      pineTrees.forEach(([tx, tz, sc], idx) => {
+        _v1.set(tx, 1.85 * sc, tz);
+        _quat.identity();
+        _scale.set(sc, sc, sc);
+        _mat4.compose(_v1, _quat, _scale);
+        pineMesh.setMatrixAt(idx, _mat4);
+        _color.setHSL(0.32 + (idx % 3) * 0.02, 0.58, 0.42 + (idx % 3) * 0.04);
+        pineMesh.setColorAt(idx, _color);
+      });
+      pineMesh.castShadow = true;
+      pineMesh.computeBoundingSphere();
+      this.staticGroup.add(pineMesh);
+    }
 
-    // Horizon Perimeter Hills (North, West, East)
-    const hillMat = new THREE.MeshStandardMaterial({ color: 0x2a4b3c, roughness: 0.96, metalness: 0 });
-    this.lib.materials.push(hillMat);
-    for (let h = 0; h < 16; h++) {
-      const a = (h / 15) * Math.PI * 1.28 + Math.PI * 0.86;
-      const dist = 235 + (h % 3) * 18;
-      const rad = 28 + (h % 4) * 9;
-      const mound = new THREE.Mesh(new THREE.ConeGeometry(rad, 16 + (h % 3) * 8, 10), hillMat);
-      mound.position.set(Math.cos(a) * dist, 6.0, Math.sin(a) * dist * 0.86 - 52);
-      this.staticGroup.add(mound);
+    if (roundTrees.length > 0) {
+      const roundMesh = new THREE.InstancedMesh(
+        new THREE.IcosahedronGeometry(0.88, 1),
+        this.lib.foliageBright,
+        roundTrees.length,
+      );
+      roundTrees.forEach(([tx, tz, sc], idx) => {
+        _v1.set(tx, 1.68 * sc, tz);
+        _quat.identity();
+        _scale.set(sc, sc * 0.92, sc);
+        _mat4.compose(_v1, _quat, _scale);
+        roundMesh.setMatrixAt(idx, _mat4);
+        _color.setHSL(0.28 + (idx % 4) * 0.015, 0.65, 0.48 + (idx % 3) * 0.05);
+        roundMesh.setColorAt(idx, _color);
+      });
+      roundMesh.castShadow = true;
+      roundMesh.computeBoundingSphere();
+      this.staticGroup.add(roundMesh);
     }
   }
 
@@ -562,6 +748,7 @@ export class CityEngine {
     this.weatherMode = state.cityWeather || 'clear';
 
     let rebuiltAny = false;
+    let vacantDirty = false;
     const now = Date.now() + serverOffsetMs;
     const queuedIds = new Set([
       ...getConstructionQueue(state, now).map((q) => q.buildingId),
@@ -571,13 +758,37 @@ export class CityEngine {
     for (const plot of CITY_PLOTS) {
       const count = Math.max(0, Math.floor(state.b?.[plot.id] || 0));
       const level = Math.max(1, Math.min(50, Math.floor(state.gx?.lvl?.[plot.id] || 1)));
+      const visualStage = getVisualUpgradeStage(level);
       const underConstruction = queuedIds.has(plot.id);
       const tierBucket = count === 0 ? 0 : count < 4 ? 1 : count < 10 ? 2 : 3;
-      const sig = `${tierBucket}:${level}:${underConstruction ? 1 : 0}`;
+      const sig = `${tierBucket}:${visualStage}:${level}:${underConstruction ? 1 : 0}`;
 
       if (this.plotSignatures.get(plot.id) === sig) continue;
       this.plotSignatures.set(plot.id, sig);
       rebuiltAny = true;
+      vacantDirty = true;
+
+      const idx = PLOT_INDEX_BY_ID.get(plot.id);
+      if (idx !== undefined) {
+        _quat.identity();
+        if (count === 0) {
+          _v1.set(plot.x, 0.06, plot.z);
+          _scale.set(plot.w - 0.8, 1, plot.d - 0.8);
+          _mat4.compose(_v1, _quat, _scale);
+          this.vacantPadMesh.setMatrixAt(idx, _mat4);
+
+          _v1.set(plot.x, 0.12, plot.z);
+          _scale.set(plot.w - 0.5, 1, plot.d - 0.5);
+          _mat4.compose(_v1, _quat, _scale);
+          this.vacantRimMesh.setMatrixAt(idx, _mat4);
+        } else {
+          _v1.set(plot.x, -5, plot.z);
+          _scale.set(0, 0, 0);
+          _mat4.compose(_v1, _quat, _scale);
+          this.vacantPadMesh.setMatrixAt(idx, _mat4);
+          this.vacantRimMesh.setMatrixAt(idx, _mat4);
+        }
+      }
 
       const prevGroup = this.plotGroups.get(plot.id);
       if (prevGroup) {
@@ -594,12 +805,18 @@ export class CityEngine {
         underConstruction,
         lib: this.lib,
         animatedParts: this.animatedParts,
+        skipVacantVisual: true,
       });
       this.scene.add(nextGroup);
       this.plotGroups.set(plot.id, nextGroup);
     }
 
-    // Sync owned Diamond Landmarks + any active shop preview landmark on the capital esplanade
+    if (vacantDirty) {
+      this.vacantPadMesh.instanceMatrix.needsUpdate = true;
+      this.vacantRimMesh.instanceMatrix.needsUpdate = true;
+    }
+
+    // Sync owned Diamond Landmarks + active shop preview landmark
     const ownedAssets = getDiamondAssetBonuses(state).ownedAssetIds;
     const desiredAssets =
       previewLandmarkId &&
@@ -633,7 +850,7 @@ export class CityEngine {
       }
     }
 
-    // Sync National Mega Projects (21 monumental sites along south islands & northern ridge)
+    // Sync National Mega Projects
     const activeMegas = (state.megaProjects || []).filter((p) => p && MEGA_PROJECT_SLOTS[p.type as ProjectType]);
     const nextMegaSig = activeMegas
       .map((p) => `${p.type}:${p.stage}:${p.claimed ? 1 : 0}`)
@@ -673,7 +890,6 @@ export class CityEngine {
     }
 
     if (rebuiltAny) {
-      // Refresh raycast hitMeshes & animatedParts cleanly without stale references
       const freshHits: THREE.Object3D[] = [];
       for (const grp of this.plotGroups.values()) {
         for (const child of grp.children) {
@@ -726,7 +942,6 @@ export class CityEngine {
     const baseDpr = this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2);
     this.renderer.setPixelRatio(Math.max(0.5, baseDpr * effectiveScale));
 
-    // Shadows
     const allowShadows = !this.isSoftwareGl && next.shadowQuality !== 'off' && this.adaptiveStepDown < 2;
     this.renderer.shadowMap.enabled = allowShadows;
     this.sunLight.castShadow = allowShadows;
@@ -738,20 +953,17 @@ export class CityEngine {
       this.sunLight.shadow.map = null;
     }
 
-    // View distance & fog
     const farDist = next.viewDistance === 'near' ? 280 : next.viewDistance === 'medium' ? 440 : 650;
     this.camera.far = farDist;
     this.camera.updateProjectionMatrix();
-    this.fog.density = next.viewDistance === 'near' ? 0.0042 : next.viewDistance === 'medium' ? 0.0028 : 0.0018;
+    this.fog.density = next.viewDistance === 'near' ? 0.0036 : next.viewDistance === 'medium' ? 0.0022 : 0.0014;
 
-    // Texture anisotropy & Reflections & Ambient Fill
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     this.lib.setTextureQuality(next.textureQuality, maxAniso);
     this.lib.setReflections(next.reflections);
-    this.hemiLight.intensity = next.ambientOcclusion ? 0.8 : 0.56;
-    this.rimLight.intensity = next.ambientOcclusion ? 0.62 : 0.35;
+    this.hemiLight.intensity = next.ambientOcclusion ? 0.94 : 0.68;
+    this.rimLight.intensity = next.ambientOcclusion ? 0.58 : 0.35;
 
-    // Dynamic actor counts
     const densityCount = (d: GraphicsSettings['trafficDensity'], maxCount: number) =>
       d === 'off' ? 0 : d === 'low' ? Math.ceil(maxCount * 0.35) : d === 'medium' ? Math.ceil(maxCount * 0.68) : maxCount;
     const scaleFactor = this.isSoftwareGl ? 0.5 : 1;
@@ -767,7 +979,7 @@ export class CityEngine {
   private updateSelectionVisuals(): void {
     if (this.selectedId && PLOT_BY_ID[this.selectedId]) {
       const p = PLOT_BY_ID[this.selectedId];
-      this.selectRing.position.set(p.x, 0.27, p.z);
+      this.selectRing.position.set(p.x, 0.29, p.z);
       const rScale = Math.max(p.w, p.d) / 11;
       this.selectRing.scale.set(rScale, 1, rScale);
       this.selectRing.visible = true;
@@ -776,7 +988,7 @@ export class CityEngine {
     }
     if (this.hoveredId && PLOT_BY_ID[this.hoveredId] && this.hoveredId !== this.selectedId) {
       const p = PLOT_BY_ID[this.hoveredId];
-      this.hoverRing.position.set(p.x, 0.24, p.z);
+      this.hoverRing.position.set(p.x, 0.26, p.z);
       const rScale = Math.max(p.w, p.d) / 11;
       this.hoverRing.scale.set(rScale, 1, rScale);
       this.hoverRing.visible = true;
@@ -947,7 +1159,7 @@ export class CityEngine {
     _v1.y = 0;
     if (_v1.lengthSq() < 1e-4) _v1.set(0, 0, -1);
     _v1.normalize();
-    _v2.crossVectors(_v1, this.camera.up).normalize(); // right
+    _v2.crossVectors(_v1, this.camera.up).normalize();
 
     _v3.set(0, 0, 0);
     if (this.keysPressed.has('KeyW') || this.keysPressed.has('ArrowUp')) _v3.addScaledVector(_v1, speed);
@@ -986,8 +1198,7 @@ export class CityEngine {
     }
 
     const p = this.activeTimePhase;
-    // Day peak at 0.25, sunset ~0.5, night ~0.75..0.95
-    const sunElev = Math.sin(p * Math.PI * 2); // +1 noon, 0 sunset/dawn, -1 midnight
+    const sunElev = Math.sin(p * Math.PI * 2);
     const dayFactor = THREE.MathUtils.clamp((sunElev + 0.25) / 1.25, 0, 1);
     const sunsetFactor = Math.max(0, 1 - Math.abs(sunElev) * 3.4);
     const nightFactor = THREE.MathUtils.clamp(1 - dayFactor * 1.25, 0, 1);
@@ -996,8 +1207,7 @@ export class CityEngine {
     const isOvercast =
       this.settings.weatherEffects && (this.weatherMode === 'overcast' || isRain);
 
-    // Sky & fog color blend (reuses pre-allocated scratch colors; 0 per-frame allocations)
-    _color.setHex(0x88b4e6); // crisp clear day
+    _color.setHex(0x6cb8f8);
     if (sunsetFactor > 0.05) {
       _color.lerp(_sunsetColor, sunsetFactor * 0.72);
     }
@@ -1011,16 +1221,14 @@ export class CityEngine {
     (this.scene.background as THREE.Color).copy(_color);
     this.fog.color.copy(_color);
 
-    // Sun position & warmth
     const orbitAngle = p * Math.PI * 2;
-    this.sunLight.position.set(Math.cos(orbitAngle) * 78, Math.max(14, sunElev * 82), 42);
-    this.sunLight.intensity = isOvercast ? 0.95 + dayFactor * 0.65 : 0.48 + dayFactor * 1.85;
-    this.sunLight.color.setHex(sunsetFactor > 0.35 ? 0xffb37a : nightFactor > 0.5 ? 0x9ab8ff : 0xfff3db);
-    this.hemiLight.intensity = (this.settings.ambientOcclusion ? 0.78 : 0.56) * (0.45 + 0.55 * dayFactor);
+    this.sunLight.position.set(Math.cos(orbitAngle) * 78, Math.max(14, sunElev * 86), 46);
+    this.sunLight.intensity = isOvercast ? 1.05 + dayFactor * 0.65 : 0.48 + dayFactor * 1.85;
+    this.sunLight.color.setHex(sunsetFactor > 0.35 ? 0xffb37a : nightFactor > 0.5 ? 0x9ab8ff : 0xfff5e0);
+    this.hemiLight.intensity = (this.settings.ambientOcclusion ? 0.94 : 0.68) * (0.48 + 0.52 * dayFactor);
 
     this.lib.setNightFactor(nightFactor);
 
-    // Rain particles
     this.rainPoints.visible = Boolean(isRain && this.settings.particles);
     if (this.rainPoints.visible) {
       const arr = this.rainPositions;
@@ -1035,7 +1243,6 @@ export class CityEngine {
   }
 
   private updateActors(dt: number, elapsedSec: number): void {
-    // Wind rotors, radar dishes, beacon pulse
     for (const part of this.animatedParts) {
       if (part.kind === 'rotor') {
         part.obj.rotation.z += dt * part.speed;
@@ -1047,7 +1254,6 @@ export class CityEngine {
       }
     }
 
-    // Instanced traffic along avenues
     const carCount = this.carMesh.count;
     if (carCount > 0) {
       for (let i = 0; i < carCount; i++) {
@@ -1057,11 +1263,11 @@ export class CityEngine {
         if (c.pos > lane.max) c.pos = lane.min;
         if (c.pos < lane.min) c.pos = lane.max;
         if (lane.axis === 'x') {
-          _v1.set(c.pos, 0.34, lane.coord);
-          _euler.set(0, 0, 0);
+          _v1.set(c.pos, 0.06, lane.coord);
+          _euler.set(0, lane.dir > 0 ? 0 : Math.PI, 0);
         } else {
-          _v1.set(lane.coord, 0.34, c.pos);
-          _euler.set(0, Math.PI * 0.5, 0);
+          _v1.set(lane.coord, 0.06, c.pos);
+          _euler.set(0, lane.dir > 0 ? -Math.PI * 0.5 : Math.PI * 0.5, 0);
         }
         _quat.setFromEuler(_euler);
         _scale.set(1, 1, 1);
@@ -1071,7 +1277,6 @@ export class CityEngine {
       this.carMesh.instanceMatrix.needsUpdate = true;
     }
 
-    // Instanced pedestrians
     const pedCount = this.pedMesh.count;
     if (pedCount > 0) {
       for (let i = 0; i < pedCount; i++) {
@@ -1156,7 +1361,6 @@ export class CityEngine {
 
       const now = performance.now();
       if (!this.shouldAnimate()) {
-        // Stop scheduling cleanly until visible/modal/visibilitychange wakes resumeLoop()
         this.lastTickMs = now;
         return;
       }
@@ -1174,7 +1378,6 @@ export class CityEngine {
       this.lastTickMs = now;
       this.lastRenderMs = now;
 
-      // Smooth damped camera preset transitions
       if (this.camGoalPos && this.camGoalTarget) {
         const lambda = 1 - Math.exp(-6.5 * dt);
         this.camera.position.lerp(this.camGoalPos, lambda);
@@ -1197,7 +1400,6 @@ export class CityEngine {
       this.renderer.render(this.scene, this.camera);
       const frameTimeMs = Math.max(0.5, performance.now() - renderStart);
 
-      // FPS & adaptive optimization telemetry (throttled ~1Hz to React)
       const measuredFps = Math.min(144, Math.round(1000 / Math.max(8, frameTimeMs, minIntervalMs)));
       this.fpsSamples.push(measuredFps);
       if (this.fpsSamples.length > 20) this.fpsSamples.shift();

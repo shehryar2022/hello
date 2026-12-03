@@ -321,12 +321,16 @@ export const LegalPageView: React.FC<LegalPageViewProps> = ({
               {SITE_CANONICAL_ORIGIN}) in web browsers and installed PWA launches.
             </p>
             <p>
-              This Privacy Policy explains what information {GAME_TITLE} collects, how it is used with Firebase and
-              Google advertising services, how your data is stored and protected, and what choices and rights you have.
+              This Privacy Policy explains what information {GAME_TITLE} collects, how it is used with Firebase
+              services and in-game CETY promotional showcases, how your data is stored and protected, and what choices
+              and rights you have.
             </p>
 
             <h2>1. Information We Collect</h2>
-            <p>We collect only the data needed to operate gameplay, cloud accounts, optional social features, and ads:</p>
+            <p>
+              We collect only the data needed to operate gameplay, cloud accounts, optional social features, and
+              voluntary promotional video rewards:
+            </p>
             <ul>
               <li>
                 <strong>Account details (when you sign in):</strong> Your Firebase user ID (UID), email address (when
@@ -375,8 +379,8 @@ export const LegalPageView: React.FC<LegalPageViewProps> = ({
             <p>
               {GAME_TITLE} uses browser <code>localStorage</code>, Cache Storage / Service Workers, and Firebase Auth
               storage to keep account saves isolated, remember graphics and changelog preferences, cache static app
-              assets for PWA performance, and manage update notifications. In addition, Google AdSense and Google Ad
-              Manager (when active) may place or read cookies and browser identifiers for ad delivery and measurement.
+              assets for PWA performance, and manage update notifications. {GAME_TITLE} does not run Google AdSense,
+              Google Ad Manager, AdMob, or third-party advertising tracking cookies.
             </p>
 
             <h2>5. Firebase &amp; Google Service Usage</h2>
@@ -384,36 +388,27 @@ export const LegalPageView: React.FC<LegalPageViewProps> = ({
               This site uses Google Firebase services—specifically Firebase Authentication, Cloud Firestore, Firebase
               Storage (for optional avatars), and Firebase Cloud Messaging (for optional update push notifications)—as
               well as Google Fonts for typography. Authenticated backend API routes verify your Firebase ID token
-              before updating economy, social, avatar, or rewarded-ad records.
+              before updating economy, social, avatar, or promotional video reward records.
             </p>
 
-            <h2>6. Google AdSense &amp; Advertising Technologies</h2>
+            <h2>6. Original CETY AI Promotional Videos &amp; Fair Limits</h2>
             <p>
-              {GAME_TITLE} integrates Google AdSense (publisher ID <code>ca-pub-1701797351086956</code>) and includes
-              support for Google Ad Manager (GPT Web) voluntary rewarded advertisements on {SITE_CANONICAL_ORIGIN}. When
-              rewarded ads and server-side verification are active, Firestore stores only your verified completion
-              counts (daily count keyed to the Asia/Karachi calendar day and cumulative count) and claimed in-game
-              milestone receipts under your account. Unverified client callbacks never issue rewards.
+              {GAME_TITLE} hosts exclusively original, CETY-owned AI promotional showcase videos on{' '}
+              {SITE_CANONICAL_ORIGIN}. No external third-party ad networks serve ads or receive behavioral tracking
+              data from the Ads hub. When you choose to watch a promotional video while signed in, Firestore stores
+              only server-verified viewing counts (up to 5 per player per Asia/Karachi calendar day and a shared daily
+              pool of 50 views across all players), playback session verification timestamps, and claimed milestone
+              receipts under your account.
             </p>
 
-            <h2>7. Advertising Cookies &amp; Personalized / Non-Personalized Ads</h2>
+            <h2>7. Anti-Abuse &amp; Session Integrity</h2>
             <p>
-              Google and its third-party ad partners may use cookies or similar identifiers to serve advertisements based
-              on a user&apos;s prior visits to {SITE_CANONICAL_ORIGIN} or other websites, enforce daily frequency caps,
-              prevent invalid traffic and fraud, and measure ad performance. Depending on your region, consent choices,
-              and browser settings, ads may be personalized or non-personalized. You can manage or opt out of
-              personalized advertising via{' '}
-              <a href="https://adssettings.google.com" target="_blank" rel="noopener noreferrer">
-                Google Ad Settings
-              </a>
-              , review third-party vendor choices at{' '}
-              <a href="https://www.aboutads.info/choices/" target="_blank" rel="noopener noreferrer">
-                aboutads.info/choices
-              </a>
-              , or block/clear cookies in your browser settings.
+              To protect game balance and shared daily slots, the server verifies real playback duration and prevents
+              simultaneous multi-tab slot reservations or automated tampering. Voluntary cancellations or media errors
+              release reserved slots without penalty.
             </p>
 
-            <h2>8. Third-Party Service Providers &amp; Data Sharing</h2>
+            <h2>8. Service Providers &amp; Data Sharing</h2>
             <p>
               We do not sell your personal information. Data is shared only as needed to operate the application and its
               disclosed services:
@@ -423,10 +418,6 @@ export const LegalPageView: React.FC<LegalPageViewProps> = ({
                 <strong>Infrastructure &amp; Backend Providers:</strong> Google LLC (Firebase Authentication, Cloud
                 Firestore, Firebase Storage, Firebase Cloud Messaging, Google Fonts) and Vercel Inc. (web hosting and
                 serverless API execution).
-              </li>
-              <li>
-                <strong>Advertising Partners:</strong> Google AdSense / Google Ad Manager when advertising is active on
-                the domain.
               </li>
               <li>
                 <strong>Other Players (Public &amp; Social Features):</strong> Your chosen username, country flag,
@@ -456,16 +447,15 @@ export const LegalPageView: React.FC<LegalPageViewProps> = ({
                 'our support email listed on the Contact page'
               )}{' '}
               from (or identifying) your account email address or player UID. Subject to applicable law, you may also
-              request access to or correction of your personal data, or withdraw consent for optional notifications and
-              personalized advertising.
+              request access to or correction of your personal data, or withdraw consent for optional notifications.
             </p>
 
             <h2>11. Security Measures</h2>
             <p>
               We use HTTPS/TLS encryption in transit, Firebase Authentication token verification on server API routes,
               Firestore and Firebase Storage security rules restricting writes to authorized owners and participants,
-              transactional economy updates, and fail-closed verification for rewarded ads. While we apply reasonable
-              technical safeguards, no online service or storage system can guarantee absolute security.
+              transactional economy updates, and server-verified playback tracking. While we apply reasonable technical
+              safeguards, no online service or storage system can guarantee absolute security.
             </p>
 
             <h2>12. Children&apos;s Privacy &amp; Age Restrictions</h2>
@@ -479,9 +469,9 @@ export const LegalPageView: React.FC<LegalPageViewProps> = ({
 
             <h2>13. International Data Processing</h2>
             <p>
-              Because Google Firebase, Google advertising services, and Vercel operate global cloud networks, data
-              associated with your session may be processed and stored in countries outside your country of residence,
-              including the United States and other server regions operated by those providers.
+              Because Google Firebase and Vercel operate global cloud networks, data associated with your session may be
+              processed and stored in countries outside your country of residence, including the United States and other
+              server regions operated by those providers.
             </p>
 
             <h2>14. Policy Updates &amp; Effective Date</h2>
@@ -525,18 +515,18 @@ export const LegalPageView: React.FC<LegalPageViewProps> = ({
               prohibited.
             </p>
 
-            <h2>2. Rewarded Advertisements</h2>
+            <h2>2. CETY AI Promotional Videos</h2>
             <p>
-              Watching rewarded advertisements is completely voluntary. Ad availability depends on Google Ad Manager
-              inventory, regional fill, browser support, and active server-side verification. Watching an ad does not
-              guarantee availability or instant inventory at all times, and rewards are granted only after valid
-              server-side verification and milestone claim confirmation.
+              Watching CETY AI promotional showcase videos is completely voluntary. Availability is governed by a
+              personal daily cap of 5 completed videos per player and a shared global pool of 50 completed videos per
+              Asia/Karachi calendar day. Rewards are issued only after server-verified playback completion and explicit
+              milestone claim confirmation.
             </p>
 
             <h2>3. Service Availability</h2>
             <p>
-              We may update, rebalance, pause, or disable game features or advertising integrations at any time to
-              protect economy integrity or comply with platform and publisher policies.
+              We may update, rebalance, pause, or disable game features or promotional video showcases at any time to
+              protect economy integrity or maintain platform stability.
             </p>
           </>
         )}
@@ -548,30 +538,30 @@ export const LegalPageView: React.FC<LegalPageViewProps> = ({
               <h1>Advertising Disclosure</h1>
             </div>
             <p className="dim">
-              Transparency notice for advertising and voluntary rewarded ads inside {GAME_TITLE}.
+              Transparency notice for voluntary CETY AI promotional videos inside {GAME_TITLE}.
             </p>
 
-            <h2>1. Publisher Advertising Integrations</h2>
+            <h2>1. Original First-Party Showcase Library</h2>
             <p>
-              {GAME_TITLE} prepares integration for Google AdSense and Google Ad Manager (GPT Web) on{' '}
-              {SITE_CANONICAL_ORIGIN}. Active ad delivery requires valid publisher verification, domain approval,
-              and configured ad-unit credentials.
+              {GAME_TITLE} serves exclusively original CETY-owned AI promotional videos hosted for players on{' '}
+              {SITE_CANONICAL_ORIGIN}. No third-party advertiser networks (such as Google AdSense, Google Ads, Google Ad
+              Manager, or AdMob) are used on this domain.
             </p>
 
-            <h2>2. Voluntary Rewarded Ads &amp; Verification</h2>
+            <h2>2. Voluntary Viewing Limits &amp; Milestone Rewards</h2>
             <ul>
-              <li>Players choose voluntarily whether to view a rewarded ad from the dedicated Ads page.</li>
+              <li>Players choose voluntarily whether to watch showcase videos from the Ads page.</li>
               <li>
-                Daily verified rewarded ads are capped at 15 per player per day (resetting at 00:00 Asia/Karachi time,
-                measured by trusted server time).
+                Personal verified views are capped at 5 per player per day, alongside a shared global daily pool of 50
+                views across all players (both resetting at 00:00 Asia/Karachi time on trusted server clocks).
               </li>
               <li>
-                Ad completions are never credited from unverified client browser callbacks. Rewarded ad credits are
-                issued only when cryptographic server-side verification is operational.
+                Cumulative verified completions carry permanently across days and unlock one-time milestone claims
+                (5 Buddy Coins at 5 videos, 50 Diamonds at 8 videos, or one chosen 7-day subscription at 15 videos).
               </li>
               <li>
-                Earned milestone rewards (5 Buddy Coins at 5 ads, 50 Diamonds at 8 ads, or one chosen 7-day
-                subscription at 15 ads) are claimed atomically via server endpoints.
+                All completions and milestone claims are verified atomically on the server before updating your account
+                wallet.
               </li>
             </ul>
           </>

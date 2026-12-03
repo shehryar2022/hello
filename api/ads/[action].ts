@@ -1,10 +1,7 @@
 import {
   handleAdsStatus,
-  handleAdsTxt,
   handleClaimAdMilestone,
-  handleCreateAdSession,
   handleGetAdProgress,
-  handleVerifyAdCallback,
 } from '../../server/adsHandlers.js';
 import {
   handleAiAdAdmin,
@@ -28,12 +25,8 @@ const ADS_ACTION_HANDLERS: Record<
   string,
   (req: ApiRequest, res: ApiResponse) => Promise<void>
 > = {
-  'ads-txt': handleAdsTxt,
   status: handleAdsStatus,
   progress: handleGetAdProgress,
-  'create-session': handleCreateAdSession,
-  verify: handleVerifyAdCallback,
-  'ssv-callback': handleVerifyAdCallback,
   'claim-milestone': handleClaimAdMilestone,
   'ai-state': handleGetAiAdsState,
   'ai-reserve': handleReserveAiAdSlot,

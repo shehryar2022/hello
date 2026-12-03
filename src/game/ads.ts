@@ -1,7 +1,7 @@
 import { QUEUE_SUBSCRIPTIONS, SUBSCRIPTIONS } from './constants.js';
 import type { GameState } from './types.js';
 
-export const DAILY_AD_LIMIT = 15;
+export const DAILY_AD_LIMIT = 5;
 export const AD_TIMEZONE = 'Asia/Karachi';
 export const AD_WEEKLY_DURATION_MS = 7 * 86_400_000;
 const KARACHI_OFFSET_MS = 5 * 3_600_000;
@@ -25,8 +25,8 @@ export const AD_MILESTONES: readonly AdMilestoneDef[] = [
   {
     id: 'buddy_5',
     requiredAds: 5,
-    title: '5 Verified Ads',
-    subtitle: 'Complete 5 verified rewarded advertisements.',
+    title: '5 Verified Videos',
+    subtitle: 'Complete 5 cumulative verified CETY promotional videos.',
     rewardSummary: '5 Buddy Coins',
     rewardKind: 'buddy_coins',
     buddyCoins: 5,
@@ -35,8 +35,8 @@ export const AD_MILESTONES: readonly AdMilestoneDef[] = [
   {
     id: 'diamonds_8',
     requiredAds: 8,
-    title: '8 Verified Ads',
-    subtitle: 'Complete 8 cumulative verified advertisements.',
+    title: '8 Verified Videos',
+    subtitle: 'Complete 8 cumulative verified CETY promotional videos.',
     rewardSummary: '50 Diamonds',
     rewardKind: 'diamonds',
     buddyCoins: 0,
@@ -45,7 +45,7 @@ export const AD_MILESTONES: readonly AdMilestoneDef[] = [
   {
     id: 'weekly_sub_15',
     requiredAds: 15,
-    title: '15 Verified Ads',
+    title: '15 Verified Videos',
     subtitle: 'At 15 cumulative verified views, choose one 7-day subscription.',
     rewardSummary: 'Weekly Ultimate Plan OR Weekly Mega Queue',
     rewardKind: 'weekly_subscription',

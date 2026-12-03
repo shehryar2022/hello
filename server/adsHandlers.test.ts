@@ -7,11 +7,8 @@ import { AD_WEEKLY_DURATION_MS, DAILY_AD_LIMIT, getKarachiDayKey } from '../src/
 import { cleanSavePayload, freshState } from '../src/game/rules';
 import {
   handleAdsStatus,
-  handleAdsTxt,
   handleClaimAdMilestone,
-  handleCreateAdSession,
   handleGetAdProgress,
-  handleVerifyAdCallback,
   type AdsHandlerDeps,
 } from './adsHandlers';
 import type { DbAdapter, DbDocSnapshot, DbTx } from './firestoreClient';
@@ -23,8 +20,8 @@ interface MockStore {
 
 function makeMockDb(store: MockStore): DbAdapter {
   const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
-  const wrapSnap = (path: string): DbDocSnapshot => {
-    const val = store.docs.get(path);
+  const wrapSnap = (docPath: string): DbDocSnapshot => {
+    const val = store.docs.get(docPath);
     return val ? { exists: true, data: clone(val) } : { exists: false };
   };
 
@@ -187,156 +184,106 @@ function makeReqRes(params: {
   };
 }
 
-test('ads.txt returns 404 when unconfigured, preserves static entries, and never duplicates publisher ID', async () => {
-  const unconfigured = makeReqRes({ method: 'GET', url: '/ads.txt' });
-  await handleAdsTxt(unconfigured.req, unconfigured.res, {
-    env: {},
-    readStaticAdsTxt: () => null,
-  });
-  assert.equal(unconfigured.out().status, 404);
-  assert.doesNotMatch(unconfigured.out().bodyText, /pub-\d{10,}/);
-
-  const configured = makeReqRes({ method: 'GET', url: '/ads.txt' });
-  await handleAdsTxt(configured.req, configured.res, {
-    env: { VITE_GOOGLE_ADSENSE_CLIENT: 'ca-pub-1701797351086956' },
-    readStaticAdsTxt: () => 'google.com, pub-1701797351086956, DIRECT, f08c47fec0942fa0\n',
-  });
-  assert.equal(configured.out().status, 200);
-  assert.equal(
-    configured.out().bodyText,
-    'google.com, pub-1701797351086956, DIRECT, f08c47fec0942fa0\n',
-  );
-});
-
-test('global index.html and public/ads.txt include all three AdSense methods once without duplication', async () => {
+test('Google AdSense, GAM, GPT Web, and ads.txt artifacts are completely removed from entry & config files', () => {
   const indexHtml = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf8');
-  const scriptTag =
-    '<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-1701797351086956" crossorigin="anonymous"></script>';
-  const metaTag = '<meta name="google-adsense-account" content="ca-pub-1701797351086956">';
+  assert.doesNotMatch(indexHtml, /adsbygoogle\.js/i);
+  assert.doesNotMatch(indexHtml, /google-adsense-account/i);
+  assert.doesNotMatch(indexHtml, /ca-pub-\d+/i);
 
-  assert.equal(indexHtml.split(scriptTag).length - 1, 1);
-  assert.equal(indexHtml.split(metaTag).length - 1, 1);
+  assert.equal(fs.existsSync(path.resolve(process.cwd(), 'public/ads.txt')), false);
+  assert.equal(fs.existsSync(path.resolve(process.cwd(), 'src/ads/adsenseLoader.ts')), false);
+  assert.equal(fs.existsSync(path.resolve(process.cwd(), 'src/ads/gptRewardedClient.ts')), false);
 
-  const adsTxt = fs.readFileSync(path.resolve(process.cwd(), 'public/ads.txt'), 'utf8');
-  assert.equal(
-    adsTxt.trim(),
-    'google.com, pub-1701797351086956, DIRECT, f08c47fec0942fa0',
-  );
-
-  const liveHandlerRes = makeReqRes({ method: 'GET', url: '/ads.txt' });
-  await handleAdsTxt(liveHandlerRes.req, liveHandlerRes.res);
-  assert.equal(liveHandlerRes.out().status, 200);
-  assert.equal(
-    liveHandlerRes.out().bodyText,
-    'google.com, pub-1701797351086956, DIRECT, f08c47fec0942fa0\n',
-  );
+  const mainTsx = fs.readFileSync(path.resolve(process.cwd(), 'src/main.tsx'), 'utf8');
+  assert.doesNotMatch(mainTsx, /adsense|ensureAdSenseInitialized/i);
 });
 
-test('ads status, session creation, and verify callback strictly fail closed without cryptographic SSV verifier', async () => {
-  const uid = 'player_fail_closed';
+test('ads status reports CETY AI promo configuration with 5/day limit and 50/day global pool', async () => {
+  const call = makeReqRes({ method: 'GET', url: '/api/ads/status' });
+  await handleAdsStatus(call.req, call.res, {
+    isAdminConfigured: () => true,
+    env: {},
+  });
+  const res = call.out();
+  assert.equal(res.status, 200);
+  assert.equal(res.json?.ok, true);
+  assert.equal(res.json?.aiPromoOperational, true);
+  assert.equal(res.json?.dailyLimit, 5);
+  assert.equal(res.json?.globalDailyLimit, 50);
+  assert.equal(res.json?.timezone, 'Asia/Karachi');
+  assert.equal(res.json?.freePlanOnly, true);
+  assert.equal(res.json?.adsenseConfigured, undefined);
+  assert.equal(res.json?.gamConfigured, undefined);
+});
+
+test('handleGetAdProgress reconciles legacy adDaily + aiAdDaily idempotently, resets daily at PKT midnight, and never throws 500 on transient reads', async () => {
+  const uid = 'player_reconcile';
   const store = seedPlayerStore(uid);
+  let clockMs = Date.UTC(2026, 5, 15, 18, 30, 0); // 23:30 PKT on 2026-06-15
+  const day1 = getKarachiDayKey(clockMs);
+
+  // Simulate player having 3 legacy completions and 4 AI promo completions + 7 cumulative
+  store.docs.set(`players/${uid}/adDaily/${day1}`, { verifiedCount: 3 });
+  store.docs.set(`players/${uid}/aiAdDaily/${day1}`, { completedCount: 4 });
+  store.docs.set(`players/${uid}/private/adProgress`, {
+    uid,
+    cumulativeVerifiedAds: 7,
+    aiCompletedAds: 4,
+  });
+
   const deps: AdsHandlerDeps = {
     verifyAuth: async () => ({ uid, idToken: 'tok' }),
     createDb: () => makeMockDb(store),
     isAdminConfigured: () => true,
-    env: {},
+    nowFn: () => clockMs,
   };
 
-  const statusCall = makeReqRes({ method: 'GET', url: '/api/ads/status' });
-  await handleAdsStatus(statusCall.req, statusCall.res, deps);
-  assert.equal(statusCall.out().status, 200);
-  assert.equal(statusCall.out().json?.rewardVerificationOperational, false);
-  assert.equal(statusCall.out().json?.adsReadyToServe, false);
-  assert.equal(statusCall.out().json?.dailyLimit, 15);
-  assert.equal(statusCall.out().json?.timezone, 'Asia/Karachi');
+  const prog1 = makeReqRes({ method: 'GET', authHeader: 'Bearer tok' });
+  await handleGetAdProgress(prog1.req, prog1.res, deps);
+  assert.equal(prog1.out().status, 200);
+  assert.equal(prog1.out().json?.todayVerifiedAds, 4); // max(3, 4), NOT 3+4
+  assert.equal(prog1.out().json?.dailyLimit, DAILY_AD_LIMIT);
+  assert.equal(prog1.out().json?.remainingToday, 1);
+  assert.equal(prog1.out().json?.cumulativeVerifiedAds, 7);
 
-  const createCall = makeReqRes({
-    method: 'POST',
-    url: '/api/ads/create-session',
-    authHeader: 'Bearer tok',
-    body: {},
-  });
-  await handleCreateAdSession(createCall.req, createCall.res, deps);
-  assert.equal(createCall.out().status, 503);
-  assert.equal(createCall.out().json?.code, 'VERIFICATION_UNAVAILABLE');
+  // Advance past PKT midnight -> today resets to 0/5 while cumulative stays 7
+  clockMs = Date.UTC(2026, 5, 15, 19, 0, 5); // 2026-06-16 00:00:05 PKT
+  const prog2 = makeReqRes({ method: 'GET', authHeader: 'Bearer tok' });
+  await handleGetAdProgress(prog2.req, prog2.res, deps);
+  assert.equal(prog2.out().status, 200);
+  assert.equal(prog2.out().json?.karachiDayKey, '2026-06-16');
+  assert.equal(prog2.out().json?.todayVerifiedAds, 0);
+  assert.equal(prog2.out().json?.remainingToday, 5);
+  assert.equal(prog2.out().json?.cumulativeVerifiedAds, 7);
 
-  // Client-spoofed rewardedSlotGranted call cannot increment ad counts
-  const spoofVerify = makeReqRes({
-    method: 'POST',
-    url: '/api/ads/verify',
-    authHeader: 'Bearer tok',
-    body: { event: 'rewardedSlotGranted', uid },
+  // Transient DB failure on progress docs degrades safely to HTTP 200 instead of 500
+  const flakyDb: DbAdapter = {
+    ...makeMockDb(store),
+    async getDoc() {
+      throw new Error('Transient network reset');
+    },
+  };
+  const progFlaky = makeReqRes({ method: 'GET', authHeader: 'Bearer tok' });
+  await handleGetAdProgress(progFlaky.req, progFlaky.res, {
+    ...deps,
+    createDb: () => flakyDb,
   });
-  await handleVerifyAdCallback(spoofVerify.req, spoofVerify.res, deps);
-  assert.equal(spoofVerify.out().status, 503);
-  assert.equal(spoofVerify.out().json?.code, 'VERIFICATION_UNAVAILABLE');
-  assert.equal(store.docs.has(`players/${uid}/private/adProgress`), false);
+  assert.equal(progFlaky.out().status, 200);
+  assert.equal(progFlaky.out().json?.ok, true);
 });
 
-test('server-verified ad tracking enforces 15/day Asia/Karachi cap, resets at PKT midnight, and persists cumulative progress', async () => {
-  const uid = 'player_daily_cap';
-  const store = seedPlayerStore(uid);
-  let clockMs = Date.UTC(2026, 5, 15, 18, 0, 0); // 23:00 PKT on 2026-06-15
-
-  const mkDeps = (): AdsHandlerDeps => ({
-    verifyAuth: async () => ({ uid, idToken: 'tok' }),
-    createDb: () => makeMockDb(store),
-    isAdminConfigured: () => true,
-    nowFn: () => clockMs,
-    env: {},
-    ssvVerifier: async ({ body }) => ({
-      verified: true,
-      uid,
-      sessionId: String(body.sessionId || ''),
-      eventId: String(body.eventId || ''),
-    }),
-  });
-
-  // Watch 15 verified ads on Day 1
-  for (let i = 1; i <= DAILY_AD_LIMIT; i += 1) {
-    const c = makeReqRes({ method: 'POST', authHeader: 'Bearer tok', body: {} });
-    await handleCreateAdSession(c.req, c.res, mkDeps());
-    assert.equal(c.out().status, 200);
-    const sessionId = String(c.out().json?.sessionId);
-
-    const v = makeReqRes({
-      method: 'POST',
-      body: { sessionId, eventId: `evt_day1_${i}` },
-    });
-    await handleVerifyAdCallback(v.req, v.res, mkDeps());
-    assert.equal(v.out().status, 200);
-    assert.equal(v.out().json?.todayVerifiedAds, i);
-    assert.equal(v.out().json?.cumulativeVerifiedAds, i);
-  }
-
-  // 16th attempt on Day 1 is blocked with 429
-  const c16 = makeReqRes({ method: 'POST', authHeader: 'Bearer tok', body: {} });
-  await handleCreateAdSession(c16.req, c16.res, mkDeps());
-  assert.equal(c16.out().status, 429);
-  assert.equal(c16.out().json?.code, 'DAILY_AD_LIMIT_REACHED');
-
-  // Advance clock past 00:00 Asia/Karachi (19:00:01 UTC -> 2026-06-16 PKT)
-  clockMs = Date.UTC(2026, 5, 15, 19, 0, 1);
-  assert.equal(getKarachiDayKey(clockMs), '2026-06-16');
-
-  // Day 2 progress starts at 0 today while cumulative remains 15
-  const progDay2 = makeReqRes({ method: 'GET', authHeader: 'Bearer tok' });
-  await handleGetAdProgress(progDay2.req, progDay2.res, mkDeps());
-  assert.equal(progDay2.out().status, 200);
-  assert.equal(progDay2.out().json?.todayVerifiedAds, 0);
-  assert.equal(progDay2.out().json?.remainingToday, 15);
-  assert.equal(progDay2.out().json?.cumulativeVerifiedAds, 15);
-});
-
-test('milestone claiming verifies eligibility, requires Admin SDK, grants atomic rewards once, and supports idempotent txId replay', async () => {
+test('milestone claiming works at 5/5 daily cap, grants atomic rewards once, and supports idempotent txId replay', async () => {
   const uid = 'player_milestones';
   const store = seedPlayerStore(uid);
   const nowMs = Date.UTC(2026, 5, 15, 12, 0, 0);
+  const dayKey = getKarachiDayKey(nowMs);
 
-  // Cumulative 10 ads Day 1 + 5 ads Day 2 = 15 verified ads
+  // Player reached daily limit 5/5 today and has 15 cumulative completions
+  store.docs.set(`players/${uid}/aiAdDaily/${dayKey}`, { completedCount: DAILY_AD_LIMIT });
   store.docs.set(`players/${uid}/private/adProgress`, {
     uid,
     cumulativeVerifiedAds: 15,
+    aiCompletedAds: 15,
   });
 
   const depsNoAdmin: AdsHandlerDeps = {
@@ -361,7 +308,7 @@ test('milestone claiming verifies eligibility, requires Admin SDK, grants atomic
     nowFn: () => nowMs,
   };
 
-  // Claim 5-ad milestone -> +5 Buddy Coins
+  // Claim 5-video milestone -> +5 Buddy Coins (even though daily count is 5/5!)
   const claim5 = makeReqRes({
     method: 'POST',
     authHeader: 'Bearer tok',
@@ -382,7 +329,7 @@ test('milestone claiming verifies eligibility, requires Admin SDK, grants atomic
   assert.equal(dup5.out().status, 409);
   assert.equal(dup5.out().json?.code, 'AD_MILESTONE_ALREADY_CLAIMED');
 
-  // Claim 8-ad milestone -> +50 Diamonds
+  // Claim 8-video milestone -> +50 Diamonds
   const claim8 = makeReqRes({
     method: 'POST',
     authHeader: 'Bearer tok',
@@ -393,7 +340,7 @@ test('milestone claiming verifies eligibility, requires Admin SDK, grants atomic
   assert.equal(claim8.out().json?.diamondsAdded, 50);
   assert.equal(claim8.out().json?.nextGems, 65);
 
-  // Claim 15-ad milestone -> Weekly Mega Queue (q_7d) for 0 cost
+  // Claim 15-video milestone -> Weekly Mega Queue (q_7d) for 0 cost
   const claim15 = makeReqRes({
     method: 'POST',
     authHeader: 'Bearer tok',

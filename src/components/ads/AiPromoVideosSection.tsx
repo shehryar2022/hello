@@ -43,6 +43,11 @@ interface AiPromoVideosSectionProps {
   uid: string | null;
   isOnline: boolean;
   serverOffsetMs: number;
+  hideHeaderAndStats?: boolean;
+  syncNonce?: number;
+  overrideTodayCount?: number;
+  onLoadingChange?: (loading: boolean) => void;
+  onStateSync?: (state: AiAdSystemStatePayload | null) => void;
   onRefreshAdsProgress: () => void;
   onOpenLogin: () => void;
   onRestrictionTriggered: (info: AiAdRestrictionInfo) => void;
@@ -74,6 +79,11 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
   uid,
   isOnline,
   serverOffsetMs,
+  hideHeaderAndStats = false,
+  syncNonce = 0,
+  overrideTodayCount,
+  onLoadingChange,
+  onStateSync,
   onRefreshAdsProgress,
   onOpenLogin,
   onRestrictionTriggered,
@@ -124,6 +134,7 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
 
   const loadAiState = useCallback(async () => {
     setLoading(true);
+    onLoadingChange?.(true);
     setErrorMsg(null);
     try {
       const res = await fetchAiAdsStateOnline();
@@ -132,17 +143,19 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
         return;
       }
       setAiState(res.data);
+      onStateSync?.(res.data);
       if (res.data.restriction?.restricted) {
         onRestrictionTriggered(res.data.restriction);
       }
     } finally {
       setLoading(false);
+      onLoadingChange?.(false);
     }
-  }, [onRestrictionTriggered]);
+  }, [onLoadingChange, onRestrictionTriggered, onStateSync]);
 
   useEffect(() => {
     void loadAiState();
-  }, [loadAiState, uid]);
+  }, [loadAiState, syncNonce, uid]);
 
   const loadAdminCatalog = useCallback(async () => {
     if (!aiState?.isAdmin) return;
@@ -176,9 +189,12 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
   const globalExhausted = Boolean(globalInv?.exhausted);
 
   const playerProg = aiState?.playerProgress;
-  const playerToday = playerProg?.todayCompletedAds ?? 0;
   const playerLimit = playerProg?.dailyLimit ?? PLAYER_AI_AD_DAILY_LIMIT;
-  const playerRemaining = playerProg?.remainingToday ?? PLAYER_AI_AD_DAILY_LIMIT;
+  const playerToday = Math.min(
+    playerLimit,
+    Math.max(playerProg?.todayCompletedAds ?? 0, overrideTodayCount ?? 0),
+  );
+  const playerRemaining = Math.max(0, playerLimit - playerToday);
   const playerLimitReached = playerRemaining <= 0;
   const cumulativeCompleted = playerProg?.cumulativeCompletedAds ?? 0;
   const completedIdsSet = useMemo(
@@ -563,80 +579,96 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
 
   return (
     <section className="ai-ads-section" data-testid="ai-promo-videos-section" aria-labelledby="ai-ads-heading">
-      {/* Header Card */}
-      <div className="ai-ads-hero">
-        <div className="ads-hero-top-row">
-          <div className="ai-ads-origin-badge">
-            <Sparkles size={13} color="#059669" />
-            <span>Original CETY Promotional Videos</span>
-          </div>
-          <button
-            type="button"
-            className="btn sm ghost ads-refresh-btn"
-            disabled={loading}
-            onClick={() => void loadAiState()}
-          >
-            {loading ? <LoaderSpinnerIcon size={14} /> : <RefreshCw size={14} />}
-            <span>{loading ? 'Refreshing…' : 'Sync Inventory'}</span>
-          </button>
-        </div>
+      {!hideHeaderAndStats ? (
+        <>
+          {/* Standalone Header Card */}
+          <div className="ai-ads-hero">
+            <div className="ads-hero-top-row">
+              <div className="ai-ads-origin-badge">
+                <Sparkles size={13} color="#059669" />
+                <span>Original CETY Promotional Videos</span>
+              </div>
+              <button
+                type="button"
+                className="btn sm ghost ads-refresh-btn"
+                disabled={loading}
+                onClick={() => void loadAiState()}
+              >
+                {loading ? <LoaderSpinnerIcon size={14} /> : <RefreshCw size={14} />}
+                <span>{loading ? 'Refreshing…' : 'Sync Inventory'}</span>
+              </button>
+            </div>
 
-        <div className="ads-hero-main">
-          <div className="ads-hero-copy">
-            <h2 id="ai-ads-heading">CETY AI Promotional Videos</h2>
-            <p>
-              Watch original Country Economy Tycoon showcases featuring modern smart cities, skyscrapers,
-              industry, airports, and national development. Separate from Google Ads.
-            </p>
+            <div className="ads-hero-main">
+              <div className="ads-hero-copy">
+                <h2 id="ai-ads-heading">CETY AI Promotional Videos</h2>
+                <p>
+                  Watch original Country Economy Tycoon showcases and unlock rewards.
+                </p>
+              </div>
+              {!uid && (
+                <button type="button" className="btn primary" onClick={onOpenLogin}>
+                  <Lock size={14} />
+                  <span>Sign In to Watch</span>
+                </button>
+              )}
+            </div>
           </div>
-          {!uid && (
-            <button type="button" className="btn primary" onClick={onOpenLogin}>
-              <Lock size={14} />
-              <span>Sign In to Watch</span>
-            </button>
-          )}
-        </div>
-      </div>
 
-      {/* Live Server KPIs: Global 50 / Personal 15 / Cumulative / Midnight PKT */}
-      <div className="ads-stats-grid" aria-label="AI Promotional Video Inventory & Limits">
-        <div className="ads-stat-card">
-          <small>Daily Global Inventory</small>
-          <b data-testid="ai-ads-global-inventory">
-            {globalCompleted + globalReserved}/{GLOBAL_AI_AD_DAILY_LIMIT}
-          </b>
-          <span>
-            {globalExhausted
-              ? 'Exhausted until midnight PKT'
-              : `${globalRemaining} ${globalRemaining === 1 ? 'slot' : 'slots'} remaining${
-                  globalReserved > 0 ? ` (${globalReserved} watching now)` : ''
-                }`}
+          {/* Live Server KPIs: Global 50 / Personal 5 / Cumulative / Midnight PKT */}
+          <div className="ads-stats-grid" aria-label="AI Promotional Video Inventory & Limits">
+            <div className="ads-stat-card">
+              <small>Daily Global Inventory</small>
+              <b data-testid="ai-ads-global-inventory">
+                {globalCompleted + globalReserved}/{GLOBAL_AI_AD_DAILY_LIMIT}
+              </b>
+              <span>
+                {globalExhausted
+                  ? 'Exhausted until midnight PKT'
+                  : `${globalRemaining} ${globalRemaining === 1 ? 'slot' : 'slots'} remaining${
+                      globalReserved > 0 ? ` (${globalReserved} watching now)` : ''
+                    }`}
+              </span>
+            </div>
+
+            <div className="ads-stat-card">
+              <small>Your Daily Limit</small>
+              <b data-testid="ai-ads-player-daily">
+                {playerToday}/{playerLimit}
+              </b>
+              <span>{playerLimitReached ? 'Limit reached for today PKT' : `${playerRemaining} left today`}</span>
+            </div>
+
+            <div className="ads-stat-card">
+              <small>Cumulative Completed</small>
+              <b data-testid="ai-ads-cumulative">{cumulativeCompleted}</b>
+              <span>Counts toward 5 / 8 / 15 milestones</span>
+            </div>
+
+            <div className="ads-stat-card">
+              <small>Next PKT Reset</small>
+              <b className="ads-countdown-val" data-testid="ai-ads-reset-countdown">
+                <Clock size={15} />
+                <span>{resetCountdown}</span>
+              </b>
+              <span>00:00 Asia/Karachi ({aiState?.karachiDayKey || '--'})</span>
+            </div>
+          </div>
+        </>
+      ) : (
+        <div className="ai-ads-catalog-head">
+          <div>
+            <h2 id="ai-ads-heading">Promotional Showcase Library</h2>
+            <small className="dim">
+              Select any Country Economy Tycoon showcase to watch and verify your view.
+            </small>
+          </div>
+          <span className="ai-ads-origin-badge">
+            <Sparkles size={12} color="#059669" />
+            <span>{videos.length} Published Showcases</span>
           </span>
         </div>
-
-        <div className="ads-stat-card">
-          <small>Your Daily Limit</small>
-          <b data-testid="ai-ads-player-daily">
-            {playerToday}/{playerLimit}
-          </b>
-          <span>{playerLimitReached ? 'Limit reached for today PKT' : `${playerRemaining} left today`}</span>
-        </div>
-
-        <div className="ads-stat-card">
-          <small>Cumulative Completed</small>
-          <b data-testid="ai-ads-cumulative">{cumulativeCompleted}</b>
-          <span>Counts toward 5 / 8 / 15 milestones</span>
-        </div>
-
-        <div className="ads-stat-card">
-          <small>Next PKT Reset</small>
-          <b className="ads-countdown-val" data-testid="ai-ads-reset-countdown">
-            <Clock size={15} />
-            <span>{resetCountdown}</span>
-          </b>
-          <span>00:00 Asia/Karachi ({aiState?.karachiDayKey || '--'})</span>
-        </div>
-      </div>
+      )}
 
       {/* Status Notices */}
       {errorMsg && (
@@ -664,7 +696,7 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
         </div>
       )}
 
-      {!globalExhausted && eligibilityReason && (
+      {!globalExhausted && eligibilityReason && !(hideHeaderAndStats && playerLimitReached && uid && adminConfigured) && (
         <div className="ads-inline-notice">
           <Info size={16} />
           <div className="ads-notice-copy">
@@ -713,13 +745,10 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
           <div className="ai-ads-empty-icon">
             <Play size={22} />
           </div>
-          <h3>No Validated Promotional Video Files Found</h3>
+          <h3>AI Promotional Videos Temporarily Unavailable</h3>
           <p>
-            No playable MP4 and thumbnail files passed server asset checks under <code>/promo-videos/</code>.
+            No published CETY promotional videos are currently available in the catalog. Please check back shortly.
           </p>
-          <small className="dim">
-            Add validated MP4 (H.264/AAC) and WebP thumbnail assets and confirm browser playback before publishing.
-          </small>
         </div>
       ) : (
         <div className="ai-ads-video-grid" data-testid="ai-ads-video-grid">

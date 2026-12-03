@@ -236,7 +236,7 @@ function authDeps(store: MockStore, getClock: () => number, extra?: Partial<AiAd
   };
 }
 
-test('global 50/day shared inventory + personal 15/day cap + PKT midnight reset + milestone claims', async () => {
+test('global 50/day shared inventory + personal 5/day cap + PKT midnight reset + 15-video milestone claims', async () => {
   const store: MockStore = { docs: new Map() };
   seedValidatedVideo(store, 'cety_promo_01', 15);
   let clockMs = Date.UTC(2026, 6, 10, 18, 0, 0); // 23:00 PKT on 2026-07-10
@@ -272,34 +272,30 @@ test('global 50/day shared inventory + personal 15/day cap + PKT midnight reset 
     assert.equal(c.out().json?.message, 'Advertisement completed successfully.');
   };
 
-  // Players consume all 50 global slots across 4 accounts (15 + 15 + 15 + 5 = 50)
-  for (const [uid, count] of [
-    ['player_a', 15],
-    ['player_b', 15],
-    ['player_c', 15],
-    ['player_d', 5],
-  ] as const) {
+  // 10 players consume all 50 global slots (10 * 5 = 50)
+  for (let p = 1; p <= 10; p += 1) {
+    const uid = `player_${p}`;
     seedPlayer(store, uid);
-    for (let i = 0; i < count; i += 1) {
+    for (let i = 0; i < PLAYER_AI_AD_DAILY_LIMIT; i += 1) {
       await watchOne(uid);
     }
   }
 
-  // player_a already hit 15 personal cap
-  const p16 = makeReqRes({
+  // player_1 already hit 5 personal cap -> 6th attempt rejected with 429
+  const p6 = makeReqRes({
     method: 'POST',
-    authHeader: 'Bearer player_a',
+    authHeader: 'Bearer player_1',
     body: { videoId: 'cety_promo_01' },
   });
-  await handleReserveAiAdSlot(p16.req, p16.res, deps);
-  assert.equal(p16.out().status, 429);
-  assert.equal(p16.out().json?.code, 'PLAYER_DAILY_LIMIT_REACHED');
+  await handleReserveAiAdSlot(p6.req, p6.res, deps);
+  assert.equal(p6.out().status, 429);
+  assert.equal(p6.out().json?.code, 'PLAYER_DAILY_LIMIT_REACHED');
 
-  // 51st global attempt by fresh player_e is rejected cleanly
-  seedPlayer(store, 'player_e');
+  // 51st global attempt by fresh player_11 is rejected with 429 GLOBAL_INVENTORY_EXHAUSTED
+  seedPlayer(store, 'player_11');
   const g51 = makeReqRes({
     method: 'POST',
-    authHeader: 'Bearer player_e',
+    authHeader: 'Bearer player_11',
     body: { videoId: 'cety_promo_01' },
   });
   await handleReserveAiAdSlot(g51.req, g51.res, deps);
@@ -307,26 +303,26 @@ test('global 50/day shared inventory + personal 15/day cap + PKT midnight reset 
   assert.equal(g51.out().json?.code, 'GLOBAL_INVENTORY_EXHAUSTED');
   assert.match(String(g51.out().json?.error), /midnight PKT/);
 
-  // Verify cumulative progress carried into existing 5 / 8 / 15 milestone claim system for player_a
-  const claim15 = makeReqRes({
+  // Claim 5-video milestone even while player_1 is at 5/5 for the day
+  const claim5 = makeReqRes({
     method: 'POST',
-    authHeader: 'Bearer player_a',
-    body: { milestoneId: 'weekly_sub_15', choice: 'monthly', txId: 'tx_ai_m15_001' },
+    authHeader: 'Bearer player_1',
+    body: { milestoneId: 'buddy_5', txId: 'tx_ai_m5_001' },
   });
-  await handleClaimAdMilestone(claim15.req, claim15.res, {
+  await handleClaimAdMilestone(claim5.req, claim5.res, {
     verifyAuth: deps.verifyAuth,
     createDb: deps.createDb,
     isAdminConfigured: deps.isAdminConfigured,
     nowFn: deps.nowFn,
   });
-  assert.equal(claim15.out().status, 200);
-  assert.equal((claim15.out().json?.nextSub as { tier: string }).tier, 'monthly');
+  assert.equal(claim5.out().status, 200);
+  assert.equal(claim5.out().json?.buddyCoinsAdded, 5);
 
-  // Advance clock past 00:00 Asia/Karachi (2026-07-10 19:00:01Z)
+  // Advance clock past Day 1 midnight PKT -> Day 2 (2026-07-11)
   clockMs = Date.UTC(2026, 6, 10, 19, 0, 5);
   assert.equal(getKarachiDayKey(clockMs), '2026-07-11');
 
-  const day2State = makeReqRes({ method: 'GET', authHeader: 'Bearer player_a' });
+  const day2State = makeReqRes({ method: 'GET', authHeader: 'Bearer player_1' });
   await handleGetAiAdsState(day2State.req, day2State.res, deps);
   assert.equal(day2State.out().status, 200);
   const gInv = day2State.out().json?.globalInventory as { remainingSlots: number; completedCount: number };
@@ -339,7 +335,26 @@ test('global 50/day shared inventory + personal 15/day cap + PKT midnight reset 
   assert.equal(gInv.remainingSlots, GLOBAL_AI_AD_DAILY_LIMIT);
   assert.equal(pProg.todayCompletedAds, 0);
   assert.equal(pProg.remainingToday, PLAYER_AI_AD_DAILY_LIMIT);
-  assert.equal(pProg.cumulativeCompletedAds, 15);
+  assert.equal(pProg.cumulativeCompletedAds, 5);
+
+  // Watch 5 on Day 2 (cumulative=10) + 5 on Day 3 (cumulative=15) -> claim 15-video milestone!
+  for (let i = 0; i < 5; i += 1) await watchOne('player_1');
+  clockMs = Date.UTC(2026, 6, 11, 19, 0, 5); // 2026-07-12 PKT
+  for (let i = 0; i < 5; i += 1) await watchOne('player_1');
+
+  const claim15 = makeReqRes({
+    method: 'POST',
+    authHeader: 'Bearer player_1',
+    body: { milestoneId: 'weekly_sub_15', choice: 'monthly', txId: 'tx_ai_m15_001' },
+  });
+  await handleClaimAdMilestone(claim15.req, claim15.res, {
+    verifyAuth: deps.verifyAuth,
+    createDb: deps.createDb,
+    isAdminConfigured: deps.isAdminConfigured,
+    nowFn: deps.nowFn,
+  });
+  assert.equal(claim15.out().status, 200);
+  assert.equal((claim15.out().json?.nextSub as { tier: string }).tier, 'monthly');
 });
 
 test('multi-tab duplicate lock, expired reservation purge, and safe cancel/fail slot release without punishment', async () => {
@@ -748,4 +763,80 @@ test('403 fix: ordinary player loads all 6 real built-in CETY videos via filtere
     false,
   );
 });
+
+test('idempotent reconciliation of legacy adDaily + adProgress prevents double counting and degrades safely without 500 on query errors', async () => {
+  const store: MockStore = { docs: new Map() };
+  const uid = 'legacy_migrated_player';
+  seedPlayer(store, uid);
+  seedValidatedVideo(store, 'cety_smart_city', 16);
+  let clockMs = Date.UTC(2026, 6, 15, 11, 0, 0);
+  const dayKey = getKarachiDayKey(clockMs);
+
+  // Legacy daily has 3, AI daily has 2 -> effective daily count is max(3, 2) = 3 (remaining 2 today)
+  // Cumulative is 6 -> next completion updates cumulative cleanly from 6 -> 7
+  store.docs.set(`players/${uid}/adDaily/${dayKey}`, { verifiedCount: 3 });
+  store.docs.set(`players/${uid}/aiAdDaily/${dayKey}`, { completedCount: 2 });
+  store.docs.set(`players/${uid}/private/adProgress`, {
+    uid,
+    cumulativeVerifiedAds: 6,
+    aiCompletedAds: 2,
+  });
+
+  const deps = authDeps(store, () => clockMs);
+  const st = makeReqRes({ method: 'GET', authHeader: `Bearer ${uid}` });
+  await handleGetAiAdsState(st.req, st.res, deps);
+  assert.equal(st.out().status, 200);
+  const p = st.out().json?.playerProgress as {
+    todayCompletedAds: number;
+    remainingToday: number;
+    cumulativeCompletedAds: number;
+  };
+  assert.equal(p.todayCompletedAds, 3);
+  assert.equal(p.remainingToday, 2);
+  assert.equal(p.cumulativeCompletedAds, 6);
+
+  // Reserve & complete 2 more (daily reaches 4, then 5; cumulative reaches 7, then 8)
+  for (let i = 0; i < 2; i += 1) {
+    const r = makeReqRes({ method: 'POST', authHeader: `Bearer ${uid}`, body: { videoId: 'cety_smart_city' } });
+    await handleReserveAiAdSlot(r.req, r.res, deps);
+    assert.equal(r.out().status, 200);
+    const sid = String((r.out().json?.session as { sessionId: string }).sessionId);
+    clockMs += 1000;
+    await handleReportAiAdProgress(
+      makeReqRes({ method: 'POST', authHeader: `Bearer ${uid}`, body: { sessionId: sid, currentTimeSec: 1 } }).req,
+      makeReqRes({}).res,
+      deps,
+    );
+    clockMs += 14_000;
+    const comp = makeReqRes({
+      method: 'POST',
+      authHeader: `Bearer ${uid}`,
+      body: { sessionId: sid, videoId: 'cety_smart_city', watchedSec: 15 },
+    });
+    await handleCompleteAiAdSession(comp.req, comp.res, deps);
+    assert.equal(comp.out().status, 200);
+  }
+
+  // Next attempt is blocked at 5/5 personal daily cap
+  const overCap = makeReqRes({ method: 'POST', authHeader: `Bearer ${uid}`, body: { videoId: 'cety_smart_city' } });
+  await handleReserveAiAdSlot(overCap.req, overCap.res, deps);
+  assert.equal(overCap.out().status, 429);
+  assert.equal(overCap.out().json?.code, 'PLAYER_DAILY_LIMIT_REACHED');
+
+  // If Firestore throws unexpected query error on aiAdVideos, ai-state still returns 200 with built-in showcases (no 500!)
+  const brokenQueryDb: DbAdapter = {
+    ...makeMockDb(store),
+    async queryCollection() {
+      throw new Error('Unexpected Firestore RPC 503');
+    },
+  };
+  const resilientState = makeReqRes({ method: 'GET', authHeader: `Bearer ${uid}` });
+  await handleGetAiAdsState(resilientState.req, resilientState.res, {
+    ...deps,
+    createDb: () => brokenQueryDb,
+  });
+  assert.equal(resilientState.out().status, 200);
+  assert.equal((resilientState.out().json?.videos as unknown[]).length, 6);
+});
+
 

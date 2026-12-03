@@ -102,16 +102,20 @@ export function getFirebaseAdminApp(): App {
   const projectId = loadFallbackProjectId();
   const serviceAccount = parseServiceAccountFromEnv();
   if (serviceAccount) {
-    hasExplicitServiceAccount = true;
-    cachedApp = initializeApp({
-      credential: cert({
+    try {
+      cachedApp = initializeApp({
+        credential: cert({
+          projectId: serviceAccount.projectId,
+          clientEmail: serviceAccount.clientEmail,
+          privateKey: serviceAccount.privateKey,
+        }),
         projectId: serviceAccount.projectId,
-        clientEmail: serviceAccount.clientEmail,
-        privateKey: serviceAccount.privateKey,
-      }),
-      projectId: serviceAccount.projectId,
-    });
-    return cachedApp;
+      });
+      hasExplicitServiceAccount = true;
+      return cachedApp;
+    } catch (err) {
+      console.warn('[firebaseAdmin] Invalid service account credential, falling back to projectId-only app:', err instanceof Error ? err.message : err);
+    }
   }
 
   hasExplicitServiceAccount = false;
@@ -128,8 +132,12 @@ export function getAdminDb(): Firestore {
 }
 
 export function isServiceAccountConfigured(): boolean {
-  getFirebaseAdminApp();
-  return hasExplicitServiceAccount;
+  try {
+    getFirebaseAdminApp();
+    return hasExplicitServiceAccount;
+  } catch {
+    return false;
+  }
 }
 
 export interface VerifiedBearerAuth {
@@ -203,7 +211,7 @@ export async function verifyBearerUid(authHeader: string | undefined): Promise<s
 
 export function isFirebaseAdminCredentialError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err || '');
-  return /Could not load the default credentials|default credentials|service account|invalid_grant|ENOTFOUND metadata/i.test(
+  return /Could not load the default credentials|default credentials|service account|invalid_grant|ENOTFOUND metadata|DECODER routines|private key|Failed to parse private key|invalid-credential|UNAUTHENTICATED|Getting metadata from plugin failed|Could not refresh access token/i.test(
     msg,
   );
 }
