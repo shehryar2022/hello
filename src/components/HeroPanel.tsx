@@ -235,7 +235,7 @@ export const HeroPanel: React.FC<HeroPanelProps> = memo(({
             )}
             {state.boost > 0 && (
               <span className="boost">
-                <Zap size={13} /> ×2 {Math.ceil(state.boost)}s
+                <Zap size={13} animated /> ×2 {Math.ceil(state.boost)}s
               </span>
             )}
             {shopBoost.active && (

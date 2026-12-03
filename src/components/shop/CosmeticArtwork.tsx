@@ -2,6 +2,7 @@ import React, { memo } from 'react';
 import { getCosmeticDef, raritySlug } from '../../game/cosmetics';
 import type { CosmeticBundleDef, CosmeticItemDef, CosmeticRarity } from '../../game/types';
 import { CosmeticAvatar, CosmeticBadgeChip, CosmeticName } from '../CosmeticIdentity';
+import { CosmeticItemIcon } from '../GameIcons';
 
 export const RarityCrestGem = memo(function RarityCrestGem({
   rarity,
@@ -138,7 +139,7 @@ export const CosmeticItemArtwork = memo(function CosmeticItemArtwork({
         } as React.CSSProperties}
       >
         <div className="dx-art-medal">
-          <span aria-hidden="true">{item.icon}</span>
+          <CosmeticItemIcon id={item.id} category={item.category} size={26} color={item.accentColor} />
         </div>
         <CosmeticBadgeChip badgeId={item.id} />
       </div>
@@ -190,7 +191,9 @@ export const CosmeticItemArtwork = memo(function CosmeticItemArtwork({
           className={`dx-art-anim-card ach-fx--${item.id}`}
           style={{ width: '78%', padding: '10px 8px' }}
         >
-          <span className="dx-art-anim-ic" aria-hidden="true">{item.icon}</span>
+          <span className="dx-art-anim-ic" aria-hidden="true">
+            <CosmeticItemIcon id={item.id} category={item.category} size={22} color={item.accentColor} />
+          </span>
           <span style={{ fontSize: 10.5, fontWeight: 700, color: '#f8fafc' }}>Trophy Unlocked</span>
         </div>
         <span className="dx-art-tag">{item.previewTag}</span>
@@ -208,7 +211,7 @@ export const CosmeticItemArtwork = memo(function CosmeticItemArtwork({
         } as React.CSSProperties}
       >
         <div className="dx-art-medal">
-          <span aria-hidden="true">{item.icon}</span>
+          <CosmeticItemIcon id={item.id} category={item.category} size={26} color={item.accentColor} />
         </div>
         <span className="dx-art-tag">{item.previewTag}</span>
       </div>
@@ -235,7 +238,7 @@ export const CosmeticItemArtwork = memo(function CosmeticItemArtwork({
         {isApex && <div className="dx-art-anim-orbit" aria-hidden="true" />}
         <div className="dx-art-anim-card">
           <span className="dx-art-anim-ic" aria-hidden="true">
-            {item.icon}
+            <CosmeticItemIcon id={item.id} category={item.category} size={22} color={item.accentColor} />
           </span>
           <span className="dx-art-anim-line" />
         </div>
@@ -256,7 +259,7 @@ export const CosmeticItemArtwork = memo(function CosmeticItemArtwork({
       <div className="dx-art-horizon" />
       <div className="dx-art-pedestal">
         <span className="dx-art-landmark-ic" aria-hidden="true">
-          {item.icon}
+          <CosmeticItemIcon id={item.id} category={item.category} size={28} color={item.accentColor} />
         </span>
       </div>
       <span className="dx-art-tag">3D Capital Landmark</span>

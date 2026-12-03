@@ -6,6 +6,7 @@ import {
   type AnimatedCityPart,
 } from '../../city3d/buildingModels';
 import type { DiamondAssetDef } from '../../game/types';
+import { CosmeticItemIcon } from '../GameIcons';
 
 interface LandmarkPreviewCanvasProps {
   asset: DiamondAssetDef;
@@ -252,7 +253,9 @@ export const LandmarkPreviewCanvas = memo(function LandmarkPreviewCanvas({
     >
       {fallbackMode ? (
         <div className="dx-3d-fallback">
-          <span className="dx-3d-fallback-ic" aria-hidden="true">{asset.icon}</span>
+          <span className="dx-3d-fallback-ic" aria-hidden="true">
+            <CosmeticItemIcon id={asset.id} category={asset.category} size={32} color={asset.accentColor} />
+          </span>
           <b>{asset.name}</b>
           <small>Waterfront 3D Monument</small>
         </div>

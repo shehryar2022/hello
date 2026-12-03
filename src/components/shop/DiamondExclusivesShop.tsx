@@ -42,13 +42,16 @@ import {
   BadgeCheck,
   CashCoinIcon,
   CheckCircle2,
+  CosmeticItemIcon,
   Crown,
   Eye,
   FileText,
   GemDiamondIcon,
   Landmark,
   Layers,
+  LoaderSpinnerIcon,
   Palette,
+  RarityStars,
   Search,
   ShieldCheck,
   Sparkles,
@@ -473,7 +476,7 @@ export const DiamondExclusivesShop = memo(function DiamondExclusivesShop({
                                 onClick={() => onTogglePreviewItem(item)}
                                 title={`Click to preview ${item.name}`}
                               >
-                                <span aria-hidden="true">{item.icon}</span>
+                                <CosmeticItemIcon id={item.id} category={item.category} size={13} color={item.accentColor} />
                                 <span>{item.name}</span>
                                 {isOwned && <CheckCircle2 size={11} color="#3fe0b0" />}
                               </button>
@@ -677,7 +680,13 @@ export const DiamondExclusivesShop = memo(function DiamondExclusivesShop({
 
                           <div className="dx-portrait-body">
                             <div className="dx-portrait-title">
-                              <span aria-hidden="true">{asset.icon}</span>
+                              <CosmeticItemIcon
+                                id={asset.id}
+                                category={asset.category}
+                                size={16}
+                                color={asset.accentColor}
+                                className={!owned && check.ok ? 'li-store-new' : undefined}
+                              />
                               <h5>{asset.name}</h5>
                             </div>
                             <small className="dx-portrait-sub">
@@ -833,11 +842,18 @@ export const DiamondExclusivesShop = memo(function DiamondExclusivesShop({
 
                         <div className="dx-portrait-body">
                           <div className="dx-portrait-title">
-                            <span aria-hidden="true">{item.icon}</span>
+                            <CosmeticItemIcon
+                              id={item.id}
+                              category={item.category}
+                              size={16}
+                              color={item.accentColor}
+                              className={!owned && buyCheck.ok ? 'li-store-new' : undefined}
+                            />
                             <h5>{item.name}</h5>
                           </div>
-                          <small className="dx-portrait-sub">
-                            {item.previewTag} · {'★'.repeat(stars)}
+                          <small className="dx-portrait-sub" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                            <span>{item.previewTag} ·</span>
+                            <RarityStars filled={stars} size={10} />
                           </small>
                           <p className="dx-portrait-desc">{item.desc}</p>
 
@@ -1043,12 +1059,13 @@ export const DiamondExclusivesShop = memo(function DiamondExclusivesShop({
               <div className="acts">
                 <button
                   type="button"
-                  className={`btn gold btn-glow${isPurchasing ? ' is-loading' : ''}`}
+                  className="btn gold btn-glow"
                   disabled={isPurchasing}
                   data-testid="dx-confirm-buy-btn"
                   onClick={handleConfirmPurchase}
                 >
-                  {isPurchasing ? 'Processing...' : 'Confirm Purchase'}
+                  {isPurchasing && <LoaderSpinnerIcon size={14} />}
+                  <span>{isPurchasing ? 'Processing...' : 'Confirm Purchase'}</span>
                 </button>
                 <button
                   type="button"

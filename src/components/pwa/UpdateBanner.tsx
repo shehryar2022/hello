@@ -1,5 +1,5 @@
 import React, { memo } from 'react';
-import { RefreshCw } from 'lucide-react';
+import { LoaderSpinnerIcon, RefreshCw } from '../GameIcons';
 import { CURRENT_APP_VERSION, getLatestChangelogEntry } from '../../game/changelog';
 import type { PwaUpdatePhase } from '../../pwa/usePwaController';
 
@@ -42,11 +42,11 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = memo(({
       data-testid="pwa-update-banner"
     >
       <div className="pwa-update-icon" aria-hidden="true">
-        <RefreshCw size={18} className={isUpdating || isWaiting ? 'pwa-spin' : ''} />
+        {isUpdating || isWaiting ? <LoaderSpinnerIcon size={18} /> : <RefreshCw size={18} />}
       </div>
       <div className="pwa-update-copy">
         <div className="pwa-update-head">
-          <b>🎉 New Update Available!</b>
+          <b>New Update Available!</b>
           <span className="pwa-update-ver">v{displayVersion}</span>
         </div>
         <p>

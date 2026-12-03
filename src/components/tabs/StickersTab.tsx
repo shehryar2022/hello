@@ -12,10 +12,12 @@ import {
   CashCoinIcon,
   GemDiamondIcon,
   Package,
+  RarityStars,
   Search,
   Sparkles,
   Star,
   StickerArt,
+  StickerCollectionIcon,
 } from '../GameIcons';
 
 interface StickersTabProps {
@@ -160,7 +162,10 @@ export const StickersTab: React.FC<StickersTabProps> = memo(({
             title={col.desc}
           >
             <div className="stk-col-top">
-              <span>{col.icon} {col.id}</span>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                <StickerCollectionIcon collectionId={col.id} size={13} />
+                <span>{col.id}</span>
+              </span>
               <b>{col.owned}/{col.total}</b>
             </div>
             <div className="stk-col-bar">
@@ -246,7 +251,7 @@ export const StickersTab: React.FC<StickersTabProps> = memo(({
               <StickerArt id={s.id} size={32} />
               <span className="stk-n">{s.n}</span>
               <span className="stk-r" style={{ color: rarityColor }} title={rarityLabel}>
-                {'★'.repeat(s.r)}
+                <RarityStars filled={s.r} size={11} color={rarityColor} />
               </span>
               {s.animated && <span className="stk-rx-pill">Animated FX</span>}
               {isEquipped && <span className="stk-eq-pill">Equipped</span>}

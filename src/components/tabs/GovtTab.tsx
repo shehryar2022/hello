@@ -64,10 +64,12 @@ import {
   Bell,
   BuildingIcon,
   CashCoinIcon,
+  Check,
   CheckCircle2,
   Clock,
   Coins,
   CountryFlag,
+  DynamicEventIcon,
   FlaskConical,
   GemDiamondIcon,
   Globe,
@@ -75,7 +77,9 @@ import {
   InfraIcon,
   Landmark,
   Lock,
+  ResourceIcon,
   Sparkles,
+  TechCategoryIcon,
   TrendingUp,
   Wrench,
   Zap,
@@ -236,12 +240,12 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
           {readyDecisionCount > 0 && <em>{readyDecisionCount}</em>}
         </button>
         <button type="button" className={subTab === 'projects' ? 'on' : ''} onClick={() => onChangeSubTab('projects')}>
-          <Hammer size={14} />
+          <Hammer size={14} className={activeCount + activeLocalProjectsCount > 0 ? 'li-construct-active' : undefined} />
           <span>Projects</span>
           {activeCount + activeLocalProjectsCount > 0 && <em>{activeCount + activeLocalProjectsCount}</em>}
         </button>
         <button type="button" className={subTab === 'research' ? 'on' : ''} onClick={() => onChangeSubTab('research')}>
-          <FlaskConical size={14} />
+          <FlaskConical size={14} className={state.resQueue?.techId ? 'li-research-active' : undefined} />
           <span>Research Lab</span>
           {readyTechCount > 0 && <em>{readyTechCount}</em>}
         </button>
@@ -405,7 +409,7 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
       </div>
       <div className="tradelim" style={{ marginBottom: 10 }}>
         <span>
-          <Clock size={14} color="var(--cy)" />
+          <Clock size={14} color="var(--cy)" className={upgQueue.length > 0 ? 'li-construct-active' : undefined} />
           Active Upgrade Queue ({upgQueue.length}/{MAX_UPGRADE_QUEUE})
         </span>
         <b>5 Tiers · Diminishing Returns</b>
@@ -841,7 +845,7 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
               <div className="gxc" style={{ marginBottom: 10 }} data-testid="active-research-banner">
                 <p style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
                   <span>
-                    <FlaskConical size={14} color="var(--cy)" style={{ verticalAlign: 'middle', marginRight: 6 }} />
+                    <FlaskConical size={14} color="var(--cy)" className="li-research-active" style={{ verticalAlign: 'middle', marginRight: 6 }} />
                     <b>Researching: {qDef?.n || state.resQueue.techId}</b>
                   </span>
                   <span style={{ color: 'var(--cy)', fontWeight: 700 }}>{Math.ceil(leftMs / 1000)}s left</span>
@@ -895,7 +899,7 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
                   className={`fchip ${techCat === cat.id ? 'on' : ''}`}
                   onClick={() => setTechCat(cat.id)}
                 >
-                  <span>{cat.icon}</span>
+                  <TechCategoryIcon category={cat.id} size={13} color={techCat === cat.id ? 'currentColor' : cat.color} />
                   <span>{cat.label}</span>
                   <small style={{ opacity: 0.75, marginLeft: 4 }}>
                     {cnt}/{tot}
@@ -939,7 +943,15 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
                   style={{ '--c': mastered ? 'var(--mint)' : catColor } as React.CSSProperties}
                 >
                   <div className="em">
-                    {mastered ? <CheckCircle2 size={22} color="var(--mint)" /> : <FlaskConical size={20} color={catColor} />}
+                    {mastered ? (
+                      <CheckCircle2 size={22} color="var(--mint)" />
+                    ) : (
+                      <FlaskConical
+                        size={20}
+                        color={catColor}
+                        className={isResearching ? 'li-research-active' : undefined}
+                      />
+                    )}
                   </div>
                   <div style={{ minWidth: 0 }}>
                     <h2>
@@ -968,8 +980,9 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
                           {ownedBuildings}/{t.reqBuildings} Bldgs
                         </span>
                         {reqLabName && (
-                          <span className={metLab ? 'ok' : 'bad'}>
-                            Lab: {reqLabName}{metLab ? ' ✓' : ''}
+                          <span className={metLab ? 'ok' : 'bad'} style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                            <span>Lab: {reqLabName}</span>
+                            {metLab && <Check size={11} strokeWidth={2.6} />}
                           </span>
                         )}
                         {t.reqRank && <span>Rank {t.reqRank}+</span>}
@@ -1104,7 +1117,7 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
               <div className="gxc" data-testid="dynamic-event-banner" style={{ marginBottom: 12, borderColor: activeDynEv.active.resolved ? 'rgba(63,224,176,0.4)' : 'rgba(255,194,61,0.5)' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 6 }}>
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                    <span style={{ fontSize: 18 }}>{activeDynEv.def.e}</span>
+                    <DynamicEventIcon id={activeDynEv.def.id} category={activeDynEv.def.category} size={18} color="var(--gold)" />
                     <b>{activeDynEv.def.title}</b>
                     <span className="lv" style={{ color: activeDynEv.active.resolved ? 'var(--mint)' : 'var(--gold)' }}>
                       {activeDynEv.active.resolved ? 'Mitigated' : 'Active Crisis / Opportunity'}
@@ -1271,7 +1284,10 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
                 const isShort = ecoRes.shortages.includes(rm.id);
                 return (
                   <div key={rm.id} className="econ-tile">
-                    <small>{rm.icon} {rm.name}</small>
+                    <small style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                      <ResourceIcon id={rm.id} size={12} color={isShort ? 'var(--pink)' : 'var(--cy)'} />
+                      <span>{rm.name}</span>
+                    </small>
                     <b style={{ color: isShort ? 'var(--pink)' : netVal >= 0 ? 'var(--mint)' : 'var(--gold)' }}>
                       {netVal >= 0 ? `+${netVal.toFixed(1)}` : netVal.toFixed(1)}/s
                     </b>

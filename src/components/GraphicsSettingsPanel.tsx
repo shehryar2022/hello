@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Activity, Cpu, Monitor, RotateCcw, Sliders } from 'lucide-react';
+import { Activity, Cpu, Monitor, RotateCcw, Sliders } from './GameIcons';
 import {
   applyGraphicsPreset,
   DEFAULT_GRAPHICS_SETTINGS,

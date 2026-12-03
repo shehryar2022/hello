@@ -1,5 +1,5 @@
 import React, { memo } from 'react';
-import { Bell, BellOff, CheckCircle2, Download, ExternalLink, Info, RefreshCw, X } from 'lucide-react';
+import { Bell, BellOff, CheckCircle2, Download, ExternalLink, Info, RefreshCw, X } from '../GameIcons';
 import type { PwaControllerResult } from '../../pwa/usePwaController';
 
 interface PwaInstallSectionProps {

@@ -1,22 +1,4 @@
 import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Camera,
-  CloudRain,
-  Compass,
-  Expand,
-  Hammer,
-  Minimize2,
-  Moon,
-  RefreshCw,
-  Shield,
-  SlidersHorizontal,
-  Sun,
-  Sunset,
-  Trash2,
-  X,
-  ZoomIn,
-  ZoomOut,
-} from 'lucide-react';
 import { CityEngine, type CameraPresetMode } from '../city3d/CityEngine';
 import { BUILDING_CATEGORIES, BUILDING_POLICIES, BUILDINGS, getBuildingLevelMultiplier, MAX_BUILDING_LEVEL } from '../game/constants';
 import {
@@ -46,7 +28,26 @@ import type {
   GraphicsSettings,
   RuntimePerfStats,
 } from '../game/types';
-import { BuildingIcon, CashCoinIcon } from './GameIcons';
+import {
+  BuildingIcon,
+  Camera,
+  CashCoinIcon,
+  CloudRain,
+  Compass,
+  Expand,
+  Hammer,
+  Minimize2,
+  Moon,
+  RefreshCw,
+  Shield,
+  SlidersHorizontal,
+  Sun,
+  Sunset,
+  Trash2,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from './GameIcons';
 
 export interface City3DProps {
   state: GameState;

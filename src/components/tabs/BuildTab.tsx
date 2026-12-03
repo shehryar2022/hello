@@ -47,6 +47,7 @@ import {
   Briefcase,
   BuildingIcon,
   CashCoinIcon,
+  Check,
   Clock,
   Compass,
   Crown,
@@ -54,6 +55,7 @@ import {
   GemDiamondIcon,
   Hammer,
   Lock,
+  ResourceIcon,
   Search,
   Smile,
   Sparkles,
@@ -97,7 +99,7 @@ const TIER_FILTERS: Array<{ id: 'all' | BuildingTier; label: string; color: stri
   { id: 'national_wonder', label: 'National Wonder', color: 'var(--pink)' },
 ];
 
-const RES_NAME_MAP = Object.fromEntries(RESOURCE_CATALOG_16.map((r) => [r.id, `${r.icon} ${r.name}`]));
+const RES_NAME_MAP = Object.fromEntries(RESOURCE_CATALOG_16.map((r) => [r.id, r.name]));
 
 function resolveBuildingEcoMeta(d: BuildingDef) {
   const ov = BUILDING_META_OVERRIDES_16[d.id];
@@ -112,12 +114,11 @@ function resolveBuildingEcoMeta(d: BuildingDef) {
   };
 }
 
-function formatResourceList(map?: Partial<Record<string, number>>): string {
-  if (!map) return '';
+function getResourceEntries(map?: Partial<Record<string, number>>): Array<[string, number]> {
+  if (!map) return [];
   return Object.entries(map)
-    .filter(([, v]) => (v || 0) > 0)
-    .map(([k, v]) => `${RES_NAME_MAP[k] || k} ${Number(v).toFixed(1)}`)
-    .join(', ');
+    .filter((entry): entry is [string, number] => (entry[1] || 0) > 0)
+    .map(([k, v]) => [k, Number(v)]);
 }
 
 export const BuildTab: React.FC<BuildTabProps> = memo(({
@@ -214,7 +215,7 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
 
       <div className="cqueue-cap-bar" data-testid="construction-queue-capacity">
         <div className="cqueue-cap-meta">
-          <Hammer size={14} color="var(--cy)" />
+          <Hammer size={14} color="var(--cy)" className={queue.length > 0 ? 'li-construct-active' : undefined} />
           <span>
             Construction Queue: <b>{queue.length} / {maxQueueSlots}</b> slots
           </span>
@@ -245,7 +246,7 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
         <div className="cqueue" data-testid="construction-queue">
           <div className="cqueue-hdr">
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <Clock size={14} color="var(--cy)" />
+              <Clock size={14} color="var(--cy)" className="li-construct-active" />
               Active Construction Queue
             </span>
             <span className="dim">
@@ -444,7 +445,7 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
         <div className="cqueue" data-testid="upgrade-queue" style={{ borderColor: 'rgba(63, 224, 176, 0.38)' }}>
           <div className="cqueue-hdr">
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <TrendingUp size={14} color="var(--mint)" />
+              <TrendingUp size={14} color="var(--mint)" className="li-construct-active" />
               Active Building Upgrades (Lv 1–{MAX_BUILDING_LEVEL})
             </span>
             <span className="dim">
@@ -593,8 +594,8 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
           {(() => {
             const ecoMeta = resolveBuildingEcoMeta(inspectedQuote.def);
             const tierMeta = TIER_FILTERS.find((tf) => tf.id === ecoMeta.tier) || TIER_FILTERS[1];
-            const prodText = formatResourceList(ecoMeta.produces);
-            const consText = formatResourceList(ecoMeta.consumes);
+            const prodEntries = getResourceEntries(ecoMeta.produces);
+            const consEntries = getResourceEntries(ecoMeta.consumes);
             const deps = (ecoMeta.dependsOn || []).map((depId) => ({
               id: depId,
               name: BUILDINGS.find((x) => x.id === depId)?.n || depId,
@@ -604,11 +605,40 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
               <div className="bmeta" style={{ marginBottom: 10 }}>
                 <span style={{ color: tierMeta.color, fontWeight: 700 }}>Class: {tierMeta.label}</span>
                 <span>Skilled Workforce: {Math.round(ecoMeta.skilledShare * 100)}%</span>
-                {prodText && <span style={{ color: 'var(--mint)' }}>Produces: {prodText}/s</span>}
-                {consText && <span style={{ color: 'var(--cy)' }}>Consumes: {consText}/s</span>}
+                {prodEntries.length > 0 && (
+                  <span style={{ color: 'var(--mint)', display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+                    <span>Produces:</span>
+                    {prodEntries.map(([k, v], idx) => (
+                      <span key={k} style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                        <ResourceIcon id={k} size={11} />
+                        <span>{RES_NAME_MAP[k] || k} {v.toFixed(1)}{idx < prodEntries.length - 1 ? ',' : ''}</span>
+                      </span>
+                    ))}
+                    <span>/s</span>
+                  </span>
+                )}
+                {consEntries.length > 0 && (
+                  <span style={{ color: 'var(--cy)', display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+                    <span>Consumes:</span>
+                    {consEntries.map(([k, v], idx) => (
+                      <span key={k} style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                        <ResourceIcon id={k} size={11} />
+                        <span>{RES_NAME_MAP[k] || k} {v.toFixed(1)}{idx < consEntries.length - 1 ? ',' : ''}</span>
+                      </span>
+                    ))}
+                    <span>/s</span>
+                  </span>
+                )}
                 {deps.length > 0 && (
-                  <span style={{ color: deps.every((dp) => dp.met) ? 'var(--mint)' : 'var(--gold)' }}>
-                    Chain Dep: {deps.map((dp) => `${dp.name}${dp.met ? ' ✓' : ' (Missing)'}`).join(', ')}
+                  <span style={{ color: deps.every((dp) => dp.met) ? 'var(--mint)' : 'var(--gold)', display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+                    <span>Chain Dep:</span>
+                    {deps.map((dp, idx) => (
+                      <span key={dp.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+                        <span>{dp.name}</span>
+                        {dp.met ? <Check size={11} strokeWidth={2.6} /> : <span>(Missing)</span>}
+                        {idx < deps.length - 1 ? <span>,</span> : null}
+                      </span>
+                    ))}
                   </span>
                 )}
                 {ecoMeta.drawback && <span style={{ color: 'var(--pink)' }}>Drawback: {ecoMeta.drawback}</span>}
@@ -762,19 +792,28 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
             const durLabel = check.durationSec > 0 ? formatBuildSec(check.durationSec) : formatBuildSec(Math.ceil(d.buildSec / speedMult));
             const ecoMeta = resolveBuildingEcoMeta(d);
             const tierMeta = TIER_FILTERS.find((tf) => tf.id === ecoMeta.tier) || TIER_FILTERS[1];
-            const prodText = formatResourceList(ecoMeta.produces);
-            const consText = formatResourceList(ecoMeta.consumes);
+            const prodEntries = getResourceEntries(ecoMeta.produces);
+            const consEntries = getResourceEntries(ecoMeta.consumes);
             const missingDep = ecoMeta.dependsOn?.find((depId) => (state.b[depId] || 0) <= 0);
             const missingDepName = missingDep ? BUILDINGS.find((x) => x.id === missingDep)?.n || missingDep : '';
 
             return (
               <div
                 key={d.id}
-                className={`row build-card${recReason && !isLocked ? ' rec-card' : ''}`}
+                className={`row build-card${recReason && !isLocked ? ' rec-card' : ''}${isLocked ? ' is-locked' : ''}`}
                 style={{ '--c': d.c } as React.CSSProperties}
               >
                 <div className="em">
-                  {isLocked ? <Lock size={20} color="var(--mu)" /> : <BuildingIcon id={d.id} size={23} />}
+                  {isLocked ? (
+                    <Lock size={20} color="var(--mu)" />
+                  ) : (
+                    <BuildingIcon
+                      id={d.id}
+                      size={23}
+                      active={count > 0}
+                      className={count > 0 ? 'li-bldg-active' : undefined}
+                    />
+                  )}
                 </div>
                 <div style={{ minWidth: 0 }}>
                   <h2>
@@ -802,7 +841,7 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
                   </p>
                   <div className="bmeta">
                     <span>
-                      <Clock size={11} />
+                      <Clock size={11} className={inQueue || upgSlot ? 'li-construct-active' : undefined} />
                       {inQueue
                         ? `Building (${Math.max(0, Math.ceil((inQueue.finishAt - nowSrv) / 1000))}s)`
                         : upgSlot
@@ -827,8 +866,28 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
                         {d.hapDelta > 0 ? `+${d.hapDelta}` : d.hapDelta} hap
                       </span>
                     )}
-                    {prodText && <span style={{ color: 'var(--mint)' }}>Out: {prodText}</span>}
-                    {consText && <span style={{ color: 'var(--cy)' }}>In: {consText}</span>}
+                    {prodEntries.length > 0 && (
+                      <span style={{ color: 'var(--mint)', display: 'inline-flex', alignItems: 'center', gap: 3, flexWrap: 'wrap' }}>
+                        <span>Out:</span>
+                        {prodEntries.map(([k, v], idx) => (
+                          <span key={k} style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+                            <ResourceIcon id={k} size={10} />
+                            <span>{RES_NAME_MAP[k] || k} {v.toFixed(1)}{idx < prodEntries.length - 1 ? ',' : ''}</span>
+                          </span>
+                        ))}
+                      </span>
+                    )}
+                    {consEntries.length > 0 && (
+                      <span style={{ color: 'var(--cy)', display: 'inline-flex', alignItems: 'center', gap: 3, flexWrap: 'wrap' }}>
+                        <span>In:</span>
+                        {consEntries.map(([k, v], idx) => (
+                          <span key={k} style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+                            <ResourceIcon id={k} size={10} />
+                            <span>{RES_NAME_MAP[k] || k} {v.toFixed(1)}{idx < consEntries.length - 1 ? ',' : ''}</span>
+                          </span>
+                        ))}
+                      </span>
+                    )}
                     {missingDepName && (
                       <span style={{ color: 'var(--gold)' }}>Chain needs {missingDepName}</span>
                     )}

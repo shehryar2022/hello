@@ -1,5 +1,5 @@
 import React, { memo } from 'react';
-import { WifiOff } from 'lucide-react';
+import { WifiOff } from '../GameIcons';
 
 interface OfflineStatusPillProps {
   isOnline: boolean;

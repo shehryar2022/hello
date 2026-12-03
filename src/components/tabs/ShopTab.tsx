@@ -169,12 +169,12 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
         </div>
         <div className="store-balances" data-testid="store-currency-bar">
           <span className="store-bal-chip store-bal-chip--dia" title="Diamond Balance (Queue Passes, Exclusives & Crates)">
-            <GemDiamondIcon size={15} />
+            <GemDiamondIcon size={15} className="li-gem-gleam" />
             <b>{safeGems.toLocaleString('en-US')}</b>
             <small>Diamonds</small>
           </span>
           <span className="store-bal-chip store-bal-chip--buddy" title="Buddy Coins (Earned via mutual Friends Buddy Streak DMs)">
-            <BuddyCoinIcon size={15} />
+            <BuddyCoinIcon size={15} className="li-buddy-gleam" />
             <b data-testid="store-buddy-balance">{formatBuddyCoins(safeBuddyCoins)}</b>
             <small>Buddy Coins</small>
           </span>
@@ -232,8 +232,8 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
             </button>
           </div>
           <div className="store-dia-visual" aria-hidden="true">
-            <GemDiamondIcon size={44} />
-            <GemDiamondIcon size={28} />
+            <GemDiamondIcon size={44} className="li-gem-gleam" />
+            <GemDiamondIcon size={28} className="li-gem-gleam" />
           </div>
         </div>
       )}
@@ -308,7 +308,7 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
                   className={`row rank-row${isRec ? ' rec-card' : ''}`}
                   style={{ '--c': r.c } as React.CSSProperties}
                 >
-                  <div className="em">
+                  <div className={`em${!owned && elig.eligible ? ' li-store-new' : ''}`}>
                     <RankEmblem rank={r.id} size={28} />
                   </div>
                   <div style={{ minWidth: 0 }}>
@@ -459,7 +459,7 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
                   >
                     {canClaimDaily ? (
                       <>
-                        <CashCoinIcon size={14} />
+                        <CashCoinIcon size={14} className="li-reward-ready" />
                         <span>
                           {activeSub.def.id === 'daily' ? 'Claim Stipend' : 'Claim Daily'} ({formatCoinsCompact(activeSub.def.dailyCash)} Coins
                         </span>
@@ -520,7 +520,7 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
                   {price.promoActive && (
                     <span className="sub-deal-badge">−{price.discountPct}% Off</span>
                   )}
-                  <div className="sub-plan-emblem">
+                  <div className={`sub-plan-emblem${!isCurrent && check.ok ? ' li-store-new' : ''}`}>
                     <SubIcon tier={sub.id} size={22} />
                   </div>
                   <h3>{sub.n}</h3>
@@ -642,8 +642,8 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
                     className={`sub-plan-card sub-card sub-card--queue${q.id === 'q_7d' ? ' is-featured' : ''}${isCurrent ? ' is-active' : ''}`}
                   >
                     {q.id === 'q_7d' && <span className="sub-best-badge">Max Capacity</span>}
-                    <div className="sub-plan-emblem sub-plan-emblem--dia">
-                      <GemDiamondIcon size={22} />
+                    <div className={`sub-plan-emblem sub-plan-emblem--dia${!isCurrent && qCheck.ok ? ' li-store-new' : ''}`}>
+                      <GemDiamondIcon size={22} className="li-gem-gleam" />
                     </div>
                     <h3>{q.n}</h3>
                     <span className="sub-plan-dur">{q.durationLabel}</span>
@@ -768,7 +768,7 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
                   className={`row${recReason ? ' rec-card' : ''}`}
                   style={{ '--c': b.tier === 'rare' ? 'var(--gold)' : 'var(--cy)' } as React.CSSProperties}
                 >
-                  <div className="em">
+                  <div className={`em${check.ok && !info.active ? ' li-store-new' : info.active ? ' li-bldg-active' : ''}`}>
                     <BoosterIcon id={b.id} size={23} />
                   </div>
                   <div style={{ minWidth: 0 }}>

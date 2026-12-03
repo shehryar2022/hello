@@ -151,7 +151,7 @@ export const RewardsDashboard = memo(function RewardsDashboard({
             return (
               <div key={slot.day} className={`rw-slot ${slot.status}`} data-testid={`daily-slot-${slot.day}`}>
                 <span className="rw-slot-day">Day {slot.day}</span>
-                <span className="rw-slot-ic" aria-hidden="true">
+                <span className={`rw-slot-ic${isAvail ? ' li-reward-ready' : ''}`} aria-hidden="true">
                   {slot.day === 1 ? (
                     <Sun size={24} color="#f59e0b" />
                   ) : slot.day === 2 ? (
@@ -239,7 +239,7 @@ export const RewardsDashboard = memo(function RewardsDashboard({
                 data-testid={`daily-quest-${def.id}`}
                 style={{ '--c': claimed ? 'var(--mint)' : ready ? 'var(--gold)' : 'var(--cy)' } as React.CSSProperties}
               >
-                <div className="em">
+                <div className={`em${ready && !claimed ? ' li-reward-ready' : ''}`}>
                   {claimed ? <CheckCircle2 size={22} color="var(--mint)" /> : <Compass size={22} color="var(--cy)" />}
                 </div>
                 <div style={{ minWidth: 0 }}>
@@ -325,7 +325,7 @@ export const RewardsDashboard = memo(function RewardsDashboard({
                 className="row"
                 style={{ '--c': isClaimed ? 'var(--mint)' : isActiveThisWeek ? 'var(--cy)' : 'var(--mu)' } as React.CSSProperties}
               >
-                <div className="em">
+                <div className={`em${isReady ? ' li-reward-ready' : ''}`}>
                   {isClaimed ? <CheckCircle2 size={22} color="var(--mint)" /> : <Sparkles size={22} color="var(--cy)" />}
                 </div>
                 <div style={{ minWidth: 0 }}>
@@ -411,7 +411,7 @@ export const RewardsDashboard = memo(function RewardsDashboard({
                 className="row"
                 style={{ '--c': isClaimed ? 'var(--mint)' : a.tier === 'Diamond' ? 'var(--cy)' : a.tier === 'Gold' ? 'var(--gold)' : 'var(--vio)' } as React.CSSProperties}
               >
-                <div className="em">
+                <div className={`em${isReady ? ' li-reward-ready' : ''}`}>
                   {isClaimed ? <CheckCircle2 size={22} color="var(--mint)" /> : <Award size={22} color="var(--gold)" />}
                 </div>
                 <div style={{ minWidth: 0 }}>
@@ -473,7 +473,7 @@ export const RewardsDashboard = memo(function RewardsDashboard({
                 data-testid={`challenge-${c.id}`}
                 style={{ '--c': isClaimed ? 'var(--mint)' : tierColor } as React.CSSProperties}
               >
-                <div className="em">
+                <div className={`em${isReady ? ' li-reward-ready' : ''}`}>
                   {isClaimed ? <CheckCircle2 size={22} color="var(--mint)" /> : <Trophy size={22} color={tierColor} />}
                 </div>
                 <div style={{ minWidth: 0 }}>
@@ -529,7 +529,7 @@ export const RewardsDashboard = memo(function RewardsDashboard({
 
             return (
               <div key={m.id} className="row" style={{ '--c': isClaimed ? 'var(--mint)' : 'var(--vio)' } as React.CSSProperties}>
-                <div className="em">
+                <div className={`em${isReady ? ' li-reward-ready' : ''}`}>
                   {isClaimed ? <CheckCircle2 size={22} color="var(--mint)" /> : <Trophy size={22} color="var(--vio)" />}
                 </div>
                 <div style={{ minWidth: 0 }}>

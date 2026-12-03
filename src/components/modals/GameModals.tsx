@@ -1,5 +1,4 @@
 import React, { memo, useEffect, useState } from 'react';
-import { AlertTriangle, Copy, Trash2 } from 'lucide-react';
 import { FIREBASE_CONFIG, isFirebaseConfigured } from '../../firebase/config';
 import { formatErrorLogReport, type AppErrorEntry } from '../../firebase/errorLog';
 import {
@@ -17,6 +16,7 @@ import { PwaInstallSection } from '../pwa/PwaInstallSection';
 import type { PwaControllerResult } from '../../pwa/usePwaController';
 import type { LegalDocId } from '../legal/LegalPages';
 import {
+  AlertTriangle,
   ArrowLeft,
   BadgeCheck,
   Ban,
@@ -24,6 +24,7 @@ import {
   Camera,
   ChevronRight,
   Cloud,
+  Copy,
   CountryFlag,
   Flag,
   GemDiamondIcon,
@@ -43,6 +44,7 @@ import {
   Sparkles,
   StickerArt,
   SubIcon,
+  Trash2,
   User,
   UserCheck,
   UserPlus,

@@ -23,7 +23,7 @@ import {
 } from 'firebase/firestore';
 import { AvatarCropModal, type CroppedAvatarPayload } from './components/AvatarCropModal';
 import { UnlockCelebrationModal, type UnlockCelebrationInfo } from './components/CosmeticIdentity';
-import { AlertTriangle, BuddyCoinIcon, CashCoinIcon, GemDiamondIcon, Landmark, StickerArt, TabIcon } from './components/GameIcons';
+import { AlertTriangle, BuddyCoinIcon, CashCoinIcon, GemDiamondIcon, Landmark, RarityStars, StickerArt, TabIcon } from './components/GameIcons';
 import { HeroPanel } from './components/HeroPanel';
 import { HomeDashboard } from './components/HomeDashboard';
 import { LoginGate } from './components/LoginGate';
@@ -3302,7 +3302,7 @@ export default function App() {
       }
 
       if (newDynEvent) {
-        addToast(`National Event: ${newDynEvent.e} ${newDynEvent.title} (Gov → Ecosystem)`);
+        addToast(`National Event: ${newDynEvent.title} (Gov → Ecosystem)`);
       }
 
       if (shouldNotifyExpiredSub && expiredSubTier) {
@@ -4430,7 +4430,7 @@ export default function App() {
             <StickerArt id={res.granted.id} size={40} />
             <span className="stk-n">{res.granted.n}</span>
             <span className="stk-r" style={{ color: '#ffc93c' }}>
-              {'★'.repeat(res.granted.r)}
+              <RarityStars filled={res.granted.r} size={12} color="#ffc93c" />
             </span>
           </div>
         ),
@@ -4476,7 +4476,7 @@ export default function App() {
                 <StickerArt id={st.id} size={36} />
                 <span className="stk-n">{st.n}</span>
                 <span className="stk-r" style={{ color: '#ffc93c' }}>
-                  {'★'.repeat(st.r)}
+                  <RarityStars filled={st.r} size={11} color="#ffc93c" />
                 </span>
               </div>
             ))}
@@ -4803,7 +4803,7 @@ export default function App() {
       setUnlockModal({
         title: res.item.name,
         subtitle: `${res.item.rarity} exclusive unlocked and applied to your nation identity.`,
-        icon: res.item.icon,
+        icon: res.item.id,
         rarityLabel: res.item.rarity,
         rewardSummary: `${res.item.previewTag} · ${res.item.desc}`,
         accentColor: res.item.accentColor,
@@ -4950,7 +4950,7 @@ export default function App() {
       setUnlockModal({
         title: res.bundle.name,
         subtitle: `${res.unlockedIds.length} exclusive items unlocked & equipped together!`,
-        icon: '🎁',
+        icon: 'bundle',
         rarityLabel: `${res.bundle.rarity} Collection`,
         rewardSummary: `${res.bundle.badgeText} · ${res.bundle.desc}`,
         accentColor: res.bundle.accentColor,
@@ -7315,9 +7315,9 @@ export default function App() {
           setState((prev) => ({ ...prev, buddyCoins: nextBc }));
         }
         if (res.buddyCoinAwardedToSender) {
-          addToast('🔥 Mutual Buddy Streak! +1 Buddy Coin awarded.');
+          addToast('Mutual Buddy Streak! +1 Buddy Coin awarded.');
         } else if (res.streakMaintainedNow && res.streak) {
-          addToast(`🔥 ${res.streak.streakCount}-day Buddy Streak maintained!`);
+          addToast(`${res.streak.streakCount}-day Buddy Streak maintained!`);
         }
         return true;
       }

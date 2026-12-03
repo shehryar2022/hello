@@ -28,11 +28,14 @@ import {
 import {
   CashCoinIcon,
   CheckCircle2,
+  CosmeticItemIcon,
   Eye,
   GemDiamondIcon,
+  Landmark,
   Layers,
   Palette,
   RankEmblem,
+  RarityStars,
   RefreshCw,
   Search,
   Sparkles,
@@ -309,7 +312,7 @@ export const LivePreviewStudio = memo(function LivePreviewStudio({
                   <span className="lps-slot-v">
                     {def ? (
                       <>
-                        <span aria-hidden="true">{def.icon}</span>
+                        <CosmeticItemIcon id={def.id} category={def.category} size={13} color={def.accentColor} />
                         <span>{def.name}</span>
                       </>
                     ) : (
@@ -321,9 +324,10 @@ export const LivePreviewStudio = memo(function LivePreviewStudio({
                       type="button"
                       className="lps-slot-clear"
                       title={`Remove ${def.name} from preview`}
+                      aria-label={`Remove ${def.name} from preview`}
                       onClick={() => onTogglePreviewItem(def)}
                     >
-                      ✕
+                      <X size={11} strokeWidth={2.4} />
                     </button>
                   ) : null}
                 </div>
@@ -383,7 +387,10 @@ export const LivePreviewStudio = memo(function LivePreviewStudio({
               )}
               {resolved.landmarkId && (
                 <div className="lps-stage-landmark-pill">
-                  <span>🏙️ 3D Landmark Preview:</span>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <Landmark size={13} />
+                    <span>3D Landmark Preview:</span>
+                  </span>
                   <b>{getCosmeticDef(resolved.landmarkId)?.name}</b>
                 </div>
               )}
@@ -401,8 +408,14 @@ export const LivePreviewStudio = memo(function LivePreviewStudio({
                   <span>Top Navigation · {effectiveThemeDef?.name}</span>
                 </span>
                 <span className="lps-tm-pills">
-                  <span>🪙 {formatCoinPrice(state.cash)}</span>
-                  <span>💎 {Math.floor(state.gems)}</span>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                    <CashCoinIcon size={12} />
+                    <span>{formatCoinPrice(state.cash)}</span>
+                  </span>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                    <GemDiamondIcon size={12} />
+                    <span>{Math.floor(state.gems)}</span>
+                  </span>
                 </span>
               </div>
               <div className="lps-tm-grid">
@@ -456,8 +469,7 @@ export const LivePreviewStudio = memo(function LivePreviewStudio({
                 <div>
                   <h4>{activeFocusItem.name}</h4>
                   <div className="lps-stars" aria-label={`${focusStars} of 7 rarity stars`}>
-                    {'★'.repeat(Math.max(1, focusStars))}
-                    {'☆'.repeat(Math.max(0, 7 - focusStars))}
+                    <RarityStars filled={focusStars} total={7} size={11} />
                   </div>
                 </div>
                 <span
@@ -608,7 +620,9 @@ export const LivePreviewStudio = memo(function LivePreviewStudio({
                   </div>
                   <div className="lps-quick-meta">
                     <b>{item.name}</b>
-                    <span className="lps-stars">{'★'.repeat(stars)}</span>
+                    <span className="lps-stars">
+                      <RarityStars filled={stars} size={10} />
+                    </span>
                   </div>
                 </button>
               );

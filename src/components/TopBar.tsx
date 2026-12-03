@@ -81,6 +81,29 @@ export const TopBar = React.memo<TopBarProps>(({
   const activeSub = getActiveSubscription(state, state.t || Date.now());
   const displayName = pubProfile?.username || countryName;
 
+  const prevCashRef = useRef<number>(Math.floor(state.cash));
+  const [cashSurging, setCashSurging] = useState(false);
+  useEffect(() => {
+    const cur = Math.floor(state.cash);
+    const prev = prevCashRef.current;
+    prevCashRef.current = cur;
+    if (cur <= prev) return;
+    setCashSurging(true);
+    const tid = window.setTimeout(() => setCashSurging(false), 620);
+    return () => window.clearTimeout(tid);
+  }, [state.cash]);
+
+  const prevUnreadRef = useRef<number>(unreadNotifs);
+  const [bellRinging, setBellRinging] = useState(false);
+  useEffect(() => {
+    const prev = prevUnreadRef.current;
+    prevUnreadRef.current = unreadNotifs;
+    if (unreadNotifs <= prev) return;
+    setBellRinging(true);
+    const tid = window.setTimeout(() => setBellRinging(false), 760);
+    return () => window.clearTimeout(tid);
+  }, [unreadNotifs]);
+
   return (
     <header className="top" data-testid="top-bar">
       <div className="who">
@@ -125,7 +148,7 @@ export const TopBar = React.memo<TopBarProps>(({
         )}
 
         <b className="kpi-pill kpi-pill--cash" title="Treasury Coins">
-          <i className="kpi-3d-ic kpi-3d-ic--cash">
+          <i className={`kpi-3d-ic kpi-3d-ic--cash${cashSurging ? ' li-cash-surge' : ''}`}>
             <CashCoinIcon size={17} />
           </i>
           <span className="kpi-val-wrap">
@@ -135,7 +158,7 @@ export const TopBar = React.memo<TopBarProps>(({
         </b>
 
         <b className="g kpi-pill kpi-pill--gems" title="Diamonds" onClick={onOpenDiamondStore} style={{ cursor: 'pointer' }}>
-          <i className="kpi-3d-ic kpi-3d-ic--gems">
+          <i className="kpi-3d-ic kpi-3d-ic--gems li-gem-gleam">
             <GemDiamondIcon size={16} />
           </i>
           <span className="kpi-val-wrap">
@@ -147,7 +170,7 @@ export const TopBar = React.memo<TopBarProps>(({
 
       <div className="acts2">
         <button type="button" className="profbtn bell" title="Notifications" aria-label="Notifications" onClick={onOpenNotifications}>
-          <Bell size={18} strokeWidth={2.1} />
+          <Bell size={18} strokeWidth={2.1} className={bellRinging ? 'li-bell-ring' : undefined} />
           {unreadNotifs > 0 && <i>{unreadNotifs > 9 ? '9+' : unreadNotifs}</i>}
         </button>
         <button
@@ -339,7 +362,7 @@ export const NavBar = React.memo<NavBarProps>(({
                   setMoreOpen(false);
                 }}
               >
-                <span className="nav-ic"><TabIcon tab="policy" size={18} /></span>
+                <span className="nav-ic"><TabIcon tab="policy" size={18} active={activeTab === 'policy'} /></span>
                 <span className="nav-more-text">
                   <b>Policies</b>
                   <small>Taxes &amp; laws</small>
@@ -355,7 +378,7 @@ export const NavBar = React.memo<NavBarProps>(({
                   setMoreOpen(false);
                 }}
               >
-                <span className="nav-ic"><TabIcon tab="rivals" size={18} /></span>
+                <span className="nav-ic"><TabIcon tab="rivals" size={18} active={activeTab === 'rivals'} /></span>
                 <span className="nav-more-text">
                   <b>Leaderboard</b>
                   <small>Friends, rankings &amp; DMs</small>
@@ -371,7 +394,7 @@ export const NavBar = React.memo<NavBarProps>(({
                   setMoreOpen(false);
                 }}
               >
-                <span className="nav-ic"><TabIcon tab="stickers" size={18} /></span>
+                <span className="nav-ic"><TabIcon tab="stickers" size={18} active={activeTab === 'stickers'} /></span>
                 <span className="nav-more-text">
                   <b>Stickers</b>
                   <small>Albums &amp; crates</small>
@@ -387,7 +410,7 @@ export const NavBar = React.memo<NavBarProps>(({
                   setMoreOpen(false);
                 }}
               >
-                <span className="nav-ic"><TabIcon tab="trade" size={18} /></span>
+                <span className="nav-ic"><TabIcon tab="trade" size={18} active={activeTab === 'trade'} /></span>
                 <span className="nav-more-text">
                   <b>Gifts</b>
                   <small>Send &amp; receive</small>
@@ -405,7 +428,7 @@ export const NavBar = React.memo<NavBarProps>(({
                   setMoreOpen(false);
                 }}
               >
-                <span className="nav-ic"><Gem size={18} /></span>
+                <span className="nav-ic"><Gem size={18} active={activeTab === 'shop' && shopSubTab !== 'sub'} /></span>
                 <span className="nav-more-text">
                   <b>Diamond Store</b>
                   <small>Exclusives &amp; ranks</small>
@@ -422,7 +445,7 @@ export const NavBar = React.memo<NavBarProps>(({
                   setMoreOpen(false);
                 }}
               >
-                <span className="nav-ic"><ShieldCheck size={18} /></span>
+                <span className="nav-ic"><ShieldCheck size={18} active={activeTab === 'shop' && shopSubTab === 'sub'} /></span>
                 <span className="nav-more-text">
                   <b>Subscription</b>
                   <small>Basic, Pro &amp; Ultimate</small>
@@ -439,7 +462,7 @@ export const NavBar = React.memo<NavBarProps>(({
                   setMoreOpen(false);
                 }}
               >
-                <span className="nav-ic"><TabIcon tab="ads" size={18} /></span>
+                <span className="nav-ic"><TabIcon tab="ads" size={18} active={activeTab === 'ads'} /></span>
                 <span className="nav-more-text">
                   <b>Ads</b>
                   <small>Rewarded ads &amp; perks</small>
@@ -497,8 +520,8 @@ export const NavBar = React.memo<NavBarProps>(({
                   setMoreOpen(false);
                 }}
               >
-                <span className="nav-ic" aria-hidden="true">
-                  <TabIcon tab={key} size={18} />
+                <span className={`nav-ic${key === 'quest' && unclaimedRewardsCount > 0 ? ' li-reward-ready' : ''}`} aria-hidden="true">
+                  <TabIcon tab={key} size={18} active={isOn} />
                 </span>
                 <span className="nav-lbl">{meta.label}</span>
                 {key === 'quest' && unclaimedRewardsCount > 0 && (
@@ -519,7 +542,7 @@ export const NavBar = React.memo<NavBarProps>(({
             onClick={() => setMoreOpen((v) => !v)}
           >
             <span className="nav-ic" aria-hidden="true">
-              {isMoreActive ? <TabIcon tab={activeTab} size={18} /> : <MoreHorizontal size={18} strokeWidth={2.2} />}
+              {isMoreActive ? <TabIcon tab={activeTab} size={18} active /> : <MoreHorizontal size={18} strokeWidth={2.2} />}
             </span>
             <span className="nav-lbl">{isMoreActive ? TAB_META[activeTab].label : 'More'}</span>
             {moreBadgeTotal > 0 && (
@@ -541,7 +564,7 @@ export const NavBar = React.memo<NavBarProps>(({
         data-t="home"
         onClick={() => onSelectTab('home')}
       >
-        <span className="nav-ic"><TabIcon tab="home" size={17} /></span>
+        <span className="nav-ic"><TabIcon tab="home" size={17} active={activeTab === 'home'} /></span>
         <span className="nav-lbl">Home</span>
       </button>
 
@@ -551,7 +574,7 @@ export const NavBar = React.memo<NavBarProps>(({
         data-t="build"
         onClick={() => onSelectTab('build')}
       >
-        <span className="nav-ic"><TabIcon tab="build" size={17} /></span>
+        <span className="nav-ic"><TabIcon tab="build" size={17} active={activeTab === 'build'} /></span>
         <span className="nav-lbl">Buildings</span>
       </button>
 
@@ -561,7 +584,7 @@ export const NavBar = React.memo<NavBarProps>(({
         data-t="gov"
         onClick={() => onSelectTab('gov')}
       >
-        <span className="nav-ic"><TabIcon tab="gov" size={17} /></span>
+        <span className="nav-ic"><TabIcon tab="gov" size={17} active={activeTab === 'gov'} /></span>
         <span className="nav-lbl">Economy</span>
       </button>
 
@@ -571,7 +594,7 @@ export const NavBar = React.memo<NavBarProps>(({
         data-t="policy"
         onClick={() => onSelectTab('policy')}
       >
-        <span className="nav-ic"><TabIcon tab="policy" size={17} /></span>
+        <span className="nav-ic"><TabIcon tab="policy" size={17} active={activeTab === 'policy'} /></span>
         <span className="nav-lbl">Policies</span>
       </button>
 
@@ -581,7 +604,7 @@ export const NavBar = React.memo<NavBarProps>(({
         data-t="quest"
         onClick={() => onSelectTab('quest')}
       >
-        <span className="nav-ic"><TabIcon tab="quest" size={17} /></span>
+        <span className={`nav-ic${unclaimedRewardsCount > 0 ? ' li-reward-ready' : ''}`}><TabIcon tab="quest" size={17} active={activeTab === 'quest'} /></span>
         <span className="nav-lbl">Rewards</span>
         {unclaimedRewardsCount > 0 && (
           <em className="nb" data-testid="nav-rewards-badge">
@@ -597,7 +620,7 @@ export const NavBar = React.memo<NavBarProps>(({
         data-testid="nav-ads-desktop"
         onClick={() => onSelectTab('ads')}
       >
-        <span className="nav-ic"><TabIcon tab="ads" size={17} /></span>
+        <span className="nav-ic"><TabIcon tab="ads" size={17} active={activeTab === 'ads'} /></span>
         <span className="nav-lbl">Ads</span>
       </button>
 
@@ -607,7 +630,7 @@ export const NavBar = React.memo<NavBarProps>(({
         data-t="rivals"
         onClick={() => onSelectTab('rivals')}
       >
-        <span className="nav-ic"><TabIcon tab="rivals" size={17} /></span>
+        <span className="nav-ic"><TabIcon tab="rivals" size={17} active={activeTab === 'rivals'} /></span>
         <span className="nav-lbl">Leaderboard</span>
       </button>
 
@@ -617,7 +640,7 @@ export const NavBar = React.memo<NavBarProps>(({
         data-t="stickers"
         onClick={() => onSelectTab('stickers')}
       >
-        <span className="nav-ic"><TabIcon tab="stickers" size={17} /></span>
+        <span className="nav-ic"><TabIcon tab="stickers" size={17} active={activeTab === 'stickers'} /></span>
         <span className="nav-lbl">Stickers</span>
       </button>
 
@@ -627,7 +650,7 @@ export const NavBar = React.memo<NavBarProps>(({
         data-t="trade"
         onClick={() => onSelectTab('trade')}
       >
-        <span className="nav-ic"><TabIcon tab="trade" size={17} /></span>
+        <span className="nav-ic"><TabIcon tab="trade" size={17} active={activeTab === 'trade'} /></span>
         <span className="nav-lbl">Gifts</span>
         {pendingIncomingGifts > 0 && <em className="nb">{pendingIncomingGifts}</em>}
       </button>
@@ -641,7 +664,7 @@ export const NavBar = React.memo<NavBarProps>(({
           onSelectTab('shop');
         }}
       >
-        <span className="nav-ic"><Gem size={17} /></span>
+        <span className="nav-ic"><Gem size={17} active={activeTab === 'shop' && shopSubTab !== 'sub'} /></span>
         <span className="nav-lbl">Diamond Store</span>
       </button>
 
@@ -654,7 +677,7 @@ export const NavBar = React.memo<NavBarProps>(({
           onSelectTab('shop');
         }}
       >
-        <span className="nav-ic"><ShieldCheck size={17} /></span>
+        <span className="nav-ic"><ShieldCheck size={17} active={activeTab === 'shop' && shopSubTab === 'sub'} /></span>
         <span className="nav-lbl">Subscription</span>
       </button>
 

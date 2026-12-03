@@ -1,4 +1,4 @@
-import React, { memo, useMemo, useState } from 'react';
+import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CHANGELOG_ENTRIES,
   CURRENT_APP_VERSION,
@@ -32,6 +32,7 @@ import {
   Gift,
   Megaphone,
   Play,
+  Plus,
   TrendingUp,
   Trophy,
 } from './GameIcons';
@@ -80,6 +81,18 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = memo(({
   const latestUpdate = CHANGELOG_ENTRIES[0];
   const effectiveViewedVer = resolveViewedChangelogVersion(state.viewedChangelogVersion, uid);
   const hasUnread = hasUnreadChangelog(effectiveViewedVer);
+
+  const prevCashRef = useRef<number>(Math.floor(state.cash));
+  const [cashSurging, setCashSurging] = useState(false);
+  useEffect(() => {
+    const cur = Math.floor(state.cash);
+    const prev = prevCashRef.current;
+    prevCashRef.current = cur;
+    if (cur <= prev) return;
+    setCashSurging(true);
+    const tid = window.setTimeout(() => setCashSurging(false), 620);
+    return () => window.clearTimeout(tid);
+  }, [state.cash]);
 
   const hist = state.hist || [];
   const prevGdp = hist.length >= 2 ? hist[Math.max(0, hist.length - 2)] : Math.max(1, snap.realGdp * 0.92);
@@ -192,7 +205,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = memo(({
 
         <div className="home-wallets-row">
           <div className="ref-card home-wallet-card home-wallet-card--cash">
-            <div className="home-wallet-ic home-wallet-ic--cash">
+            <div className={`home-wallet-ic home-wallet-ic--cash${cashSurging ? ' li-cash-surge' : ''}`}>
               <CashCoinIcon size={24} />
             </div>
             <div className="home-wallet-copy">
@@ -204,7 +217,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = memo(({
           </div>
 
           <div className="ref-card home-wallet-card home-wallet-card--gems">
-            <div className="home-wallet-ic home-wallet-ic--gems">
+            <div className="home-wallet-ic home-wallet-ic--gems li-gem-gleam">
               <GemDiamondIcon size={22} />
             </div>
             <div className="home-wallet-copy">
@@ -220,7 +233,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = memo(({
                 onNavigateTab('shop');
               }}
             >
-              +
+              <Plus size={16} strokeWidth={2.4} />
             </button>
           </div>
         </div>
@@ -241,7 +254,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = memo(({
               <ArrowRight size={14} />
             </button>
           </div>
-          <div className="home-promo-art" aria-hidden="true">
+          <div className="home-promo-art li-gem-gleam" aria-hidden="true">
             <Gem size={34} color="#e0f2fe" strokeWidth={1.8} />
           </div>
         </div>

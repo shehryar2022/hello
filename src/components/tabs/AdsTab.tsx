@@ -19,6 +19,7 @@ import {
   Crown,
   GemDiamondIcon,
   Info,
+  LoaderSpinnerIcon,
   Lock,
   Play,
   RefreshCw,
@@ -203,7 +204,7 @@ export const AdsTab: React.FC<AdsTabProps> = ({
             onClick={onRefreshProgress}
             aria-label="Refresh ads progress"
           >
-            <RefreshCw size={14} className={adsLoading ? 'pwa-spin' : ''} />
+            {adsLoading ? <LoaderSpinnerIcon size={14} /> : <RefreshCw size={14} />}
             <span>{adsLoading ? 'Syncing…' : 'Refresh'}</span>
           </button>
         </div>
@@ -227,7 +228,7 @@ export const AdsTab: React.FC<AdsTabProps> = ({
                 onClick={() => void handleWatchRewardedAd()}
                 data-testid="ads-watch-btn"
               >
-                <Play size={15} />
+                {adPlaybackBusy ? <LoaderSpinnerIcon size={15} /> : <Play size={15} />}
                 <span>
                   {adPlaybackBusy
                     ? 'Loading Ad…'
@@ -251,7 +252,7 @@ export const AdsTab: React.FC<AdsTabProps> = ({
       {/* Error & Loading Feedback Banners */}
       {adsLoading && !adsProgress && (
         <div className="ads-inline-notice is-loading" role="status" aria-live="polite">
-          <RefreshCw size={16} className="pwa-spin" />
+          <LoaderSpinnerIcon size={16} />
           <div className="ads-notice-copy">
             <b>Loading Ads Progress</b>
             <span>Checking server time, verification status, and daily milestone progress…</span>
@@ -429,19 +430,19 @@ export const AdsTab: React.FC<AdsTabProps> = ({
                 <div className="ads-reward-box">
                   {m.rewardKind === 'buddy_coins' && (
                     <>
-                      <BuddyCoinIcon size={20} />
+                      <BuddyCoinIcon size={20} className={unlocked && !claimed ? 'li-reward-ready' : 'li-buddy-gleam'} />
                       <b>+{m.buddyCoins} Buddy Coins</b>
                     </>
                   )}
                   {m.rewardKind === 'diamonds' && (
                     <>
-                      <GemDiamondIcon size={20} />
+                      <GemDiamondIcon size={20} className={unlocked && !claimed ? 'li-reward-ready' : 'li-gem-gleam'} />
                       <b>+{m.diamonds} Diamonds</b>
                     </>
                   )}
                   {m.rewardKind === 'weekly_subscription' && (
                     <>
-                      <Crown size={20} color="#d97706" />
+                      <Crown size={20} color="#d97706" className={unlocked && !claimed ? 'li-reward-ready' : undefined} />
                       <b>Choose 1 Weekly Plan (7 Days · Free)</b>
                     </>
                   )}
@@ -479,7 +480,10 @@ export const AdsTab: React.FC<AdsTabProps> = ({
                       <span>Claimed</span>
                     </>
                   ) : claimBusyId === m.id ? (
-                    <span>Claiming…</span>
+                    <>
+                      <LoaderSpinnerIcon size={14} />
+                      <span>Claiming…</span>
+                    </>
                   ) : unlocked ? (
                     <span>{m.rewardKind === 'weekly_subscription' ? 'Choose Weekly Plan' : 'Claim Reward'}</span>
                   ) : (
@@ -674,7 +678,14 @@ export const AdsTab: React.FC<AdsTabProps> = ({
                     disabled={claimBusyId === 'weekly_sub_15'}
                     onClick={() => void handleConfirmWeeklySubscriptionClaim()}
                   >
-                    {claimBusyId === 'weekly_sub_15' ? 'Claiming…' : 'Confirm & Activate'}
+                    {claimBusyId === 'weekly_sub_15' ? (
+                      <>
+                        <LoaderSpinnerIcon size={14} />
+                        <span>Claiming…</span>
+                      </>
+                    ) : (
+                      'Confirm & Activate'
+                    )}
                   </button>
                 </div>
               </>

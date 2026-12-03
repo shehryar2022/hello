@@ -1,5 +1,6 @@
 import React, { memo } from 'react';
 import { getCosmeticDef } from '../game/cosmetics';
+import { CosmeticItemIcon } from './GameIcons';
 import { PlayerAvatar } from './PlayerAvatar';
 
 interface CosmeticAvatarProps {
@@ -76,7 +77,7 @@ export const CosmeticBadgeChip = memo(function CosmeticBadgeChip({
   if (!def) return null;
   return (
     <span className="cos-badge" title={def.desc}>
-      <span aria-hidden="true">{def.icon}</span>
+      <CosmeticItemIcon id={def.id} category={def.category} size={13} />
       <span>{def.name}</span>
     </span>
   );
@@ -182,7 +183,7 @@ export function UnlockCelebrationModal({
     <div className="modal" role="dialog" aria-modal="true" aria-label="Unlock Celebration">
       <div className={`card unlock-modal ${achClass}`.trim()}>
         <div className="unlock-prism" style={info.accentColor ? { boxShadow: `0 0 26px ${info.accentColor}66, var(--in)` } : undefined}>
-          <span aria-hidden="true">{info.icon}</span>
+          <CosmeticItemIcon id={info.icon} size={34} color={info.accentColor || 'currentColor'} />
         </div>
         <h2>{info.title}</h2>
         {info.rarityLabel ? (

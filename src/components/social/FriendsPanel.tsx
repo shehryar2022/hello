@@ -23,6 +23,7 @@ import {
   Flame,
   Gift,
   IdCard,
+  LoaderSpinnerIcon,
   Mail,
   Search,
   UserCheck,
@@ -247,7 +248,7 @@ export const FriendsPanel: React.FC<FriendsPanelProps> = memo(({
       <div className="buddy-streak-banner" data-testid="buddy-streak-summary">
         <div className="buddy-streak-banner-head">
           <span className="buddy-streak-banner-ic" aria-hidden="true">
-            <BuddyCoinIcon size={22} />
+            <BuddyCoinIcon size={22} className="li-buddy-gleam" />
           </span>
           <div className="buddy-streak-banner-copy">
             <h3>Buddy Streaks &amp; Buddy Coins</h3>
@@ -260,7 +261,7 @@ export const FriendsPanel: React.FC<FriendsPanelProps> = memo(({
         </div>
         <div className="buddy-streak-pills" data-testid="buddy-streak-pills">
           <span className="streak-pill streak-pill--fire">
-            <Flame size={13} />
+            <Flame size={13} className={streakSummary.activeStreaks > 0 ? 'li-buddy-gleam' : undefined} />
             <span>{streakSummary.activeStreaks} active</span>
           </span>
           {streakSummary.earnedToday ? (
@@ -419,7 +420,7 @@ export const FriendsPanel: React.FC<FriendsPanelProps> = memo(({
                         data-testid={`add-friend-btn-${p.id}`}
                         onClick={() => void runAction(`add:${p.id}`, () => onSendFriendRequest(p.id))}
                       >
-                        <UserPlus size={13} /> Add Friend
+                        {busyKey === `add:${p.id}` ? <LoaderSpinnerIcon size={13} /> : <UserPlus size={13} />} Add Friend
                       </button>
                     )}
                   </div>
@@ -475,7 +476,7 @@ export const FriendsPanel: React.FC<FriendsPanelProps> = memo(({
                         void runAction(`accept:${req.id}`, () => onRespondFriendRequest(req.id, 'accept'))
                       }
                     >
-                      <Check size={13} /> Accept
+                      {busyKey === `accept:${req.id}` ? <LoaderSpinnerIcon size={13} /> : <Check size={13} />} Accept
                     </button>
                     <button
                       type="button"
@@ -610,7 +611,7 @@ export const FriendsPanel: React.FC<FriendsPanelProps> = memo(({
                                 : 'Daily mutual DM builds your Buddy Streak'
                           }
                         >
-                          <Flame size={12} />
+                          <Flame size={12} className={completedToday || streakCount > 0 ? 'li-buddy-gleam' : undefined} />
                           <span>{streakCount}d</span>
                         </span>
                       </h2>

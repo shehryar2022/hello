@@ -539,7 +539,10 @@ h2, .tabs b {
   display: grid;
   place-items: center;
   flex: none;
-  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.55), 0 4px 10px rgba(32, 56, 128, 0.22);
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.72),
+    inset 0 -2px 4px rgba(15, 23, 42, 0.16),
+    0 4px 10px rgba(32, 56, 128, 0.22);
 }
 .kpi-3d-ic--cash { background: linear-gradient(145deg, #4df0bd, #0ea577); }
 .kpi-3d-ic--gems { background: linear-gradient(145deg, #7be6ff, #1d86f5); }
@@ -550,7 +553,7 @@ h2, .tabs b {
   animation: pillBump 0.36s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* 3D Rounded Pastel Icon Badges */
+/* 3D Rounded Pastel Liquid Glass Icon Badges */
 .icon-3d {
   width: 30px;
   height: 30px;
@@ -558,7 +561,10 @@ h2, .tabs b {
   display: inline-grid;
   place-items: center;
   flex: none;
-  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.52), 0 5px 12px rgba(42, 64, 140, 0.22);
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.68),
+    inset 0 -2px 5px rgba(15, 23, 42, 0.18),
+    0 5px 12px rgba(42, 64, 140, 0.22);
 }
 .icon-3d--mint { background: linear-gradient(145deg, #49efbe, #0d9c72); }
 .icon-3d--cy { background: linear-gradient(145deg, #6ce0ff, #0284c7); }
@@ -1238,9 +1244,10 @@ h2, .tabs b {
   width: 13px;
   height: 13px;
   border-radius: 50%;
-  border: 2px solid currentColor;
-  border-top-color: transparent;
-  animation: cosOrbitSpin 0.75s linear infinite;
+  border: 2px solid rgba(255, 255, 255, 0.24);
+  border-top-color: currentColor;
+  border-right-color: currentColor;
+  animation: cosOrbitSpin 0.72s linear infinite;
 }
 
 .collect { width: 100%; font-size: 16px; padding: 13px 18px; border-radius: 20px; }
@@ -1827,7 +1834,11 @@ input[type=range]::-webkit-slider-thumb {
   display: grid;
   place-items: center;
   background: transparent;
-  transition: transform 0.18s ease, background 0.16s, color 0.16s;
+  transition:
+    transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1),
+    background 0.18s ease,
+    color 0.18s ease,
+    box-shadow 0.2s ease;
 }
 #nav.nav--mobile button.on {
   background: #eff4ff;
@@ -1835,9 +1846,10 @@ input[type=range]::-webkit-slider-thumb {
   box-shadow: inset 0 0 0 1px rgba(37, 99, 235, 0.14);
 }
 #nav.nav--mobile button.on .nav-ic {
-  background: var(--blue);
+  background: linear-gradient(145deg, #3b82f6, var(--blue));
   color: #ffffff;
-  transform: translateY(-1px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), 0 4px 10px rgba(37, 99, 235, 0.28);
+  transform: translateY(-1px) scale(1.04);
 }
 #nav.nav--mobile .nb { top: 2px; right: 6px; }
 #nav.nav--mobile .nav-lbl {
@@ -2100,8 +2112,10 @@ input[type=range]::-webkit-slider-thumb {
     box-shadow: inset 0 0 0 1px rgba(37, 99, 235, 0.15);
   }
   #nav:not(.nav--mobile) button.on .nav-ic {
-    background: var(--blue);
+    background: linear-gradient(145deg, #3b82f6, var(--blue));
     color: #ffffff;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), 0 4px 10px rgba(37, 99, 235, 0.28);
+    transform: scale(1.05);
   }
   #nav:not(.nav--mobile) .nb { top: 50%; right: 10px; transform: translateY(-50%); }
 
@@ -2649,6 +2663,14 @@ body.modal-open .dx-hero::before,
 body.modal-open .cos-sparkle-dot,
 body.modal-open .btn.btn-glow,
 body.modal-open .btn.btn-glow::before,
+body.modal-open .lg-ic,
+body.modal-open .li-gem-gleam,
+body.modal-open .li-buddy-gleam,
+body.modal-open .li-bldg-active,
+body.modal-open .li-construct-active,
+body.modal-open .li-research-active,
+body.modal-open .li-reward-ready,
+body.modal-open .li-store-new,
 body.gate-open .city.sway,
 body.gate-open .city.sway .em3,
 body.gate-open .car,
@@ -2660,6 +2682,14 @@ body.gate-open .cos-frame::after,
 body.gate-open .cos-nfx,
 body.gate-open .dx-hero::before,
 body.gate-open .cos-sparkle-dot,
+body.gate-open .lg-ic,
+body.gate-open .li-gem-gleam,
+body.gate-open .li-buddy-gleam,
+body.gate-open .li-bldg-active,
+body.gate-open .li-construct-active,
+body.gate-open .li-research-active,
+body.gate-open .li-reward-ready,
+body.gate-open .li-store-new,
 body.doc-hidden .city.sway,
 body.doc-hidden .city.sway .em3,
 body.doc-hidden .car,
@@ -2672,7 +2702,16 @@ body.doc-hidden .cos-nfx,
 body.doc-hidden .dx-hero::before,
 body.doc-hidden .cos-sparkle-dot,
 body.doc-hidden .btn.btn-glow,
-body.doc-hidden .btn.btn-glow::before {
+body.doc-hidden .btn.btn-glow::before,
+body.doc-hidden .lg-ic,
+body.doc-hidden .li-gem-gleam,
+body.doc-hidden .li-buddy-gleam,
+body.doc-hidden .li-bldg-active,
+body.doc-hidden .li-construct-active,
+body.doc-hidden .li-research-active,
+body.doc-hidden .li-reward-ready,
+body.doc-hidden .li-store-new,
+body.doc-hidden .li-spin {
   animation-play-state: paused !important;
 }
 
@@ -9837,6 +9876,285 @@ body.ui-fx-low .cos-nova-beams {
     gap: 10px;
   }
 }
+
+/* ==========================================================================
+   APPLE LIQUID GLASS ICON SYSTEM & STATE-DRIVEN MICRO-ANIMATIONS
+   ========================================================================== */
+
+.lg-ic {
+  display: inline-block;
+  flex-shrink: 0;
+  transform-box: fill-box;
+  transform-origin: center center;
+  transition:
+    transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.16s ease,
+    filter 0.2s ease;
+}
+
+.lg-ic--rank {
+  filter: drop-shadow(0 2px 5px rgba(15, 23, 42, 0.28));
+}
+
+.lg-ic--cash,
+.lg-ic--gem,
+.lg-ic--buddy {
+  filter: drop-shadow(0 2px 4px rgba(15, 23, 42, 0.18));
+}
+
+/* Crisp press/release tap feedback across all buttons & quick tiles */
+button:not(:disabled):active .lg-ic,
+.btn:not(.no):not(:disabled):active .lg-ic,
+.quick-tile:active .lg-ic,
+.home-quick-tile:active .lg-ic,
+#nav button:active .lg-ic,
+.nav-more-item:active .lg-ic,
+.city3d-icon-btn:active .lg-ic,
+.fchip:active .lg-ic,
+.subtabs button:active .lg-ic {
+  transform: scale(0.89);
+}
+
+/* Subtle desktop hover lift */
+@media (hover: hover) {
+  button:not(:disabled):hover > .lg-ic,
+  button:not(:disabled):hover > span > .lg-ic,
+  .quick-tile:hover .lg-ic,
+  .home-quick-tile:hover .lg-ic,
+  .city3d-icon-btn:not(:disabled):hover .lg-ic {
+    transform: translateY(-1px) scale(1.05);
+  }
+}
+
+/* Clean disabled icon treatment */
+button:disabled .lg-ic,
+.btn.no .lg-ic,
+.is-disabled .lg-ic,
+.row.is-locked .em .lg-ic {
+  opacity: 0.56;
+  filter: saturate(0.45);
+}
+
+/* 1. Home & Screen Title Subtle Entrance */
+@keyframes liEnter {
+  0% {
+    opacity: 0.72;
+    transform: translateY(3px) scale(0.92);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.home-dash .home-quick-ic .lg-ic,
+.home-dash .home-wallet-ic .lg-ic,
+.tabs .ttl-ic .lg-ic {
+  animation: liEnter 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* 2. Cash Increase Surge Highlight */
+@keyframes liCashSurge {
+  0% {
+    transform: scale(1);
+    filter: brightness(1);
+  }
+  38% {
+    transform: scale(1.16) rotate(-5deg);
+    filter: brightness(1.18) drop-shadow(0 0 7px rgba(245, 158, 11, 0.5));
+  }
+  100% {
+    transform: scale(1);
+    filter: brightness(1);
+  }
+}
+.li-cash-surge {
+  animation: liCashSurge 0.58s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* 3. Diamonds & Buddy Coins Gentle Crystalline Shine */
+@keyframes liGemGleam {
+  0%, 74%, 100% {
+    transform: scale(1);
+    filter: brightness(1);
+  }
+  84% {
+    transform: scale(1.07);
+    filter: brightness(1.16) drop-shadow(0 0 6px rgba(56, 189, 248, 0.42));
+  }
+  92% {
+    transform: scale(1.02);
+    filter: brightness(1.06);
+  }
+}
+.li-gem-gleam {
+  animation: liGemGleam 4.6s ease-in-out infinite;
+}
+
+@keyframes liBuddyGleam {
+  0%, 76%, 100% {
+    transform: scale(1);
+    filter: brightness(1);
+  }
+  86% {
+    transform: scale(1.07);
+    filter: brightness(1.14) drop-shadow(0 0 6px rgba(45, 212, 191, 0.42));
+  }
+}
+.li-buddy-gleam {
+  animation: liBuddyGleam 5.2s ease-in-out infinite;
+}
+
+/* 4. Construction & Upgrade Active Progress */
+@keyframes liConstructActive {
+  0%, 100% {
+    transform: rotate(-4deg) scale(1);
+  }
+  50% {
+    transform: rotate(7deg) scale(1.07);
+  }
+}
+.li-construct-active {
+  animation: liConstructActive 1.4s ease-in-out infinite;
+}
+
+/* 5. Active Building Sector Gentle Activity */
+@keyframes liBldgActive {
+  0%, 100% {
+    transform: translateY(0) scale(1);
+  }
+  50% {
+    transform: translateY(-1.5px) scale(1.045);
+  }
+}
+.li-bldg-active {
+  animation: liBldgActive 3.2s ease-in-out infinite;
+}
+
+/* 6. Research Lab Active Progress */
+@keyframes liResearchActive {
+  0%, 100% {
+    transform: rotate(0deg) scale(1);
+    filter: brightness(1);
+  }
+  45% {
+    transform: rotate(-6deg) scale(1.08);
+    filter: brightness(1.14);
+  }
+  75% {
+    transform: rotate(5deg) scale(1.05);
+  }
+}
+.li-research-active {
+  animation: liResearchActive 2.2s ease-in-out infinite;
+}
+
+/* 7. Claimable Reward Gentle Pulse */
+@keyframes liRewardReady {
+  0%, 100% {
+    transform: scale(1);
+    filter: drop-shadow(0 0 0 rgba(16, 185, 129, 0));
+  }
+  50% {
+    transform: scale(1.1);
+    filter: drop-shadow(0 0 7px rgba(16, 185, 129, 0.45));
+  }
+}
+.li-reward-ready {
+  animation: liRewardReady 2.1s ease-in-out infinite;
+}
+
+/* 8. New Notification Arrival Bounce & Ring */
+@keyframes liBellRing {
+  0% { transform: rotate(0deg) scale(1); }
+  20% { transform: rotate(15deg) scale(1.14); }
+  42% { transform: rotate(-13deg) scale(1.12); }
+  64% { transform: rotate(9deg) scale(1.07); }
+  82% { transform: rotate(-5deg) scale(1.03); }
+  100% { transform: rotate(0deg) scale(1); }
+}
+.li-bell-ring {
+  animation: liBellRing 0.72s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* 9. Store Newly Available Item Highlight */
+@keyframes liStoreNew {
+  0%, 72%, 100% {
+    transform: scale(1);
+    filter: brightness(1);
+  }
+  84% {
+    transform: scale(1.11);
+    filter: brightness(1.16) drop-shadow(0 0 6px rgba(251, 191, 36, 0.44));
+  }
+}
+.li-store-new {
+  animation: liStoreNew 3.4s ease-in-out infinite;
+}
+
+/* 10. Liquid Glass Loading Spinner */
+@keyframes liSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.li-spin {
+  animation: liSpin 0.85s linear infinite;
+}
+
+/* Low-FX optimization: preserve state responsiveness without idle ambient gleams */
+body.ui-fx-low .li-gem-gleam,
+body.ui-fx-low .li-buddy-gleam,
+body.ui-fx-low .li-bldg-active,
+body.ui-fx-low .li-store-new {
+  animation: none !important;
+}
+
+/* Strict accessibility & reduced-motion support */
+body.reduced-motion .lg-ic,
+body.ui-fx-off .lg-ic,
+.noanim .lg-ic,
+.hid .lg-ic,
+body.reduced-motion .li-cash-surge,
+body.reduced-motion .li-gem-gleam,
+body.reduced-motion .li-buddy-gleam,
+body.reduced-motion .li-construct-active,
+body.reduced-motion .li-bldg-active,
+body.reduced-motion .li-research-active,
+body.reduced-motion .li-reward-ready,
+body.reduced-motion .li-bell-ring,
+body.reduced-motion .li-store-new,
+body.ui-fx-off .li-cash-surge,
+body.ui-fx-off .li-gem-gleam,
+body.ui-fx-off .li-buddy-gleam,
+body.ui-fx-off .li-construct-active,
+body.ui-fx-off .li-bldg-active,
+body.ui-fx-off .li-research-active,
+body.ui-fx-off .li-reward-ready,
+body.ui-fx-off .li-bell-ring,
+body.ui-fx-off .li-store-new {
+  animation: none !important;
+  transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lg-ic,
+  .li-cash-surge,
+  .li-gem-gleam,
+  .li-buddy-gleam,
+  .li-construct-active,
+  .li-bldg-active,
+  .li-research-active,
+  .li-reward-ready,
+  .li-bell-ring,
+  .li-store-new,
+  .home-dash .home-quick-ic .lg-ic,
+  .home-dash .home-wallet-ic .lg-ic,
+  .tabs .ttl-ic .lg-ic {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
 
 
 
