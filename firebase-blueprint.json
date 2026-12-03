@@ -344,7 +344,7 @@
       "properties": {
         "txId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "kind": { "type": "string", "enum": ["promote_rank", "cosmetic_item", "cosmetic_bundle", "reward_claim", "subscription", "queue_subscription", "booster", "sticker_crate", "sticker_unlock"] },
+        "kind": { "type": "string", "enum": ["promote_rank", "cosmetic_item", "cosmetic_bundle", "reward_claim", "subscription", "queue_subscription", "booster", "sticker_crate", "sticker_unlock", "ad_milestone"] },
         "targetId": { "type": "string", "minLength": 1, "maxLength": 96 },
         "cashDelta": { "type": "number" },
         "gemsDelta": { "type": "number" },
@@ -387,6 +387,174 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "deviceId", "token", "platform", "browser", "installMode", "enabled", "appVersion", "createdAt", "updatedAt"]
+    },
+    "PlayerAdProgress": {
+      "title": "PlayerAdProgress",
+      "description": "Server-authoritative cumulative ad progress and milestone counter.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "cumulativeVerifiedAds": { "type": "integer", "minimum": 0 },
+        "aiCompletedAds": { "type": "integer", "minimum": 0 },
+        "lastAiCompletedDay": { "type": "string", "maxLength": 16 },
+        "lastVerifiedDay": { "type": "string", "maxLength": 16 },
+        "lastVerifiedAtMs": { "type": "number", "minimum": 0 },
+        "updatedAtMs": { "type": "number", "minimum": 0 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "cumulativeVerifiedAds"]
+    },
+    "PlayerAdDaily": {
+      "title": "PlayerAdDaily",
+      "description": "Server-authoritative daily rewarded ad counter (Asia/Karachi).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "dayKey": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "verifiedCount": { "type": "integer", "minimum": 0, "maximum": 15 },
+        "updatedAtMs": { "type": "number", "minimum": 0 }
+      },
+      "required": ["uid", "dayKey", "verifiedCount"]
+    },
+    "PlayerAdClaim": {
+      "title": "PlayerAdClaim",
+      "description": "Server-authoritative one-time ad milestone claim receipt.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "milestoneId": { "type": "string", "enum": ["buddy_5", "diamonds_8", "weekly_sub_15"] },
+        "claimedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "milestoneId", "claimedAt"]
+    },
+    "PlayerAdSession": {
+      "title": "PlayerAdSession",
+      "description": "Server-issued Google rewarded ad session.",
+      "type": "object",
+      "properties": {
+        "sessionId": { "type": "string" },
+        "uid": { "type": "string" },
+        "status": { "type": "string" }
+      },
+      "required": ["sessionId", "uid", "status"]
+    },
+    "PlayerAdEvent": {
+      "title": "PlayerAdEvent",
+      "description": "Immutable SSV ad event ledger.",
+      "type": "object",
+      "properties": {
+        "eventId": { "type": "string" },
+        "uid": { "type": "string" }
+      },
+      "required": ["eventId", "uid"]
+    },
+    "AiAdVideo": {
+      "title": "AiAdVideo",
+      "description": "Original CETY AI promotional video metadata and two-stage validation state.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 64 },
+        "title": { "type": "string", "minLength": 3, "maxLength": 90 },
+        "description": { "type": "string", "maxLength": 280 },
+        "theme": { "type": "string" },
+        "videoUrl": { "type": "string", "maxLength": 1024 },
+        "thumbnailUrl": { "type": "string", "maxLength": 1024 },
+        "durationSec": { "type": "integer", "minimum": 5, "maximum": 180 },
+        "validationStatus": { "type": "string", "enum": ["untested", "server_checked", "validated", "failed"] },
+        "published": { "type": "boolean" }
+      },
+      "required": ["id", "title", "videoUrl", "thumbnailUrl", "durationSec", "validationStatus", "published"]
+    },
+    "AiAdGlobalDaily": {
+      "title": "AiAdGlobalDaily",
+      "description": "Shared global 50-slot daily inventory and active reservations per Asia/Karachi day.",
+      "type": "object",
+      "properties": {
+        "dayKey": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "totalSlots": { "type": "integer", "minimum": 50, "maximum": 50 },
+        "completedCount": { "type": "integer", "minimum": 0, "maximum": 50 },
+        "reservations": { "type": "object" },
+        "updatedAtMs": { "type": "number" }
+      },
+      "required": ["dayKey", "totalSlots", "completedCount", "reservations"]
+    },
+    "PlayerAiAdDaily": {
+      "title": "PlayerAiAdDaily",
+      "description": "Server-authoritative player daily AI video ad limit counter (max 15/day).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "dayKey": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "completedCount": { "type": "integer", "minimum": 0, "maximum": 15 },
+        "activeSessionId": { "type": "string" }
+      },
+      "required": ["uid", "dayKey", "completedCount"]
+    },
+    "PlayerAiAdSession": {
+      "title": "PlayerAiAdSession",
+      "description": "Server-issued AI promotional video playback session.",
+      "type": "object",
+      "properties": {
+        "sessionId": { "type": "string" },
+        "uid": { "type": "string" },
+        "videoId": { "type": "string" },
+        "status": { "type": "string", "enum": ["reserved", "playing", "completed", "expired", "cancelled", "failed"] }
+      },
+      "required": ["sessionId", "uid", "videoId", "status"]
+    },
+    "PlayerAiAdCompletion": {
+      "title": "PlayerAiAdCompletion",
+      "description": "Immutable anti-replay AI video ad completion receipt.",
+      "type": "object",
+      "properties": {
+        "sessionId": { "type": "string" },
+        "uid": { "type": "string" },
+        "videoId": { "type": "string" },
+        "dayKey": { "type": "string" }
+      },
+      "required": ["sessionId", "uid", "videoId", "dayKey"]
+    },
+    "PlayerAiAdRestriction": {
+      "title": "PlayerAiAdRestriction",
+      "description": "Server-authoritative 30-minute temporary account restriction on confirmed deliberate abuse.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "active": { "type": "boolean" },
+        "restrictedUntilMs": { "type": "number" },
+        "reason": { "type": "string" }
+      },
+      "required": ["uid", "active", "restrictedUntilMs"]
+    },
+    "PlayerAiAdAbuse": {
+      "title": "PlayerAiAdAbuse",
+      "description": "Server-only AI ad abuse strike ledger.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "strikes": { "type": "array" }
+      },
+      "required": ["uid", "strikes"]
+    },
+    "PlayerAiAdAppeal": {
+      "title": "PlayerAiAdAppeal",
+      "description": "Player-submitted restriction appeal record.",
+      "type": "object",
+      "properties": {
+        "appealId": { "type": "string" },
+        "uid": { "type": "string" },
+        "message": { "type": "string", "maxLength": 280 }
+      },
+      "required": ["appealId", "uid", "message"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Server-managed admin access record.",
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" }
+      },
+      "required": ["enabled"]
     }
   },
   "firestore": {
@@ -485,6 +653,62 @@
     "/pushDevices/{deviceId}": {
       "schema": { "$ref": "#/entities/PushDevice" },
       "description": "Owner-only Android & Windows FCM push notification device registrations."
+    },
+    "/players/{uid}/private/adProgress": {
+      "schema": { "$ref": "#/entities/PlayerAdProgress" },
+      "description": "Server-authoritative cumulative ad counter."
+    },
+    "/players/{uid}/adDaily/{dayKey}": {
+      "schema": { "$ref": "#/entities/PlayerAdDaily" },
+      "description": "Server-authoritative Google rewarded ad daily counter."
+    },
+    "/players/{uid}/adClaims/{milestoneId}": {
+      "schema": { "$ref": "#/entities/PlayerAdClaim" },
+      "description": "Server-authoritative one-time ad milestone claims."
+    },
+    "/players/{uid}/adSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/PlayerAdSession" },
+      "description": "Server-only Google rewarded ad sessions."
+    },
+    "/players/{uid}/adEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/PlayerAdEvent" },
+      "description": "Server-only SSV ad completion receipts."
+    },
+    "/aiAdVideos/{videoId}": {
+      "schema": { "$ref": "#/entities/AiAdVideo" },
+      "description": "Original CETY AI promotional video catalog."
+    },
+    "/aiAdGlobalDaily/{dayKey}": {
+      "schema": { "$ref": "#/entities/AiAdGlobalDaily" },
+      "description": "Shared 50-slot global daily inventory per Asia/Karachi calendar day."
+    },
+    "/players/{uid}/aiAdDaily/{dayKey}": {
+      "schema": { "$ref": "#/entities/PlayerAiAdDaily" },
+      "description": "Server-authoritative player daily AI video ad limit counter."
+    },
+    "/players/{uid}/aiAdSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/PlayerAiAdSession" },
+      "description": "Server-authoritative AI promotional video playback session."
+    },
+    "/players/{uid}/aiAdCompletions/{sessionId}": {
+      "schema": { "$ref": "#/entities/PlayerAiAdCompletion" },
+      "description": "Server-only immutable AI promotional video completion receipt."
+    },
+    "/players/{uid}/private/aiAdRestriction": {
+      "schema": { "$ref": "#/entities/PlayerAiAdRestriction" },
+      "description": "Server-authoritative 30-minute temporary restriction status (owner get-only)."
+    },
+    "/players/{uid}/private/aiAdAbuse": {
+      "schema": { "$ref": "#/entities/PlayerAiAdAbuse" },
+      "description": "Server-only AI promotional video anti-abuse strike ledger."
+    },
+    "/players/{uid}/aiAdAppeals/{appealId}": {
+      "schema": { "$ref": "#/entities/PlayerAiAdAppeal" },
+      "description": "Restriction appeal records."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Server-only admin role assignments."
     }
   }
 }

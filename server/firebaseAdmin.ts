@@ -135,6 +135,8 @@ export function isServiceAccountConfigured(): boolean {
 export interface VerifiedBearerAuth {
   uid: string;
   idToken: string;
+  email?: string;
+  emailVerified?: boolean;
 }
 
 export async function verifyBearerAuth(authHeader: string | undefined): Promise<VerifiedBearerAuth | null> {
@@ -156,11 +158,21 @@ export async function verifyBearerAuth(authHeader: string | undefined): Promise<
       );
       if (resp.ok) {
         const data = (await resp.json()) as {
-          users?: Array<{ localId?: string; disabled?: boolean }>;
+          users?: Array<{
+            localId?: string;
+            disabled?: boolean;
+            email?: string;
+            emailVerified?: boolean;
+          }>;
         };
         const user = data.users?.[0];
         if (user?.localId && !user.disabled) {
-          return { uid: user.localId, idToken: token };
+          return {
+            uid: user.localId,
+            idToken: token,
+            email: typeof user.email === 'string' ? user.email.trim().toLowerCase() : undefined,
+            emailVerified: Boolean(user.emailVerified),
+          };
         }
         return null;
       }
@@ -171,7 +183,14 @@ export async function verifyBearerAuth(authHeader: string | undefined): Promise<
 
   try {
     const decoded = await getAdminAuth().verifyIdToken(token);
-    return decoded.uid ? { uid: decoded.uid, idToken: token } : null;
+    return decoded.uid
+      ? {
+          uid: decoded.uid,
+          idToken: token,
+          email: typeof decoded.email === 'string' ? decoded.email.trim().toLowerCase() : undefined,
+          emailVerified: Boolean(decoded.email_verified),
+        }
+      : null;
   } catch {
     return null;
   }

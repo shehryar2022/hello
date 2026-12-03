@@ -9598,6 +9598,416 @@ body.ui-fx-low .cos-nova-beams {
   font-size: 12.5px;
 }
 
+/* ==========================================================================
+   CETY AI Promotional Videos & Temporary Restriction UI
+   ========================================================================== */
+.ai-ads-section {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 20px;
+  background: linear-gradient(150deg, color-mix(in srgb, var(--mint) 9%, transparent), color-mix(in srgb, var(--blue) 9%, transparent), var(--clay2));
+  box-shadow: var(--sm), var(--in);
+  border: 1px solid rgba(16, 185, 129, 0.28);
+  min-width: 0;
+}
+.ai-ads-hero {
+  display: grid;
+  gap: 10px;
+}
+.ai-ads-origin-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  color: var(--mint-ink);
+  font: 800 11px/1.2 var(--d);
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+.ai-ads-loading-box,
+.ai-ads-empty-card {
+  display: grid;
+  place-items: center;
+  text-align: center;
+  gap: 8px;
+  padding: 28px 18px;
+  border-radius: 16px;
+  background: var(--well);
+  box-shadow: var(--dent);
+  border: 1px solid var(--border-subtle);
+}
+.ai-ads-empty-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  display: grid;
+  place-items: center;
+  background: var(--clay2);
+  color: var(--mu);
+  box-shadow: var(--sm);
+}
+.ai-ads-empty-card h3 {
+  margin: 0;
+  font: 800 16px/1.25 var(--d);
+}
+.ai-ads-empty-card p {
+  margin: 0;
+  font: 600 13px/1.45 var(--b);
+  color: var(--tx);
+}
+.ai-ads-video-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 12px;
+  min-width: 0;
+}
+.ai-ads-video-card {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  border-radius: 16px;
+  overflow: hidden;
+  background: var(--clay2);
+  box-shadow: var(--sm), var(--in);
+  border: 1px solid var(--border-subtle);
+  min-width: 0;
+}
+.ai-ads-thumb-wrap {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  background: #0f172a;
+  overflow: hidden;
+}
+.ai-ads-thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.ai-ads-duration-tag,
+.ai-ads-theme-tag {
+  position: absolute;
+  bottom: 8px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.84);
+  color: #f8fafc;
+  font: 700 11px/1.2 var(--m);
+}
+.ai-ads-duration-tag {
+  right: 8px;
+}
+.ai-ads-theme-tag {
+  left: 8px;
+  font-family: var(--d);
+  max-width: calc(100% - 76px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ai-ads-video-body {
+  padding: 12px;
+  display: grid;
+  gap: 8px;
+  align-content: space-between;
+}
+.ai-ads-video-body h4 {
+  margin: 0;
+  font: 800 14.5px/1.25 var(--d);
+}
+.ai-ads-video-body p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.ai-ads-video-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 4px;
+}
+.ai-ads-origin-mini {
+  font: 700 10.5px/1.2 var(--d);
+  color: var(--mint-ink);
+  text-transform: uppercase;
+}
+.ai-ads-player-backdrop {
+  z-index: 150;
+}
+.ai-ads-player-modal {
+  width: min(680px, 100%);
+  display: grid;
+  gap: 12px;
+  max-height: 92dvh;
+  overflow-y: auto;
+}
+.ai-ads-player-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.ai-ads-player-top h3 {
+  margin: 6px 0 0;
+  font: 800 17px/1.25 var(--d);
+}
+.ai-ads-video-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 14px;
+  overflow: hidden;
+  background: #020617;
+  box-shadow: var(--dent);
+}
+.ai-ads-video-el {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+  background: #020617;
+}
+.ai-ads-stage-overlay,
+.ai-ads-big-play {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 8px;
+  background: rgba(2, 6, 23, 0.72);
+  color: #f8fafc;
+  font: 700 13px/1.3 var(--d);
+  border: 0;
+  cursor: pointer;
+}
+.ai-ads-player-controls {
+  display: grid;
+  gap: 8px;
+}
+.ai-ads-progress-bar {
+  height: 8px;
+  border-radius: 99px;
+  background: var(--well);
+  overflow: hidden;
+  box-shadow: var(--dent);
+}
+.ai-ads-progress-bar > i {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #10b981, #2563eb);
+  transition: width 0.25s linear;
+}
+.ai-ads-player-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font: 600 12px var(--m);
+  color: var(--mu);
+}
+.ai-ads-admin-panel {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 16px;
+  background: var(--well);
+  border: 1px solid rgba(37, 99, 235, 0.3);
+}
+.ai-ads-admin-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.ai-ads-admin-head h3 {
+  margin: 5px 0 0;
+  font: 800 15px/1.25 var(--d);
+}
+.ai-ads-admin-body,
+.ai-ads-admin-form {
+  display: grid;
+  gap: 10px;
+}
+.ai-ads-admin-form label {
+  display: grid;
+  gap: 4px;
+  font: 700 11.5px var(--d);
+  color: var(--tx);
+}
+.ai-ads-admin-form input,
+.ai-ads-admin-form select {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--clay2);
+  color: var(--tx);
+  font: 500 12.5px var(--b);
+}
+.ai-ads-form-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.ai-ads-admin-form-acts,
+.ai-ads-admin-row-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ai-ads-admin-list {
+  display: grid;
+  gap: 8px;
+}
+.ai-ads-admin-row {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--clay2);
+  border: 1px solid var(--border-subtle);
+}
+.ai-ads-admin-row-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ai-ads-err-txt {
+  display: block;
+  margin-top: 3px;
+  color: #dc2626;
+  font: 600 11.5px var(--b);
+}
+.ai-ads-browser-tester {
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+  border-radius: 12px;
+  background: var(--clay2);
+}
+.ai-ads-test-video {
+  width: 100%;
+  max-height: 220px;
+  border-radius: 10px;
+  background: #020617;
+}
+.ai-restrict-shell {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+}
+.ai-restrict-card {
+  width: min(560px, 100%);
+  display: grid;
+  gap: 14px;
+  border: 1.5px solid rgba(220, 38, 38, 0.4);
+}
+.ai-restrict-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.ai-restrict-icon {
+  width: 50px;
+  height: 50px;
+  border-radius: 14px;
+  display: grid;
+  place-items: center;
+  background: rgba(220, 38, 38, 0.12);
+  flex: none;
+}
+.ai-restrict-badge {
+  display: inline-block;
+  font: 800 10.5px/1.2 var(--d);
+  text-transform: uppercase;
+  color: #dc2626;
+  margin-bottom: 4px;
+}
+.ai-restrict-head h1 {
+  margin: 0;
+  font: 800 20px/1.2 var(--d);
+}
+.ai-restrict-body {
+  margin: 0;
+  font: 500 13.5px/1.55 var(--b);
+  color: var(--tx);
+}
+.ai-restrict-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px;
+}
+.ai-restrict-timer-box,
+.ai-restrict-reason-box {
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--well);
+  box-shadow: var(--dent);
+  display: grid;
+  gap: 4px;
+}
+.ai-restrict-timer-box small,
+.ai-restrict-reason-box small {
+  font: 800 10.5px var(--d);
+  text-transform: uppercase;
+  color: var(--mu);
+}
+.ai-restrict-countdown {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: 800 18px/1.2 var(--m);
+  color: #dc2626;
+}
+.ai-restrict-reason-box p {
+  margin: 0;
+  font: 600 12.5px/1.4 var(--b);
+}
+.ai-restrict-appeal {
+  display: grid;
+  gap: 8px;
+}
+.ai-restrict-appeal label {
+  display: grid;
+  gap: 2px;
+}
+.ai-restrict-appeal textarea {
+  width: 100%;
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle);
+  background: var(--well);
+  color: var(--tx);
+  font: 500 12.5px/1.45 var(--b);
+  resize: vertical;
+}
+.ai-restrict-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: flex-end;
+}
+@media (max-width: 680px) {
+  .ai-ads-section {
+    padding: 12px;
+  }
+  .ai-ads-form-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .legal-standalone-shell {
   min-height: 100vh;
   min-height: 100dvh;

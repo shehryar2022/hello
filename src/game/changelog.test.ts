@@ -11,8 +11,8 @@ import {
 test('changelog defines current version and truthful non-empty sections', () => {
   const latest = getLatestChangelogEntry();
   assert.equal(latest.version, CURRENT_APP_VERSION);
-  assert.equal(CURRENT_APP_VERSION, '2.6.5');
-  assert.equal(latest.releaseDate, 'Dec 2, 2026');
+  assert.equal(CURRENT_APP_VERSION, '2.6.6');
+  assert.equal(latest.releaseDate, 'Dec 3, 2026');
   assert.ok(CHANGELOG_ENTRIES.length >= 2);
   assert.ok(latest.sections.length >= 1);
   const validCategories = new Set(['features', 'improvements', 'fixes', 'removed', 'notices']);
@@ -27,9 +27,20 @@ test('changelog defines current version and truthful non-empty sections', () => 
     .map((i) => `${i.title} ${i.description}`)
     .join(' ')
     .toLowerCase();
-  assert.match(latestCopy, /avatarver/);
-  assert.match(latestCopy, /\/avatars\/\{uid\}/);
-  assert.match(latestCopy, /permission-denied/);
+  assert.match(latestCopy, /cety ai promotional videos/);
+  assert.match(latestCopy, /50/);
+  assert.match(latestCopy, /asia\/karachi/);
+
+  const v265 = CHANGELOG_ENTRIES.find((e) => e.version === '2.6.5');
+  assert.ok(v265);
+  const v265Copy = v265.sections
+    .flatMap((s) => s.items)
+    .map((i) => `${i.title} ${i.description}`)
+    .join(' ')
+    .toLowerCase();
+  assert.match(v265Copy, /avatarver/);
+  assert.match(v265Copy, /\/avatars\/\{uid\}/);
+  assert.match(v265Copy, /permission-denied/);
 
   const v264 = CHANGELOG_ENTRIES.find((e) => e.version === '2.6.4');
   assert.ok(v264);

@@ -31,6 +31,15 @@ import {
   handleVerifyAdCallback,
 } from './server/adsHandlers.js';
 import {
+  handleAiAdAdmin,
+  handleAiAdAppeal,
+  handleCompleteAiAdSession,
+  handleEndAiAdSession,
+  handleGetAiAdsState,
+  handleReportAiAdProgress,
+  handleReserveAiAdSlot,
+} from './server/aiAdsHandlers.js';
+import {
   handleDeployWebhook,
   handleUpdatePushStatus,
 } from './server/updatePushHandlers.js';
@@ -156,6 +165,34 @@ async function startServer(): Promise<void> {
 
   app.all('/api/ads/claim-milestone', (req, res) => {
     void handleClaimAdMilestone(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/ads/ai-state', (req, res) => {
+    void handleGetAiAdsState(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/ads/ai-reserve', (req, res) => {
+    void handleReserveAiAdSlot(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/ads/ai-progress', (req, res) => {
+    void handleReportAiAdProgress(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/ads/ai-complete', (req, res) => {
+    void handleCompleteAiAdSession(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/ads/ai-session-end', (req, res) => {
+    void handleEndAiAdSession(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/ads/ai-appeal', (req, res) => {
+    void handleAiAdAppeal(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/ads/ai-admin', (req, res) => {
+    void handleAiAdAdmin(req as unknown as ApiRequest, res as unknown as ApiResponse);
   });
 
   // Never let unknown /api/* routes fall through to SPA index.html

@@ -111,6 +111,8 @@ import {
   type LegalDocId,
 } from './components/legal/LegalPages';
 import type { AdMilestoneId, AdWeeklySubscriptionChoice } from './game/ads';
+import type { AiAdRestrictionInfo } from './game/aiAds';
+import { TemporaryRestrictionScreen } from './components/ads/TemporaryRestrictionScreen';
 import {
   buildInitialCloudState,
   buildOnboardingSeedState,
@@ -138,6 +140,7 @@ import {
   createGovProject,
   dayKeyFor,
   endSenderOffer,
+  fetchAiAdsStateOnline,
   fetchAdsProgressOnline,
   fetchAdsStatusOnline,
   fetchOlderDmMessagesSpark,
@@ -587,6 +590,7 @@ export default function App() {
   const [adsProgress, setAdsProgress] = useState<AdsProgressPayload | null>(null);
   const [adsLoading, setAdsLoading] = useState(false);
   const [adsError, setAdsError] = useState<string | null>(null);
+  const [aiRestriction, setAiRestriction] = useState<AiAdRestrictionInfo | null>(null);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -1668,6 +1672,7 @@ export default function App() {
       setAvatarModalOpen(false);
       setNotifsOpen(false);
       setSettingsOpen(false);
+      setAiRestriction(null);
       refreshCloudStatus();
 
       if (nextUid === null) {
@@ -1716,6 +1721,42 @@ export default function App() {
         if (sesSnap && sesSnap.exists()) {
           const srvMs = timestampToMs(sesSnap.data()?.t);
           if (srvMs > 0) updateServerOffset(srvMs);
+        }
+
+        // Check active 30-minute temporary account restriction before entering gameplay (never deletes or alters progress)
+        try {
+          const restRef = doc(db, 'players', u.uid, 'private', 'aiAdRestriction');
+          const restSnap = await getDocFromServer(restRef).catch(() => null);
+          if (!isSessionStillValid(uidRef.current, u.uid, authSeqRef.current, seq)) return;
+          if (restSnap && restSnap.exists()) {
+            const rd = restSnap.data();
+            const untilMs = Number(rd.restrictedUntilMs || 0);
+            const curSrvMs = Date.now() + serverOffsetMsRef.current;
+            if (rd.active === true && untilMs > curSrvMs) {
+              setAiRestriction({
+                restricted: true,
+                reason: String(
+                  rd.reason || 'Repeated invalid or automated ad verification attempts detected.',
+                ),
+                restrictedAtMs: Number(rd.restrictedAtMs || 0),
+                restrictedUntilMs: untilMs,
+                remainingMs: untilMs - curSrvMs,
+                strikeCount: Number(rd.strikeCount || 0),
+                ...(typeof rd.appealSubmittedAtMs === 'number'
+                  ? { appealSubmittedAtMs: rd.appealSubmittedAtMs }
+                  : {}),
+                ...(typeof rd.appealMessage === 'string'
+                  ? { appealMessage: rd.appealMessage }
+                  : {}),
+              });
+            } else {
+              setAiRestriction(null);
+            }
+          } else {
+            setAiRestriction(null);
+          }
+        } catch {
+          // Ignore optional restriction doc lookup errors
         }
 
         const pRef = doc(db, 'players', u.uid);
@@ -6978,6 +7019,24 @@ export default function App() {
     },
     [addToast, refreshAdsProgress, saveLocal],
   );
+
+  const handleCheckRestrictionUnlock = useCallback(async () => {
+    const res = await fetchAiAdsStateOnline();
+    if (res.ok && res.data) {
+      if (res.data.serverNowMs > 0) {
+        updateServerOffset(res.data.serverNowMs);
+      }
+      if (res.data.restriction?.restricted) {
+        setAiRestriction(res.data.restriction);
+        return;
+      }
+      setAiRestriction(null);
+      return;
+    }
+    const curNow = Date.now() + serverOffsetMsRef.current;
+    setAiRestriction((prev) => (prev && prev.restrictedUntilMs > curNow ? prev : null));
+  }, [updateServerOffset]);
+
   const avatarSaveInFlightRef = useRef(false);
   const handleSaveAvatar = useCallback(
     async (
@@ -7980,6 +8039,15 @@ export default function App() {
           onOpenLegalDoc={handleOpenLegalDoc}
           authMsg={authMsg}
         />
+      ) : uid && aiRestriction?.restricted && aiRestriction.restrictedUntilMs > Date.now() + serverOffsetMs ? (
+        <TemporaryRestrictionScreen
+          restriction={aiRestriction}
+          serverOffsetMs={serverOffsetMs}
+          email={user?.email}
+          onUnlocked={() => void handleCheckRestrictionUnlock()}
+          onRestrictionUpdated={(next) => setAiRestriction(next)}
+          onSignOut={() => void handleSignOut()}
+        />
       ) : (
         <>
       <aside className="brand" aria-hidden="true">
@@ -8331,6 +8399,9 @@ export default function App() {
                     onClaimMilestone={handleClaimAdMilestone}
                     onOpenLogin={handleOpenLoginGate}
                     onOpenLegalDoc={handleOpenLegalDoc}
+                    onRestrictionTriggered={(info) => {
+                      if (info.restricted) setAiRestriction(info);
+                    }}
                   />
                 </Suspense>
               )}

@@ -875,13 +875,26 @@ export async function handleClaimAdMilestone(
       const replay = await checkAdClaimIdempotentReplay(tx, auth.uid, txId);
       if (replay) return replay;
 
-      const [saveSnap, walletSnap, playerSnap, progressSnap, claimSnap] = await Promise.all([
+      const [saveSnap, walletSnap, playerSnap, progressSnap, claimSnap, restrictionSnap] = await Promise.all([
         tx.get(`saves/${auth.uid}`),
         tx.get(`players/${auth.uid}/private/wallet`),
         tx.get(`players/${auth.uid}`),
         tx.get(`players/${auth.uid}/private/adProgress`),
         tx.get(`players/${auth.uid}/adClaims/${milestoneIdRaw}`),
+        tx.get(`players/${auth.uid}/private/aiAdRestriction`),
       ]);
+
+      if (
+        restrictionSnap.exists &&
+        restrictionSnap.data?.active === true &&
+        Number(restrictionSnap.data?.restrictedUntilMs || 0) > nowMs
+      ) {
+        throw new AdsError(
+          'ACCOUNT_RESTRICTED',
+          'Temporary Access Restriction is active on your account.',
+          403,
+        );
+      }
 
       if (!saveSnap.exists || !walletSnap.exists || !playerSnap.exists) {
         throw new AdsError('PLAYER_NOT_READY', 'Player save or wallet not initialized.', 409);

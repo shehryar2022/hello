@@ -30,6 +30,15 @@ import {
   PROJECT_STAGES,
 } from '../game/constants';
 import type { AdMilestoneId, AdWeeklySubscriptionChoice } from '../game/ads';
+import type {
+  AiAdActiveSessionInfo,
+  AiAdBrowserCheckProof,
+  AiAdGlobalInventory,
+  AiAdRestrictionInfo,
+  AiAdSystemStatePayload,
+  AiAdTheme,
+  AiAdVideoMeta,
+} from '../game/aiAds';
 import { PRESENCE_QUERY_BUFFER_MS } from './presence';
 import {
   calculateGdp,
@@ -2050,3 +2059,274 @@ export async function claimAdMilestoneOnline(params: {
     return { ok: false, error: 'Network error while claiming ad milestone.' };
   }
 }
+
+// ==================== CETY AI PROMOTIONAL VIDEO ADS API ====================
+
+export async function fetchAiAdsStateOnline(): Promise<{
+  ok: boolean;
+  data?: AiAdSystemStatePayload;
+  error?: string;
+}> {
+  const headers = (await getBearerAuthHeaders()) || {};
+  try {
+    const res = await fetch('/api/ads/ai-state', {
+      method: 'GET',
+      headers,
+      cache: 'no-store',
+    });
+    const isJson = (res.headers.get('content-type') || '').toLowerCase().includes('application/json');
+    const json = isJson ? ((await res.json().catch(() => null)) as AiAdSystemStatePayload & { error?: string } | null) : null;
+    if (!res.ok || !json?.ok) {
+      return {
+        ok: false,
+        error: json?.error || `Unable to load CETY AI promotional videos (HTTP ${res.status}).`,
+      };
+    }
+    return { ok: true, data: json };
+  } catch {
+    return { ok: false, error: 'Network error while loading CETY AI promotional videos.' };
+  }
+}
+
+export async function reserveAiAdSlotOnline(videoId: string): Promise<{
+  ok: boolean;
+  code?: string;
+  error?: string;
+  session?: AiAdActiveSessionInfo;
+  globalInventory?: AiAdGlobalInventory;
+  restriction?: AiAdRestrictionInfo;
+}> {
+  const headers = await getBearerAuthHeaders({ 'Content-Type': 'application/json' });
+  if (!headers) {
+    return { ok: false, code: 'UNAUTHENTICATED', error: 'Sign in with your cloud account to watch AI promotional videos.' };
+  }
+  try {
+    const res = await fetch('/api/ads/ai-reserve', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ videoId }),
+    });
+    const isJson = (res.headers.get('content-type') || '').toLowerCase().includes('application/json');
+    const json = isJson ? ((await res.json().catch(() => null)) as Record<string, unknown> | null) : null;
+    if (!res.ok || !json?.ok) {
+      return {
+        ok: false,
+        code: typeof json?.code === 'string' ? json.code : `HTTP_${res.status}`,
+        error: String(json?.error || `Unable to reserve advertisement slot (${res.status}).`),
+        restriction: (json?.restriction as AiAdRestrictionInfo | undefined) || undefined,
+      };
+    }
+    return {
+      ok: true,
+      session: json.session as AiAdActiveSessionInfo,
+      globalInventory: json.globalInventory as AiAdGlobalInventory,
+    };
+  } catch {
+    return { ok: false, code: 'NETWORK_ERROR', error: 'Network error while reserving global advertisement slot.' };
+  }
+}
+
+export async function reportAiAdProgressOnline(sessionId: string, currentTimeSec: number): Promise<{
+  ok: boolean;
+  code?: string;
+  error?: string;
+  maxReportedSec?: number;
+  restriction?: AiAdRestrictionInfo;
+}> {
+  const headers = await getBearerAuthHeaders({ 'Content-Type': 'application/json' });
+  if (!headers) {
+    return { ok: false, code: 'UNAUTHENTICATED', error: 'Authentication required.' };
+  }
+  try {
+    const res = await fetch('/api/ads/ai-progress', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ sessionId, currentTimeSec }),
+    });
+    const isJson = (res.headers.get('content-type') || '').toLowerCase().includes('application/json');
+    const json = isJson ? ((await res.json().catch(() => null)) as Record<string, unknown> | null) : null;
+    if (!res.ok || !json?.ok) {
+      return {
+        ok: false,
+        code: typeof json?.code === 'string' ? json.code : `HTTP_${res.status}`,
+        error: String(json?.error || `Progress check rejected (${res.status}).`),
+        restriction: (json?.restriction as AiAdRestrictionInfo | undefined) || undefined,
+      };
+    }
+    return {
+      ok: true,
+      maxReportedSec: typeof json.maxReportedSec === 'number' ? json.maxReportedSec : undefined,
+    };
+  } catch {
+    return { ok: false, code: 'NETWORK_ERROR', error: 'Network error reporting playback progress.' };
+  }
+}
+
+export async function completeAiAdSessionOnline(
+  sessionId: string,
+  videoId: string,
+  watchedSec: number,
+): Promise<{
+  ok: boolean;
+  code?: string;
+  message?: string;
+  error?: string;
+  globalInventory?: AiAdGlobalInventory;
+  restriction?: AiAdRestrictionInfo;
+}> {
+  const headers = await getBearerAuthHeaders({ 'Content-Type': 'application/json' });
+  if (!headers) {
+    return { ok: false, code: 'UNAUTHENTICATED', error: 'Authentication required.' };
+  }
+  try {
+    const res = await fetch('/api/ads/ai-complete', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ sessionId, videoId, watchedSec }),
+    });
+    const isJson = (res.headers.get('content-type') || '').toLowerCase().includes('application/json');
+    const json = isJson ? ((await res.json().catch(() => null)) as Record<string, unknown> | null) : null;
+    if (!res.ok || !json?.ok) {
+      return {
+        ok: false,
+        code: typeof json?.code === 'string' ? json.code : `HTTP_${res.status}`,
+        error: String(json?.error || `Completion verification rejected (${res.status}).`),
+        restriction: (json?.restriction as AiAdRestrictionInfo | undefined) || undefined,
+      };
+    }
+    return {
+      ok: true,
+      message: String(json.message || 'Advertisement completed successfully.'),
+      globalInventory: json.globalInventory as AiAdGlobalInventory,
+    };
+  } catch {
+    return { ok: false, code: 'NETWORK_ERROR', error: 'Network error while verifying ad completion.' };
+  }
+}
+
+export async function endAiAdSessionOnline(
+  sessionId: string,
+  outcome: 'cancelled' | 'failed',
+  reason?: string,
+): Promise<{ ok: boolean; error?: string }> {
+  const headers = await getBearerAuthHeaders({ 'Content-Type': 'application/json' });
+  if (!headers) return { ok: false, error: 'Authentication required.' };
+  try {
+    const res = await fetch('/api/ads/ai-session-end', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ sessionId, outcome, ...(reason ? { reason } : {}) }),
+    });
+    const isJson = (res.headers.get('content-type') || '').toLowerCase().includes('application/json');
+    const json = isJson ? ((await res.json().catch(() => null)) as Record<string, unknown> | null) : null;
+    return res.ok && json?.ok
+      ? { ok: true }
+      : { ok: false, error: String(json?.error || `Failed to release ad slot (${res.status}).`) };
+  } catch {
+    return { ok: false, error: 'Network error while releasing advertisement slot.' };
+  }
+}
+
+export async function submitAiAdAppealOnline(message: string): Promise<{
+  ok: boolean;
+  unlocked?: boolean;
+  message?: string;
+  error?: string;
+  restriction?: AiAdRestrictionInfo;
+}> {
+  const headers = await getBearerAuthHeaders({ 'Content-Type': 'application/json' });
+  if (!headers) {
+    return { ok: false, error: 'Authentication required.' };
+  }
+  try {
+    const res = await fetch('/api/ads/ai-appeal', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ message }),
+    });
+    const isJson = (res.headers.get('content-type') || '').toLowerCase().includes('application/json');
+    const json = isJson ? ((await res.json().catch(() => null)) as Record<string, unknown> | null) : null;
+    if (!res.ok || !json?.ok) {
+      return { ok: false, error: String(json?.error || `Unable to submit appeal (${res.status}).`) };
+    }
+    return {
+      ok: true,
+      unlocked: Boolean(json.unlocked),
+      message: typeof json.message === 'string' ? json.message : undefined,
+      restriction: (json.restriction as AiAdRestrictionInfo | undefined) || undefined,
+    };
+  } catch {
+    return { ok: false, error: 'Network error while submitting restriction appeal.' };
+  }
+}
+
+export async function fetchAiAdAdminListOnline(): Promise<{
+  ok: boolean;
+  videos?: AiAdVideoMeta[];
+  globalInventory?: AiAdGlobalInventory;
+  error?: string;
+}> {
+  const headers = await getBearerAuthHeaders();
+  if (!headers) return { ok: false, error: 'Authentication required.' };
+  try {
+    const res = await fetch('/api/ads/ai-admin', {
+      method: 'GET',
+      headers,
+      cache: 'no-store',
+    });
+    const isJson = (res.headers.get('content-type') || '').toLowerCase().includes('application/json');
+    const json = isJson ? ((await res.json().catch(() => null)) as Record<string, unknown> | null) : null;
+    if (!res.ok || !json?.ok) {
+      return { ok: false, error: String(json?.error || `Admin list unavailable (${res.status}).`) };
+    }
+    return {
+      ok: true,
+      videos: (json.videos as AiAdVideoMeta[]) || [],
+      globalInventory: json.globalInventory as AiAdGlobalInventory,
+    };
+  } catch {
+    return { ok: false, error: 'Network error loading admin video catalog.' };
+  }
+}
+
+export async function postAiAdAdminActionOnline(payload: {
+  action: 'upsert' | 'validate-server' | 'confirm-validation' | 'publish' | 'unpublish' | 'delete';
+  videoId?: string;
+  video?: {
+    id: string;
+    title: string;
+    description: string;
+    theme: AiAdTheme;
+    videoUrl: string;
+    thumbnailUrl: string;
+    durationSec: number;
+    codec?: string;
+  };
+  browserProof?: AiAdBrowserCheckProof;
+}): Promise<{ ok: boolean; video?: AiAdVideoMeta; error?: string }> {
+  const headers = await getBearerAuthHeaders({ 'Content-Type': 'application/json' });
+  if (!headers) return { ok: false, error: 'Authentication required.' };
+  try {
+    const res = await fetch('/api/ads/ai-admin', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+    });
+    const isJson = (res.headers.get('content-type') || '').toLowerCase().includes('application/json');
+    const json = isJson ? ((await res.json().catch(() => null)) as Record<string, unknown> | null) : null;
+    if (!res.ok || !json?.ok) {
+      return {
+        ok: false,
+        video: (json?.video as AiAdVideoMeta | undefined) || undefined,
+        error: String(json?.error || `Admin action rejected (${res.status}).`),
+      };
+    }
+    return {
+      ok: true,
+      video: (json.video as AiAdVideoMeta | undefined) || undefined,
+    };
+  } catch {
+    return { ok: false, error: 'Network error performing admin video action.' };
+  }
+}
+

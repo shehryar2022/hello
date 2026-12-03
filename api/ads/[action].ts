@@ -7,6 +7,15 @@ import {
   handleVerifyAdCallback,
 } from '../../server/adsHandlers.js';
 import {
+  handleAiAdAdmin,
+  handleAiAdAppeal,
+  handleCompleteAiAdSession,
+  handleEndAiAdSession,
+  handleGetAiAdsState,
+  handleReportAiAdProgress,
+  handleReserveAiAdSlot,
+} from '../../server/aiAdsHandlers.js';
+import {
   applyCorsHeaders,
   getQueryParam,
   sendEmpty,
@@ -26,6 +35,13 @@ const ADS_ACTION_HANDLERS: Record<
   verify: handleVerifyAdCallback,
   'ssv-callback': handleVerifyAdCallback,
   'claim-milestone': handleClaimAdMilestone,
+  'ai-state': handleGetAiAdsState,
+  'ai-reserve': handleReserveAiAdSlot,
+  'ai-progress': handleReportAiAdProgress,
+  'ai-complete': handleCompleteAiAdSession,
+  'ai-session-end': handleEndAiAdSession,
+  'ai-appeal': handleAiAdAppeal,
+  'ai-admin': handleAiAdAdmin,
 };
 
 function extractActionFromRequest(req: ApiRequest): string {

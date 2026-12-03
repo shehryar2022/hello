@@ -1,0 +1,1168 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { formatAdCountdown } from '../../game/ads';
+import {
+  AI_AD_THEME_LABELS,
+  GLOBAL_AI_AD_DAILY_LIMIT,
+  PLAYER_AI_AD_DAILY_LIMIT,
+  formatVideoDuration,
+  isVideoReadyForPublishing,
+  type AiAdActiveSessionInfo,
+  type AiAdBrowserCheckProof,
+  type AiAdRestrictionInfo,
+  type AiAdSystemStatePayload,
+  type AiAdTheme,
+  type AiAdVideoMeta,
+} from '../../game/aiAds';
+import {
+  completeAiAdSessionOnline,
+  endAiAdSessionOnline,
+  fetchAiAdAdminListOnline,
+  fetchAiAdsStateOnline,
+  postAiAdAdminActionOnline,
+  reportAiAdProgressOnline,
+  reserveAiAdSlotOnline,
+} from '../../firebase/api';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Clock,
+  Info,
+  LoaderSpinnerIcon,
+  Lock,
+  Play,
+  RefreshCw,
+  ShieldAlert,
+  ShieldCheck,
+  Sparkles,
+  Volume2,
+  X,
+} from '../GameIcons';
+import { VolumeX } from 'lucide-react';
+
+interface AiPromoVideosSectionProps {
+  uid: string | null;
+  isOnline: boolean;
+  serverOffsetMs: number;
+  onRefreshAdsProgress: () => void;
+  onOpenLogin: () => void;
+  onRestrictionTriggered: (info: AiAdRestrictionInfo) => void;
+}
+
+interface AdminDraftState {
+  id: string;
+  title: string;
+  description: string;
+  theme: AiAdTheme;
+  videoUrl: string;
+  thumbnailUrl: string;
+  durationSec: number;
+  codec: string;
+}
+
+const EMPTY_ADMIN_DRAFT: AdminDraftState = {
+  id: '',
+  title: '',
+  description: '',
+  theme: 'smart_cities',
+  videoUrl: '',
+  thumbnailUrl: '',
+  durationSec: 20,
+  codec: 'H.264 / AAC',
+};
+
+export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
+  uid,
+  isOnline,
+  serverOffsetMs,
+  onRefreshAdsProgress,
+  onOpenLogin,
+  onRestrictionTriggered,
+}) => {
+  const [aiState, setAiState] = useState<AiAdSystemStatePayload | null>(null);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [nowTickMs, setNowTickMs] = useState<number>(() => Date.now() + serverOffsetMs);
+
+  // Player modal state
+  const [reserveBusyId, setReserveBusyId] = useState<string | null>(null);
+  const [activeVideo, setActiveVideo] = useState<AiAdVideoMeta | null>(null);
+  const [activeSession, setActiveSession] = useState<AiAdActiveSessionInfo | null>(null);
+  const [playerReady, setPlayerReady] = useState(false);
+  const [playerPlaying, setPlayerPlaying] = useState(false);
+  const [playerMuted, setPlayerMuted] = useState(false);
+  const [playerCurrentSec, setPlayerCurrentSec] = useState(0);
+  const [playerDurationSec, setPlayerDurationSec] = useState(0);
+  const [playerError, setPlayerError] = useState<string | null>(null);
+  const [playerCompleteNote, setPlayerCompleteNote] = useState<string | null>(null);
+  const [playerBusyComplete, setPlayerBusyComplete] = useState(false);
+  const [sectionFeedback, setSectionFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const maxWatchedRef = useRef<number>(0);
+  const lastSyncedProgressAtRef = useRef<number>(0);
+  const sessionEndedRef = useRef<boolean>(false);
+
+  // Admin management state
+  const [adminOpen, setAdminOpen] = useState(false);
+  const [adminVideos, setAdminVideos] = useState<AiAdVideoMeta[]>([]);
+  const [adminLoading, setAdminLoading] = useState(false);
+  const [adminBusyKey, setAdminBusyKey] = useState<string | null>(null);
+  const [adminFeedback, setAdminFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [draft, setDraft] = useState<AdminDraftState>(EMPTY_ADMIN_DRAFT);
+  const [testingVideo, setTestingVideo] = useState<AiAdVideoMeta | null>(null);
+  const testVideoRef = useRef<HTMLVideoElement | null>(null);
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setNowTickMs(Date.now() + serverOffsetMs);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [serverOffsetMs]);
+
+  const loadAiState = useCallback(async () => {
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetchAiAdsStateOnline();
+      if (!res.ok || !res.data) {
+        setErrorMsg(res.error || 'Unable to load CETY AI promotional video status.');
+        return;
+      }
+      setAiState(res.data);
+      if (res.data.restriction?.restricted) {
+        onRestrictionTriggered(res.data.restriction);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [onRestrictionTriggered]);
+
+  useEffect(() => {
+    void loadAiState();
+  }, [loadAiState, uid]);
+
+  const loadAdminCatalog = useCallback(async () => {
+    if (!aiState?.isAdmin) return;
+    setAdminLoading(true);
+    try {
+      const res = await fetchAiAdAdminListOnline();
+      if (res.ok && res.videos) {
+        setAdminVideos(res.videos);
+      } else if (res.error) {
+        setAdminFeedback({ ok: false, text: res.error });
+      }
+    } finally {
+      setAdminLoading(false);
+    }
+  }, [aiState?.isAdmin]);
+
+  useEffect(() => {
+    if (adminOpen && aiState?.isAdmin) {
+      void loadAdminCatalog();
+    }
+  }, [adminOpen, aiState?.isAdmin, loadAdminCatalog]);
+
+  const nextResetAtMs = aiState?.nextResetAtMs ?? 0;
+  const msUntilReset = nextResetAtMs > 0 ? Math.max(0, nextResetAtMs - nowTickMs) : 0;
+  const resetCountdown = nextResetAtMs > 0 ? formatAdCountdown(msUntilReset) : '--h --m --s';
+
+  const globalInv = aiState?.globalInventory;
+  const globalCompleted = globalInv?.completedCount ?? 0;
+  const globalReserved = globalInv?.activeReservedCount ?? 0;
+  const globalRemaining = globalInv?.remainingSlots ?? GLOBAL_AI_AD_DAILY_LIMIT;
+  const globalExhausted = Boolean(globalInv?.exhausted);
+
+  const playerProg = aiState?.playerProgress;
+  const playerToday = playerProg?.todayCompletedAds ?? 0;
+  const playerLimit = playerProg?.dailyLimit ?? PLAYER_AI_AD_DAILY_LIMIT;
+  const playerRemaining = playerProg?.remainingToday ?? PLAYER_AI_AD_DAILY_LIMIT;
+  const playerLimitReached = playerRemaining <= 0;
+  const cumulativeCompleted = playerProg?.cumulativeCompletedAds ?? 0;
+  const activeRestriction = Boolean(aiState?.restriction?.restricted);
+  const adminConfigured = aiState?.adminConfigured ?? false;
+
+  const videos = useMemo(() => aiState?.videos || [], [aiState?.videos]);
+
+  const eligibilityReason = !uid
+    ? 'Sign in with a cloud account to watch Original CETY Promotional Videos and track milestones.'
+    : !isOnline
+      ? 'You are offline. Promotional video verification requires an active internet connection.'
+      : !adminConfigured
+        ? 'Server Firebase Admin SDK configuration is pending. Global slot reservations are paused until configured.'
+        : activeRestriction
+          ? 'Your account currently has an active Temporary Access Restriction.'
+          : playerLimitReached
+            ? `Your Daily Limit: ${playerToday}/${playerLimit}. Resets at midnight PKT.`
+            : globalExhausted
+              ? "Today's global AI advertisement inventory is exhausted. New slots will be available at midnight PKT."
+              : null;
+
+  const canWatchAny = Boolean(
+    uid &&
+      isOnline &&
+      adminConfigured &&
+      !activeRestriction &&
+      !playerLimitReached &&
+      !globalExhausted &&
+      !reserveBusyId &&
+      !activeSession,
+  );
+
+  // Release slot cleanly if component unmounts or offline happens mid-playback
+  useEffect(() => {
+    if (!activeSession) return;
+    const handleOffline = () => {
+      if (sessionEndedRef.current) return;
+      sessionEndedRef.current = true;
+      setPlayerError('Internet connection lost during playback. Slot released without penalty.');
+      void endAiAdSessionOnline(activeSession.sessionId, 'failed', 'offline_during_playback').then(() => {
+        void loadAiState();
+      });
+    };
+    window.addEventListener('offline', handleOffline);
+    return () => window.removeEventListener('offline', handleOffline);
+  }, [activeSession, loadAiState]);
+
+  const handleStartVideo = async (video: AiAdVideoMeta) => {
+    if (!canWatchAny) return;
+    setSectionFeedback(null);
+    setReserveBusyId(video.id);
+    try {
+      const res = await reserveAiAdSlotOnline(video.id);
+      if (!res.ok || !res.session) {
+        if (res.restriction?.restricted) {
+          onRestrictionTriggered(res.restriction);
+        }
+        setSectionFeedback({
+          ok: false,
+          text: res.error || 'Unable to reserve a global advertisement slot right now.',
+        });
+        void loadAiState();
+        return;
+      }
+
+      sessionEndedRef.current = false;
+      maxWatchedRef.current = 0;
+      lastSyncedProgressAtRef.current = 0;
+      setPlayerReady(false);
+      setPlayerPlaying(false);
+      setPlayerCurrentSec(0);
+      setPlayerDurationSec(video.durationSec);
+      setPlayerError(null);
+      setPlayerCompleteNote(null);
+      setPlayerBusyComplete(false);
+      setActiveVideo(video);
+      setActiveSession(res.session);
+      void loadAiState();
+    } finally {
+      setReserveBusyId(null);
+    }
+  };
+
+  const handleCloseOrCancelModal = async (asFailure = false, reasonText?: string) => {
+    const curSession = activeSession;
+    const wasCompleted = Boolean(playerCompleteNote);
+    setActiveVideo(null);
+    setActiveSession(null);
+    setPlayerError(null);
+    setPlayerCompleteNote(null);
+    setPlayerPlaying(false);
+    setPlayerReady(false);
+
+    if (curSession && !wasCompleted && !sessionEndedRef.current) {
+      sessionEndedRef.current = true;
+      await endAiAdSessionOnline(
+        curSession.sessionId,
+        asFailure ? 'failed' : 'cancelled',
+        reasonText || (asFailure ? 'playback_failed' : 'user_cancelled'),
+      );
+      if (!asFailure) {
+        setSectionFeedback({
+          ok: false,
+          text: 'Video playback cancelled before completion. Your slot has been released and no completion was recorded.',
+        });
+      }
+      await loadAiState();
+    }
+  };
+
+  const handleCancelExistingServerSession = async () => {
+    const sid = playerProg?.activeSession?.sessionId;
+    if (!sid) return;
+    await endAiAdSessionOnline(sid, 'cancelled', 'user_cleared_stale_session');
+    await loadAiState();
+  };
+
+  const syncProgressNow = useCallback(
+    async (sessionId: string, sec: number) => {
+      const res = await reportAiAdProgressOnline(sessionId, sec);
+      if (!res.ok && res.restriction?.restricted) {
+        onRestrictionTriggered(res.restriction);
+      }
+    },
+    [onRestrictionTriggered],
+  );
+
+  const attemptCompleteSession = useCallback(
+    async (session: AiAdActiveSessionInfo, video: AiAdVideoMeta, watchedSec: number) => {
+      if (sessionEndedRef.current || playerBusyComplete) return;
+      sessionEndedRef.current = true;
+      setPlayerBusyComplete(true);
+      setPlayerError(null);
+      try {
+        await reportAiAdProgressOnline(session.sessionId, watchedSec);
+        const res = await completeAiAdSessionOnline(session.sessionId, video.id, watchedSec);
+        if (!res.ok) {
+          sessionEndedRef.current = false;
+          if (res.restriction?.restricted) {
+            setActiveVideo(null);
+            setActiveSession(null);
+            onRestrictionTriggered(res.restriction);
+            return;
+          }
+          setPlayerError(res.error || 'Server could not verify video completion.');
+          return;
+        }
+        setPlayerCompleteNote(res.message || 'Advertisement completed successfully.');
+        setSectionFeedback({
+          ok: true,
+          text: `${res.message || 'Advertisement completed successfully.'} Progress synced to today's limit and cumulative milestones.`,
+        });
+        await loadAiState();
+        onRefreshAdsProgress();
+      } finally {
+        setPlayerBusyComplete(false);
+      }
+    },
+    [loadAiState, onRefreshAdsProgress, onRestrictionTriggered, playerBusyComplete],
+  );
+
+  // Playback timeout safeguard: fail gracefully if video stays stuck loading > 18s
+  useEffect(() => {
+    if (!activeSession || !activeVideo || playerReady || playerError || playerCompleteNote) return;
+    const timer = window.setTimeout(() => {
+      if (sessionEndedRef.current) return;
+      sessionEndedRef.current = true;
+      setPlayerError('Video failed to load within timeout. No penalty was applied and your slot has been released.');
+      void endAiAdSessionOnline(activeSession.sessionId, 'failed', 'load_timeout').then(() => {
+        void loadAiState();
+      });
+    }, 18_000);
+    return () => window.clearTimeout(timer);
+  }, [activeSession, activeVideo, loadAiState, playerCompleteNote, playerError, playerReady]);
+
+  // Admin handlers
+  const handleAdminUpsert = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAdminBusyKey('upsert');
+    setAdminFeedback(null);
+    try {
+      const res = await postAiAdAdminActionOnline({
+        action: 'upsert',
+        video: {
+          ...draft,
+          durationSec: Math.round(Number(draft.durationSec) || 20),
+        },
+      });
+      if (!res.ok) {
+        setAdminFeedback({ ok: false, text: res.error || 'Failed to save video entry.' });
+        return;
+      }
+      setAdminFeedback({
+        ok: true,
+        text: `Saved "${res.video?.title || draft.title}". Run Stage 1 Server Check and Stage 2 Browser Playback Test before publishing.`,
+      });
+      setDraft(EMPTY_ADMIN_DRAFT);
+      await loadAdminCatalog();
+    } finally {
+      setAdminBusyKey(null);
+    }
+  };
+
+  const handleAdminServerCheck = async (videoId: string) => {
+    setAdminBusyKey(`srv:${videoId}`);
+    setAdminFeedback(null);
+    try {
+      const res = await postAiAdAdminActionOnline({ action: 'validate-server', videoId });
+      if (!res.ok) {
+        setAdminFeedback({ ok: false, text: res.error || 'Server asset check failed.' });
+      } else if (res.video && res.video.validationErrors.length > 0) {
+        setAdminFeedback({
+          ok: false,
+          text: `Validation errors: ${res.video.validationErrors.join(' ')}`,
+        });
+      } else {
+        setAdminFeedback({
+          ok: true,
+          text: `Stage 1 Server Check passed for "${videoId}". Now run Stage 2 Browser Playback Test.`,
+        });
+      }
+      await loadAdminCatalog();
+    } finally {
+      setAdminBusyKey(null);
+    }
+  };
+
+  const handleStartBrowserTest = (video: AiAdVideoMeta) => {
+    setAdminFeedback(null);
+    setTestingVideo(video);
+  };
+
+  useEffect(() => {
+    if (!testingVideo || !testVideoRef.current) return;
+    const vidEl = testVideoRef.current;
+    let settled = false;
+
+    const finishError = (msg: string) => {
+      if (settled) return;
+      settled = true;
+      setAdminFeedback({ ok: false, text: `Browser playback test failed for "${testingVideo.id}": ${msg}` });
+      setTestingVideo(null);
+    };
+
+    const failTimer = window.setTimeout(() => {
+      finishError('Timed out waiting for browser video frames to decode and advance.');
+    }, 12_000);
+
+    const onLoadedMeta = () => {
+      if (vidEl.videoWidth < 64 || vidEl.videoHeight < 64) {
+        finishError('Decoded video dimensions are missing or invalid.');
+        return;
+      }
+      void vidEl.play().catch((err: unknown) => {
+        finishError(err instanceof Error ? err.message : 'Browser could not start playback.');
+      });
+    };
+
+    const onTimeUpdate = () => {
+      if (vidEl.currentTime >= 0.3 && !settled) {
+        settled = true;
+        window.clearTimeout(failTimer);
+        const proof: AiAdBrowserCheckProof = {
+          width: vidEl.videoWidth,
+          height: vidEl.videoHeight,
+          durationSec: Math.round(vidEl.duration || testingVideo.durationSec),
+          playedSeconds: Number(vidEl.currentTime.toFixed(2)),
+          canPlayType: vidEl.canPlayType('video/mp4') || vidEl.canPlayType('video/webm') || 'played',
+          testedAtMs: Date.now(),
+        };
+        vidEl.pause();
+        void postAiAdAdminActionOnline({
+          action: 'confirm-validation',
+          videoId: testingVideo.id,
+          browserProof: proof,
+        }).then(async (res) => {
+          setTestingVideo(null);
+          if (!res.ok) {
+            setAdminFeedback({ ok: false, text: res.error || 'Could not confirm browser playback proof.' });
+          } else {
+            setAdminFeedback({
+              ok: true,
+              text: `Stage 2 Browser Playback Test passed (${proof.width}x${proof.height}, ${proof.durationSec}s). Video is ready to publish!`,
+            });
+          }
+          await loadAdminCatalog();
+        });
+      }
+    };
+
+    const onError = () => {
+      finishError('Browser failed to decode this video asset (unsupported codec, CORS block, or broken media).');
+    };
+
+    vidEl.addEventListener('loadedmetadata', onLoadedMeta);
+    vidEl.addEventListener('timeupdate', onTimeUpdate);
+    vidEl.addEventListener('error', onError);
+    return () => {
+      window.clearTimeout(failTimer);
+      vidEl.removeEventListener('loadedmetadata', onLoadedMeta);
+      vidEl.removeEventListener('timeupdate', onTimeUpdate);
+      vidEl.removeEventListener('error', onError);
+    };
+  }, [loadAdminCatalog, testingVideo]);
+
+  const handleAdminPublishToggle = async (video: AiAdVideoMeta) => {
+    const action = video.published ? 'unpublish' : 'publish';
+    setAdminBusyKey(`${action}:${video.id}`);
+    setAdminFeedback(null);
+    try {
+      const res = await postAiAdAdminActionOnline({ action, videoId: video.id });
+      if (!res.ok) {
+        setAdminFeedback({ ok: false, text: res.error || `Failed to ${action} video.` });
+        return;
+      }
+      setAdminFeedback({
+        ok: true,
+        text: video.published ? `Unpublished "${video.title}".` : `Published "${video.title}" live to players!`,
+      });
+      await Promise.all([loadAdminCatalog(), loadAiState()]);
+    } finally {
+      setAdminBusyKey(null);
+    }
+  };
+
+  const handleAdminDelete = async (videoId: string) => {
+    setAdminBusyKey(`del:${videoId}`);
+    setAdminFeedback(null);
+    try {
+      const res = await postAiAdAdminActionOnline({ action: 'delete', videoId });
+      if (!res.ok) {
+        setAdminFeedback({ ok: false, text: res.error || 'Failed to delete video.' });
+        return;
+      }
+      setAdminFeedback({ ok: true, text: `Removed video "${videoId}".` });
+      await Promise.all([loadAdminCatalog(), loadAiState()]);
+    } finally {
+      setAdminBusyKey(null);
+    }
+  };
+
+  const minReqWatchSec = activeSession?.requiredWatchSec || Math.max(5, Math.floor((activeVideo?.durationSec || 15) * 0.85));
+  const playbackPct =
+    playerDurationSec > 0 ? Math.min(100, Math.round((playerCurrentSec / playerDurationSec) * 100)) : 0;
+
+  return (
+    <section className="ai-ads-section" data-testid="ai-promo-videos-section" aria-labelledby="ai-ads-heading">
+      {/* Header Card */}
+      <div className="ai-ads-hero">
+        <div className="ads-hero-top-row">
+          <div className="ai-ads-origin-badge">
+            <Sparkles size={13} color="#059669" />
+            <span>Original CETY Promotional Videos</span>
+          </div>
+          <button
+            type="button"
+            className="btn sm ghost ads-refresh-btn"
+            disabled={loading}
+            onClick={() => void loadAiState()}
+          >
+            {loading ? <LoaderSpinnerIcon size={14} /> : <RefreshCw size={14} />}
+            <span>{loading ? 'Refreshing…' : 'Sync Inventory'}</span>
+          </button>
+        </div>
+
+        <div className="ads-hero-main">
+          <div className="ads-hero-copy">
+            <h2 id="ai-ads-heading">CETY AI Promotional Videos</h2>
+            <p>
+              Watch original Country Economy Tycoon showcases featuring modern smart cities, skyscrapers,
+              industry, airports, and national development. Separate from Google Ads.
+            </p>
+          </div>
+          {!uid && (
+            <button type="button" className="btn primary" onClick={onOpenLogin}>
+              <Lock size={14} />
+              <span>Sign In to Watch</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Live Server KPIs: Global 50 / Personal 15 / Cumulative / Midnight PKT */}
+      <div className="ads-stats-grid" aria-label="AI Promotional Video Inventory & Limits">
+        <div className="ads-stat-card">
+          <small>Daily Global Inventory</small>
+          <b data-testid="ai-ads-global-inventory">
+            {globalCompleted + globalReserved}/{GLOBAL_AI_AD_DAILY_LIMIT}
+          </b>
+          <span>
+            {globalExhausted
+              ? 'Exhausted until midnight PKT'
+              : `${globalRemaining} ${globalRemaining === 1 ? 'slot' : 'slots'} remaining${
+                  globalReserved > 0 ? ` (${globalReserved} watching now)` : ''
+                }`}
+          </span>
+        </div>
+
+        <div className="ads-stat-card">
+          <small>Your Daily Limit</small>
+          <b data-testid="ai-ads-player-daily">
+            {playerToday}/{playerLimit}
+          </b>
+          <span>{playerLimitReached ? 'Limit reached for today PKT' : `${playerRemaining} left today`}</span>
+        </div>
+
+        <div className="ads-stat-card">
+          <small>Cumulative Completed</small>
+          <b data-testid="ai-ads-cumulative">{cumulativeCompleted}</b>
+          <span>Counts toward 5 / 8 / 15 milestones</span>
+        </div>
+
+        <div className="ads-stat-card">
+          <small>Next PKT Reset</small>
+          <b className="ads-countdown-val" data-testid="ai-ads-reset-countdown">
+            <Clock size={15} />
+            <span>{resetCountdown}</span>
+          </b>
+          <span>00:00 Asia/Karachi ({aiState?.karachiDayKey || '--'})</span>
+        </div>
+      </div>
+
+      {/* Status Notices */}
+      {errorMsg && (
+        <div className="ads-inline-notice is-error" role="alert">
+          <AlertTriangle size={16} />
+          <div className="ads-notice-copy">
+            <b>Sync Issue</b>
+            <span>{errorMsg}</span>
+          </div>
+          <button type="button" className="btn sm ghost ads-retry-btn" onClick={() => void loadAiState()}>
+            Retry
+          </button>
+        </div>
+      )}
+
+      {globalExhausted && (
+        <div className="ads-inline-notice is-error" role="status" data-testid="ai-ads-global-exhausted">
+          <AlertTriangle size={16} />
+          <div className="ads-notice-copy">
+            <b>Global Inventory Exhausted</b>
+            <span>
+              Today&apos;s global AI advertisement inventory is exhausted. New slots will be available at midnight PKT.
+            </span>
+          </div>
+        </div>
+      )}
+
+      {!globalExhausted && eligibilityReason && (
+        <div className="ads-inline-notice">
+          <Info size={16} />
+          <div className="ads-notice-copy">
+            <span>{eligibilityReason}</span>
+          </div>
+        </div>
+      )}
+
+      {playerProg?.activeSession && !activeSession && (
+        <div className="ads-inline-notice is-loading">
+          <Clock size={16} />
+          <div className="ads-notice-copy">
+            <b>Active Slot Reservation Detected</b>
+            <span>
+              Your account already holds an active viewing slot for &ldquo;{playerProg.activeSession.videoId}&rdquo;.
+              Release it if you closed the previous player window.
+            </span>
+          </div>
+          <button
+            type="button"
+            className="btn sm ghost"
+            onClick={() => void handleCancelExistingServerSession()}
+          >
+            Release Slot
+          </button>
+        </div>
+      )}
+
+      {sectionFeedback && (
+        <div className={`ads-inline-notice ${sectionFeedback.ok ? 'is-ok' : 'is-error'}`} role="status">
+          {sectionFeedback.ok ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
+          <div className="ads-notice-copy">
+            <span>{sectionFeedback.text}</span>
+          </div>
+        </div>
+      )}
+
+      {/* Video Grid OR Empty Unavailable State (Zero Blank Screen) */}
+      {loading && !aiState ? (
+        <div className="ai-ads-loading-box" role="status">
+          <LoaderSpinnerIcon size={20} />
+          <span>Loading validated CETY promotional video catalog…</span>
+        </div>
+      ) : videos.length === 0 ? (
+        <div className="ai-ads-empty-card" data-testid="ai-ads-unavailable">
+          <div className="ai-ads-empty-icon">
+            <Play size={22} />
+          </div>
+          <h3>AI Promotional Videos Temporarily Unavailable</h3>
+          <p>New CETY promotional videos will appear here once they are ready.</p>
+          <small className="dim">
+            Videos are only published here after passing server asset verification and real browser playback checks.
+          </small>
+        </div>
+      ) : (
+        <div className="ai-ads-video-grid" data-testid="ai-ads-video-grid">
+          {videos.map((v) => {
+            const busyThis = reserveBusyId === v.id;
+            return (
+              <article key={v.id} className="ai-ads-video-card">
+                <div className="ai-ads-thumb-wrap">
+                  <img
+                    src={v.thumbnailUrl}
+                    alt={`${v.title} poster`}
+                    loading="lazy"
+                    decoding="async"
+                    className="ai-ads-thumb"
+                  />
+                  <span className="ai-ads-duration-tag">{formatVideoDuration(v.durationSec)}</span>
+                  <span className="ai-ads-theme-tag">{AI_AD_THEME_LABELS[v.theme]}</span>
+                </div>
+
+                <div className="ai-ads-video-body">
+                  <h4>{v.title}</h4>
+                  <p className="dim">{v.description || 'Original CETY promotional showcase video.'}</p>
+
+                  <div className="ai-ads-video-foot">
+                    <span className="ai-ads-origin-mini">Original CETY Promo</span>
+                    <button
+                      type="button"
+                      className="btn sm primary"
+                      disabled={!canWatchAny}
+                      title={eligibilityReason || `Watch ${v.title}`}
+                      onClick={() => void handleStartVideo(v)}
+                      data-testid={`watch-ai-video-${v.id}`}
+                    >
+                      {busyThis ? (
+                        <>
+                          <LoaderSpinnerIcon size={14} />
+                          <span>Reserving…</span>
+                        </>
+                      ) : (
+                        <>
+                          <Play size={14} />
+                          <span>Watch Video</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Protected Admin Video Management Panel (Verified Admin Only) */}
+      {aiState?.isAdmin && (
+        <section className="ai-ads-admin-panel" data-testid="ai-ads-admin-panel">
+          <div className="ai-ads-admin-head">
+            <div>
+              <span className="ai-ads-origin-badge">
+                <ShieldCheck size={13} color="#2563eb" />
+                <span>Admin Video Management</span>
+              </span>
+              <h3>Manage &amp; Validate Original CETY Promotional Videos</h3>
+            </div>
+            <button
+              type="button"
+              className="btn sm ghost"
+              onClick={() => setAdminOpen((prev) => !prev)}
+            >
+              {adminOpen ? 'Hide Admin Studio' : 'Open Admin Studio'}
+            </button>
+          </div>
+
+          {adminOpen && (
+            <div className="ai-ads-admin-body">
+              {!adminConfigured && (
+                <div className="ads-inline-notice is-error">
+                  <ShieldAlert size={16} />
+                  <div className="ads-notice-copy">
+                    <span>
+                      Firebase Admin SDK credentials (FIREBASE_SERVICE_ACCOUNT_JSON or FIREBASE_CLIENT_EMAIL /
+                      FIREBASE_PRIVATE_KEY) must be configured in environment variables before saving or publishing
+                      videos.
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {adminFeedback && (
+                <div className={`ads-inline-notice ${adminFeedback.ok ? 'is-ok' : 'is-error'}`}>
+                  {adminFeedback.ok ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
+                  <div className="ads-notice-copy">
+                    <span>{adminFeedback.text}</span>
+                  </div>
+                </div>
+              )}
+
+              <form className="ai-ads-admin-form" onSubmit={(e) => void handleAdminUpsert(e)}>
+                <div className="ai-ads-form-row">
+                  <label>
+                    <span>Video ID (slug)</span>
+                    <input
+                      type="text"
+                      required
+                      pattern="^[a-z0-9][a-z0-9_-]{2,63}$"
+                      placeholder="cety_smart_city_01"
+                      value={draft.id}
+                      onChange={(e) => setDraft((d) => ({ ...d, id: e.target.value.toLowerCase() }))}
+                    />
+                  </label>
+                  <label>
+                    <span>Title</span>
+                    <input
+                      type="text"
+                      required
+                      minLength={3}
+                      maxLength={90}
+                      placeholder="Modern Smart City Skyline"
+                      value={draft.title}
+                      onChange={(e) => setDraft((d) => ({ ...d, title: e.target.value }))}
+                    />
+                  </label>
+                </div>
+
+                <div className="ai-ads-form-row">
+                  <label>
+                    <span>Theme</span>
+                    <select
+                      value={draft.theme}
+                      onChange={(e) => setDraft((d) => ({ ...d, theme: e.target.value as AiAdTheme }))}
+                    >
+                      {(Object.keys(AI_AD_THEME_LABELS) as AiAdTheme[]).map((k) => (
+                        <option key={k} value={k}>
+                          {AI_AD_THEME_LABELS[k]}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    <span>Duration (seconds, 5–180)</span>
+                    <input
+                      type="number"
+                      min={5}
+                      max={180}
+                      required
+                      value={draft.durationSec}
+                      onChange={(e) => setDraft((d) => ({ ...d, durationSec: Number(e.target.value) || 20 }))}
+                    />
+                  </label>
+                </div>
+
+                <div className="ai-ads-form-row">
+                  <label>
+                    <span>Video URL (HTTPS or /promo-videos/*.mp4)</span>
+                    <input
+                      type="text"
+                      required
+                      placeholder="/promo-videos/smart-city.mp4"
+                      value={draft.videoUrl}
+                      onChange={(e) => setDraft((d) => ({ ...d, videoUrl: e.target.value }))}
+                    />
+                  </label>
+                  <label>
+                    <span>Thumbnail URL (HTTPS or /promo-videos/*.webp)</span>
+                    <input
+                      type="text"
+                      required
+                      placeholder="/promo-videos/smart-city.webp"
+                      value={draft.thumbnailUrl}
+                      onChange={(e) => setDraft((d) => ({ ...d, thumbnailUrl: e.target.value }))}
+                    />
+                  </label>
+                </div>
+
+                <label>
+                  <span>Description</span>
+                  <input
+                    type="text"
+                    maxLength={280}
+                    placeholder="Original CETY promotional video showcasing clean energy transit and skyscrapers."
+                    value={draft.description}
+                    onChange={(e) => setDraft((d) => ({ ...d, description: e.target.value }))}
+                  />
+                </label>
+
+                <div className="ai-ads-admin-form-acts">
+                  <button type="submit" className="btn sm primary" disabled={!adminConfigured || adminBusyKey === 'upsert'}>
+                    {adminBusyKey === 'upsert' ? 'Saving…' : 'Save Video Draft'}
+                  </button>
+                  <button type="button" className="btn sm ghost" onClick={() => setDraft(EMPTY_ADMIN_DRAFT)}>
+                    Reset Form
+                  </button>
+                  <button
+                    type="button"
+                    className="btn sm ghost"
+                    disabled={adminLoading}
+                    onClick={() => void loadAdminCatalog()}
+                  >
+                    {adminLoading ? 'Refreshing…' : 'Reload List'}
+                  </button>
+                </div>
+              </form>
+
+              {testingVideo && (
+                <div className="ai-ads-browser-tester">
+                  <b>Testing Browser Playback: {testingVideo.title}</b>
+                  <video
+                    ref={testVideoRef}
+                    src={testingVideo.videoUrl}
+                    poster={testingVideo.thumbnailUrl}
+                    muted
+                    playsInline
+                    preload="auto"
+                    controls
+                    className="ai-ads-test-video"
+                  />
+                </div>
+              )}
+
+              <div className="ai-ads-admin-list">
+                {adminVideos.length === 0 ? (
+                  <p className="dim">No CETY promotional video entries added yet.</p>
+                ) : (
+                  adminVideos.map((v) => {
+                    const readyToPublish = isVideoReadyForPublishing(v);
+                    return (
+                      <div key={v.id} className="ai-ads-admin-row">
+                        <div className="ai-ads-admin-row-info">
+                          <div className="ai-ads-admin-row-title">
+                            <b>{v.title}</b>
+                            <span className={`ads-chip ${v.published ? 'ok' : readyToPublish ? 'warn' : 'wait'}`}>
+                              {v.published ? 'Published' : v.validationStatus}
+                            </span>
+                          </div>
+                          <small className="dim">
+                            ID: {v.id} &middot; {formatVideoDuration(v.durationSec)} &middot; {v.resolution || 'Unverified resolution'}
+                          </small>
+                          {v.validationErrors.length > 0 && (
+                            <small className="ai-ads-err-txt">{v.validationErrors.join(' | ')}</small>
+                          )}
+                        </div>
+
+                        <div className="ai-ads-admin-row-acts">
+                          <button
+                            type="button"
+                            className="btn sm ghost"
+                            disabled={!adminConfigured || Boolean(adminBusyKey)}
+                            onClick={() =>
+                              setDraft({
+                                id: v.id,
+                                title: v.title,
+                                description: v.description,
+                                theme: v.theme,
+                                videoUrl: v.videoUrl,
+                                thumbnailUrl: v.thumbnailUrl,
+                                durationSec: v.durationSec,
+                                codec: v.codec,
+                              })
+                            }
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            className="btn sm ghost"
+                            disabled={!adminConfigured || Boolean(adminBusyKey)}
+                            onClick={() => void handleAdminServerCheck(v.id)}
+                          >
+                            {adminBusyKey === `srv:${v.id}` ? 'Checking…' : '1. Server Check'}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn sm ghost"
+                            disabled={!adminConfigured || !v.serverCheckedAtMs || Boolean(testingVideo)}
+                            onClick={() => handleStartBrowserTest(v)}
+                          >
+                            2. Playback Test
+                          </button>
+                          <button
+                            type="button"
+                            className={`btn sm ${v.published ? 'ghost' : 'mint'}`}
+                            disabled={!adminConfigured || (!v.published && !readyToPublish) || Boolean(adminBusyKey)}
+                            onClick={() => void handleAdminPublishToggle(v)}
+                          >
+                            {v.published ? 'Unpublish' : '3. Publish'}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn sm ghost"
+                            disabled={!adminConfigured || Boolean(adminBusyKey)}
+                            onClick={() => void handleAdminDelete(v.id)}
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Real Browser Video Playback Modal */}
+      {activeVideo && activeSession && (
+        <div
+          className="modal ai-ads-player-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Watching ${activeVideo.title}`}
+        >
+          <div className="card ai-ads-player-modal">
+            <div className="ai-ads-player-top">
+              <div>
+                <span className="ai-ads-origin-badge">
+                  <Sparkles size={12} color="#059669" />
+                  <span>Original CETY Promotional Videos</span>
+                </span>
+                <h3>{activeVideo.title}</h3>
+              </div>
+              <button
+                type="button"
+                className="btn sm ghost"
+                aria-label="Close video player"
+                onClick={() => void handleCloseOrCancelModal(false)}
+              >
+                <X size={16} />
+                <span>{playerCompleteNote ? 'Close' : 'Cancel'}</span>
+              </button>
+            </div>
+
+            <div className="ai-ads-video-stage">
+              <video
+                ref={videoRef}
+                src={activeVideo.videoUrl}
+                poster={activeVideo.thumbnailUrl}
+                playsInline
+                muted={playerMuted}
+                preload="auto"
+                className="ai-ads-video-el"
+                onLoadedMetadata={(e) => {
+                  const el = e.currentTarget;
+                  if (el.videoWidth <= 0 || el.videoHeight <= 0) {
+                    setPlayerError('Video has no visible video track. Releasing slot safely.');
+                    return;
+                  }
+                  if (Number.isFinite(el.duration) && el.duration > 0) {
+                    setPlayerDurationSec(el.duration);
+                  }
+                }}
+                onCanPlay={() => {
+                  setPlayerReady(true);
+                  const el = videoRef.current;
+                  if (el && el.paused && !playerCompleteNote && !playerError) {
+                    void el.play().catch(() => {
+                      // Autoplay fallback handled by user Play button overlay
+                    });
+                  }
+                }}
+                onPlay={() => setPlayerPlaying(true)}
+                onPause={() => setPlayerPlaying(false)}
+                onSeeking={(e) => {
+                  const el = e.currentTarget;
+                  if (el.currentTime > maxWatchedRef.current + 1.5) {
+                    el.currentTime = maxWatchedRef.current;
+                  }
+                }}
+                onTimeUpdate={(e) => {
+                  const el = e.currentTarget;
+                  const cur = el.currentTime || 0;
+                  if (cur > maxWatchedRef.current) {
+                    maxWatchedRef.current = cur;
+                  }
+                  setPlayerCurrentSec(cur);
+                  const now = Date.now();
+                  if (now - lastSyncedProgressAtRef.current >= 4000) {
+                    lastSyncedProgressAtRef.current = now;
+                    void syncProgressNow(activeSession.sessionId, cur);
+                  }
+                }}
+                onEnded={() => {
+                  const watched = Math.max(maxWatchedRef.current, playerCurrentSec, minReqWatchSec);
+                  void attemptCompleteSession(activeSession, activeVideo, watched);
+                }}
+                onError={() => {
+                  if (sessionEndedRef.current) return;
+                  sessionEndedRef.current = true;
+                  setPlayerError(
+                    'This promotional video failed to load or your browser does not support its format. No penalty applied.',
+                  );
+                  void endAiAdSessionOnline(activeSession.sessionId, 'failed', 'media_error').then(() => {
+                    void loadAiState();
+                  });
+                }}
+              />
+
+              {!playerReady && !playerError && (
+                <div className="ai-ads-stage-overlay">
+                  <LoaderSpinnerIcon size={26} />
+                  <span>Loading promotional video stream…</span>
+                </div>
+              )}
+
+              {playerReady && !playerPlaying && !playerCompleteNote && !playerError && (
+                <button
+                  type="button"
+                  className="ai-ads-big-play"
+                  onClick={() => {
+                    const el = videoRef.current;
+                    if (el) void el.play();
+                  }}
+                >
+                  <Play size={26} />
+                  <span>Tap to Play Video</span>
+                </button>
+              )}
+            </div>
+
+            {/* Playback Progress & Audio Controls */}
+            <div className="ai-ads-player-controls">
+              <div className="ai-ads-progress-bar" aria-label="Video completion progress">
+                <i style={{ width: `${playbackPct}%` }} />
+              </div>
+              <div className="ai-ads-player-meta">
+                <span>
+                  {formatVideoDuration(playerCurrentSec)} / {formatVideoDuration(playerDurationSec || activeVideo.durationSec)}
+                  {' '}· Min required: {minReqWatchSec}s
+                </span>
+                <button
+                  type="button"
+                  className="btn sm ghost"
+                  onClick={() => setPlayerMuted((m) => !m)}
+                >
+                  {playerMuted ? <VolumeX size={15} /> : <Volume2 size={15} />}
+                  <span>{playerMuted ? 'Unmute' : 'Sound On'}</span>
+                </button>
+              </div>
+            </div>
+
+            {playerBusyComplete && (
+              <div className="ads-inline-notice is-loading">
+                <LoaderSpinnerIcon size={16} />
+                <div className="ads-notice-copy">
+                  <span>Verifying video completion with server…</span>
+                </div>
+              </div>
+            )}
+
+            {playerCompleteNote && (
+              <div className="ads-inline-notice is-ok" data-testid="ai-ad-completed-banner">
+                <CheckCircle2 size={17} />
+                <div className="ads-notice-copy">
+                  <b>{playerCompleteNote}</b>
+                  <span>Your daily limit and cumulative milestone counter have been updated on the server.</span>
+                </div>
+                <button
+                  type="button"
+                  className="btn sm mint"
+                  onClick={() => void handleCloseOrCancelModal(false)}
+                >
+                  Done
+                </button>
+              </div>
+            )}
+
+            {playerError && (
+              <div className="ads-inline-notice is-error" role="alert">
+                <AlertTriangle size={17} />
+                <div className="ads-notice-copy">
+                  <span>{playerError}</span>
+                </div>
+                <button
+                  type="button"
+                  className="btn sm ghost"
+                  onClick={() => void handleCloseOrCancelModal(true, 'player_error_closed')}
+                >
+                  Close
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+};

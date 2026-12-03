@@ -19,12 +19,46 @@ export interface ChangelogEntry {
   sections: ChangelogSection[];
 }
 
-export const CURRENT_APP_VERSION = '2.6.5';
+export const CURRENT_APP_VERSION = '2.6.6';
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
-    version: '2.6.5',
+    version: '2.6.6',
     badgeLabel: 'New',
+    title: 'CETY AI Promotional Videos System v2.6.6',
+    summary:
+      'Added the server-authoritative CETY AI Promotional Videos section inside Ads (strictly separate from Google Ads) with a shared 50-slot daily global cap, 15-per-player daily cap resetting at midnight Asia/Karachi, cumulative milestone sync, 2-stage video validation, and anti-abuse safeguards.',
+    releaseDate: 'Dec 3, 2026',
+    sections: [
+      {
+        category: 'features',
+        title: 'Original CETY AI Promotional Videos & Fair Daily Limits',
+        items: [
+          {
+            id: 'v266-ai-promo-section',
+            title: 'Dedicated CETY AI Promotional Videos Library & Player',
+            description:
+              'Added a separate CETY AI Promotional Videos section on the Ads page labeled Original CETY Promotional Videos, featuring validated showcase cards, non-blank HTML5 playback with loading/error/offline recovery, and an unavailable fallback notice whenever no validated videos are published.',
+          },
+          {
+            id: 'v266-global-personal-limits',
+            title: '50 Global Daily Slots, 15/Player Cap & Midnight PKT Reset',
+            description:
+              'Enforced server-atomic reservations capped at 50 shared global completions per Asia/Karachi day alongside the 15/day individual limit, releasing abandoned or failed slots automatically and syncing verified completions with existing 5/8/15 cumulative ad milestones.',
+          },
+          {
+            id: 'v266-admin-validation-safeguard',
+            title: 'Two-Stage Video Validation & 30-Minute Anti-Abuse Restriction',
+            description:
+              'Added protected Admin Video Management requiring server asset checks plus real browser playback verification before publishing, and implemented a server-enforced 30-minute Temporary Access Restriction (with countdown and appeal logging) strictly for repeated automated tampering.',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    version: '2.6.5',
+    badgeLabel: 'Archive',
     title: 'Profile Photo Rules & Sync Fix v2.6.5',
     summary:
       'Fixed Firestore security rules blocking profile photo saves and removals by allowing avatarVer metadata updates on player profiles alongside dedicated /avatars/{uid} writes, keeping custom photos synced across all screens and page refreshes.',

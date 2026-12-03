@@ -10,7 +10,9 @@ import { QUEUE_SUBSCRIPTIONS, SUBSCRIPTIONS } from '../../game/constants';
 import { getActiveQueueSubscription, getActiveSubscription } from '../../game/rules';
 import type { GameState } from '../../game/types';
 import type { AdsProgressPayload } from '../../firebase/api';
+import type { AiAdRestrictionInfo } from '../../game/aiAds';
 import type { LegalDocId } from '../legal/LegalPages';
+import { AiPromoVideosSection } from '../ads/AiPromoVideosSection';
 import {
   AlertTriangle,
   BuddyCoinIcon,
@@ -45,6 +47,7 @@ interface AdsTabProps {
   ) => Promise<{ ok: boolean; message: string }>;
   onOpenLogin: () => void;
   onOpenLegalDoc: (docId: LegalDocId) => void;
+  onRestrictionTriggered?: (info: AiAdRestrictionInfo) => void;
 }
 
 export const AdsTab: React.FC<AdsTabProps> = ({
@@ -59,6 +62,7 @@ export const AdsTab: React.FC<AdsTabProps> = ({
   onClaimMilestone,
   onOpenLogin,
   onOpenLegalDoc,
+  onRestrictionTriggered,
 }) => {
   const [nowTickMs, setNowTickMs] = useState<number>(() => Date.now() + serverOffsetMs);
   const [optInOpen, setOptInOpen] = useState(false);
@@ -395,6 +399,16 @@ export const AdsTab: React.FC<AdsTabProps> = ({
           <span>00:00 PKT server time</span>
         </div>
       </section>
+
+      {/* Original CETY AI Promotional Videos (Strictly separate from Google Ads) */}
+      <AiPromoVideosSection
+        uid={uid}
+        isOnline={isOnline}
+        serverOffsetMs={serverOffsetMs}
+        onRefreshAdsProgress={onRefreshProgress}
+        onOpenLogin={onOpenLogin}
+        onRestrictionTriggered={(info) => onRestrictionTriggered?.(info)}
+      />
 
       {/* Milestone Cards */}
       <section className="ads-milestones-sec">

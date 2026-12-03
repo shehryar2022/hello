@@ -41,6 +41,20 @@ test('firestore.rules covers every collection declared in firebase-blueprint.jso
     'match /dms/{pairId}/messages/{messageId}',
     'match /provinceLeaderboard/{entryId}',
     'match /pushDevices/{deviceId}',
+    'match /private/adProgress',
+    'match /adDaily/{dayKey}',
+    'match /adClaims/{milestoneId}',
+    'match /adSessions/{sessionId}',
+    'match /adEvents/{eventId}',
+    'match /aiAdVideos/{videoId}',
+    'match /aiAdGlobalDaily/{dayKey}',
+    'match /aiAdDaily/{dayKey}',
+    'match /aiAdSessions/{sessionId}',
+    'match /aiAdCompletions/{sessionId}',
+    'match /private/aiAdRestriction',
+    'match /private/aiAdAbuse',
+    'match /aiAdAppeals/{appealId}',
+    'match /admins/{uid}',
   ];
   assert.equal(Object.keys(blueprint.firestore).length, expectedMatchers.length);
   for (const m of expectedMatchers) {
@@ -1912,6 +1926,38 @@ test('dailyLimits/{limitId} enforces current Asia/Karachi day key via isCurrentD
     /match \/dailyLimits\/\{limitId\}[\s\S]*allow update:[\s\S]*isCurrentDailyLimitId\(limitId\)/,
   );
 });
+
+test('AI Promotional Video Ads & Rewarded Ads rules block all client writes and enforce owner/published read scoping', () => {
+  for (const pathMatch of [
+    'match /private/adProgress',
+    'match /private/aiAdRestriction',
+    'match /private/aiAdAbuse',
+    'match /adDaily/{dayKey}',
+    'match /adClaims/{milestoneId}',
+    'match /adSessions/{sessionId}',
+    'match /adEvents/{eventId}',
+    'match /aiAdDaily/{dayKey}',
+    'match /aiAdSessions/{sessionId}',
+    'match /aiAdCompletions/{sessionId}',
+    'match /aiAdAppeals/{appealId}',
+    'match /aiAdVideos/{videoId}',
+    'match /aiAdGlobalDaily/{dayKey}',
+    'match /admins/{uid}',
+  ]) {
+    assert.ok(rules.includes(pathMatch), `Missing match block: ${pathMatch}`);
+  }
+  assert.match(rules, /match \/private\/aiAdAbuse\s*\{\s*allow read, write: if false;\s*\}/);
+  assert.match(rules, /match \/admins\/\{uid\}\s*\{\s*allow read, write: if false;\s*\}/);
+  assert.match(
+    rules,
+    /match \/aiAdVideos\/\{videoId\}[\s\S]*resource\.data\.published == true[\s\S]*resource\.data\.validationStatus == 'validated'[\s\S]*allow write: if false;/,
+  );
+  assert.match(
+    rules,
+    /match \/aiAdGlobalDaily\/\{dayKey\}[\s\S]*allow get: if isSignedIn\(\)[\s\S]*allow list, write: if false;/,
+  );
+});
+
 
 
 

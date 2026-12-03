@@ -350,6 +350,41 @@ test('/api/ads/* handles status, ads-txt, fail-closed verify, auth checks, and u
   await adsActionHandler(missingAction.req, missingAction.res);
   assert.equal(missingAction.out.statusCode, 404);
   assert.equal(JSON.parse(missingAction.out.body).code, 'API_NOT_FOUND');
+
+  // AI Promotional Video Ads consolidated actions (inside existing api/ads/[action].ts function)
+  const aiStateCall = createMockReqRes({
+    method: 'GET',
+    url: '/api/ads/ai-state',
+    query: { action: 'ai-state' },
+  });
+  await adsActionHandler(aiStateCall.req, aiStateCall.res);
+  assert.equal(aiStateCall.out.statusCode, 200);
+  const aiStateJson = JSON.parse(aiStateCall.out.body) as {
+    ok: boolean;
+    globalInventory: { totalSlots: number };
+    videos: unknown[];
+  };
+  assert.equal(aiStateJson.ok, true);
+  assert.equal(aiStateJson.globalInventory.totalSlots, 50);
+  assert.equal(Array.isArray(aiStateJson.videos), true);
+
+  for (const postAction of [
+    'ai-reserve',
+    'ai-progress',
+    'ai-complete',
+    'ai-session-end',
+    'ai-appeal',
+    'ai-admin',
+  ]) {
+    const unauthPost = createMockReqRes({
+      method: 'POST',
+      url: `/api/ads/${postAction}`,
+      query: { action: postAction },
+      body: {},
+    });
+    await adsActionHandler(unauthPost.req, unauthPost.res);
+    assert.equal(unauthPost.out.statusCode, 401, `/api/ads/${postAction} should require auth`);
+  }
 });
 
 test('vercel.json excludes /api routes, /ads.txt, /robots.txt, and /sw-push.js from SPA fallback rewrite', () => {
