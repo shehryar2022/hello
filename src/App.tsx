@@ -176,6 +176,7 @@ import {
   tickGovProject,
   timestampToMs,
   type AdsProgressPayload,
+  type AdsStatusPayload,
 } from './firebase/api';
 import {
   auth,
@@ -588,9 +589,12 @@ export default function App() {
   );
   const [legalModalDoc, setLegalModalDoc] = useState<LegalDocId | null>(null);
   const [adsProgress, setAdsProgress] = useState<AdsProgressPayload | null>(null);
+  const [adsServerStatus, setAdsServerStatus] = useState<AdsStatusPayload | null>(null);
   const [adsLoading, setAdsLoading] = useState(false);
   const [adsError, setAdsError] = useState<string | null>(null);
   const [aiRestriction, setAiRestriction] = useState<AiAdRestrictionInfo | null>(null);
+  const adsProgressAbortRef = useRef<AbortController | null>(null);
+  const adsFetchSeqRef = useRef<number>(0);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -6906,51 +6910,57 @@ export default function App() {
   );
 
   const refreshAdsProgress = useCallback(async () => {
+    adsProgressAbortRef.current?.abort();
+    const controller = new AbortController();
+    adsProgressAbortRef.current = controller;
+    const seq = ++adsFetchSeqRef.current;
+    const capturedUid = uidRef.current;
+
     setAdsLoading(true);
     setAdsError(null);
     try {
-      const curUid = uidRef.current;
-      if (curUid) {
-        const res = await fetchAdsProgressOnline();
+      if (capturedUid) {
+        const res = await fetchAdsProgressOnline({ signal: controller.signal });
+        if (res.aborted || controller.signal.aborted || seq !== adsFetchSeqRef.current) {
+          return;
+        }
         if (res.ok && res.data) {
           setAdsProgress(res.data);
+          if (res.data.status) {
+            setAdsServerStatus(res.data.status);
+          }
           if (res.data.serverNowMs > 0) {
             updateServerOffset(res.data.serverNowMs);
           }
           return;
         }
-        if (res.error) setAdsError(res.error);
+        if (res.error) {
+          setAdsError(res.error);
+        }
+      } else {
+        setAdsProgress(null);
       }
-      const statusOnly = await fetchAdsStatusOnline();
+
+      const statusOnly = await fetchAdsStatusOnline({ signal: controller.signal });
+      if (controller.signal.aborted || seq !== adsFetchSeqRef.current) {
+        return;
+      }
       if (statusOnly) {
+        setAdsServerStatus(statusOnly);
         if (statusOnly.serverNowMs > 0) {
           updateServerOffset(statusOnly.serverNowMs);
         }
-        setAdsProgress((prev) => ({
-          ok: true,
-          uid: curUid || '',
-          cumulativeVerifiedAds: prev?.uid === curUid ? prev.cumulativeVerifiedAds : 0,
-          todayVerifiedAds: prev?.uid === curUid ? prev.todayVerifiedAds : 0,
-          dailyLimit: statusOnly.dailyLimit,
-          remainingToday: statusOnly.dailyLimit - (prev?.uid === curUid ? prev.todayVerifiedAds : 0),
-          karachiDayKey: statusOnly.karachiDayKey,
-          serverNowMs: statusOnly.serverNowMs,
-          nextResetAtMs: statusOnly.nextResetAtMs,
-          msUntilReset: statusOnly.msUntilReset,
-          claims: prev?.uid === curUid
-            ? prev.claims
-            : {
-                buddy_5: { claimed: false },
-                diamonds_8: { claimed: false },
-                weekly_sub_15: { claimed: false },
-              },
-          status: statusOnly,
-        }));
       }
     } finally {
-      setAdsLoading(false);
+      if (seq === adsFetchSeqRef.current) {
+        setAdsLoading(false);
+      }
     }
   }, [updateServerOffset]);
+
+  const handleAiRestrictionTriggered = useCallback((info: AiAdRestrictionInfo) => {
+    if (info.restricted) setAiRestriction(info);
+  }, []);
 
   const handleClaimAdMilestone = useCallback(
     async (
@@ -7913,9 +7923,21 @@ export default function App() {
   }, [uid, cloudReady, needsOnboarding, kicked, dayKey, listenerEpoch, handleSnapshotError, registerRealtimeUnsub]);
 
   useEffect(() => {
-    if (tab === 'ads') {
-      void refreshAdsProgress();
+    setAdsProgress((prev) => (prev && prev.uid === (uid || '') ? prev : null));
+    setAdsError(null);
+  }, [uid]);
+
+  useEffect(() => {
+    if (tab !== 'ads') {
+      adsProgressAbortRef.current?.abort();
+      adsProgressAbortRef.current = null;
+      return;
     }
+    void refreshAdsProgress();
+    return () => {
+      adsProgressAbortRef.current?.abort();
+      adsProgressAbortRef.current = null;
+    };
   }, [tab, uid, refreshAdsProgress]);
 
   if (standaloneLegalDoc) {
@@ -8393,15 +8415,14 @@ export default function App() {
                     isOnline={isOnlineRef.current}
                     serverOffsetMs={serverOffsetMs}
                     adsProgress={adsProgress}
+                    adsServerStatus={adsServerStatus}
                     adsLoading={adsLoading}
                     adsError={adsError}
-                    onRefreshProgress={() => void refreshAdsProgress()}
+                    onRefreshProgress={refreshAdsProgress}
                     onClaimMilestone={handleClaimAdMilestone}
                     onOpenLogin={handleOpenLoginGate}
                     onOpenLegalDoc={handleOpenLegalDoc}
-                    onRestrictionTriggered={(info) => {
-                      if (info.restricted) setAiRestriction(info);
-                    }}
+                    onRestrictionTriggered={handleAiRestrictionTriggered}
                   />
                 </Suspense>
               )}

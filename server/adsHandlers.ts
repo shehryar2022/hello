@@ -24,8 +24,11 @@ import {
 } from '../src/game/rules.js';
 import type { GameState } from '../src/game/types.js';
 import {
+  getAdminConfigDiagnostic,
   isFirebaseAdminCredentialError,
+  isFirestoreAuthTokenError,
   isServiceAccountConfigured,
+  loadFirebasePublicConfig,
   verifyBearerAuth,
   type VerifiedBearerAuth,
 } from './firebaseAdmin.js';
@@ -66,6 +69,8 @@ class AdsError extends Error {
 
 export interface AdsConfigStatusSnapshot {
   adminConfigured: boolean;
+  adminConfigIssue: string | null;
+  authApiKeyConfigured: boolean;
   aiPromoOperational: boolean;
   freePlanOnly: true;
   dailyLimit: number;
@@ -90,16 +95,30 @@ export function getAdsConfigStatus(deps?: AdsHandlerDeps, nowMsOverride?: number
   ).trim();
 
   let adminConfigured = false;
+  let adminConfigIssue: string | null = null;
   try {
-    adminConfigured = deps?.isAdminConfigured
-      ? Boolean(deps.isAdminConfigured())
-      : isServiceAccountConfigured();
+    if (deps?.isAdminConfigured) {
+      adminConfigured = Boolean(deps.isAdminConfigured());
+    } else {
+      const diag = getAdminConfigDiagnostic();
+      adminConfigured = diag.configured;
+      adminConfigIssue = diag.issue;
+    }
   } catch {
     adminConfigured = false;
   }
 
+  let authApiKeyConfigured = false;
+  try {
+    authApiKeyConfigured = Boolean(loadFirebasePublicConfig().apiKey);
+  } catch {
+    authApiKeyConfigured = false;
+  }
+
   return {
     adminConfigured,
+    adminConfigIssue,
+    authApiKeyConfigured,
     aiPromoOperational: true,
     freePlanOnly: true,
     dailyLimit: DAILY_AD_LIMIT,
@@ -154,6 +173,14 @@ function handleAdsFailure(res: ApiResponse, err: unknown, fallbackCode: string):
     });
     return;
   }
+  if (isFirestoreAuthTokenError(err)) {
+    sendJson(res, 401, {
+      ok: false,
+      code: 'UNAUTHENTICATED',
+      error: 'Your authentication session expired or was rejected. Please refresh or sign in again.',
+    });
+    return;
+  }
   if (isFirestorePermissionDenied(err)) {
     sendJson(res, 403, {
       ok: false,
@@ -171,10 +198,14 @@ function handleAdsFailure(res: ApiResponse, err: unknown, fallbackCode: string):
     return;
   }
   console.error('[ads]', fallbackCode, err);
-  sendJson(res, 500, { ok: false, code: 'ADS_SERVER_ERROR', error: 'Failed to process ads request.' });
+  sendJson(res, 503, {
+    ok: false,
+    code: fallbackCode,
+    error: 'Unable to verify ads progress from Firestore right now. Please try again shortly.',
+  });
 }
 
-async function readDocSafe(
+async function readDocStrict(
   db: DbAdapter,
   docPath: string,
 ): Promise<{ snap: DbDocSnapshot; fatalError: unknown }> {
@@ -182,11 +213,7 @@ async function readDocSafe(
     const snap = await db.getDoc(docPath);
     return { snap, fatalError: null };
   } catch (err) {
-    if (isFirestorePermissionDenied(err) || isFirebaseAdminCredentialError(err)) {
-      return { snap: { exists: false }, fatalError: err };
-    }
-    console.warn('[ads] Non-fatal Firestore read issue for', docPath, err instanceof Error ? err.message : err);
-    return { snap: { exists: false }, fatalError: null };
+    return { snap: { exists: false }, fatalError: err };
   }
 }
 
@@ -211,11 +238,15 @@ export async function handleAdsStatus(
     return;
   }
 
-  const status = getAdsConfigStatus(deps);
-  sendJson(res, 200, {
-    ok: true,
-    ...status,
-  });
+  try {
+    const status = getAdsConfigStatus(deps);
+    sendJson(res, 200, {
+      ok: true,
+      ...status,
+    });
+  } catch (err) {
+    handleAdsFailure(res, err, 'ADS_STATUS_FAILED');
+  }
 }
 
 // ==================== AUTHED: /api/ads/progress ====================
@@ -253,18 +284,17 @@ export async function handleGetAdProgress(
     return;
   }
 
-  const nowMs = Math.floor((deps?.nowFn || Date.now)());
-  const status = getAdsConfigStatus(deps, nowMs);
-
   try {
+    const nowMs = Math.floor((deps?.nowFn || Date.now)());
+    const status = getAdsConfigStatus(deps, nowMs);
     const createDb = deps?.createDb || getServerFirestoreAdapter;
     const db = createDb(auth.idToken);
 
     const [progressRes, aiDailyRes, legacyDailyRes, ...claimResults] = await Promise.all([
-      readDocSafe(db, `players/${auth.uid}/private/adProgress`),
-      readDocSafe(db, `players/${auth.uid}/aiAdDaily/${status.karachiDayKey}`),
-      readDocSafe(db, `players/${auth.uid}/adDaily/${status.karachiDayKey}`),
-      ...AD_MILESTONES.map((m) => readDocSafe(db, `players/${auth.uid}/adClaims/${m.id}`)),
+      readDocStrict(db, `players/${auth.uid}/private/adProgress`),
+      readDocStrict(db, `players/${auth.uid}/aiAdDaily/${status.karachiDayKey}`),
+      readDocStrict(db, `players/${auth.uid}/adDaily/${status.karachiDayKey}`),
+      ...AD_MILESTONES.map((m) => readDocStrict(db, `players/${auth.uid}/adClaims/${m.id}`)),
     ]);
 
     const firstFatal =
@@ -273,10 +303,9 @@ export async function handleGetAdProgress(
       legacyDailyRes.fatalError ||
       claimResults.find((r) => r.fatalError)?.fatalError;
 
-    // Only surface Firestore permission-denied when Admin SDK is unconfigured AND REST denied owner reads;
-    // if Admin SDK threw a credential error, degrade gracefully on GET progress or let client know cleanly.
-    if (firstFatal && isFirestorePermissionDenied(firstFatal)) {
-      handleAdsFailure(res, firstFatal, 'AD_PROGRESS_PERMISSION_DENIED');
+    // Never convert genuine database, permission, credential, or network errors into fake 0 progress.
+    if (firstFatal) {
+      handleAdsFailure(res, firstFatal, 'AD_PROGRESS_READ_FAILED');
       return;
     }
 

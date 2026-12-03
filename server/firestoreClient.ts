@@ -48,9 +48,13 @@ export interface DbAdapter {
 }
 
 export function isFirestorePermissionDenied(err: unknown): boolean {
-  const code = (err as { code?: string })?.code || '';
+  const typed = err as { code?: string | number; httpStatus?: number } | null;
+  const code = typed?.code ?? '';
   const msg = err instanceof Error ? err.message : String(err || '');
   return (
+    typed?.httpStatus === 403 ||
+    code === 7 ||
+    code === '7' ||
     code === 'PERMISSION_DENIED' ||
     code === 'permission-denied' ||
     /PERMISSION_DENIED|Missing or insufficient permissions/i.test(`${code} ${msg}`)

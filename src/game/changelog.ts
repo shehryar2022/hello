@@ -50,13 +50,19 @@ export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
       },
       {
         category: 'fixes',
-        title: 'HTTP 500 Fixes & Legacy Reconciliation',
+        title: 'HTTP 500 Fixes, Sync Stability & Asia/Karachi Clock',
         items: [
           {
             id: 'v280-http500-reconciliation',
-            title: 'Resilient Server Auth, Catalog Fallback & Continuity Sync',
+            title: 'Resilient Server Auth, Strict Error Reporting & Continuity Sync',
             description:
-              'Hardened /api/ads/progress and /api/ads/ai-state against Firebase Admin credential or Firestore index failures and reconciled legacy daily records without resetting player saves or double-counting.',
+              'Hardened /api/ads/* routes with guaranteed JSON error envelopes, improved Firebase Admin PEM key parsing and config diagnostics, preserved legacy daily records without resetting player saves or fabricating 0/5 fallback progress on real server errors.',
+          },
+          {
+            id: 'v280-sync-loop-countdown',
+            title: 'Eliminated Infinite Sync Loops & Fixed Live PKT Countdown',
+            description:
+              'Stabilized React fetch lifecycles with request cancellation, unmount release, and an isolated 1-second Asia/Karachi countdown timer so Syncing... resolves cleanly and resets display live server time.',
           },
         ],
       },

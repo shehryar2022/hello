@@ -839,4 +839,36 @@ test('idempotent reconciliation of legacy adDaily + adProgress prevents double c
   assert.equal((resilientState.out().json?.videos as unknown[]).length, 6);
 });
 
+test('authenticated ai-state refuses to mask genuine player progress DB errors as fake 0/5 and returns clean empty catalog when no videos are published', async () => {
+  const store: MockStore = { docs: new Map() };
+  const clockMs = Date.UTC(2026, 6, 15, 11, 0, 0);
+  const deps = authDeps(store, () => clockMs);
 
+  // Genuine DB failure reading player progress must fail explicitly (never fabricate 0/5 progress)
+  const flakyPlayerDb: DbAdapter = {
+    ...makeMockDb(store),
+    async getDoc(docPath) {
+      if (docPath.includes('/private/adProgress') || docPath.includes('/aiAdDaily/')) {
+        throw new Error('Firestore backend connection reset');
+      }
+      return { exists: false };
+    },
+  };
+  const flakyCall = makeReqRes({ method: 'GET', authHeader: 'Bearer player_real' });
+  await handleGetAiAdsState(flakyCall.req, flakyCall.res, {
+    ...deps,
+    createDb: () => flakyPlayerDb,
+  });
+  assert.equal(flakyCall.out().status, 503);
+  assert.equal(flakyCall.out().json?.ok, false);
+
+  // Empty catalog returns successful 200 response with videos: [] (never hangs or throws)
+  const emptyCatalogCall = makeReqRes({ method: 'GET', authHeader: 'Bearer player_real' });
+  await handleGetAiAdsState(emptyCatalogCall.req, emptyCatalogCall.res, {
+    ...deps,
+    includeBuiltInCatalog: false,
+  });
+  assert.equal(emptyCatalogCall.out().status, 200);
+  assert.equal(emptyCatalogCall.out().json?.ok, true);
+  assert.deepEqual(emptyCatalogCall.out().json?.videos, []);
+});

@@ -256,7 +256,19 @@ test('handleGetAdProgress reconciles legacy adDaily + aiAdDaily idempotently, re
   assert.equal(prog2.out().json?.remainingToday, 5);
   assert.equal(prog2.out().json?.cumulativeVerifiedAds, 7);
 
-  // Transient DB failure on progress docs degrades safely to HTTP 200 instead of 500
+  // Missing optional progress docs return HTTP 200 safely with zero progress (not 500)
+  const missingUid = 'player_brand_new';
+  const progMissing = makeReqRes({ method: 'GET', authHeader: 'Bearer tok' });
+  await handleGetAdProgress(progMissing.req, progMissing.res, {
+    ...deps,
+    verifyAuth: async () => ({ uid: missingUid, idToken: 'tok' }),
+  });
+  assert.equal(progMissing.out().status, 200);
+  assert.equal(progMissing.out().json?.ok, true);
+  assert.equal(progMissing.out().json?.todayVerifiedAds, 0);
+  assert.equal(progMissing.out().json?.cumulativeVerifiedAds, 0);
+
+  // Genuine DB / network failure must NOT return fake 0/5 HTTP 200 progress
   const flakyDb: DbAdapter = {
     ...makeMockDb(store),
     async getDoc() {
@@ -268,8 +280,26 @@ test('handleGetAdProgress reconciles legacy adDaily + aiAdDaily idempotently, re
     ...deps,
     createDb: () => flakyDb,
   });
-  assert.equal(progFlaky.out().status, 200);
-  assert.equal(progFlaky.out().json?.ok, true);
+  assert.equal(progFlaky.out().status, 503);
+  assert.equal(progFlaky.out().json?.ok, false);
+
+  // Expired / rejected Firestore token must map to 401 UNAUTHENTICATED
+  const unauthDb: DbAdapter = {
+    ...makeMockDb(store),
+    async getDoc() {
+      throw Object.assign(new Error('UNAUTHENTICATED: Request had invalid authentication credentials.'), {
+        code: 16,
+        httpStatus: 401,
+      });
+    },
+  };
+  const progUnauth = makeReqRes({ method: 'GET', authHeader: 'Bearer tok' });
+  await handleGetAdProgress(progUnauth.req, progUnauth.res, {
+    ...deps,
+    createDb: () => unauthDb,
+  });
+  assert.equal(progUnauth.out().status, 401);
+  assert.equal(progUnauth.out().json?.ok, false);
 });
 
 test('milestone claiming works at 5/5 daily cap, grants atomic rewards once, and supports idempotent txId replay', async () => {

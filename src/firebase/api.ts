@@ -1897,6 +1897,8 @@ export async function checkBuddyStreaksOnline(
 export interface AdsStatusPayload {
   ok: boolean;
   adminConfigured: boolean;
+  adminConfigIssue?: string | null;
+  authApiKeyConfigured?: boolean;
   aiPromoOperational: boolean;
   freePlanOnly: boolean;
   dailyLimit: number;
@@ -1927,11 +1929,21 @@ export interface AdsProgressPayload {
   status?: AdsStatusPayload;
 }
 
-export async function fetchAdsStatusOnline(): Promise<AdsStatusPayload | null> {
+function isAbortErr(err: unknown, signal?: AbortSignal): boolean {
+  return Boolean(
+    signal?.aborted ||
+      (err && typeof err === 'object' && 'name' in err && (err as { name?: string }).name === 'AbortError'),
+  );
+}
+
+export async function fetchAdsStatusOnline(options?: {
+  signal?: AbortSignal;
+}): Promise<AdsStatusPayload | null> {
   try {
     const res = await fetch('/api/ads/status', {
       method: 'GET',
       cache: 'no-store',
+      signal: options?.signal,
     });
     const contentType = (res.headers.get('content-type') || '').toLowerCase();
     if (!res.ok || !contentType.includes('application/json')) return null;
@@ -1942,29 +1954,38 @@ export async function fetchAdsStatusOnline(): Promise<AdsStatusPayload | null> {
   }
 }
 
-export async function fetchAdsProgressOnline(): Promise<{
+export async function fetchAdsProgressOnline(options?: {
+  signal?: AbortSignal;
+}): Promise<{
   ok: boolean;
+  aborted?: boolean;
+  code?: string;
   data?: AdsProgressPayload;
   error?: string;
 }> {
   const headers = await getBearerAuthHeaders();
+  if (options?.signal?.aborted) {
+    return { ok: false, aborted: true };
+  }
   if (!headers) {
-    return { ok: false, error: 'Authentication required to fetch ads progress.' };
+    return { ok: false, code: 'UNAUTHENTICATED', error: 'Authentication required to fetch ads progress.' };
   }
   try {
     const res = await fetch('/api/ads/progress', {
       method: 'GET',
       headers,
       cache: 'no-store',
+      signal: options?.signal,
     });
     const contentType = (res.headers.get('content-type') || '').toLowerCase();
     const isJson = contentType.includes('application/json');
     const json = isJson
-      ? ((await res.json().catch(() => null)) as (AdsProgressPayload & { error?: string }) | null)
+      ? ((await res.json().catch(() => null)) as (AdsProgressPayload & { code?: string; error?: string }) | null)
       : null;
     if (!res.ok || !json?.ok) {
       return {
         ok: false,
+        code: json?.code || `HTTP_${res.status}`,
         error:
           json?.error ||
           (res.status >= 500
@@ -1973,8 +1994,15 @@ export async function fetchAdsProgressOnline(): Promise<{
       };
     }
     return { ok: true, data: json };
-  } catch {
-    return { ok: false, error: 'Network error while loading ads progress. Please check your connection and try again.' };
+  } catch (err) {
+    if (isAbortErr(err, options?.signal)) {
+      return { ok: false, aborted: true };
+    }
+    return {
+      ok: false,
+      code: 'NETWORK_ERROR',
+      error: 'Network error while loading ads progress. Please check your connection and try again.',
+    };
   }
 }
 
@@ -2057,29 +2085,43 @@ export async function claimAdMilestoneOnline(params: {
 
 // ==================== CETY AI PROMOTIONAL VIDEO ADS API ====================
 
-export async function fetchAiAdsStateOnline(): Promise<{
+export async function fetchAiAdsStateOnline(options?: {
+  signal?: AbortSignal;
+}): Promise<{
   ok: boolean;
+  aborted?: boolean;
+  code?: string;
   data?: AiAdSystemStatePayload;
   error?: string;
 }> {
   const headers = (await getBearerAuthHeaders()) || {};
+  if (options?.signal?.aborted) {
+    return { ok: false, aborted: true };
+  }
   try {
     const res = await fetch('/api/ads/ai-state', {
       method: 'GET',
       headers,
       cache: 'no-store',
+      signal: options?.signal,
     });
     const isJson = (res.headers.get('content-type') || '').toLowerCase().includes('application/json');
-    const json = isJson ? ((await res.json().catch(() => null)) as AiAdSystemStatePayload & { error?: string } | null) : null;
+    const json = isJson
+      ? ((await res.json().catch(() => null)) as (AiAdSystemStatePayload & { code?: string; error?: string }) | null)
+      : null;
     if (!res.ok || !json?.ok) {
       return {
         ok: false,
+        code: json?.code || `HTTP_${res.status}`,
         error: json?.error || `Unable to load CETY AI promotional videos (HTTP ${res.status}).`,
       };
     }
     return { ok: true, data: json };
-  } catch {
-    return { ok: false, error: 'Network error while loading CETY AI promotional videos.' };
+  } catch (err) {
+    if (isAbortErr(err, options?.signal)) {
+      return { ok: false, aborted: true };
+    }
+    return { ok: false, code: 'NETWORK_ERROR', error: 'Network error while loading CETY AI promotional videos.' };
   }
 }
 

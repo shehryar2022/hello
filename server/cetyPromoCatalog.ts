@@ -114,12 +114,18 @@ function resolvePromoAssetPath(relUrl: string, publicDir?: string): { path: stri
   const cleanRel = relUrl.split('?')[0].replace(/^\/+/, '');
   if (!cleanRel || cleanRel.includes('..')) return null;
 
-  const bases = publicDir
+  const moduleRoot =
+    typeof import.meta.dirname === 'string' ? path.resolve(import.meta.dirname, '..') : null;
+  const rawBases = publicDir
     ? [publicDir]
-    : [path.resolve(process.cwd(), 'public'), path.resolve(process.cwd(), 'dist')];
+    : [
+        path.resolve(process.cwd(), 'public'),
+        path.resolve(process.cwd(), 'dist'),
+        ...(moduleRoot ? [path.resolve(moduleRoot, 'public'), path.resolve(moduleRoot, 'dist')] : []),
+      ];
+  const bases = Array.from(new Set(rawBases.map((b) => path.resolve(b))));
 
-  for (const base of bases) {
-    const resolvedBase = path.resolve(base);
+  for (const resolvedBase of bases) {
     const full = path.resolve(resolvedBase, cleanRel);
     if (!full.startsWith(resolvedBase + path.sep)) continue;
     try {

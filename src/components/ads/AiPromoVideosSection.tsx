@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { formatAdCountdown } from '../../game/ads';
 import {
   AI_AD_THEME_LABELS,
@@ -75,6 +75,36 @@ const EMPTY_ADMIN_DRAFT: AdminDraftState = {
   codec: 'H.264 / AAC',
 };
 
+const AiSectionCountdown: React.FC<{
+  nextResetAtMs: number;
+  karachiDayKey: string;
+  serverOffsetMs: number;
+}> = memo(({ nextResetAtMs, karachiDayKey, serverOffsetMs }) => {
+  const [nowMs, setNowMs] = useState<number>(() => Date.now() + serverOffsetMs);
+
+  useEffect(() => {
+    setNowMs(Date.now() + serverOffsetMs);
+    if (nextResetAtMs <= 0) return;
+    const id = window.setInterval(() => {
+      setNowMs(Date.now() + serverOffsetMs);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [nextResetAtMs, serverOffsetMs]);
+
+  const text = nextResetAtMs > 0 ? formatAdCountdown(Math.max(0, nextResetAtMs - nowMs)) : '--h --m --s';
+  return (
+    <div className="ads-stat-card">
+      <small>Next PKT Reset</small>
+      <b className="ads-countdown-val" data-testid="ai-ads-reset-countdown">
+        <Clock size={15} />
+        <span>{text}</span>
+      </b>
+      <span>00:00 Asia/Karachi ({karachiDayKey || '--'})</span>
+    </div>
+  );
+});
+AiSectionCountdown.displayName = 'AiSectionCountdown';
+
 export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
   uid,
   isOnline,
@@ -91,7 +121,6 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
   const [aiState, setAiState] = useState<AiAdSystemStatePayload | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [nowTickMs, setNowTickMs] = useState<number>(() => Date.now() + serverOffsetMs);
 
   // Player modal state
   const [reserveBusyId, setReserveBusyId] = useState<string | null>(null);
@@ -114,6 +143,22 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
   const maxWatchedRef = useRef<number>(0);
   const lastSyncedProgressAtRef = useRef<number>(0);
   const sessionEndedRef = useRef<boolean>(false);
+  const activeSessionRef = useRef<AiAdActiveSessionInfo | null>(null);
+  activeSessionRef.current = activeSession;
+
+  // Callback refs prevent parent re-renders or inline handlers from triggering infinite fetch loops
+  const onLoadingChangeRef = useRef(onLoadingChange);
+  onLoadingChangeRef.current = onLoadingChange;
+  const onStateSyncRef = useRef(onStateSync);
+  onStateSyncRef.current = onStateSync;
+  const onRefreshAdsProgressRef = useRef(onRefreshAdsProgress);
+  onRefreshAdsProgressRef.current = onRefreshAdsProgress;
+  const onRestrictionTriggeredRef = useRef(onRestrictionTriggered);
+  onRestrictionTriggeredRef.current = onRestrictionTriggered;
+
+  const isMountedRef = useRef(true);
+  const stateAbortRef = useRef<AbortController | null>(null);
+  const fetchSeqRef = useRef<number>(0);
 
   // Admin management state
   const [adminOpen, setAdminOpen] = useState(false);
@@ -126,32 +171,50 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
   const testVideoRef = useRef<HTMLVideoElement | null>(null);
 
   useEffect(() => {
-    const id = window.setInterval(() => {
-      setNowTickMs(Date.now() + serverOffsetMs);
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [serverOffsetMs]);
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      stateAbortRef.current?.abort();
+      stateAbortRef.current = null;
+      onLoadingChangeRef.current?.(false);
+      const pendingSession = activeSessionRef.current;
+      if (pendingSession && !sessionEndedRef.current) {
+        sessionEndedRef.current = true;
+        void endAiAdSessionOnline(pendingSession.sessionId, 'cancelled', 'unmounted');
+      }
+    };
+  }, []);
 
   const loadAiState = useCallback(async () => {
+    stateAbortRef.current?.abort();
+    const controller = new AbortController();
+    stateAbortRef.current = controller;
+    const seq = ++fetchSeqRef.current;
+
     setLoading(true);
-    onLoadingChange?.(true);
+    onLoadingChangeRef.current?.(true);
     setErrorMsg(null);
     try {
-      const res = await fetchAiAdsStateOnline();
+      const res = await fetchAiAdsStateOnline({ signal: controller.signal });
+      if (!isMountedRef.current || res.aborted || controller.signal.aborted || seq !== fetchSeqRef.current) {
+        return;
+      }
       if (!res.ok || !res.data) {
         setErrorMsg(res.error || 'Unable to load CETY AI promotional video status.');
         return;
       }
       setAiState(res.data);
-      onStateSync?.(res.data);
+      onStateSyncRef.current?.(res.data);
       if (res.data.restriction?.restricted) {
-        onRestrictionTriggered(res.data.restriction);
+        onRestrictionTriggeredRef.current(res.data.restriction);
       }
     } finally {
-      setLoading(false);
-      onLoadingChange?.(false);
+      if (isMountedRef.current && seq === fetchSeqRef.current) {
+        setLoading(false);
+        onLoadingChangeRef.current?.(false);
+      }
     }
-  }, [onLoadingChange, onRestrictionTriggered, onStateSync]);
+  }, []);
 
   useEffect(() => {
     void loadAiState();
@@ -162,13 +225,16 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
     setAdminLoading(true);
     try {
       const res = await fetchAiAdAdminListOnline();
+      if (!isMountedRef.current) return;
       if (res.ok && res.videos) {
         setAdminVideos(res.videos);
       } else if (res.error) {
         setAdminFeedback({ ok: false, text: res.error });
       }
     } finally {
-      setAdminLoading(false);
+      if (isMountedRef.current) {
+        setAdminLoading(false);
+      }
     }
   }, [aiState?.isAdmin]);
 
@@ -179,8 +245,6 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
   }, [adminOpen, aiState?.isAdmin, loadAdminCatalog]);
 
   const nextResetAtMs = aiState?.nextResetAtMs ?? 0;
-  const msUntilReset = nextResetAtMs > 0 ? Math.max(0, nextResetAtMs - nowTickMs) : 0;
-  const resetCountdown = nextResetAtMs > 0 ? formatAdCountdown(msUntilReset) : '--h --m --s';
 
   const globalInv = aiState?.globalInventory;
   const globalCompleted = globalInv?.completedCount ?? 0;
@@ -202,6 +266,7 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
     [playerProg?.completedVideoIdsToday],
   );
   const activeRestriction = Boolean(aiState?.restriction?.restricted);
+  const adminConfigKnown = Boolean(aiState);
   const adminConfigured = aiState?.adminConfigured ?? false;
 
   const videos = useMemo(() => aiState?.videos || [], [aiState?.videos]);
@@ -210,15 +275,17 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
     ? 'Sign in with a cloud account to earn reward credit from Original CETY Promotional Videos. Preview playback is available below.'
     : !isOnline
       ? 'You are offline. Promotional video streaming and verification require an active internet connection.'
-      : !adminConfigured
-        ? 'Firebase Admin SDK reward verification is not yet configured in environment variables. Preview playback is active without reward credit.'
-        : activeRestriction
-          ? 'Your account currently has an active Temporary Access Restriction.'
-          : playerLimitReached
-            ? `Your Daily Limit: ${playerToday}/${playerLimit}. Resets at midnight PKT.`
-            : globalExhausted
-              ? "Today's global AI advertisement inventory is exhausted. New slots will be available at midnight PKT."
-              : null;
+      : !adminConfigKnown
+        ? null
+        : !adminConfigured
+          ? 'Firebase Admin SDK reward verification is not yet configured in environment variables. Preview playback is active without reward credit.'
+          : activeRestriction
+            ? 'Your account currently has an active Temporary Access Restriction.'
+            : playerLimitReached
+              ? `Your Daily Limit: ${playerToday}/${playerLimit}. Resets at midnight PKT.`
+              : globalExhausted
+                ? "Today's global AI advertisement inventory is exhausted. New slots will be available at midnight PKT."
+                : null;
 
   const canWatchVerified = Boolean(
     uid &&
@@ -282,7 +349,7 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
       const res = await reserveAiAdSlotOnline(video.id);
       if (!res.ok || !res.session) {
         if (res.restriction?.restricted) {
-          onRestrictionTriggered(res.restriction);
+          onRestrictionTriggeredRef.current(res.restriction);
         }
         setSectionFeedback({
           ok: false,
@@ -350,10 +417,10 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
     async (sessionId: string, sec: number) => {
       const res = await reportAiAdProgressOnline(sessionId, sec);
       if (!res.ok && res.restriction?.restricted) {
-        onRestrictionTriggered(res.restriction);
+        onRestrictionTriggeredRef.current(res.restriction);
       }
     },
-    [onRestrictionTriggered],
+    [],
   );
 
   const attemptCompleteSession = useCallback(
@@ -370,7 +437,7 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
           if (res.restriction?.restricted) {
             setActiveVideo(null);
             setActiveSession(null);
-            onRestrictionTriggered(res.restriction);
+            onRestrictionTriggeredRef.current(res.restriction);
             return;
           }
           setPlayerError(res.error || 'Server could not verify video completion.');
@@ -383,12 +450,12 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
           text: `${res.message || 'Advertisement completed successfully.'} Progress synced to today's limit and cumulative milestones.`,
         });
         await loadAiState();
-        onRefreshAdsProgress();
+        onRefreshAdsProgressRef.current();
       } finally {
         setPlayerBusyComplete(false);
       }
     },
-    [loadAiState, onRefreshAdsProgress, onRestrictionTriggered, playerBusyComplete],
+    [loadAiState, playerBusyComplete],
   );
 
   // Playback timeout safeguard: fail gracefully if video stays stuck loading > 18s
@@ -645,14 +712,11 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
               <span>Counts toward 5 / 8 / 15 milestones</span>
             </div>
 
-            <div className="ads-stat-card">
-              <small>Next PKT Reset</small>
-              <b className="ads-countdown-val" data-testid="ai-ads-reset-countdown">
-                <Clock size={15} />
-                <span>{resetCountdown}</span>
-              </b>
-              <span>00:00 Asia/Karachi ({aiState?.karachiDayKey || '--'})</span>
-            </div>
+            <AiSectionCountdown
+              nextResetAtMs={nextResetAtMs}
+              karachiDayKey={aiState?.karachiDayKey || '--'}
+              serverOffsetMs={serverOffsetMs}
+            />
           </div>
         </>
       ) : (
@@ -734,11 +798,23 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
         </div>
       )}
 
-      {/* Video Grid OR Empty Missing-Asset State (Zero Blank Screen) */}
+      {/* Video Grid OR Empty / Error State (Zero Infinite Loading) */}
       {loading && !aiState ? (
         <div className="ai-ads-loading-box" role="status">
           <LoaderSpinnerIcon size={20} />
           <span>Loading validated CETY promotional video catalog…</span>
+        </div>
+      ) : !aiState && errorMsg ? (
+        <div className="ai-ads-empty-card" data-testid="ai-ads-load-error">
+          <div className="ai-ads-empty-icon">
+            <AlertTriangle size={22} />
+          </div>
+          <h3>Unable to Load Promotional Video Catalog</h3>
+          <p>{errorMsg}</p>
+          <button type="button" className="btn sm primary" onClick={() => void loadAiState()}>
+            <RefreshCw size={14} />
+            <span>Retry Catalog Load</span>
+          </button>
         </div>
       ) : videos.length === 0 ? (
         <div className="ai-ads-empty-card" data-testid="ai-ads-unavailable">

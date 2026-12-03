@@ -70,5 +70,17 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
     return;
   }
 
-  await routeHandler(req, res);
+  try {
+    await routeHandler(req, res);
+  } catch (err) {
+    console.error('[api/economy] Unhandled exception for action:', action, err);
+    if (!res.headersSent && !res.writableEnded) {
+      applyCorsHeaders(req, res);
+      sendJson(res, 500, {
+        ok: false,
+        code: 'ECONOMY_UNHANDLED_ERROR',
+        error: 'The economy service encountered an unexpected server error.',
+      });
+    }
+  }
 }

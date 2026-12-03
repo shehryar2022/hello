@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AD_MILESTONES,
   DAILY_AD_LIMIT,
@@ -14,7 +14,7 @@ import {
 import { QUEUE_SUBSCRIPTIONS, SUBSCRIPTIONS } from '../../game/constants';
 import { getActiveQueueSubscription, getActiveSubscription } from '../../game/rules';
 import type { GameState } from '../../game/types';
-import type { AdsProgressPayload } from '../../firebase/api';
+import type { AdsProgressPayload, AdsStatusPayload } from '../../firebase/api';
 import type { LegalDocId } from '../legal/LegalPages';
 import { AiPromoVideosSection } from '../ads/AiPromoVideosSection';
 import {
@@ -31,12 +31,57 @@ import {
   Sparkles,
 } from '../GameIcons';
 
+function usePktCountdownText(nextResetAtMs: number, serverOffsetMs: number): string {
+  const [nowMs, setNowMs] = useState<number>(() => Date.now() + serverOffsetMs);
+
+  useEffect(() => {
+    setNowMs(Date.now() + serverOffsetMs);
+    if (nextResetAtMs <= 0) return;
+    const id = window.setInterval(() => {
+      setNowMs(Date.now() + serverOffsetMs);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [nextResetAtMs, serverOffsetMs]);
+
+  if (nextResetAtMs <= 0) return '--h --m --s';
+  return formatAdCountdown(Math.max(0, nextResetAtMs - nowMs));
+}
+
+const KarachiCountdownCard: React.FC<{
+  nextResetAtMs: number;
+  karachiDayKey: string;
+  serverOffsetMs: number;
+}> = memo(({ nextResetAtMs, karachiDayKey, serverOffsetMs }) => {
+  const countdownText = usePktCountdownText(nextResetAtMs, serverOffsetMs);
+  return (
+    <div className="ads-stat-card ads-stat-card-wide">
+      <small>Next Reset (Asia/Karachi)</small>
+      <b className="ads-countdown-val" data-testid="ads-reset-countdown">
+        <Clock size={15} />
+        <span>{countdownText}</span>
+      </b>
+      <span>00:00 PKT ({karachiDayKey})</span>
+    </div>
+  );
+});
+KarachiCountdownCard.displayName = 'KarachiCountdownCard';
+
+const KarachiCountdownInline: React.FC<{
+  nextResetAtMs: number;
+  serverOffsetMs: number;
+}> = memo(({ nextResetAtMs, serverOffsetMs }) => {
+  const countdownText = usePktCountdownText(nextResetAtMs, serverOffsetMs);
+  return <b>{countdownText}</b>;
+});
+KarachiCountdownInline.displayName = 'KarachiCountdownInline';
+
 interface AdsTabProps {
   state: GameState;
   uid: string | null;
   isOnline: boolean;
   serverOffsetMs: number;
   adsProgress: AdsProgressPayload | null;
+  adsServerStatus?: AdsStatusPayload | null;
   adsLoading: boolean;
   adsError: string | null;
   onRefreshProgress: () => void;
@@ -55,6 +100,7 @@ export const AdsTab: React.FC<AdsTabProps> = ({
   isOnline,
   serverOffsetMs,
   adsProgress,
+  adsServerStatus,
   adsLoading,
   adsError,
   onRefreshProgress,
@@ -63,7 +109,6 @@ export const AdsTab: React.FC<AdsTabProps> = ({
   onOpenLegalDoc,
   onRestrictionTriggered,
 }) => {
-  const [nowTickMs, setNowTickMs] = useState<number>(() => Date.now() + serverOffsetMs);
   const [aiStateSnapshot, setAiStateSnapshot] = useState<AiAdSystemStatePayload | null>(null);
   const [aiSyncNonce, setAiSyncNonce] = useState(0);
   const [aiSyncing, setAiSyncing] = useState(false);
@@ -74,18 +119,16 @@ export const AdsTab: React.FC<AdsTabProps> = ({
   const [claimBusyId, setClaimBusyId] = useState<AdMilestoneId | null>(null);
   const [claimFeedback, setClaimFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
-  useEffect(() => {
-    const id = window.setInterval(() => {
-      setNowTickMs(Date.now() + serverOffsetMs);
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [serverOffsetMs]);
-
-  const serverStatus = adsProgress?.status;
+  const serverStatus = adsServerStatus ?? adsProgress?.status ?? null;
   const dailyLimit =
     aiStateSnapshot?.playerProgress?.dailyLimit ??
     adsProgress?.dailyLimit ??
+    serverStatus?.dailyLimit ??
     DAILY_AD_LIMIT;
+
+  const hasVerifiedPlayerData = Boolean(
+    !uid || adsProgress || aiStateSnapshot?.playerProgress?.authenticated,
+  );
 
   const todayViewedVideos = Math.min(
     dailyLimit,
@@ -111,10 +154,13 @@ export const AdsTab: React.FC<AdsTabProps> = ({
   const nextResetAtMs = Math.max(
     adsProgress?.nextResetAtMs ?? 0,
     aiStateSnapshot?.nextResetAtMs ?? 0,
+    serverStatus?.nextResetAtMs ?? 0,
   );
-  const karachiDayKey = aiStateSnapshot?.karachiDayKey || adsProgress?.karachiDayKey || '--';
-  const msUntilReset = nextResetAtMs > 0 ? Math.max(0, nextResetAtMs - nowTickMs) : 0;
-  const countdownText = nextResetAtMs > 0 ? formatAdCountdown(msUntilReset) : '--h --m --s';
+  const karachiDayKey =
+    aiStateSnapshot?.karachiDayKey ||
+    adsProgress?.karachiDayKey ||
+    serverStatus?.karachiDayKey ||
+    '--';
 
   const adminConfigured = Boolean(
     aiStateSnapshot?.adminConfigured ?? serverStatus?.adminConfigured,
@@ -122,15 +168,23 @@ export const AdsTab: React.FC<AdsTabProps> = ({
 
   const ultimatePlanDef = useMemo(() => SUBSCRIPTIONS.find((x) => x.id === 'monthly'), []);
   const weeklyQueueDef = useMemo(() => QUEUE_SUBSCRIPTIONS.find((x) => x.id === 'q_7d'), []);
-  const activeSub = getActiveSubscription(state, nowTickMs);
-  const activeQueue = getActiveQueueSubscription(state, nowTickMs);
+  const refNowMs = Date.now() + serverOffsetMs;
+  const activeSub = getActiveSubscription(state, refNowMs);
+  const activeQueue = getActiveQueueSubscription(state, refNowMs);
 
   const isBusyRefreshing = adsLoading || aiSyncing;
 
-  const handleUnifiedRefresh = () => {
+  const handleUnifiedRefresh = useCallback(() => {
     onRefreshProgress();
     setAiSyncNonce((n) => n + 1);
-  };
+  }, [onRefreshProgress]);
+
+  const handleRestrictionCallback = useCallback(
+    (info: AiAdRestrictionInfo) => {
+      onRestrictionTriggered?.(info);
+    },
+    [onRestrictionTriggered],
+  );
 
   const handleDirectMilestoneClaim = async (milestoneId: AdMilestoneId) => {
     if (milestoneId === 'weekly_sub_15') {
@@ -209,7 +263,7 @@ export const AdsTab: React.FC<AdsTabProps> = ({
         <div className="ads-stat-card">
           <small>Today&apos;s Viewed</small>
           <b className="ads-stat-val-num" data-testid="ads-today-progress">
-            {todayViewedVideos} / {dailyLimit}
+            {hasVerifiedPlayerData ? `${todayViewedVideos} / ${dailyLimit}` : `-- / ${dailyLimit}`}
           </b>
           <span>Max {dailyLimit} videos per PKT day</span>
         </div>
@@ -217,10 +271,14 @@ export const AdsTab: React.FC<AdsTabProps> = ({
         <div className="ads-stat-card">
           <small>Remaining Today</small>
           <b className="ads-stat-val-num" data-testid="ads-remaining-today">
-            {remainingToday}
+            {hasVerifiedPlayerData ? remainingToday : '--'}
           </b>
           <span>
-            {remainingToday <= 0 ? 'Daily cap reached' : `${remainingToday} available for credit`}
+            {!hasVerifiedPlayerData
+              ? 'Unavailable until sync succeeds'
+              : remainingToday <= 0
+                ? 'Daily cap reached'
+                : `${remainingToday} available for credit`}
           </span>
         </div>
 
@@ -239,31 +297,29 @@ export const AdsTab: React.FC<AdsTabProps> = ({
         <div className="ads-stat-card">
           <small>Cumulative Videos</small>
           <b className="ads-stat-val-num" data-testid="ads-cumulative-progress">
-            {cumulativeCompleted}
+            {hasVerifiedPlayerData ? cumulativeCompleted : '--'}
           </b>
           <span>Carries permanently across days</span>
         </div>
 
-        <div className="ads-stat-card ads-stat-card-wide">
-          <small>Next Reset (Asia/Karachi)</small>
-          <b className="ads-countdown-val" data-testid="ads-reset-countdown">
-            <Clock size={15} />
-            <span>{countdownText}</span>
-          </b>
-          <span>00:00 PKT ({karachiDayKey})</span>
-        </div>
+        <KarachiCountdownCard
+          nextResetAtMs={nextResetAtMs}
+          karachiDayKey={karachiDayKey}
+          serverOffsetMs={serverOffsetMs}
+        />
       </section>
 
       {/* Daily Limit / Global Exhausted / Error Feedback Banners */}
-      {uid && remainingToday <= 0 && (
+      {uid && hasVerifiedPlayerData && remainingToday <= 0 && (
         <div className="ads-inline-notice is-limit" role="status" data-testid="ads-daily-limit-banner">
           <Clock size={17} />
           <div className="ads-notice-copy">
             <b>Daily Viewing Limit Reached ({todayViewedVideos}/{dailyLimit})</b>
             <span>
               You have completed today&apos;s {dailyLimit}-video reward limit. New reward views unlock in{' '}
-              <b>{countdownText}</b> (00:00 Asia/Karachi). Unlocked milestones below remain claimable anytime,
-              and preview playback stays available.
+              <KarachiCountdownInline nextResetAtMs={nextResetAtMs} serverOffsetMs={serverOffsetMs} /> (00:00
+              Asia/Karachi). Unlocked milestones below remain claimable anytime, and preview playback stays
+              available.
             </span>
           </div>
         </div>
@@ -304,12 +360,12 @@ export const AdsTab: React.FC<AdsTabProps> = ({
         serverOffsetMs={serverOffsetMs}
         hideHeaderAndStats
         syncNonce={aiSyncNonce}
-        overrideTodayCount={todayViewedVideos}
+        overrideTodayCount={hasVerifiedPlayerData ? todayViewedVideos : undefined}
         onLoadingChange={setAiSyncing}
         onStateSync={setAiStateSnapshot}
         onRefreshAdsProgress={onRefreshProgress}
         onOpenLogin={onOpenLogin}
-        onRestrictionTriggered={(info) => onRestrictionTriggered?.(info)}
+        onRestrictionTriggered={handleRestrictionCallback}
       />
 
       {/* Cumulative Milestone Cards (Permanent across daily resets; claimable even at 5/5) */}
@@ -334,8 +390,10 @@ export const AdsTab: React.FC<AdsTabProps> = ({
           {AD_MILESTONES.map((m) => {
             const claimState = adsProgress?.claims?.[m.id];
             const claimed = Boolean(claimState?.claimed);
-            const pct = Math.min(100, Math.round((cumulativeCompleted / m.requiredAds) * 100));
-            const unlocked = cumulativeCompleted >= m.requiredAds;
+            const pct = hasVerifiedPlayerData
+              ? Math.min(100, Math.round((cumulativeCompleted / m.requiredAds) * 100))
+              : 0;
+            const unlocked = hasVerifiedPlayerData && cumulativeCompleted >= m.requiredAds;
             const canClaim = Boolean(
               uid && isOnline && adminConfigured && unlocked && !claimed && claimBusyId !== m.id,
             );

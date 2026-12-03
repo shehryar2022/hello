@@ -33,6 +33,7 @@ import {
 import { getVerifiedBuiltInPromoVideos } from './cetyPromoCatalog.js';
 import {
   isFirebaseAdminCredentialError,
+  isFirestoreAuthTokenError,
   isServiceAccountConfigured,
   verifyBearerAuth,
   type VerifiedBearerAuth,
@@ -464,13 +465,16 @@ async function assertSafeRemoteUrl(rawUrl: string, skipDns: boolean): Promise<UR
 function resolveLocalStaticCandidate(relUrl: string, deps?: AiAdsHandlerDeps): string | null {
   const cleanRel = relUrl.split('?')[0].replace(/^\/+/, '');
   if (!cleanRel || cleanRel.includes('..')) return null;
-  const bases = [
+  const moduleRoot =
+    typeof import.meta.dirname === 'string' ? path.resolve(import.meta.dirname, '..') : null;
+  const rawBases = [
     ...(deps?.publicDir ? [deps.publicDir] : []),
     path.resolve(process.cwd(), 'public'),
     path.resolve(process.cwd(), 'dist'),
+    ...(moduleRoot ? [path.resolve(moduleRoot, 'public'), path.resolve(moduleRoot, 'dist')] : []),
   ];
-  for (const base of bases) {
-    const resolvedBase = path.resolve(base);
+  const bases = Array.from(new Set(rawBases.map((b) => path.resolve(b))));
+  for (const resolvedBase of bases) {
     const full = path.resolve(resolvedBase, cleanRel);
     if (!full.startsWith(resolvedBase + path.sep)) continue;
     try {
@@ -622,6 +626,14 @@ async function fetchUrlMetadataSafe(
 function handleAiAdsFailure(res: ApiResponse, err: unknown, fallbackCode: string): void {
   const msg = err instanceof Error ? err.message : fallbackCode;
   const code = (err as { code?: string })?.code || fallbackCode;
+  if (isFirestoreAuthTokenError(err)) {
+    sendJson(res, 401, {
+      ok: false,
+      code: 'UNAUTHENTICATED',
+      error: 'Your authentication session expired or was rejected. Please refresh or sign in again.',
+    });
+    return;
+  }
   if (isFirestorePermissionDenied(err)) {
     sendJson(res, 403, {
       ok: false,
@@ -639,7 +651,11 @@ function handleAiAdsFailure(res: ApiResponse, err: unknown, fallbackCode: string
     return;
   }
   console.error('[ai-ads]', fallbackCode, msg, err);
-  sendJson(res, 500, { ok: false, code: String(code), error: 'Failed to process AI promotional video request.' });
+  sendJson(res, 503, {
+    ok: false,
+    code: String(code),
+    error: 'Unable to reach Firestore right now. Please try again shortly.',
+  });
 }
 
 function computeResetClock(deps?: AiAdsHandlerDeps): {
@@ -816,44 +832,44 @@ export async function handleGetAiAdsState(
     }
   }
 
-  const { nowMs, dayKey, nextResetAtMs, msUntilReset } = computeResetClock(deps);
-  const createDb = deps?.createDb || getServerFirestoreAdapter;
-
-  if (!auth?.uid && !adminConfigured) {
-    const payload: AiAdSystemStatePayload = {
-      ok: true,
-      adminConfigured: false,
-      isAdmin: false,
-      karachiDayKey: dayKey,
-      serverNowMs: nowMs,
-      nextResetAtMs,
-      msUntilReset,
-      globalInventory: {
-        dayKey,
-        totalSlots: GLOBAL_AI_AD_DAILY_LIMIT,
-        completedCount: 0,
-        activeReservedCount: 0,
-        remainingSlots: GLOBAL_AI_AD_DAILY_LIMIT,
-        exhausted: false,
-      },
-      playerProgress: {
-        authenticated: false,
-        uid: '',
-        todayCompletedAds: 0,
-        dailyLimit: PLAYER_AI_AD_DAILY_LIMIT,
-        remainingToday: PLAYER_AI_AD_DAILY_LIMIT,
-        cumulativeCompletedAds: 0,
-        completedVideoIdsToday: [],
-        activeSession: null,
-      },
-      restriction: emptyRestriction(0),
-      videos: mergeBuiltInAndFirestoreVideos([], deps, true),
-    };
-    sendJson(res, 200, payload);
-    return;
-  }
-
   try {
+    const { nowMs, dayKey, nextResetAtMs, msUntilReset } = computeResetClock(deps);
+    const createDb = deps?.createDb || getServerFirestoreAdapter;
+
+    if (!auth?.uid && !adminConfigured) {
+      const payload: AiAdSystemStatePayload = {
+        ok: true,
+        adminConfigured: false,
+        isAdmin: false,
+        karachiDayKey: dayKey,
+        serverNowMs: nowMs,
+        nextResetAtMs,
+        msUntilReset,
+        globalInventory: {
+          dayKey,
+          totalSlots: GLOBAL_AI_AD_DAILY_LIMIT,
+          completedCount: 0,
+          activeReservedCount: 0,
+          remainingSlots: GLOBAL_AI_AD_DAILY_LIMIT,
+          exhausted: false,
+        },
+        playerProgress: {
+          authenticated: false,
+          uid: '',
+          todayCompletedAds: 0,
+          dailyLimit: PLAYER_AI_AD_DAILY_LIMIT,
+          remainingToday: PLAYER_AI_AD_DAILY_LIMIT,
+          cumulativeCompletedAds: 0,
+          completedVideoIdsToday: [],
+          activeSession: null,
+        },
+        restriction: emptyRestriction(0),
+        videos: mergeBuiltInAndFirestoreVideos([], deps, true),
+      };
+      sendJson(res, 200, payload);
+      return;
+    }
+
     const db = createDb(auth?.idToken || '');
     const isAdmin = await isVerifiedAdmin(auth, db, env, adminConfigured);
     const [globalSnap, firestoreVideos] = await Promise.all([
@@ -892,11 +908,13 @@ export async function handleGetAiAdsState(
     }
 
     const [playerDailySnap, legacyDailySnap, progressSnap, restrictionSnap, abuseSnap] = await Promise.all([
-      db.getDoc(`players/${auth.uid}/aiAdDaily/${dayKey}`).catch(() => ({ exists: false } as DbDocSnapshot)),
-      db.getDoc(`players/${auth.uid}/adDaily/${dayKey}`).catch(() => ({ exists: false } as DbDocSnapshot)),
-      db.getDoc(`players/${auth.uid}/private/adProgress`).catch(() => ({ exists: false } as DbDocSnapshot)),
-      db.getDoc(`players/${auth.uid}/private/aiAdRestriction`).catch(() => ({ exists: false } as DbDocSnapshot)),
-      db.getDoc(`players/${auth.uid}/private/aiAdAbuse`).catch(() => ({ exists: false } as DbDocSnapshot)),
+      db.getDoc(`players/${auth.uid}/aiAdDaily/${dayKey}`),
+      db.getDoc(`players/${auth.uid}/adDaily/${dayKey}`),
+      db.getDoc(`players/${auth.uid}/private/adProgress`),
+      db.getDoc(`players/${auth.uid}/private/aiAdRestriction`),
+      adminConfigured
+        ? db.getDoc(`players/${auth.uid}/private/aiAdAbuse`).catch(() => ({ exists: false } as DbDocSnapshot))
+        : Promise.resolve({ exists: false } as DbDocSnapshot),
     ]);
 
     if (
@@ -986,39 +1004,6 @@ export async function handleGetAiAdsState(
     };
     sendJson(res, 200, payload);
   } catch (err) {
-    if (isFirebaseAdminCredentialError(err)) {
-      const payload: AiAdSystemStatePayload = {
-        ok: true,
-        adminConfigured: false,
-        isAdmin: false,
-        karachiDayKey: dayKey,
-        serverNowMs: nowMs,
-        nextResetAtMs,
-        msUntilReset,
-        globalInventory: {
-          dayKey,
-          totalSlots: GLOBAL_AI_AD_DAILY_LIMIT,
-          completedCount: 0,
-          activeReservedCount: 0,
-          remainingSlots: GLOBAL_AI_AD_DAILY_LIMIT,
-          exhausted: false,
-        },
-        playerProgress: {
-          authenticated: Boolean(auth?.uid),
-          uid: auth?.uid || '',
-          todayCompletedAds: 0,
-          dailyLimit: PLAYER_AI_AD_DAILY_LIMIT,
-          remainingToday: PLAYER_AI_AD_DAILY_LIMIT,
-          cumulativeCompletedAds: 0,
-          completedVideoIdsToday: [],
-          activeSession: null,
-        },
-        restriction: emptyRestriction(0),
-        videos: mergeBuiltInAndFirestoreVideos([], deps, true),
-      };
-      sendJson(res, 200, payload);
-      return;
-    }
     handleAiAdsFailure(res, err, 'AI_ADS_STATE_FAILED');
   }
 }

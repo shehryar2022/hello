@@ -8,6 +8,11 @@ import economyActionHandler from '../api/economy/[action]';
 import avatarUpsertHandler from '../api/profile/avatar';
 import avatarGetHandler from '../api/profile/avatar/[uid]';
 import updatesActionHandler from '../api/updates/[action]';
+import {
+  isServiceAccountConfigured,
+  normalizePrivateKeyPem,
+  parseServiceAccountFromEnvDetailed,
+} from './firebaseAdmin';
 import { readJsonBody, type ApiRequest, type ApiResponse } from './httpHelpers';
 
 interface MockResponseState {
@@ -401,3 +406,52 @@ test('vercel.json excludes /api routes, /promo-videos/, /robots.txt, and /sw-pus
   const promoHeaderRule = vercelCfg.headers?.find((h) => h.source === '/promo-videos/(.*)');
   assert.ok(promoHeaderRule, 'vercel.json must set Accept-Ranges header for /promo-videos/(.*)');
 });
+
+test('firebaseAdmin normalizes quoted/escaped PEM keys and reports clear diagnostics without throwing', () => {
+  const doubleEscaped = '"-----BEGIN PRIVATE KEY-----\\\\nABC\\\\nDEF\\\\n-----END PRIVATE KEY-----\\\\n"';
+  const normalized = normalizePrivateKeyPem(doubleEscaped);
+  assert.equal(
+    normalized,
+    '-----BEGIN PRIVATE KEY-----\nABC\nDEF\n-----END PRIVATE KEY-----',
+  );
+
+  const prevJson = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+  const prevEmail = process.env.FIREBASE_CLIENT_EMAIL;
+  const prevKey = process.env.FIREBASE_PRIVATE_KEY;
+  const prevGac = process.env.GOOGLE_APPLICATION_CREDENTIALS;
+  try {
+    delete process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+    delete process.env.FIREBASE_CLIENT_EMAIL;
+    delete process.env.FIREBASE_PRIVATE_KEY;
+    delete process.env.GOOGLE_APPLICATION_CREDENTIALS;
+    assert.equal(
+      isServiceAccountConfigured(),
+      false,
+      'isServiceAccountConfigured must be false when no explicit service account credentials exist',
+    );
+
+    process.env.FIREBASE_CLIENT_EMAIL = '"firebase-adminsdk-test@pakora-tab.iam.gserviceaccount.com"';
+    process.env.FIREBASE_PRIVATE_KEY = '"-----BEGIN PRIVATE KEY-----\\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBK\\n-----END PRIVATE KEY-----\\n"';
+    const parsedSplit = parseServiceAccountFromEnvDetailed();
+    assert.equal(parsedSplit.issue, null);
+    assert.equal(parsedSplit.account?.clientEmail, 'firebase-adminsdk-test@pakora-tab.iam.gserviceaccount.com');
+    assert.ok(parsedSplit.account?.privateKey.includes('\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBK\n'));
+
+    process.env.FIREBASE_SERVICE_ACCOUNT_JSON = '{not-valid-json';
+    process.env.FIREBASE_CLIENT_EMAIL = 'bad-email-no-at';
+    process.env.FIREBASE_PRIVATE_KEY = '';
+    const parsedBad = parseServiceAccountFromEnvDetailed();
+    assert.equal(parsedBad.account, null);
+    assert.ok(parsedBad.issue && parsedBad.issue.length > 0);
+  } finally {
+    if (prevJson === undefined) delete process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+    else process.env.FIREBASE_SERVICE_ACCOUNT_JSON = prevJson;
+    if (prevEmail === undefined) delete process.env.FIREBASE_CLIENT_EMAIL;
+    else process.env.FIREBASE_CLIENT_EMAIL = prevEmail;
+    if (prevKey === undefined) delete process.env.FIREBASE_PRIVATE_KEY;
+    else process.env.FIREBASE_PRIVATE_KEY = prevKey;
+    if (prevGac === undefined) delete process.env.GOOGLE_APPLICATION_CREDENTIALS;
+    else process.env.GOOGLE_APPLICATION_CREDENTIALS = prevGac;
+  }
+});
+
