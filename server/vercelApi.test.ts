@@ -515,15 +515,30 @@ test('Vercel /api and /server modules avoid import.meta, top-level firebase-admi
     .sort();
   const functionPatterns = Object.keys(vercelCfg.functions || {});
   assert.ok(functionPatterns.length > 0, 'vercel.json functions must define at least one pattern');
-  for (const pattern of functionPatterns) {
-    const matched = actualApiRelFiles.filter((file) => path.matchesGlob(file, pattern));
-    assert.ok(
-      matched.length > 0,
-      `vercel.json functions pattern "${pattern}" must match at least one Serverless Function in api/ (found: ${actualApiRelFiles.join(', ')})`,
+
+  // Mirror @vercel/fs-detectors getFunction(): Object.keys(functions).find(key => key === file || matchesGlob(file, key))
+  const usedPatterns = new Set<string>();
+  const resolvedByFile = new Map<string, string>();
+  for (const file of actualApiRelFiles) {
+    const firstMatch = functionPatterns.find(
+      (pattern) => pattern === file || path.matchesGlob(file, pattern),
     );
+    assert.ok(firstMatch, `${file} must match a pattern in vercel.json functions`);
+    usedPatterns.add(firstMatch);
+    resolvedByFile.set(file, firstMatch);
   }
-  const promoMatched = actualApiRelFiles.filter((file) => path.matchesGlob(file, 'api/ads/*.ts'));
-  assert.deepEqual(promoMatched, ['api/ads/[action].ts']);
+
+  const unusedPatterns = functionPatterns.filter((p) => !usedPatterns.has(p));
+  assert.deepEqual(
+    unusedPatterns,
+    [],
+    `vercel.json functions patterns must not be shadowed or unused: ${unusedPatterns.join(', ')}`,
+  );
+  assert.equal(resolvedByFile.get('api/ads/[action].ts'), 'api/ads/*.ts');
+  assert.equal(resolvedByFile.get('api/economy/[action].ts'), 'api/**/*.ts');
+  assert.equal(resolvedByFile.get('api/profile/avatar.ts'), 'api/**/*.ts');
+  assert.equal(resolvedByFile.get('api/profile/avatar/[uid].ts'), 'api/**/*.ts');
+  assert.equal(resolvedByFile.get('api/updates/[action].ts'), 'api/**/*.ts');
 });
 
 

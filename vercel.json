@@ -1,10 +1,10 @@
 {
   "functions": {
-    "api/**/*.ts": {
-      "includeFiles": "firebase-applet-config.json"
-    },
     "api/ads/*.ts": {
       "includeFiles": "{firebase-applet-config.json,public/promo-videos/**}"
+    },
+    "api/**/*.ts": {
+      "includeFiles": "firebase-applet-config.json"
     }
   },
   "rewrites": [

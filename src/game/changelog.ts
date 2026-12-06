@@ -27,7 +27,7 @@ export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
     badgeLabel: 'New',
     title: 'Vercel Serverless Deployment & Functions Pattern Fix v2.9.1',
     summary:
-      'Fixed the Vercel production build error where the literal bracket path "api/ads/[action].ts" in vercel.json failed glob matching, preserving all Ads, Economy anti-cheat, Avatar, and Update endpoints.',
+      'Fixed the Vercel production build error where the catch-all "api/**/*.ts" pattern shadowed the Ads function entry in vercel.json, preserving all Ads, Economy anti-cheat, Avatar, and Update endpoints.',
     releaseDate: 'Dec 6, 2026',
     sections: [
       {
@@ -36,9 +36,9 @@ export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
         items: [
           {
             id: 'v291-vercel-functions-glob',
-            title: 'Fixed vercel.json Functions Glob Pattern for Dynamic Ads Route',
+            title: 'Fixed vercel.json Functions Pattern Precedence for Ads Route',
             description:
-              'Updated vercel.json functions configuration from "api/ads/[action].ts" (interpreted by Vercel glob matching as a character class rather than literal brackets) to "api/ads/*.ts", ensuring api/ads/[action].ts bundles firebase-applet-config.json and promotional videos cleanly alongside all economy anti-cheat and profile routes.',
+              'Placed "api/ads/*.ts" ahead of the catch-all "api/**/*.ts" rule in vercel.json so Vercel first-match function resolution binds api/ads/[action].ts with firebase-applet-config.json and promotional videos instead of shadowing it under "api/**/*.ts", while keeping all economy anti-cheat, avatar, and update routes intact.',
           },
         ],
       },
