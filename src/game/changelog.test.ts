@@ -11,7 +11,7 @@ import {
 test('changelog defines current version and truthful non-empty sections', () => {
   const latest = getLatestChangelogEntry();
   assert.equal(latest.version, CURRENT_APP_VERSION);
-  assert.equal(CURRENT_APP_VERSION, '2.9.1');
+  assert.equal(CURRENT_APP_VERSION, '2.10.0');
   assert.equal(latest.releaseDate, 'Dec 6, 2026');
   assert.ok(CHANGELOG_ENTRIES.length >= 2);
   assert.ok(latest.sections.length >= 1);
@@ -27,8 +27,19 @@ test('changelog defines current version and truthful non-empty sections', () => 
     .map((i) => `${i.title} ${i.description}`)
     .join(' ')
     .toLowerCase();
-  assert.match(latestCopy, /vercel\.json/);
-  assert.match(latestCopy, /api\/ads\/\*\.ts/);
+  assert.match(latestCopy, /inflation/);
+  assert.match(latestCopy, /deflation/);
+  assert.match(latestCopy, /value-added gdp/);
+
+  const v291 = CHANGELOG_ENTRIES.find((e) => e.version === '2.9.1');
+  assert.ok(v291);
+  const v291Copy = v291.sections
+    .flatMap((s) => s.items)
+    .map((i) => `${i.title} ${i.description}`)
+    .join(' ')
+    .toLowerCase();
+  assert.match(v291Copy, /vercel\.json/);
+  assert.match(v291Copy, /api\/ads\/\*\.ts/);
 
   const v290 = CHANGELOG_ENTRIES.find((e) => e.version === '2.9.0');
   assert.ok(v290);

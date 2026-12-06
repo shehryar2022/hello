@@ -97,11 +97,21 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = memo(({
   }, [state.cash]);
 
   const hist = state.hist || [];
-  const prevGdp = hist.length >= 2 ? hist[Math.max(0, hist.length - 2)] : Math.max(1, snap.realGdp * 0.92);
+  const hasHist = hist.length >= 2 && hist[Math.max(0, hist.length - 2)] > 0;
+  const prevGdp = hasHist ? hist[Math.max(0, hist.length - 2)] : snap.realGdp;
+  const rawHistDelta = hasHist
+    ? Math.max(-99, Math.min(999, Math.round(((snap.realGdp - prevGdp) / prevGdp) * 1000) / 10))
+    : 0;
   const growthDeltaPct =
-    prevGdp > 0
-      ? Math.max(-99, Math.min(999, Math.round(((snap.realGdp - prevGdp) / prevGdp) * 1000) / 10))
-      : 8.2;
+    Math.abs(rawHistDelta) >= 0.1
+      ? rawHistDelta
+      : Math.round((snap.gdpGrowthPct ?? 0) * 10) / 10;
+  const cycleLabel = snap.cycle
+    ? `${snap.cycle.charAt(0).toUpperCase()}${snap.cycle.slice(1)}`
+    : 'Stable';
+  const inflationVal = Math.round((snap.inflationRate ?? 2) * 10) / 10;
+  const purchasingPower = Math.round(snap.purchasingPowerIdx ?? 100);
+  const capUtil = Math.round(snap.capacityUtilPct ?? 100);
 
   const stabilityPct = Math.max(
     18,
@@ -269,11 +279,11 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = memo(({
           <section className="ref-card home-gdp-card">
             <div className="home-gdp-hdr">
               <div>
-                <span className="home-eyebrow">Country GDP</span>
+                <span className="home-eyebrow">Country GDP · {cycleLabel}</span>
                 <div className="home-gdp-val">₨ {formatCoinsCompact(snap.realGdp)}</div>
                 <span className={growthDeltaPct >= 0 ? 'home-pos-delta' : 'home-neg-delta'}>
                   {growthDeltaPct >= 0 ? '↑ +' : '↓ '}
-                  {growthDeltaPct}% recent trend
+                  {growthDeltaPct}% trend · CPI {(snap.priceIndex ?? 100).toFixed(1)} ({inflationVal >= 0 ? `+${inflationVal}%` : `${inflationVal}%`})
                 </span>
               </div>
               <button
@@ -388,21 +398,23 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = memo(({
               <div className="home-kpi-tile">
                 <span className="home-kpi-lbl home-kpi-lbl--up">Income / min</span>
                 <b>₨ {formatCoinsCompact(snap.buildingGross * 60)}</b>
-                <small className="home-pos-delta">+{Math.round(snap.prodMult * 100)}% output mult</small>
+                <small className="home-pos-delta">{capUtil}% capacity · ×{snap.prodMult.toFixed(2)} output</small>
               </div>
               <div className="home-kpi-tile">
                 <span className="home-kpi-lbl home-kpi-lbl--dn">Expenses / min</span>
                 <b>₨ {formatCoinsCompact((snap.maintCost + snap.salaryCost + snap.welfareCost) * 60)}</b>
-                <small className="dim">Upkeep &amp; public wages</small>
+                <small className="dim">Upkeep, wages &amp; welfare</small>
               </div>
               <div className="home-kpi-tile">
-                <span className="home-kpi-lbl home-kpi-lbl--blue">Trade Bonus</span>
-                <b>+{Math.round((snap.tradeExportBonus || 0) * 100)}%</b>
-                <small className="dim">Power {Math.round(snap.energyRatio * 100)}%</small>
+                <span className="home-kpi-lbl home-kpi-lbl--blue">Purchasing Power</span>
+                <b>{purchasingPower} idx</b>
+                <small className="dim">Power {Math.round(snap.energyRatio * 100)}% · Export +{Math.round((snap.tradeExportBonus || 0) * 100)}%</small>
               </div>
               <div className="home-kpi-tile">
                 <span className="home-kpi-lbl home-kpi-lbl--gold">Net Profit / min</span>
-                <b>₨ {formatCoinsCompact(Math.max(0, snap.net * 60))}</b>
+                <b style={{ color: snap.net < 0 ? '#e11d48' : undefined }}>
+                  {snap.net < 0 ? '−' : ''}₨ {formatCoinsCompact(Math.abs(snap.net) * 60)}
+                </b>
                 <small className="home-pos-delta">{Math.round(snap.employmentRate * 100)}% employed</small>
               </div>
             </div>
@@ -442,13 +454,13 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = memo(({
               <div className="home-growth-meta">
                 <div className="home-growth-status">
                   <CheckCircle2 size={18} color="#10b981" />
-                  <b>{stabilityPct >= 65 ? 'On Track' : 'Developing'}</b>
+                  <b>{cycleLabel} · {stabilityPct >= 65 ? 'On Track' : stabilityPct >= 45 ? 'Developing' : 'Strained'}</b>
                 </div>
                 <span className="dim">
                   Happiness {Math.round(state.hap || 60)}% · Approval {Math.round(state.appr || 60)}%
                 </span>
-                <span className="home-pos-delta">
-                  +{(snap.fdiBonusPct || 2.4).toFixed(1)}% FDI &amp; Trade momentum
+                <span className={inflationVal < -0.5 || inflationVal > 5.5 ? 'home-neg-delta' : 'home-pos-delta'}>
+                  CPI {(snap.priceIndex ?? 100).toFixed(1)} ({inflationVal >= 0 ? `+${inflationVal}%` : `${inflationVal}%`}) · Margin {Math.round(snap.operatingMarginPct ?? 0)}%
                 </span>
               </div>
             </div>
@@ -602,6 +614,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = memo(({
     p.gx !== n.gx ||
     p.megaProjects !== n.megaProjects ||
     p.resources !== n.resources ||
+    p.macro !== n.macro ||
     p.finance !== n.finance ||
     p.diplomacy !== n.diplomacy ||
     p.dynEvent !== n.dynEvent ||

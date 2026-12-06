@@ -1154,7 +1154,8 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
             ) : (
               <div className="gxc" style={{ marginBottom: 12 }}>
                 <p className="dim">
-                  Macro Climate: <b>Stable Equilibrium</b> — Dynamic national macro events occur periodically once your city grows past 5 buildings.
+                  Macro Climate: <b>{econSnap?.cycle ? `${econSnap.cycle.charAt(0).toUpperCase()}${econSnap.cycle.slice(1)}` : 'Stable Equilibrium'}</b>
+                  {econSnap?.cycleReason ? ` — ${econSnap.cycleReason}` : ' — Dynamic national macro events occur periodically once your city grows past 5 buildings.'}
                 </p>
               </div>
             )}
@@ -1465,12 +1466,12 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
               <div className="home-growth-copy">
                 <span className="home-growth-pill">
                   <CheckCircle2 size={15} color="#10b981" />
-                  <span>{growthPct >= 55 ? 'On Track' : 'Needs Stabilization'}</span>
+                  <span>
+                    {econSnap.cycle ? `${econSnap.cycle.charAt(0).toUpperCase()}${econSnap.cycle.slice(1)}` : 'Stable'} · {growthPct >= 55 ? 'On Track' : 'Needs Stabilization'}
+                  </span>
                 </span>
                 <p>
-                  Grid {econSnap.energySupply}/{econSnap.energyDemand} MW · Jobs{' '}
-                  {Math.round(econSnap.employmentRate * 100)}% · Housing{' '}
-                  {Math.round(econSnap.housingRatio * 100)}%
+                  {econSnap.cycleReason || `Grid ${econSnap.energySupply}/${econSnap.energyDemand} MW · Jobs ${Math.round(econSnap.employmentRate * 100)}% · Housing ${Math.round(econSnap.housingRatio * 100)}%`}
                 </p>
               </div>
             </div>
@@ -1522,12 +1523,39 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
               </span>
             </div>
             <div className="econ-tile">
-              <small>Inflation &amp; Trade</small>
-              <b style={{ color: econSnap.inflationRate <= 3.5 ? 'var(--mint)' : 'var(--gold)' }}>
-                {econSnap.inflationRate.toFixed(1)}% CPI
+              <small>Prices &amp; Inflation (CPI)</small>
+              <b style={{ color: econSnap.inflationRate < -0.5 ? 'var(--cy)' : econSnap.inflationRate <= 3.8 ? 'var(--mint)' : 'var(--gold)' }}>
+                {(econSnap.priceIndex ?? 100).toFixed(1)} · {econSnap.inflationRate >= 0 ? `+${econSnap.inflationRate.toFixed(1)}%` : `${econSnap.inflationRate.toFixed(1)}%`}
               </b>
               <span>
-                Export +{Math.round(econSnap.tradeExportBonus * 100)}% · Pollution {Math.round(econSnap.pollutionLevel)}%
+                {econSnap.inflationRate < -0.3 ? 'Deflation pressure' : econSnap.inflationRate > 4.5 ? 'Inflationary heat' : 'Price stability'} · Export +{Math.round(econSnap.tradeExportBonus * 100)}%
+              </span>
+            </div>
+            <div className="econ-tile">
+              <small>Supply vs Demand</small>
+              <b style={{ color: (econSnap.supplyDemandRatio ?? 1) >= 0.92 ? 'var(--mint)' : 'var(--gold)' }}>
+                ×{(econSnap.supplyDemandRatio ?? 1).toFixed(2)} Ratio
+              </b>
+              <span>
+                Supply {formatNumber(econSnap.supplyIdx ?? 0)} / Demand {formatNumber(econSnap.demandIdx ?? 0)}
+              </span>
+            </div>
+            <div className="econ-tile">
+              <small>Purchasing Power &amp; Wages</small>
+              <b style={{ color: (econSnap.purchasingPowerIdx ?? 100) >= 95 ? 'var(--mint)' : 'var(--pink)' }}>
+                {Math.round(econSnap.purchasingPowerIdx ?? 100)} idx
+              </b>
+              <span>
+                Wages ₨ {formatNumber((econSnap.realWage ?? 0) * 60)}/m · Living Cost {Math.round(econSnap.livingCostIdx ?? 100)}
+              </span>
+            </div>
+            <div className="econ-tile">
+              <small>Capacity &amp; Downtime</small>
+              <b style={{ color: (econSnap.capacityUtilPct ?? 100) >= 88 ? 'var(--mint)' : 'var(--gold)' }}>
+                {Math.round(econSnap.capacityUtilPct ?? 100)}% Utilized
+              </b>
+              <span>
+                −{Math.round(econSnap.downtimePenaltyPct ?? 0)}% resource/power loss · Margin {Math.round(econSnap.operatingMarginPct ?? 0)}%
               </span>
             </div>
           </div>
@@ -1535,7 +1563,7 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
           <div className="gxc" style={{ marginTop: 12 }}>
             <p style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
               <BarChart3 size={15} color="var(--cy)" />
-              <b>Sector Output Breakdown (per min)</b>
+              <b>Sector Output &amp; Utilization Breakdown (per min)</b>
             </p>
             <div className="sector-bars">
               {(() => {
@@ -1562,10 +1590,11 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
                 return cats.map((c) => {
                   const perMin = (econSnap.sectorIncome[c.id] || 0) * 60;
                   const pct = Math.max(0, Math.min(100, Math.round((perMin / maxVal) * 100)));
+                  const util = Math.round(econSnap.sectorUtil?.[c.id] ?? econSnap.capacityUtilPct ?? 100);
                   return (
                     <div key={c.id} className="sector-row">
                       <div className="sector-row-top">
-                        <span>{c.label}</span>
+                        <span>{c.label}{perMin > 0 ? ` (${util}% util)` : ''}</span>
                         <b style={{ color: colors[c.id] }}>₨ {formatNumber(perMin)}/m</b>
                       </div>
                       <div className="sector-track">
@@ -1630,6 +1659,7 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({
     p.resQueue !== n.resQueue ||
     p.megaProjects !== n.megaProjects ||
     p.resources !== n.resources ||
+    p.macro !== n.macro ||
     p.finance !== n.finance ||
     p.diplomacy !== n.diplomacy ||
     p.dynEvent !== n.dynEvent ||

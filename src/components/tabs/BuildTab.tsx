@@ -20,6 +20,8 @@ import {
   canDemolishBuilding,
   canStartBuildingConstruction,
   canStartBuildingUpgrade,
+  computeBuildingOperationalInfo,
+  computeEconomySnapshot,
   formatNumber,
   getActiveBuildingPolicyId,
   getActiveQueueSubscription,
@@ -148,6 +150,7 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
   const activeQueueSub = useMemo(() => getActiveQueueSubscription(state, nowSrv), [state, nowSrv]);
   const maxQueueSlots = useMemo(() => getMaxConstructionQueueSlots(state, nowSrv), [state, nowSrv]);
   const upgQueue = useMemo(() => getUpgradeQueue(state), [state]);
+  const econSnap = useMemo(() => computeEconomySnapshot(state, { nowMs: nowSrv }), [state, nowSrv]);
   const recMap = useMemo(() => getRecommendedBuildings(state, qty, nowSrv), [state, qty, nowSrv]);
   const recAnalysis = useMemo(() => analyzeRecommendedBuildings(state, nowSrv), [state, nowSrv]);
   const ownedTotal = useMemo(() => totalBuildings(state), [state]);
@@ -594,6 +597,8 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
           {(() => {
             const ecoMeta = resolveBuildingEcoMeta(inspectedQuote.def);
             const tierMeta = TIER_FILTERS.find((tf) => tf.id === ecoMeta.tier) || TIER_FILTERS[1];
+            const opInfo = computeBuildingOperationalInfo(state, inspectedQuote.def.id, econSnap);
+            const opColor = opInfo.statusLabel === 'Optimal' ? 'var(--mint)' : opInfo.statusLabel === 'Soft Demand' ? 'var(--gold)' : 'var(--pink)';
             const prodEntries = getResourceEntries(ecoMeta.produces);
             const consEntries = getResourceEntries(ecoMeta.consumes);
             const deps = (ecoMeta.dependsOn || []).map((depId) => ({
@@ -604,6 +609,9 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
             return (
               <div className="bmeta" style={{ marginBottom: 10 }}>
                 <span style={{ color: tierMeta.color, fontWeight: 700 }}>Class: {tierMeta.label}</span>
+                <span style={{ color: opColor, fontWeight: 700 }}>
+                  Ops: {opInfo.utilizationPct}% util ({opInfo.statusLabel}) · {opInfo.operatingMarginPct}% margin
+                </span>
                 <span>Skilled Workforce: {Math.round(ecoMeta.skilledShare * 100)}%</span>
                 {prodEntries.length > 0 && (
                   <span style={{ color: 'var(--mint)', display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
@@ -791,6 +799,7 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
             const rateLabel = rate >= 1000 ? formatNumber(rate) : rate >= 100 ? Math.round(rate) : rate.toFixed(2);
             const durLabel = check.durationSec > 0 ? formatBuildSec(check.durationSec) : formatBuildSec(Math.ceil(d.buildSec / speedMult));
             const ecoMeta = resolveBuildingEcoMeta(d);
+            const opInfo = count > 0 ? computeBuildingOperationalInfo(state, d.id, econSnap) : null;
             const tierMeta = TIER_FILTERS.find((tf) => tf.id === ecoMeta.tier) || TIER_FILTERS[1];
             const prodEntries = getResourceEntries(ecoMeta.produces);
             const consEntries = getResourceEntries(ecoMeta.consumes);
@@ -857,6 +866,16 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
                       {d.energy >= 0 ? `+${d.energy}` : d.energy} MW
                     </span>
                     <span>Maint ₨ {(d.maint * (1 + Math.pow(upgLvl - 1, 0.85) * 0.14) * polDef.maintMult).toFixed(d.maint >= 10 ? 0 : 2)}/s</span>
+                    {opInfo && (
+                      <span
+                        style={{
+                          color: opInfo.statusLabel === 'Optimal' ? 'var(--mint)' : opInfo.statusLabel === 'Soft Demand' ? 'var(--gold)' : 'var(--pink)',
+                          fontWeight: 600,
+                        }}
+                      >
+                        Util {opInfo.utilizationPct}% · {opInfo.statusLabel} ({opInfo.operatingMarginPct}% margin)
+                      </span>
+                    )}
                     {d.capacity && d.capacity > 0 && (
                       <span style={{ color: 'var(--cy)' }}>Cap +{d.capacity}</span>
                     )}
@@ -1059,6 +1078,8 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
     return false;
   }
   if (prev.state.milestones !== next.state.milestones) return false;
+  if (prev.state.resources !== next.state.resources) return false;
+  if (prev.state.macro !== next.state.macro) return false;
   if (prev.state.upgQueue !== next.state.upgQueue) return false;
   if (prev.state.upgHist !== next.state.upgHist) return false;
   const pQ = getConstructionQueue(prev.state, pNow);

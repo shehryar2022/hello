@@ -28,6 +28,7 @@ export interface ResourceEcosystemReport {
   production: Partial<Record<ResourceId, number>>;
   consumption: Partial<Record<ResourceId, number>>;
   net: Partial<Record<ResourceId, number>>;
+  resourceCoverage: Partial<Record<ResourceId, number>>;
   shortages: ResourceId[];
   surpluses: ResourceId[];
   storageCap: number;
@@ -99,6 +100,7 @@ export function computeResourceEcosystem(s: GameState): ResourceEcosystemReport 
   // Production chain conversions (Oil->Fuel bonus, Iron Ore->Steel, Grain->Food, Silicon->Semiconductors)
   const stock = s.resources?.stock || {};
   const net: Partial<Record<ResourceId, number>> = {};
+  const resourceCoverage: Partial<Record<ResourceId, number>> = {};
   const shortages: ResourceId[] = [];
   const surpluses: ResourceId[] = [];
   let shortageSeverity = 0;
@@ -111,6 +113,15 @@ export function computeResourceEcosystem(s: GameState): ResourceEcosystemReport 
     net[meta.id] = delta;
 
     const held = Math.max(0, Number(stock[meta.id]) || 0);
+    // Coverage evaluates how well domestic output + buffer stockpiles satisfy active input demand
+    if (cons <= 0.1) {
+      resourceCoverage[meta.id] = 1;
+    } else {
+      const effectiveSupply = prod + held / 8;
+      const cov = Math.max(meta.critical ? 0.42 : 0.62, Math.min(1, effectiveSupply / cons));
+      resourceCoverage[meta.id] = Math.round(cov * 1000) / 1000;
+    }
+
     if (cons > 0.2 && delta < -0.2 && held < cons * 6) {
       shortages.push(meta.id);
       const ratio = Math.min(1, Math.abs(delta) / Math.max(1, cons));
@@ -145,6 +156,7 @@ export function computeResourceEcosystem(s: GameState): ResourceEcosystemReport 
     production,
     consumption,
     net,
+    resourceCoverage,
     shortages,
     surpluses,
     storageCap,
@@ -572,13 +584,15 @@ export function computeNationalStability(
   const debtRatio = realGdp > 0 ? Math.min(1, (s.finance?.debt || 0) / Math.max(1, realGdp * 0.35)) : 0;
   const energyScore = Math.min(1, Math.max(0.4, energyRatio)) * 20;
   const inflationPenalty = Math.max(0, inflationRate - 4) * 1.4;
+  const deflationPenalty = inflationRate < -0.5 ? Math.min(8, Math.abs(inflationRate + 0.5) * 1.35) : 0;
   const score =
     hap * 0.38 +
     appr * 0.32 +
     energyScore +
     10 -
     debtRatio * 14 -
-    inflationPenalty;
+    inflationPenalty -
+    deflationPenalty;
   return Math.round(Math.max(15, Math.min(100, score)) * 10) / 10;
 }
 

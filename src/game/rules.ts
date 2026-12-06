@@ -52,11 +52,13 @@ import type {
   CityTimeMode,
   CityWeatherMode,
   CosmeticPurchaseHistoryEntry,
+  EconomicCyclePhase,
   EquippedCosmetics,
   GameState,
   GameThemeId,
   LeaderboardMode,
   LocalMegaProjectSlot,
+  MacroEconomyState,
   PlayerProfile,
   PlayerStats,
   PolicyCategoryId,
@@ -130,7 +132,9 @@ import {
   claimChallenge,
   claimLocalMegaProject,
   claimLocalMegaProjectStageMilestone,
+  computeBuildingOperationalInfo,
   computeEconomySnapshot,
+  type BuildingOperationalInfo,
   currentWorldEvent,
   extractFiscalDraft,
   FISCAL_COOLDOWN_KEY,
@@ -180,6 +184,7 @@ import {
   MAX_PLAYER_LEVEL,
   migrateLegacySaveToNational,
   migrateRanksV2OneTime,
+  normalizeMacroState,
   POLICY_BOUNDS,
   POLICY_COOLDOWN_PREFIX,
   policyCooldownKey,
@@ -194,6 +199,7 @@ import {
   techCount,
   tickConstructionQueue,
   tickLocalMegaProjects,
+  tickMacroEconomy,
   tickResearchQueue,
   tickUpgradeQueue,
   totalBuildings,
@@ -333,6 +339,15 @@ export function freshState(): GameState {
     diplomacy: { relations: {}, treaties: [], rep: 52 },
     dynEvent: null,
     techLvls: {},
+    macro: {
+      priceIndex: 100,
+      inflationPct: 2.0,
+      cycle: 'stable',
+      cycleStrength: 0,
+      prevGdp: 1000,
+      gdpGrowthPct: 0,
+      updatedAtMs: Date.now(),
+    },
   };
 }
 
@@ -473,6 +488,15 @@ interface PackedV2Extension {
   oct?: number;
   tct?: number;
   cz?: CitizenSentimentState;
+  mc?: {
+    pi: number;
+    inf: number;
+    cy: EconomicCyclePhase;
+    cs: number;
+    pg: number;
+    gg: number;
+    ut: number;
+  };
 }
 
 function unpackV2FromProvBudgetLog(rawLog: unknown): PackedV2Extension | null {
@@ -1147,6 +1171,21 @@ export function migrateState(
     delete s.citizen;
   }
 
+  const rawMacroSource = raw?.macro !== undefined
+    ? raw.macro
+    : v2Pack?.mc
+      ? {
+          priceIndex: v2Pack.mc.pi,
+          inflationPct: v2Pack.mc.inf,
+          cycle: v2Pack.mc.cy,
+          cycleStrength: v2Pack.mc.cs,
+          prevGdp: v2Pack.mc.pg,
+          gdpGrowthPct: v2Pack.mc.gg,
+          updatedAtMs: v2Pack.mc.ut,
+        }
+      : undefined;
+  s.macro = normalizeMacroState(rawMacroSource, now);
+
   const migrated = migrateLegacySaveToNational(raw || {}, s);
   delete (migrated as unknown as Record<string, unknown>).provinces;
   delete (migrated as unknown as Record<string, unknown>).provBudgetLog;
@@ -1381,6 +1420,23 @@ export function cleanSavePayload(s: GameState, nowMs = Date.now()): Record<strin
       normalized.citizen.engagement > 0.01)
   ) {
     pack.cz = normalized.citizen;
+  }
+  if (
+    normalized.macro &&
+    (Math.abs(normalized.macro.priceIndex - 100) > 0.05 ||
+      normalized.macro.cycle !== 'stable' ||
+      Math.abs(normalized.macro.gdpGrowthPct) > 0.05 ||
+      normalized.macro.prevGdp > 1000)
+  ) {
+    pack.mc = {
+      pi: Math.round(normalized.macro.priceIndex * 100) / 100,
+      inf: Math.round(normalized.macro.inflationPct * 100) / 100,
+      cy: normalized.macro.cycle,
+      cs: Math.round(normalized.macro.cycleStrength * 100) / 100,
+      pg: Math.round(normalized.macro.prevGdp),
+      gg: Math.round(normalized.macro.gdpGrowthPct * 100) / 100,
+      ut: Math.floor(normalized.macro.updatedAtMs || nowMs),
+    };
   }
 
   normalized.b = primaryB;
@@ -3035,8 +3091,10 @@ export {
   claimChallenge,
   claimLocalMegaProject,
   claimLocalMegaProjectStageMilestone,
+  computeBuildingOperationalInfo,
   computeEconomySnapshot,
   currentWorldEvent,
+  type BuildingOperationalInfo,
   extractFiscalDraft,
   getActiveBuildingPolicyId,
   getActiveQueueSubscription,
@@ -3090,6 +3148,7 @@ export {
   techCount,
   tickConstructionQueue,
   tickLocalMegaProjects,
+  tickMacroEconomy,
   tickResearchQueue,
   tickUpgradeQueue,
   totalBuildings,

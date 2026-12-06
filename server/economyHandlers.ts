@@ -1395,8 +1395,16 @@ export async function handleSyncSessionTick(
     const rawDeltaSec = Number(body.clientActiveDeltaSec ?? 0);
     const rawTaxPool = Number(body.clientTaxPool ?? 0);
     const rawClientNowMs = body.clientNowMs !== undefined ? Number(body.clientNowMs) : nowMs;
+    const rawPriceIndex = body.clientPriceIndex !== undefined ? Number(body.clientPriceIndex) : 100;
 
-    if (!Number.isFinite(rawDeltaSec) || !Number.isFinite(rawTaxPool) || rawTaxPool < -1 || rawDeltaSec < -5) {
+    if (
+      !Number.isFinite(rawDeltaSec) ||
+      !Number.isFinite(rawTaxPool) ||
+      !Number.isFinite(rawPriceIndex) ||
+      rawPriceIndex < 0 ||
+      rawTaxPool < -1 ||
+      rawDeltaSec < -5
+    ) {
       if (canWriteServerDocs) {
         const restricted = await db.runTransaction(async (tx) => {
           const abuseSnap = await tx.get(`players/${auth.uid}/private/economyAbuse`);

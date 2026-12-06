@@ -19,12 +19,70 @@ export interface ChangelogEntry {
   sections: ChangelogSection[];
 }
 
-export const CURRENT_APP_VERSION = '2.9.1';
+export const CURRENT_APP_VERSION = '2.10.0';
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
-    version: '2.9.1',
+    version: '2.10.0',
     badgeLabel: 'New',
+    title: 'Real-Life Interconnected Economy Simulation v2.10.0',
+    summary:
+      'Transformed the economic simulation so production capacity, input shortages, power supply, supply & demand, CPI inflation & deflation, wages, purchasing power, and value-added GDP continuously drive one another across Expansion, Slowdown, and Recession cycles.',
+    releaseDate: 'Dec 6, 2026',
+    sections: [
+      {
+        category: 'features',
+        title: 'Interconnected National Economy Engine',
+        items: [
+          {
+            id: 'v210-supply-demand-prices',
+            title: 'Production Utilization, Input Shortages & Supply-Demand Prices',
+            description:
+              'Every factory, shop, farm, utility, and civic building now operates at live capacity utilization shaped by domestic resource coverage, power grid health, workforce fill rate, and consumer purchasing power, driving gradual CPI price index inflation or deflation.',
+          },
+          {
+            id: 'v210-real-value-added-gdp',
+            title: 'Real Value-Added GDP & Economic Cycles',
+            description:
+              'Replaced static capital-value GDP with real output, consumption, and productivity value-added GDP capable of both Expansion and Recession cycles while preserving Rank progression, Medium balance, and all existing player accounts and saves.',
+          },
+        ],
+      },
+      {
+        category: 'improvements',
+        title: 'Dashboards, Building Diagnostics & Reliability',
+        items: [
+          {
+            id: 'v210-macro-ui-telemetry',
+            title: 'Live Macro & Building Utilization Telemetry',
+            description:
+              'Added live Supply vs Demand ratio, CPI price index & inflation/deflation rate, real wages & purchasing power, capacity downtime, economic cycle reason, and per-building utilization badges across Home, Stats, and Build tabs.',
+          },
+          {
+            id: 'v210-tab-lock-and-share',
+            title: 'BroadcastChannel Tab Sync & Share Verification',
+            description:
+              'Added instant BroadcastChannel multi-tab conflict protection alongside localStorage locks and verified system share / clipboard completion before crediting Citizen Milestone bulletins.',
+          },
+        ],
+      },
+      {
+        category: 'fixes',
+        title: 'Accurate Reporting & Telemetry Validation',
+        items: [
+          {
+            id: 'v210-removed-fake-growth',
+            title: 'Removed Hardcoded 8.2% Growth Fallback',
+            description:
+              'Replaced the static 8.2% trend fallback on the Home dashboard with real historical GDP and smoothed macroeconomic growth calculations.',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    version: '2.9.1',
+    badgeLabel: 'Archive',
     title: 'Vercel Serverless Deployment & Functions Pattern Fix v2.9.1',
     summary:
       'Fixed the Vercel production build error where the catch-all "api/**/*.ts" pattern shadowed the Ads function entry in vercel.json, preserving all Ads, Economy anti-cheat, Avatar, and Update endpoints.',

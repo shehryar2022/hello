@@ -171,7 +171,14 @@ export function generateCitizenComments(
   s: GameState,
   snap: Pick<
     EconomySnapshot,
-    'inflationRate' | 'employmentRate' | 'pollutionLevel' | 'energyRatio' | 'realGdp'
+    | 'inflationRate'
+    | 'employmentRate'
+    | 'pollutionLevel'
+    | 'energyRatio'
+    | 'realGdp'
+    | 'purchasingPowerIdx'
+    | 'cycle'
+    | 'downtimePenaltyPct'
   >,
   nowMs = Date.now(),
 ): CitizenCommentItem[] {
@@ -180,6 +187,8 @@ export function generateCitizenComments(
   const comments: CitizenCommentItem[] = [];
   const countryName = s.country?.[1] || 'our nation';
   const totalB = countOwnedBuildings(s);
+  const ppIdx = Math.round(snap.purchasingPowerIdx ?? 100);
+  const downtimePct = Math.round(snap.downtimePenaltyPct ?? 0);
 
   if (snap.energyRatio < 1) {
     comments.push({
@@ -188,7 +197,7 @@ export function generateCitizenComments(
       district: 'Industrial Grid',
       tone: 'concern',
       topic: 'power',
-      text: `Rolling power brownouts in ${countryName} are slowing factory shifts. Adding solar or wind plants will restore confidence.`,
+      text: `Rolling power brownouts in ${countryName} are halting shifts (${downtimePct}% downtime). Adding solar or power stations will restore production.`,
       endorsed: endorsedSet.has('cit_power_deficit'),
       confidenceDelta: 1.5,
     });
@@ -199,20 +208,31 @@ export function generateCitizenComments(
       district: 'Energy Corridor',
       tone: 'positive',
       topic: 'power',
-      text: `Stable surplus electricity (${Math.round(snap.energyRatio * 100)}% capacity) is keeping shops and plants humming all day.`,
+      text: `Reliable electricity (${Math.round(snap.energyRatio * 100)}% grid capacity) keeps plants at high utilization and orders flowing.`,
       endorsed: endorsedSet.has('cit_power_surplus'),
       confidenceDelta: 2.2,
     });
   }
 
-  if (snap.inflationRate > 6.5 || (s.tax || 20) >= 30) {
+  if (snap.inflationRate < -0.5) {
+    comments.push({
+      id: 'cit_deflation_slump',
+      author: 'Sara N.',
+      district: 'Market Square',
+      tone: 'concern',
+      topic: 'taxes',
+      text: `Prices are falling (${snap.inflationRate.toFixed(1)}% deflation) due to soft demand and oversupply. Stronger household wages or retail growth will balance prices.`,
+      endorsed: endorsedSet.has('cit_deflation_slump'),
+      confidenceDelta: 1.7,
+    });
+  } else if (snap.inflationRate > 6.5 || (s.tax || 20) >= 30 || ppIdx < 88) {
     comments.push({
       id: 'cit_cost_living',
       author: 'Sara N.',
       district: 'Market Square',
       tone: 'concern',
       topic: 'taxes',
-      text: `Household prices (${snap.inflationRate.toFixed(1)}% inflation, ${s.tax}% income tax) feel tight. Balanced taxes would lift retail spending.`,
+      text: `Living costs (${snap.inflationRate.toFixed(1)}% inflation, purchasing power ${ppIdx}) feel stretched. Balanced taxes and goods supply would help families.`,
       endorsed: endorsedSet.has('cit_cost_living'),
       confidenceDelta: 1.6,
     });
@@ -223,20 +243,31 @@ export function generateCitizenComments(
       district: 'Commerce Ward',
       tone: 'positive',
       topic: 'taxes',
-      text: `Affordable prices (${snap.inflationRate.toFixed(1)}% inflation) and fair tax policy make families eager to spend locally.`,
+      text: `Steady prices (${snap.inflationRate.toFixed(1)}% CPI) and solid purchasing power (${ppIdx}) support healthy local spending.`,
       endorsed: endorsedSet.has('cit_price_stability'),
       confidenceDelta: 2.1,
     });
   }
 
-  if (snap.pollutionLevel >= 45) {
+  if (snap.cycle === 'recession' || snap.cycle === 'slowdown') {
+    comments.push({
+      id: 'cit_cycle_slowdown',
+      author: 'Bilal H.',
+      district: 'Harbor Heights',
+      tone: 'concern',
+      topic: 'growth',
+      text: `Businesses feel the ${snap.cycle} as output and margins tighten. Securing raw inputs, grid power, and consumer demand will spark recovery.`,
+      endorsed: endorsedSet.has('cit_cycle_slowdown'),
+      confidenceDelta: 1.8,
+    });
+  } else if (snap.pollutionLevel >= 45) {
     comments.push({
       id: 'cit_air_quality',
       author: 'Bilal H.',
       district: 'Harbor Heights',
       tone: 'concern',
       topic: 'environment',
-      text: `Heavy industry haze (${snap.pollutionLevel}/100 pollution) worries parents. Clean energy or green subsidies would help.`,
+      text: `Heavy industry haze (${snap.pollutionLevel}/100 pollution) worries families. Clean energy or green subsidies would lift morale.`,
       endorsed: endorsedSet.has('cit_air_quality'),
       confidenceDelta: 1.8,
     });
@@ -247,7 +278,7 @@ export function generateCitizenComments(
       district: 'Green Valley',
       tone: 'positive',
       topic: 'environment',
-      text: `Clean streets and parks keep ${countryName} attractive to skilled workers and international visitors.`,
+      text: `Clean air and ${snap.cycle === 'expansion' ? 'broad economic expansion' : 'steady civic services'} make ${countryName} attractive for skilled workers.`,
       endorsed: endorsedSet.has('cit_clean_air'),
       confidenceDelta: 2.0,
     });
@@ -260,7 +291,7 @@ export function generateCitizenComments(
       district: 'Tech Metro',
       tone: 'positive',
       topic: 'jobs',
-      text: `${Math.round(snap.employmentRate * 100)}% employment means local businesses are hiring and consumer morale is rising.`,
+      text: `${Math.round(snap.employmentRate * 100)}% employment keeps household wages flowing and local retail revenue strong.`,
       endorsed: endorsedSet.has('cit_jobs_boom'),
       confidenceDelta: 2.4,
     });
@@ -271,7 +302,7 @@ export function generateCitizenComments(
       district: 'Riverside Town',
       tone: 'mixed',
       topic: 'jobs',
-      text: `Citizens are ready for work (${Math.round(snap.employmentRate * 100)}% employed). New farms, markets, or workshops would boost livelihoods.`,
+      text: `Citizens seek steadier jobs (${Math.round(snap.employmentRate * 100)}% employed). Farms, markets, or factories expand payrolls and demand.`,
       endorsed: endorsedSet.has('cit_jobs_needed'),
       confidenceDelta: 1.9,
     });

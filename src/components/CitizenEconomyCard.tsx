@@ -1,4 +1,4 @@
-import React, { memo, useMemo } from 'react';
+import React, { memo, useCallback, useMemo, useState } from 'react';
 import {
   CITIZEN_COOLDOWN_MS,
   CITIZEN_DAY_LIMIT,
@@ -57,6 +57,8 @@ export const CitizenEconomyCard: React.FC<CitizenEconomyCardProps> = memo(({
   busyActionId = null,
   onAction,
 }) => {
+  const [shareNotice, setShareNotice] = useState<string | null>(null);
+  const [sharingTargetId, setSharingTargetId] = useState<string | null>(null);
   const nowSrv = Math.max(state.t || 0, Date.now() + serverOffsetMs);
 
   const snap = useMemo(() => computeEconomySnapshot(state, { nowMs: nowSrv }), [state, nowSrv]);
@@ -96,6 +98,46 @@ export const CitizenEconomyCard: React.FC<CitizenEconomyCardProps> = memo(({
   const cooldownSec = Math.ceil(cooldownLeftMs / 1000);
   const isActionGloballyBlocked = Boolean(disabledReason) || windowRemaining <= 0 || dayRemaining <= 0;
 
+  const handleVerifiedShare = useCallback(
+    async (milestoneId: string, label: string, metricText: string) => {
+      if (sharingTargetId) return;
+      const countryName = state.country?.[1] || 'My Nation';
+      const shareText = `${countryName} Milestone — ${label}: ${metricText} (GDP ₨ ${formatNumber(snap.realGdp)})`;
+      const shareUrl = typeof window !== 'undefined' ? window.location.origin : '';
+      setSharingTargetId(milestoneId);
+      setShareNotice(null);
+      try {
+        if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+          await navigator.share({
+            title: `${countryName} Economic Bulletin`,
+            text: shareText,
+            ...(shareUrl ? { url: shareUrl } : {}),
+          });
+          setShareNotice(`Shared "${label}" bulletin.`);
+          onAction('share_milestone', milestoneId);
+          return;
+        }
+        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(shareUrl ? `${shareText} · ${shareUrl}` : shareText);
+          setShareNotice(`Bulletin copied to clipboard for sharing.`);
+          onAction('share_milestone', milestoneId);
+          return;
+        }
+        setShareNotice('Sharing requires system share or clipboard permission.');
+      } catch (err) {
+        const errName = err instanceof Error ? err.name : '';
+        if (errName === 'AbortError') {
+          setShareNotice('Share cancelled — milestone reward was not claimed.');
+        } else {
+          setShareNotice('Unable to complete share action. Please allow clipboard or share access.');
+        }
+      } finally {
+        setSharingTargetId(null);
+      }
+    },
+    [sharingTargetId, state.country, snap.realGdp, onAction],
+  );
+
   return (
     <section className="ref-card" aria-label="Citizen Sentiment and National Economy">
       <div className="home-sec-head" style={{ alignItems: 'flex-start', gap: 10 }}>
@@ -105,7 +147,7 @@ export const CitizenEconomyCard: React.FC<CitizenEconomyCardProps> = memo(({
             <h3>Citizen Pulse &amp; National Sentiment</h3>
           </span>
           <p className="dim" style={{ fontSize: 12, marginTop: 3 }}>
-            Citizens react live to taxes, inflation, power grid &amp; safety. Endorse feedback or share real milestones for a bounded productivity lift.
+            Citizens react live to prices, inflation, purchasing power, jobs &amp; grid stability. Endorse feedback or share real bulletins for a bounded productivity lift.
           </p>
         </div>
         <div
@@ -140,6 +182,16 @@ export const CitizenEconomyCard: React.FC<CitizenEconomyCardProps> = memo(({
         >
           <ShieldAlert size={15} className="shrink-0" />
           <span>{disabledReason}</span>
+        </div>
+      )}
+
+      {shareNotice && (
+        <div
+          role="status"
+          className="mt-2 flex items-center gap-2 rounded-xl border border-sky-500/30 bg-sky-500/10 px-3 py-1.5 text-xs font-medium text-sky-900"
+        >
+          <CheckCircle2 size={14} className="shrink-0 text-sky-600" />
+          <span>{shareNotice}</span>
         </div>
       )}
 
@@ -262,7 +314,7 @@ export const CitizenEconomyCard: React.FC<CitizenEconomyCardProps> = memo(({
             ? canPerformCitizenAction(state, 'share_milestone', m.id, nowSrv)
             : { ok: false, reason: 'Milestone requirements not met yet.' };
           const alreadyShared = m.shared;
-          const isBusy = busyActionId === `share_milestone:${m.id}`;
+          const isBusy = busyActionId === `share_milestone:${m.id}` || sharingTargetId === m.id;
           const canClick = m.eligible && check.ok && !disabledReason && !isBusy && !isActionGloballyBlocked;
 
           return (
@@ -286,7 +338,7 @@ export const CitizenEconomyCard: React.FC<CitizenEconomyCardProps> = memo(({
               <button
                 type="button"
                 disabled={!canClick}
-                onClick={() => onAction('share_milestone', m.id)}
+                onClick={() => void handleVerifiedShare(m.id, m.label, m.metricText)}
                 className={`btn sm shrink-0 ${canClick ? 'gold' : ''}`}
                 title={disabledReason || check.reason || 'Share national milestone'}
               >

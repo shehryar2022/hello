@@ -1,6 +1,7 @@
 import {
   ACHIEVEMENTS,
   BOOSTERS,
+  BUILDING_META_OVERRIDES_16,
   BUILDING_POLICIES,
   BUILDING_UPGRADE_TIERS,
   BUILDINGS,
@@ -58,15 +59,18 @@ import type {
   BuildingPolicyDef,
   BuildingPolicyId,
   ConstructionSlot,
+  EconomicCyclePhase,
   EconomySnapshot,
   ExcludeAllBuildingCategory,
   GameState,
   LocalMegaProjectSlot,
+  MacroEconomyState,
   NationalDecisionDef,
   PolicyCategoryId,
   ProjectType,
   QueueSubscriptionDef,
   RankDef,
+  ResourceId,
   UpgradeHistoryEntry,
   UpgradeQueueSlot,
 } from './types.js';
@@ -2030,6 +2034,267 @@ interface StructuralSnapshotEntry {
 
 let lastStructuralSnapshot: StructuralSnapshotEntry | null = null;
 
+export function normalizeMacroState(raw: unknown, nowMs = Date.now()): MacroEconomyState {
+  const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const validCycles = new Set<EconomicCyclePhase>(['expansion', 'stable', 'slowdown', 'recession', 'recovery']);
+  const rawCycle = typeof obj.cycle === 'string' && validCycles.has(obj.cycle as EconomicCyclePhase)
+    ? (obj.cycle as EconomicCyclePhase)
+    : 'stable';
+  return {
+    priceIndex: Math.max(70, Math.min(220, Math.round(safeFinite(obj.priceIndex, 100) * 100) / 100)),
+    inflationPct: Math.max(-4.5, Math.min(22, Math.round(safeFinite(obj.inflationPct, 2.0) * 100) / 100)),
+    cycle: rawCycle,
+    cycleStrength: Math.max(-1, Math.min(1, Math.round(safeFinite(obj.cycleStrength, 0) * 100) / 100)),
+    prevGdp: Math.max(1000, Math.min(MAX_CLOUD_CASH, Math.round(safeFinite(obj.prevGdp, 1000)))),
+    gdpGrowthPct: Math.max(-35, Math.min(45, Math.round(safeFinite(obj.gdpGrowthPct, 0) * 100) / 100)),
+    updatedAtMs: Math.max(0, Math.min(nowMs + 86_400_000, Math.floor(safeFinite(obj.updatedAtMs, nowMs)))),
+  };
+}
+
+function classifyEconomicCycle(params: {
+  gdpGrowthPct: number;
+  capacityUtilPct: number;
+  inflationRate: number;
+  unemploymentPct: number;
+  stabilityScore: number;
+  net: number;
+  prevCycle: EconomicCyclePhase;
+  totalOwnedBuildings: number;
+}): { cycle: EconomicCyclePhase; cycleStrength: number; cycleReason: string } {
+  const {
+    gdpGrowthPct,
+    capacityUtilPct,
+    inflationRate,
+    unemploymentPct,
+    stabilityScore,
+    net,
+    prevCycle,
+    totalOwnedBuildings,
+  } = params;
+
+  if (totalOwnedBuildings <= 0) {
+    return {
+      cycle: 'stable',
+      cycleStrength: 0,
+      cycleReason: 'Foundational stage — build farms, markets, or utilities to activate domestic production.',
+    };
+  }
+
+  const severeStress =
+    net < 0 ||
+    capacityUtilPct < 60 ||
+    inflationRate > 12 ||
+    inflationRate < -2.2 ||
+    stabilityScore < 38 ||
+    (unemploymentPct > 68 && totalOwnedBuildings >= 18);
+
+  if (gdpGrowthPct <= -1.2 || (severeStress && gdpGrowthPct < 0.2)) {
+    return {
+      cycle: 'recession',
+      cycleStrength: -0.75,
+      cycleReason:
+        net < 0
+          ? 'Operating losses and tight cashflow are contracting national output.'
+          : capacityUtilPct < 65
+            ? 'Power/input shortages and idle capacity are dragging GDP downward.'
+            : 'Weak demand and macro instability triggered a temporary downturn.',
+    };
+  }
+
+  if ((prevCycle === 'recession' || prevCycle === 'slowdown') && gdpGrowthPct >= 0.45 && stabilityScore >= 48) {
+    return {
+      cycle: 'recovery',
+      cycleStrength: 0.45,
+      cycleReason: 'Production utilization and household spending are rebounding from earlier slowdown.',
+    };
+  }
+
+  if (gdpGrowthPct < -0.25 || capacityUtilPct < 74 || inflationRate > 7.5 || inflationRate < -0.8) {
+    return {
+      cycle: 'slowdown',
+      cycleStrength: -0.35,
+      cycleReason:
+        capacityUtilPct < 74
+          ? 'Supply bottlenecks or power strain are capping plant utilization.'
+          : inflationRate > 7.5
+            ? 'Elevated price inflation is eroding household purchasing power.'
+            : 'Soft demand or price deflation is tempering business momentum.',
+    };
+  }
+
+  if (gdpGrowthPct >= 1.1 && capacityUtilPct >= 78 && stabilityScore >= 58 && net > 0) {
+    return {
+      cycle: 'expansion',
+      cycleStrength: 0.8,
+      cycleReason: 'High capacity utilization, steady prices, and rising consumption are driving expansion.',
+    };
+  }
+
+  return {
+    cycle: 'stable',
+    cycleStrength: 0.2,
+    cycleReason: 'Supply, employment, and consumer prices are in balanced equilibrium.',
+  };
+}
+
+/**
+ * Advances live macroeconomic indicators (price level, gradual inflation/deflation,
+ * real GDP growth trend EMA, and natural cycle transitions) only during verified active play.
+ */
+export function tickMacroEconomy(
+  s: GameState,
+  snap: EconomySnapshot,
+  dtSec: number,
+  nowMs = Date.now(),
+): GameState {
+  const dt = Math.max(0, Math.min(30, Number(dtSec) || 0));
+  if (dt <= 0) return s;
+
+  const prev = normalizeMacroState(s.macro, nowMs);
+  const owned = totalBuildings(s);
+  if (owned <= 0) {
+    return {
+      ...s,
+      macro: {
+        priceIndex: 100,
+        inflationPct: 2.0,
+        cycle: 'stable',
+        cycleStrength: 0,
+        prevGdp: snap.realGdp,
+        gdpGrowthPct: 0,
+        updatedAtMs: nowMs,
+      },
+    };
+  }
+
+  // Smooth inflation rate toward equilibrium without abrupt spikes
+  const targetInf = safeFinite(snap.inflationRate, 2.0);
+  const infStep = Math.max(-0.08 * dt, Math.min(0.08 * dt, (targetInf - prev.inflationPct) * Math.min(0.25, dt * 0.08)));
+  const nextInf = Math.max(-4.5, Math.min(22, Math.round((prev.inflationPct + infStep) * 100) / 100));
+
+  // Integrate annualized inflation gradually into CPI priceIndex (time-compressed smoothly per active minute)
+  const priceDelta = prev.priceIndex * (nextInf / 100) * (dt / 1800);
+  const nextPriceIndex = Math.max(70, Math.min(220, Math.round((prev.priceIndex + priceDelta) * 1000) / 1000));
+
+  // Track smoothed real GDP percentage trend from actual GDP changes (mean-reverting gently on plateau)
+  const baseGdp = Math.max(1000, prev.prevGdp || snap.realGdp);
+  const instGrowthPct = ((snap.realGdp - baseGdp) / baseGdp) * 100;
+  const clampedInst = Math.max(-20, Math.min(25, instGrowthPct * 6));
+  const emaAlpha = Math.min(0.35, dt * 0.06);
+  const nextGrowthPct = Math.max(
+    -30,
+    Math.min(35, Math.round((prev.gdpGrowthPct * (1 - emaAlpha) + clampedInst * emaAlpha) * 100) / 100),
+  );
+
+  const cycleRes = classifyEconomicCycle({
+    gdpGrowthPct: nextGrowthPct,
+    capacityUtilPct: snap.capacityUtilPct ?? 90,
+    inflationRate: nextInf,
+    unemploymentPct: snap.unemploymentPct ?? 25,
+    stabilityScore: snap.stabilityScore ?? 65,
+    net: snap.net,
+    prevCycle: prev.cycle,
+    totalOwnedBuildings: owned,
+  });
+
+  // Roll prevGdp smoothly so structural growth shows cleanly for several ticks before settling
+  const nextPrevGdp = Math.round(baseGdp * 0.92 + snap.realGdp * 0.08);
+
+  return {
+    ...s,
+    macro: {
+      priceIndex: nextPriceIndex,
+      inflationPct: nextInf,
+      cycle: cycleRes.cycle,
+      cycleStrength: cycleRes.cycleStrength,
+      prevGdp: Math.max(1000, Math.min(MAX_CLOUD_CASH, nextPrevGdp)),
+      gdpGrowthPct: nextGrowthPct,
+      updatedAtMs: nowMs,
+    },
+  };
+}
+
+export interface BuildingOperationalInfo {
+  utilizationPct: number;
+  powerOk: boolean;
+  missingInputs: ResourceId[];
+  operatingMarginPct: number;
+  statusLabel: 'Optimal' | 'Power Strain' | 'Input Shortage' | 'Soft Demand' | 'Margin Squeeze';
+}
+
+export function computeBuildingOperationalInfo(
+  s: GameState,
+  buildingId: string,
+  snap?: EconomySnapshot,
+): BuildingOperationalInfo {
+  const def = BUILDINGS_BY_ID.get(buildingId);
+  if (!def) {
+    return {
+      utilizationPct: 100,
+      powerOk: true,
+      missingInputs: [],
+      operatingMarginPct: 50,
+      statusLabel: 'Optimal',
+    };
+  }
+  const activeSnap = snap || computeEconomySnapshot(s);
+  const eco = computeResourceEcosystem(s);
+  const meta = BUILDING_META_OVERRIDES_16[def.id];
+  const consumes = def.consumes || meta?.consumes;
+  const missingInputs: ResourceId[] = [];
+  let inputFactor = 1;
+  if (consumes) {
+    let wSum = 0;
+    let wCount = 0;
+    for (const [k, v] of Object.entries(consumes)) {
+      const amt = Number(v) || 0;
+      if (amt <= 0) continue;
+      const rid = k as ResourceId;
+      const cov = eco.resourceCoverage[rid] ?? 1;
+      if (cov < 0.96) missingInputs.push(rid);
+      wSum += cov;
+      wCount += 1;
+    }
+    if (wCount > 0) {
+      const tier = def.tier || meta?.tier || 'basic';
+      const rawAvg = wSum / wCount;
+      inputFactor = tier === 'basic' && def.cat === 'agriculture' ? Math.max(0.84, rawAvg) : rawAvg;
+    }
+  }
+
+  const powerOk = def.energy >= 0 || activeSnap.energyRatio >= 0.99;
+  const powerFactor =
+    def.energy < 0 && activeSnap.energyRatio < 1
+      ? Math.max(0.55, 0.52 + 0.48 * activeSnap.energyRatio)
+      : 1;
+  const sectorUtilVal = activeSnap.sectorUtil?.[def.cat] ?? activeSnap.capacityUtilPct ?? 100;
+  const utilPct = Math.round(
+    Math.max(35, Math.min(105, Math.min(sectorUtilVal, inputFactor * powerFactor * 100))),
+  );
+  const lvl = Math.max(1, Math.min(MAX_BUILDING_LEVEL, Math.floor(Number(s.gx?.lvl?.[def.id]) || 1)));
+  const unitGross = def.inc * getBuildingLevelMultiplier(lvl) * (utilPct / 100);
+  const unitMaint = def.maint * (1 + Math.pow(lvl - 1, 0.85) * 0.14);
+  const unitWage = def.jobs * 0.011;
+  const unitCost = unitMaint + unitWage;
+  const marginPct = unitGross > 0 ? Math.round(((unitGross - unitCost) / unitGross) * 100) : 0;
+
+  let statusLabel: BuildingOperationalInfo['statusLabel'] = 'Optimal';
+  if (!powerOk) statusLabel = 'Power Strain';
+  else if (missingInputs.length > 0) statusLabel = 'Input Shortage';
+  else if (marginPct < 15) statusLabel = 'Margin Squeeze';
+  else if ((def.cat === 'commercial' || def.cat === 'special') && (activeSnap.purchasingPowerIdx ?? 100) < 88) {
+    statusLabel = 'Soft Demand';
+  }
+
+  return {
+    utilizationPct: utilPct,
+    powerOk,
+    missingInputs,
+    operatingMarginPct: marginPct,
+    statusLabel,
+  };
+}
+
 function hashMapValues(rec?: Record<string, unknown>): string {
   if (!rec) return '';
   const keys = Object.keys(rec);
@@ -2075,6 +2340,9 @@ function buildSnapshotCacheKey(
   const citizenSig = s.citizen
     ? `${s.citizen.confidence}:${s.citizen.engagement}:${s.citizen.tourism}:${s.citizen.updatedAtMs}`
     : '';
+  const macroSig = s.macro
+    ? `${Math.round(s.macro.priceIndex * 10)}:${Math.round(s.macro.inflationPct * 10)}:${s.macro.cycle}:${Math.round(s.macro.gdpGrowthPct * 10)}`
+    : '';
   const megaSig = Array.isArray(s.megaProjects)
     ? s.megaProjects.map((m) => `${m.type}:${m.paid}:${m.claimed ? 1 : 0}`).join(',')
     : '';
@@ -2111,6 +2379,7 @@ function buildSnapshotCacheKey(
     s.diplomacy?.rep ?? 52,
     s.diplomacy?.sanctionTarget ?? '',
     citizenSig,
+    macroSig,
     bSig,
     lvlSig,
     condSig,
@@ -2160,6 +2429,7 @@ function sameEconomyInputs(a: GameState, b: GameState): boolean {
     a.finance === b.finance &&
     a.diplomacy === b.diplomacy &&
     a.citizen === b.citizen &&
+    a.macro === b.macro &&
     a.megaProjects === b.megaProjects &&
     a.cos === b.cos
   );
@@ -2243,6 +2513,18 @@ export function computeEconomySnapshot(
   const pHou = getPolicyStance(s, 'p_hou');
   const pRes = getPolicyStance(s, 'p_res');
 
+  const sectorPotential: Record<ExcludeAllBuildingCategory, number> = {
+    residential: 0,
+    commercial: 0,
+    industry: 0,
+    energy: 0,
+    infrastructure: 0,
+    agriculture: 0,
+    technology: 0,
+    healthcare_edu: 0,
+    public_services: 0,
+    special: 0,
+  };
   const sectorRaw: Record<ExcludeAllBuildingCategory, number> = {
     residential: 0,
     commercial: 0,
@@ -2255,22 +2537,46 @@ export function computeEconomySnapshot(
     public_services: 0,
     special: 0,
   };
+  const sectorUtil: Record<ExcludeAllBuildingCategory, number> = {
+    residential: 100,
+    commercial: 100,
+    industry: 100,
+    energy: 100,
+    infrastructure: 100,
+    agriculture: 100,
+    technology: 100,
+    healthcare_edu: 100,
+    public_services: 100,
+    special: 100,
+  };
 
   let energySupply = 12;
   let energyDemand = 0;
   let jobsCreated = 0;
   let maintCostRaw = 0;
-  let capitalEquity = 0;
   let housingCapacity = 80;
   let safetyPoints = 0;
   let pollutionRaw = 0;
   let cleanPoints = 0;
 
   let totalOwnedBuildings = 0;
+  const ecoRes = computeResourceEcosystem(s);
+  const dip = getDiplomacyBonuses(s);
+  const citizenMods = computeCitizenEconomyModifiers(s, nowMs);
 
   const techMaintMult = 1 - getTechMaintReduction(s);
   const techEnergyMult = 1 + getTechEnergyBonus(s);
   const b = s.b || {};
+
+  interface ActiveBuildingEval {
+    d: BuildingDef;
+    count: number;
+    lvl: number;
+    baseOut: number;
+    skilledShare: number;
+    inputCover: number;
+  }
+  const activeEvals: ActiveBuildingEval[] = [];
 
   for (const d of BUILDINGS) {
     const count = Math.max(0, Math.floor(Number(b[d.id]) || 0));
@@ -2279,8 +2585,25 @@ export function computeEconomySnapshot(
     const lvl = Math.max(1, Math.min(MAX_BUILDING_LEVEL, Math.floor(Number(s.gx?.lvl?.[d.id]) || 1)));
     const lvlMult = getBuildingLevelMultiplier(lvl);
     const bPol = getBuildingPolicyDef(getActiveBuildingPolicyId(s, d.id));
+    const meta = BUILDING_META_OVERRIDES_16[d.id];
+    const skilledShare = d.skilledShare ?? meta?.skilledShare ?? 0.25;
+    const consumes = d.consumes || meta?.consumes;
 
-    capitalEquity += d.cost * count * (1 + Math.pow(lvl - 1, 0.72) * 0.42) * 1.15;
+    let inputCover = 1;
+    if (consumes) {
+      let cSum = 0;
+      let cN = 0;
+      for (const [rid, amt] of Object.entries(consumes)) {
+        if ((Number(amt) || 0) <= 0) continue;
+        cSum += ecoRes.resourceCoverage[rid as ResourceId] ?? 1;
+        cN += 1;
+      }
+      if (cN > 0) {
+        const tier = d.tier || meta?.tier || 'basic';
+        const rawAvg = cSum / cN;
+        inputCover = tier === 'basic' && d.cat === 'agriculture' ? Math.max(0.84, rawAvg) : rawAvg;
+      }
+    }
 
     const isCleanEnergy =
       d.id === 'solar_plants' ||
@@ -2369,7 +2692,8 @@ export function computeEconomySnapshot(
     }
 
     const baseOut = d.inc * count * lvlMult * catIncomeMult * bPol.incomeMult;
-    sectorRaw[d.cat] += baseOut;
+    sectorPotential[d.cat] += baseOut;
+    activeEvals.push({ d, count, lvl, baseOut, skilledShare, inputCover });
 
     if (d.cat === 'residential' && d.capacity) {
       const urbCapMult = pUrb === 1 ? 1.12 : 1;
@@ -2447,19 +2771,24 @@ export function computeEconomySnapshot(
     maintCostRaw += m;
   }
 
-  const rawBuildingSum = Object.values(sectorRaw).reduce((a, x) => a + x, 0);
-  const baseGross = totalOwnedBuildings > 0 ? rawBuildingSum : 0;
-
   const energyRatio = energyDemand <= 0 ? 1.2 : energySupply / energyDemand;
   const energyFactor =
     energyRatio >= 1.15
       ? 1.05
       : energyRatio >= 1.0
         ? 1 + (energyRatio - 1) * 0.33
-        : Math.max(0.65, 0.65 + 0.35 * energyRatio);
+        : Math.max(0.62, 0.62 + 0.38 * energyRatio);
+  const effEnergyFactor = activeDyn
+    ? Math.max(0.58, Math.min(1.1, energyFactor * activeDyn.def.energyMult))
+    : energyFactor;
 
-  const laborPool = Math.max(15, Math.round((s.pop || 48) * 12));
+  const popNow = Math.max(1, Number(s.pop) || 48);
+  const laborPool = Math.max(15, Math.round(popNow * 12));
   const employmentRate = Math.max(0, Math.min(1, jobsCreated / laborPool));
+  const unemploymentPct = Math.round((1 - employmentRate) * 1000) / 10;
+  const employedWorkers = Math.min(laborPool, jobsCreated);
+  const wf = computeWorkforceMetrics(s, jobsCreated, s.hap || 60);
+
   let empFactor =
     (0.86 + 0.24 * employmentRate) *
     (empBoostActive ? 1.2 : 1) *
@@ -2469,7 +2798,6 @@ export function computeEconomySnapshot(
     (pHou === 1 ? 1.1 : 1);
   empFactor = Math.max(0.75, Math.min(1.5, empFactor));
 
-  const popNow = Math.max(1, Number(s.pop) || 48);
   const housingRatio = Number((housingCapacity / popNow).toFixed(2));
   const housingFactor = housingRatio >= 1 ? 1 + Math.min(0.04, (housingRatio - 1) * 0.04) : Math.max(0.9, 0.9 + housingRatio * 0.1);
 
@@ -2482,25 +2810,74 @@ export function computeEconomySnapshot(
     Math.min(100, Math.round(62 + safetyPoints - pollutionLevel * 0.18)),
   );
 
-  const consumerDemandMult =
-    1 +
-    Math.min(
-      0.28,
-      (b.markets || 0) * 0.012 +
-        (b.shopping_centers || 0) * 0.025 +
-        (b.intl_mall || 0) * 0.028 +
-        (b.luxury_boulevard || 0) * 0.032 +
-        (b.business_districts || 0) * 0.035 +
-        (b.corporate_tower || 0) * 0.04 +
-        (b.trading_tower || 0) * 0.04 +
-        (b.intl_hotel || 0) * 0.022 +
-        (b.national_stadium || 0) * 0.03,
-    ) *
-      (pEmp === 1 ? 1.04 : 1);
+  // Productivity, Household Wages, Cost of Living & Purchasing Power
+  const tCnt = techCount(s);
+  const productivityIdx = Math.round(
+    Math.max(
+      70,
+      Math.min(
+        195,
+        100 *
+          wf.skilledRatio *
+          wf.healthcareProductivity *
+          (1 + (safeFinite(s.edu, 0) / 200)) *
+          (1 + (safeFinite(s.rd, 0) / 180)) *
+          (1 + Math.min(0.32, tCnt * 0.008)),
+      ),
+    ) * 10,
+  ) / 10;
 
-  const ecoRes = computeResourceEcosystem(s);
-  const dip = getDiplomacyBonuses(s);
-  const citizenMods = computeCitizenEconomyModifiers(s, nowMs);
+  const persistedMacro = s.macro ? normalizeMacroState(s.macro, nowMs) : null;
+  const priceIndex = persistedMacro ? persistedMacro.priceIndex : 100;
+  const laborTightnessWageMult = 0.88 + employmentRate * 0.28 + (pEmp === 2 ? 0.08 : 0);
+  // Nominal wages adjust partially to productivity and price level (real purchasing power shrinks under sharp inflation)
+  const nominalWageIdx =
+    100 *
+    (productivityIdx / 100) *
+    laborTightnessWageMult *
+    (0.62 + 0.38 * (priceIndex / 100));
+  const taxPricePush =
+    1 +
+    (safeFinite(s.gst, 0) * 0.0028 +
+      safeFinite(s.fuel, 0) * 0.0024 +
+      safeFinite(s.duty, 0) * 0.002 +
+      safeFinite(s.carbon, 0) * 0.0012 -
+      safeFinite(s.wel, 0) * 0.0014 -
+      safeFinite(s.transitSub, 0) * 0.0016);
+  const livingCostIdx = Math.max(65, Math.min(260, Math.round(priceIndex * Math.max(0.84, taxPricePush) * 100) / 100));
+  const purchasingPowerIdx = Math.max(
+    40,
+    Math.min(180, Math.round((nominalWageIdx / livingCostIdx) * 1000) / 10),
+  );
+  const realWage = Math.round(nominalWageIdx * 10) / 10;
+
+  // Household consumption flows from employed wages, purchasing power, income tax headroom, and citizen sentiment
+  const disposableRatio = Math.max(0.55, Math.min(1.12, 1 - Math.max(0, safeFinite(s.tax, 20) - 18) * 0.012));
+  const confidencePropensity = Math.max(0.82, Math.min(1.16, citizenMods.productivityMod * (0.85 + (safeFinite(s.hap, 60) / 400))));
+  const cycleState = persistedMacro?.cycle ?? 'stable';
+  const cycleDemandMod =
+    cycleState === 'expansion' ? 1.04 : cycleState === 'recession' ? 0.92 : cycleState === 'slowdown' ? 0.96 : 1;
+  const householdConsumption =
+    totalOwnedBuildings > 0
+      ? Math.max(0, employedWorkers * (realWage / 100) * (purchasingPowerIdx / 100) * disposableRatio * confidencePropensity * cycleDemandMod * 0.95)
+      : 0;
+
+  const consumerDemandMult =
+    (1 +
+      Math.min(
+        0.28,
+        (b.markets || 0) * 0.012 +
+          (b.shopping_centers || 0) * 0.025 +
+          (b.intl_mall || 0) * 0.028 +
+          (b.luxury_boulevard || 0) * 0.032 +
+          (b.business_districts || 0) * 0.035 +
+          (b.corporate_tower || 0) * 0.04 +
+          (b.trading_tower || 0) * 0.04 +
+          (b.intl_hotel || 0) * 0.022 +
+          (b.national_stadium || 0) * 0.03,
+      ) *
+        (pEmp === 1 ? 1.04 : 1)) *
+    Math.max(0.78, Math.min(1.18, 0.55 + (purchasingPowerIdx / 100) * 0.45 * confidencePropensity * cycleDemandMod));
 
   let baseTradeExportBonus =
     tradeTier * 0.05 +
@@ -2536,31 +2913,137 @@ export function computeEconomySnapshot(
   );
   const tradeImportDrag = pTrd === 1 ? 0.03 : 0;
 
+  // Supply vs Demand Balance & Gradual Market Prices (Inflation & Deflation)
+  const goodsSupplyPotential =
+    sectorPotential.agriculture * 4.5 +
+    sectorPotential.industry * 3.8 +
+    sectorPotential.technology * 3.2 +
+    sectorPotential.energy * 2.5 +
+    employedWorkers * 0.48 +
+    ecoRes.activeChains * 8;
+  const supplyIdx =
+    totalOwnedBuildings > 0
+      ? Math.max(
+          10,
+          Math.round(
+            (42 +
+              goodsSupplyPotential *
+                effEnergyFactor *
+                ecoRes.resourceMult *
+                (pAgr === 1 ? 1.08 : 1) *
+                (pTrd === 1 ? 1.1 : 1) +
+              ecoRes.surpluses.length * 16) *
+              10,
+          ) / 10,
+        )
+      : 100;
+  const govtSpendSignal =
+    (safeFinite(s.wel, 15) + safeFinite(s.edu, 8) + safeFinite(s.rd, 0) + safeFinite(s.transitSub, 0)) * 0.85;
+  const demandIdx =
+    totalOwnedBuildings > 0
+      ? Math.max(
+          10,
+          Math.round(
+            (40 +
+              (householdConsumption * 0.44 +
+                sectorPotential.commercial * 4.8 +
+                sectorPotential.special * 3.2 +
+                sectorPotential.industry * 0.9 +
+                govtSpendSignal * 0.55) *
+                (1 + Math.max(0, tradeExportBonus) * 0.45) *
+                cycleDemandMod) *
+              10,
+          ) / 10,
+        )
+      : 100;
+  const supplyDemandRatio = Math.max(0.45, Math.min(1.9, Math.round((supplyIdx / demandIdx) * 1000) / 1000));
+
   const ti = taxInfo(s);
-  const taxInflation = Math.max(0, ti.burden - 24) * 0.08;
+  const demandImbalanceInf = (1 - supplyDemandRatio) * 16; // excess demand => +, excess supply => -
+  const shortagePush = ecoRes.shortages.length * 1.15 + (energyRatio < 1 ? (1 - energyRatio) * 8.5 : 0);
+  const taxCostPush = Math.max(0, ti.burden - 24) * 0.07 + safeFinite(s.gst, 0) * 0.08 + safeFinite(s.fuel, 0) * 0.07;
   const agrFoodSupplyOffset = Math.min(
-    2.5,
-    ((b.farms || 0) + (b.greenhouses || 0) + (b.automated_farm_complex || 0) + (b.global_food_ark || 0) * 2) * 0.05 +
+    3.6,
+    ((b.farms || 0) + (b.greenhouses || 0) + (b.automated_farm_complex || 0) + (b.global_food_ark || 0) * 2) * 0.1 +
       ((b.national_bank || 0) + (b.global_bullion_depository || 0)) * 0.35,
   );
-  let inflationRate = 2.0 + taxInflation - agrFoodSupplyOffset;
-  if (pTax === 2) inflationRate *= 0.85;
-  if (pAgr === 1) inflationRate -= 0.8;
-  else if (pAgr === 2) inflationRate += 0.5;
-  if (pTrd === 1) inflationRate -= 1.0;
-  else if (pTrd === 2) inflationRate += 1.2;
-  if (pNrg === 1) inflationRate -= 0.4;
-  if (pFin === 1) inflationRate += 0.6;
-  else if (pFin === 2) inflationRate -= 1.2;
-  if (pRes === 1) inflationRate -= 0.8;
-  inflationRate = Math.max(0.5, Math.min(18, Number(inflationRate.toFixed(2))));
-  const inflationDrag = Math.max(0.78, Math.min(1.02, 1 - Math.max(0, inflationRate - 2.8) * 0.014));
+  let eqInflationRate = 2.0 + demandImbalanceInf + shortagePush + taxCostPush - agrFoodSupplyOffset;
+  if (pTax === 2) eqInflationRate *= 0.85;
+  if (pAgr === 1) eqInflationRate -= 0.9;
+  else if (pAgr === 2) eqInflationRate += 0.5;
+  if (pTrd === 1) eqInflationRate -= 1.0;
+  else if (pTrd === 2) eqInflationRate += 1.2;
+  if (pNrg === 1) eqInflationRate -= 0.4;
+  if (pFin === 1) eqInflationRate += 0.9;
+  else if (pFin === 2) eqInflationRate -= 1.8;
+  if (pRes === 1) eqInflationRate -= 0.8;
+  if (cycleState === 'recession') eqInflationRate -= 1.2;
+  else if (cycleState === 'expansion') eqInflationRate += 0.6;
 
-  const wf = computeWorkforceMetrics(s, jobsCreated, s.hap || 60);
+  eqInflationRate = Math.max(-4.2, Math.min(22, eqInflationRate));
+  const hasPersistedInflation = Boolean(persistedMacro && totalOwnedBuildings > 0 && persistedMacro.updatedAtMs > 0 && persistedMacro.prevGdp > 1000);
+  const inflationRate = Number(
+    Math.max(
+      -4.5,
+      Math.min(
+        22,
+        hasPersistedInflation
+          ? persistedMacro!.inflationPct * 0.45 + eqInflationRate * 0.55
+          : eqInflationRate,
+      ),
+    ).toFixed(2),
+  );
+  const inflationDrag =
+    inflationRate >= 0
+      ? Math.max(0.78, Math.min(1.02, 1 - Math.max(0, inflationRate - 2.8) * 0.014))
+      : Math.max(0.84, Math.min(1.0, 1 + Math.max(-4, inflationRate + 0.4) * 0.032));
 
-  const effEnergyFactor = activeDyn
-    ? Math.max(0.62, Math.min(1.1, energyFactor * activeDyn.def.energyMult))
-    : energyFactor;
+  // Second pass: compute true utilized production per active building using power, labor, input & demand linkages
+  const commDemandUtil = Math.max(0.72, Math.min(1.12, 0.45 + (purchasingPowerIdx / 100) * 0.55 * cycleDemandMod));
+  const supplyPressureUtil = Math.max(0.82, Math.min(1.08, 1.18 - supplyDemandRatio * 0.16));
+
+  let weightedUtilNum = 0;
+  let weightedUtilDen = 0;
+
+  for (const ev of activeEvals) {
+    const { d, baseOut, skilledShare, inputCover } = ev;
+    const bPowerImpact =
+      d.energy < 0
+        ? Math.max(0.58, effEnergyFactor)
+        : 1;
+    const bLaborImpact =
+      d.jobs > 0
+        ? Math.max(0.72, Math.min(1.06, 0.72 + 0.28 * (wf.skilledRatio * skilledShare + (1 - skilledShare))))
+        : 1;
+    const bMarketImpact =
+      d.cat === 'commercial' || d.cat === 'special'
+        ? commDemandUtil
+        : d.cat === 'industry' || d.cat === 'agriculture'
+          ? supplyPressureUtil
+          : 1;
+
+    const utilRatio = Math.max(0.38, Math.min(1.06, inputCover * bPowerImpact * bLaborImpact * bMarketImpact));
+    const realizedOut = baseOut * utilRatio;
+    sectorRaw[d.cat] += realizedOut;
+    weightedUtilNum += baseOut * utilRatio;
+    weightedUtilDen += baseOut;
+  }
+
+  for (const k of Object.keys(sectorUtil) as ExcludeAllBuildingCategory[]) {
+    sectorUtil[k] =
+      sectorPotential[k] > 0
+        ? Math.round(Math.max(35, Math.min(105, (sectorRaw[k] / sectorPotential[k]) * 100)))
+        : 100;
+  }
+
+  const capacityUtilPct =
+    weightedUtilDen > 0
+      ? Math.round(Math.max(35, Math.min(105, (weightedUtilNum / weightedUtilDen) * 100)) * 10) / 10
+      : 100;
+  const downtimePenaltyPct = Math.max(0, Math.round((100 - Math.min(100, capacityUtilPct)) * 10) / 10);
+
+  const rawBuildingSum = Object.values(sectorRaw).reduce((a, x) => a + x, 0);
+  const baseGross = totalOwnedBuildings > 0 ? rawBuildingSum : 0;
 
   let prodMult =
     effEnergyFactor *
@@ -2619,8 +3102,6 @@ export function computeEconomySnapshot(
     fdiMult *
     assetBonuses.incomeMult;
 
-  // Preserve exact rank scaling (e.g. Rank 25 = 1.8x Rank 1) and linear starter/mid multipliers,
-  // while smoothly dampening runaway multi-factor compounding above 4.5x for MEDIUM difficulty.
   const cappedNonRankMult = softCapMultiplier(nonRankMacroMult * prodMult, 4.5, 16);
   const totalMult = safeFinite(cappedNonRankMult * rankMult, 0);
   const buildingGross = Math.min(1e12, Math.max(0, safeFinite(baseGross * totalMult, 0)));
@@ -2630,33 +3111,82 @@ export function computeEconomySnapshot(
     sectorIncome[k] = Math.min(1e12, Math.max(0, safeFinite(sectorIncome[k] * totalMult, 0)));
   }
 
-  const maintCost = Math.min(buildingGross * 0.3, maintCostRaw * Math.max(0.75, ti.mult * 0.5));
-  const salaryScale = 0.016 * (pEmp === 2 ? 1.12 : 1);
-  const salaryCost = Math.min(buildingGross * 0.16, jobsCreated * salaryScale);
+  // Real operating costs: maintenance scales with upkeep & scarcity pressure; wages reflect actual employed workers
+  const scarcityMaintMult = 1 + Math.min(0.25, ecoRes.shortages.length * 0.04) + (energyRatio < 1 ? (1 - energyRatio) * 0.2 : 0);
+  const maintCost =
+    buildingGross > 0
+      ? Math.min(buildingGross * 0.45, maintCostRaw * Math.max(0.75, ti.mult * 0.48) * scarcityMaintMult)
+      : 0;
+  const salaryScale = 0.013 * (realWage / 100) * (pEmp === 2 ? 1.12 : 1);
+  const salaryCost =
+    buildingGross > 0
+      ? Math.min(buildingGross * 0.34, employedWorkers * salaryScale)
+      : 0;
   const policySpendShare = Math.min(
     0.55,
     (((safeFinite(s.wel, 0) + safeFinite(s.edu, 0)) * 0.65 + safeFinite(s.rd, 0) * 0.5 + safeFinite(s.green, 0) * 0.4 + safeFinite(s.transitSub, 0) * 0.35) / 100) * gov.wel,
   );
   const welfareCost = buildingGross * policySpendShare;
   const megaMaintCost = Math.min(buildingGross * 0.08, computeMegaProjectMaintPerSec(s));
+  const storageCost = Math.min(buildingGross * 0.05, ecoRes.storageMaintCost);
 
-  const preDebtNet = buildingGross - maintCost - salaryCost - welfareCost - Math.min(buildingGross * 0.05, ecoRes.storageMaintCost) - megaMaintCost;
-  const preDebtFlow = Math.max(0, preDebtNet);
-  const tCnt = techCount(s);
-  const humanCapital =
-    (s.pop || 48) * 220 +
-    jobsCreated * 45 +
-    tCnt * 2_500 +
-    Math.floor(preDebtFlow * 12 * Math.min(1, tCnt / 30));
-  const realGdp = Math.max(
-    1000,
-    Math.min(MAX_CLOUD_CASH, Math.floor(capitalEquity + preDebtFlow * 180 + humanCapital)),
-  );
+  const preDebtNet = buildingGross - maintCost - salaryCost - welfareCost - storageCost - megaMaintCost;
+
+  // Real Value-Added GDP (NO raw capitalEquity purchase price inflation, NO dependency on wallet cash)
+  const utilizedGoodsFlow =
+    sectorIncome.agriculture + sectorIncome.industry + sectorIncome.energy + sectorIncome.technology;
+  const utilizedServicesFlow =
+    sectorIncome.healthcare_edu + sectorIncome.public_services + sectorIncome.infrastructure + sectorIncome.special;
+  const utilizedCommercialFlow = sectorIncome.commercial + sectorIncome.residential;
+  const productionValueAdded = utilizedGoodsFlow * 185 + utilizedServicesFlow * 165 + utilizedCommercialFlow * 155;
+  const consumptionValueAdded = householdConsumption * 96 * Math.max(0.8, 1 + (purchasingPowerIdx - 100) / 300);
+  const laborProductivityGdp =
+    employedWorkers * 44 * (productivityIdx / 100) * (capacityUtilPct / 100) +
+    tCnt * 2_400 * (0.45 + 0.55 * (capacityUtilPct / 100));
+  const baseSubsistenceGdp =
+    totalOwnedBuildings > 0
+      ? Math.min(28_000, popNow * 210 * (0.4 + 0.6 * employmentRate))
+      : 1_000;
+  const netTradeGdpFactor = Math.max(0.82, 1 + (tradeExportBonus - tradeImportDrag) * 0.25);
+
+  const realGdp =
+    totalOwnedBuildings > 0
+      ? Math.max(
+          1000,
+          Math.min(
+            MAX_CLOUD_CASH,
+            Math.floor((productionValueAdded + consumptionValueAdded + laborProductivityGdp + baseSubsistenceGdp) * netTradeGdpFactor),
+          ),
+        )
+      : 1000;
 
   const stabilityScore = computeNationalStability(s, energyRatio, inflationRate, realGdp);
   const bondLimits = getBondLimits(s, realGdp, stabilityScore);
-  const bondInterestCost = Math.min(Math.max(0, preDebtNet * 0.35), bondLimits.interestPerSec);
+  const bondInterestCost = Math.min(Math.max(0, Math.max(0, preDebtNet) * 0.35), bondLimits.interestPerSec);
   const net = safeFinite(preDebtNet - bondInterestCost, 0);
+
+  const totalOpEx = maintCost + salaryCost + welfareCost + storageCost + megaMaintCost + bondInterestCost;
+  const operatingMarginPct =
+    buildingGross > 0
+      ? Math.round(((buildingGross - totalOpEx) / buildingGross) * 1000) / 10
+      : 0;
+
+  // Derive GDP growth trend & Cycle explanation accurately for dashboards
+  const rollingGrowthPct = persistedMacro
+    ? persistedMacro.gdpGrowthPct
+    : totalOwnedBuildings > 0 && Array.isArray(s.hist) && s.hist.length >= 2
+      ? Math.round(((realGdp - Math.max(1, s.hist[Math.max(0, s.hist.length - 2)])) / Math.max(1, s.hist[Math.max(0, s.hist.length - 2)])) * 1000) / 10
+      : 0;
+  const cycleReport = classifyEconomicCycle({
+    gdpGrowthPct: rollingGrowthPct,
+    capacityUtilPct,
+    inflationRate,
+    unemploymentPct,
+    stabilityScore,
+    net,
+    prevCycle: cycleState,
+    totalOwnedBuildings,
+  });
 
   const result: EconomySnapshot = {
     gross: buildingGross,
@@ -2701,6 +3231,23 @@ export function computeEconomySnapshot(
     resourceNet: ecoRes.net,
     citizenMult: citizenMods.productivityMod,
     citizenConfidencePct: citizenMods.confidencePctDisplay,
+    priceIndex: Math.round(priceIndex * 10) / 10,
+    livingCostIdx,
+    realWage,
+    purchasingPowerIdx,
+    supplyIdx,
+    demandIdx,
+    supplyDemandRatio,
+    capacityUtilPct,
+    unemploymentPct,
+    operatingMarginPct,
+    downtimePenaltyPct,
+    householdConsumption: Math.round(householdConsumption * 10) / 10,
+    productivityIdx,
+    cycle: cycleReport.cycle,
+    cycleReason: cycleReport.cycleReason,
+    gdpGrowthPct: rollingGrowthPct,
+    sectorUtil,
   };
 
   if (!perStateMap) {

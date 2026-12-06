@@ -339,6 +339,7 @@ import {
   targetHappiness,
   tickConstructionQueue,
   tickLocalMegaProjects,
+  tickMacroEconomy,
   tickResearchQueue,
   tickResourceStockpiles,
   tickUpgradeQueue,
@@ -1074,7 +1075,7 @@ export default function App() {
     };
   }, [recordGenuineActivity]);
 
-  // Single-tab localStorage lock (matches original tab lock, releases cleanly on reload)
+  // Single-tab localStorage + BroadcastChannel lock (releases cleanly on reload/close)
   useEffect(() => {
     const releaseOwnLock = () => {
       try {
@@ -1086,8 +1087,26 @@ export default function App() {
         // ignore
       }
     };
+    const lockMsg = (type: 'claim' | 'heartbeat' | 'release') => ({
+      type,
+      id: sidRef.current,
+      t: Date.now(),
+    });
+    let channel: BroadcastChannel | null = null;
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        channel = new BroadcastChannel('cet_tab_lock_v1');
+      }
+    } catch {
+      channel = null;
+    }
     const handleExit = () => {
       saveLocal(stateRef.current);
+      try {
+        channel?.postMessage(lockMsg('release'));
+      } catch {
+        // ignore
+      }
       releaseOwnLock();
     };
     const claimTab = () => {
@@ -1107,13 +1126,37 @@ export default function App() {
       otherTabLockedRef.current = false;
       setOtherTabLocked(false);
       localStorage.setItem(TAB_LOCK_KEY, JSON.stringify({ id: sidRef.current, t: Date.now() }));
+      try {
+        channel?.postMessage(lockMsg('claim'));
+      } catch {
+        // ignore
+      }
     };
     claimTab();
     const iv = window.setInterval(() => {
       if (!otherTabLockedRef.current && !kickedRef.current) {
         localStorage.setItem(TAB_LOCK_KEY, JSON.stringify({ id: sidRef.current, t: Date.now() }));
+        try {
+          channel?.postMessage(lockMsg('heartbeat'));
+        } catch {
+          // ignore
+        }
       }
     }, 2500);
+    if (channel) {
+      channel.onmessage = (ev: MessageEvent<{ type?: string; id?: string; t?: number }>) => {
+        const msg = ev?.data;
+        if (!msg || !msg.id || msg.id === sidRef.current) return;
+        if (msg.type === 'release') {
+          claimTab();
+          return;
+        }
+        if (typeof msg.t === 'number' && Date.now() - msg.t < 7000) {
+          otherTabLockedRef.current = true;
+          setOtherTabLocked(true);
+        }
+      };
+    }
     const onStorage = (e: StorageEvent) => {
       if (e.key === TAB_LOCK_KEY && e.newValue) {
         try {
@@ -1136,6 +1179,12 @@ export default function App() {
       window.removeEventListener('pagehide', handleExit);
       window.removeEventListener('beforeunload', handleExit);
       releaseOwnLock();
+      try {
+        channel?.postMessage(lockMsg('release'));
+        channel?.close();
+      } catch {
+        // ignore
+      }
     };
   }, [saveLocal]);
 
@@ -3760,6 +3809,9 @@ export default function App() {
         nextSim = tickResearchQueue(nextSim, nowSrv).state;
         nextSim = tickLocalMegaProjects(nextSim, nowSrv).state;
         nextSim = tickResourceStockpiles(nextSim, 1);
+        if (inc.snapshot) {
+          nextSim = tickMacroEconomy(nextSim, inc.snapshot, 1, nowSrv);
+        }
         if (tickCountRef.current % 15 === 0) {
           nextSim = rollDynamicEventIfDue(nextSim, nowSrv);
         }

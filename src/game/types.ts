@@ -387,6 +387,36 @@ export interface EconomySnapshot {
   resourceNet?: Partial<Record<ResourceId, number>>;
   citizenMult?: number;
   citizenConfidencePct?: number;
+  // Real-life interconnected macroeconomic engine metrics
+  priceIndex?: number;
+  livingCostIdx?: number;
+  realWage?: number;
+  purchasingPowerIdx?: number;
+  supplyIdx?: number;
+  demandIdx?: number;
+  supplyDemandRatio?: number;
+  capacityUtilPct?: number;
+  unemploymentPct?: number;
+  operatingMarginPct?: number;
+  downtimePenaltyPct?: number;
+  householdConsumption?: number;
+  productivityIdx?: number;
+  cycle?: EconomicCyclePhase;
+  cycleReason?: string;
+  gdpGrowthPct?: number;
+  sectorUtil?: Record<ExcludeAllBuildingCategory, number>;
+}
+
+export type EconomicCyclePhase = 'expansion' | 'stable' | 'slowdown' | 'recession' | 'recovery';
+
+export interface MacroEconomyState {
+  priceIndex: number; // CPI baseline = 100, bounded [70, 220]
+  inflationPct: number; // Annualized CPI inflation/deflation [-4.5, 22]
+  cycle: EconomicCyclePhase;
+  cycleStrength: number; // -1 .. +1
+  prevGdp: number;
+  gdpGrowthPct: number; // Smoothed real GDP growth trend %
+  updatedAtMs: number;
 }
 
 export type TechCategory =
@@ -745,6 +775,7 @@ export interface GameState {
   offClaimT?: number;
   taxColT?: number;
   citizen?: CitizenSentimentState;
+  macro?: MacroEconomyState;
 }
 
 export interface CitizenSentimentState {
