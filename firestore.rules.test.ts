@@ -54,6 +54,10 @@ test('firestore.rules covers every collection declared in firebase-blueprint.jso
     'match /private/aiAdRestriction',
     'match /private/aiAdAbuse',
     'match /aiAdAppeals/{appealId}',
+    'match /private/economyRestriction',
+    'match /private/economySession',
+    'match /private/economyAbuse',
+    'match /economyViolations/{violationId}',
     'match /admins/{uid}',
   ];
   assert.equal(Object.keys(blueprint.firestore).length, expectedMatchers.length);
@@ -1958,8 +1962,26 @@ test('AI Promotional Video Ads & Rewarded Ads rules block all client writes and 
   );
 });
 
-
-
-
-
+test('Version 2.9 economy anti-cheat collections & receipt kinds enforce server-only writes and owner scoping', () => {
+  assert.match(
+    rules,
+    /function isValidEconomyReceipt\(data\)[\s\S]*'offline_claim'[\s\S]*'citizen_action'/,
+  );
+  assert.match(
+    rules,
+    /match \/private\/economyRestriction\s*\{\s*allow get: if isOwner\(uid\) && isValidId\(uid\);\s*allow list, write: if false;\s*\}/,
+  );
+  assert.match(
+    rules,
+    /match \/private\/economySession\s*\{\s*allow get: if isOwner\(uid\) && isValidId\(uid\);\s*allow list, write: if false;\s*\}/,
+  );
+  assert.match(
+    rules,
+    /match \/private\/economyAbuse\s*\{\s*allow read, write: if false;\s*\}/,
+  );
+  assert.match(
+    rules,
+    /match \/economyViolations\/\{violationId\}\s*\{\s*allow get: if isOwner\(uid\) && isValidId\(uid\) && isValidId\(violationId\);\s*allow list: if isOwner\(uid\) && request\.query\.limit <= 30;\s*allow write: if false;\s*\}/,
+  );
+});
 

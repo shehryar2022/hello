@@ -19,12 +19,70 @@ export interface ChangelogEntry {
   sections: ChangelogSection[];
 }
 
-export const CURRENT_APP_VERSION = '2.8.1';
+export const CURRENT_APP_VERSION = '2.9.0';
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
-    version: '2.8.1',
+    version: '2.9.0',
     badgeLabel: 'New',
+    title: 'Economy Rebalance, Anti-Exploit & Citizen Social Economy v2.9.0',
+    summary:
+      'Delivered a complete Medium-difficulty economy rebalance with safe large-number arithmetic, halted background-tab mining, enforced exact 20% / 30m offline earnings, added 2-minute inactivity auto-save & logout, introduced server-authoritative 30-minute anti-cheat restrictions, and launched Citizen Comments & Milestone Shares.',
+    releaseDate: 'Dec 5, 2026',
+    sections: [
+      {
+        category: 'features',
+        title: 'Citizen Comments & Milestone Shares National Economy',
+        items: [
+          {
+            id: 'v290-citizen-social-economy',
+            title: 'Citizen Pulse, Consumer Confidence & Engagement Modifiers',
+            description:
+              'Added live citizen feedback cards in Home and Policy dashboards reacting to power, inflation, taxes, jobs, and air quality, plus server-validated Endorse and Share actions with 12s cooldowns, diminishing returns, 20-minute decay, and a strictly bounded 0.90x–1.14x national productivity impact.',
+          },
+          {
+            id: 'v290-inactivity-autosave-logout',
+            title: '2-Minute Inactivity Auto-Save & Durable Logout Safeguard',
+            description:
+              'Detects genuine touch, click, keyboard, and gameplay interactions. After 2 consecutive minutes of inactivity, durably saves the latest progress before signing out cleanly or keeping the session intact with retry recovery if offline.',
+          },
+        ],
+      },
+      {
+        category: 'improvements',
+        title: 'Medium Economy Balance, Offline Rules & Large-Number Safety',
+        items: [
+          {
+            id: 'v290-medium-economy-overflow',
+            title: 'Soft-Capped Multipliers & Overflow-Safe Currency Math',
+            description:
+              'Prevented compounding multiplier runaway, sextillion overflow, NaN propagation, and negative-cost purchases while auditing and preserving existing legitimate player balances, buildings, purchases, and unchanged subscription pricing.',
+          },
+          {
+            id: 'v290-offline-earnings-exact',
+            title: 'Exact 20% Rate & 30-Minute Offline Earnings Cap',
+            description:
+              'Enforced server-validated single-claim offline rewards at 20% of equivalent base online earnings capped at 30 minutes (1,800s) without bank systems or duplicate claim windows.',
+          },
+        ],
+      },
+      {
+        category: 'fixes',
+        title: 'Background Mining Fix & 30-Minute Anti-Cheat Protection',
+        items: [
+          {
+            id: 'v290-background-mining-anticheat',
+            title: 'Background Tab Freeze & 30-Minute Server Restriction',
+            description:
+              'Stopped hidden-tab timers, multi-tab duplicate accumulation, and wake-time production spikes, backed by server-authoritative detection that pauses mining/claims for 30 minutes on confirmed exploit attempts while letting players view their accounts.',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    version: '2.8.1',
+    badgeLabel: 'Archive',
     title: 'Ads Serverless Stability & Request Spike Fix v2.8.1',
     summary:
       'Resolved /api/ads/* Vercel runtime invocation crashes, eliminated frontend request loops and duplicate fetches on the Ads page, tightened HTTP 401/403 error differentiation, and added explicit Loading, Unavailable, and Failed catalog states.',

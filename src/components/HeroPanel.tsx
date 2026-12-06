@@ -67,6 +67,11 @@ interface HeroPanelProps {
   onChangeTimeMode: (mode: CityTimeMode) => void;
   onChangeWeather: (mode: CityWeatherMode) => void;
   onPerfStats: (stats: RuntimePerfStats) => void;
+  economyRestriction?: {
+    restricted: boolean;
+    reason: string;
+    restrictedUntilMs: number;
+  } | null;
 }
 
 export const HeroPanel: React.FC<HeroPanelProps> = memo(({
@@ -94,8 +99,12 @@ export const HeroPanel: React.FC<HeroPanelProps> = memo(({
   onChangeTimeMode,
   onChangeWeather,
   onPerfStats,
+  economyRestriction,
 }) => {
   const now = state.t || Date.now() + serverOffsetMs;
+  const isTaxCollectionRestricted = Boolean(
+    economyRestriction?.restricted && economyRestriction.restrictedUntilMs > now,
+  );
   const equipped = getEquippedCosmetics(state);
   const heroAnimId = previewAnimId || equipped.anim;
   const snap = useMemo(
@@ -286,9 +295,20 @@ export const HeroPanel: React.FC<HeroPanelProps> = memo(({
         </div>
 
         <div className="hero-acts">
-          <button type="button" className="btn gold collect btn-glow" id="col" onClick={onCollectTax}>
+          <button
+            type="button"
+            className="btn gold collect btn-glow"
+            id="col"
+            disabled={isTaxCollectionRestricted}
+            title={isTaxCollectionRestricted ? economyRestriction?.reason || 'Mining & tax collection temporarily paused' : undefined}
+            onClick={onCollectTax}
+          >
             <CashCoinIcon size={20} />
-            <span>Collect tax (₨ {formatNumber(Math.floor(state.taxPool || 0))})</span>
+            <span>
+              {isTaxCollectionRestricted
+                ? 'Mining paused · 30m restriction'
+                : `Collect tax (₨ ${formatNumber(Math.floor(state.taxPool || 0))})`}
+            </span>
           </button>
           <button
             type="button"
@@ -411,7 +431,8 @@ export const HeroPanel: React.FC<HeroPanelProps> = memo(({
     prev.showCity !== next.showCity ||
     prev.graphics !== next.graphics ||
     prev.hidden !== next.hidden ||
-    prev.hiddenMobile !== next.hiddenMobile
+    prev.hiddenMobile !== next.hiddenMobile ||
+    prev.economyRestriction !== next.economyRestriction
   ) {
     return false;
   }

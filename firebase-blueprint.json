@@ -344,7 +344,7 @@
       "properties": {
         "txId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "kind": { "type": "string", "enum": ["promote_rank", "cosmetic_item", "cosmetic_bundle", "reward_claim", "subscription", "queue_subscription", "booster", "sticker_crate", "sticker_unlock", "ad_milestone"] },
+        "kind": { "type": "string", "enum": ["promote_rank", "cosmetic_item", "cosmetic_bundle", "reward_claim", "subscription", "queue_subscription", "booster", "sticker_crate", "sticker_unlock", "ad_milestone", "offline_claim", "citizen_action"] },
         "targetId": { "type": "string", "minLength": 1, "maxLength": 96 },
         "cashDelta": { "type": "number" },
         "gemsDelta": { "type": "number" },
@@ -547,6 +547,66 @@
       },
       "required": ["appealId", "uid", "message"]
     },
+    "EconomyRestriction": {
+      "title": "EconomyRestriction",
+      "description": "Server-authoritative 30-minute temporary economy restriction state triggered on confirmed exploit bypasses.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "active": { "type": "boolean" },
+        "reason": { "type": "string" },
+        "violationCode": { "type": "string" },
+        "restrictedAtMs": { "type": "number" },
+        "restrictedUntilMs": { "type": "number" },
+        "violationCount": { "type": "integer", "minimum": 0 },
+        "updatedAtMs": { "type": "number" }
+      },
+      "required": ["uid", "active", "restrictedUntilMs"]
+    },
+    "EconomySession": {
+      "title": "EconomySession",
+      "description": "Server-authoritative active tick and offline-claim timestamp anchor preventing background mining and duplicate offline claims.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "sid": { "type": "string" },
+        "dayKey": { "type": "string" },
+        "activeSecToday": { "type": "integer", "minimum": 0 },
+        "lastActiveTickMs": { "type": "number" },
+        "lastOfflineClaimMs": { "type": "number" },
+        "lastTaxPool": { "type": "number" },
+        "updatedAtMs": { "type": "number" }
+      },
+      "required": ["uid"]
+    },
+    "EconomyAbuse": {
+      "title": "EconomyAbuse",
+      "description": "Server-only economy violation counter.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "violationCount": { "type": "integer", "minimum": 0 },
+        "lastCode": { "type": "string" },
+        "lastAtMs": { "type": "number" }
+      },
+      "required": ["uid", "violationCount"]
+    },
+    "EconomyViolation": {
+      "title": "EconomyViolation",
+      "description": "Server-only audit trail recording confirmed economy anti-cheat violations and restriction windows.",
+      "type": "object",
+      "properties": {
+        "violationId": { "type": "string" },
+        "uid": { "type": "string" },
+        "code": { "type": "string" },
+        "reason": { "type": "string" },
+        "triggeredAtMs": { "type": "number" },
+        "restrictedUntilMs": { "type": "number" },
+        "evidence": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["violationId", "uid", "code", "triggeredAtMs", "restrictedUntilMs"]
+    },
     "AdminRecord": {
       "title": "AdminRecord",
       "description": "Server-managed admin access record.",
@@ -705,6 +765,22 @@
     "/players/{uid}/aiAdAppeals/{appealId}": {
       "schema": { "$ref": "#/entities/PlayerAiAdAppeal" },
       "description": "Restriction appeal records."
+    },
+    "/players/{uid}/private/economyRestriction": {
+      "schema": { "$ref": "#/entities/EconomyRestriction" },
+      "description": "Server-authoritative 30-minute temporary economy restriction status (owner get-only)."
+    },
+    "/players/{uid}/private/economySession": {
+      "schema": { "$ref": "#/entities/EconomySession" },
+      "description": "Server-authoritative session tick and offline-claim timestamp anchor (owner get-only)."
+    },
+    "/players/{uid}/private/economyAbuse": {
+      "schema": { "$ref": "#/entities/EconomyAbuse" },
+      "description": "Server-only economy anti-cheat violation counter."
+    },
+    "/players/{uid}/economyViolations/{violationId}": {
+      "schema": { "$ref": "#/entities/EconomyViolation" },
+      "description": "Server-written anti-cheat violation audit log (owner read-only)."
     },
     "/admins/{uid}": {
       "schema": { "$ref": "#/entities/AdminRecord" },

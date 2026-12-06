@@ -23,7 +23,8 @@ import {
 } from 'firebase/firestore';
 import { AvatarCropModal, type CroppedAvatarPayload } from './components/AvatarCropModal';
 import { UnlockCelebrationModal, type UnlockCelebrationInfo } from './components/CosmeticIdentity';
-import { AlertTriangle, BuddyCoinIcon, CashCoinIcon, GemDiamondIcon, Landmark, RarityStars, StickerArt, TabIcon } from './components/GameIcons';
+import { AlertTriangle, BuddyCoinIcon, CashCoinIcon, Clock, GemDiamondIcon, Landmark, RarityStars, ShieldAlert, StickerArt, TabIcon } from './components/GameIcons';
+import { CitizenEconomyCard } from './components/CitizenEconomyCard';
 import { HeroPanel } from './components/HeroPanel';
 import { HomeDashboard } from './components/HomeDashboard';
 import { LoginGate } from './components/LoginGate';
@@ -134,6 +135,7 @@ import {
   checkUsernameAvailability,
   claimAdMilestoneOnline,
   claimGovProject,
+  claimOfflineEarningsOnline,
   claimRewardOnline,
   createGiftOffer,
   createPlayerProfile,
@@ -143,6 +145,7 @@ import {
   fetchAiAdsStateOnline,
   fetchAdsProgressOnline,
   fetchAdsStatusOnline,
+  fetchEconomyRestrictionStatusOnline,
   fetchOlderDmMessagesSpark,
   fetchPlayerAvatar,
   fetchPlayerAvatarUrl,
@@ -153,6 +156,7 @@ import {
   markNotificationsRead,
   normalizeProject,
   payGovProjectStage,
+  performCitizenActionOnline,
   promoteRankOnline,
   purchaseBoosterOnline,
   purchaseBundleOnline,
@@ -172,12 +176,14 @@ import {
   sendHeartbeat,
   settleExpiredTrades,
   subscribeActivePeerProfiles,
+  syncEconomySessionTickOnline,
   syncPublicProfileMetrics,
   syncSaveToCloud,
   tickGovProject,
   timestampToMs,
   type AdsProgressPayload,
   type AdsStatusPayload,
+  type EconomyRestrictionInfo,
 } from './firebase/api';
 import {
   auth,
@@ -342,6 +348,13 @@ import {
   type CosmeticPreviewLoadout,
   type DailyOfflineCheckResult,
 } from './game/rules';
+import { applyCitizenAction, type CitizenActionKind } from './game/citizenEconomy';
+import {
+  GENUINE_ACTIVITY_EVENTS,
+  INACTIVITY_TIMEOUT_MS,
+  InactivityController,
+  type InactivityPhase,
+} from './game/inactivity';
 import { playSfx, triggerBuzz } from './game/sound';
 import type {
   BuddyStreakInfo,
@@ -596,6 +609,21 @@ export default function App() {
   const [adsLoading, setAdsLoading] = useState(false);
   const [adsError, setAdsError] = useState<string | null>(null);
   const [aiRestriction, setAiRestriction] = useState<AiAdRestrictionInfo | null>(null);
+  const aiRestrictionRef = useRef<AiAdRestrictionInfo | null>(null);
+  aiRestrictionRef.current = aiRestriction;
+  const [economyRestriction, setEconomyRestriction] = useState<EconomyRestrictionInfo | null>(null);
+  const economyRestrictionRef = useRef<EconomyRestrictionInfo | null>(null);
+  economyRestrictionRef.current = economyRestriction;
+  const [inactivityNotice, setInactivityNotice] = useState<string | null>(null);
+  const [inactivityState, setInactivityState] = useState<{ phase: InactivityPhase; saveError: string | null }>({
+    phase: 'active',
+    saveError: null,
+  });
+  const [citizenActionBusyId, setCitizenActionBusyId] = useState<string | null>(null);
+  const inactivityCtrlRef = useRef<InactivityController | null>(null);
+  const activeDeltaSecAccRef = useRef<number>(0);
+  const lastServerSessionTickAtRef = useRef<number>(0);
+  const syncSessionTickBusyRef = useRef<boolean>(false);
   const adsProgressAbortRef = useRef<AbortController | null>(null);
   const adsFetchSeqRef = useRef<number>(0);
 
@@ -847,6 +875,33 @@ export default function App() {
     return false;
   }, []);
 
+  const isEconomyEarningRestricted = useCallback((nowMs?: number): boolean => {
+    const r = economyRestrictionRef.current;
+    if (!r?.restricted) return false;
+    const nowSrv = nowMs ?? Date.now() + serverOffsetMsRef.current;
+    return r.restrictedUntilMs > nowSrv;
+  }, []);
+
+  const applyEconomyRestrictionFromServer = useCallback(
+    (restriction?: EconomyRestrictionInfo | null) => {
+      if (!restriction) return;
+      if (restriction.restricted) {
+        economyRestrictionRef.current = restriction;
+        setEconomyRestriction(restriction);
+      } else {
+        economyRestrictionRef.current = null;
+        setEconomyRestriction(null);
+      }
+    },
+    [],
+  );
+
+  const recordGenuineActivity = useCallback(() => {
+    const now = Date.now();
+    lastActivityRef.current = now;
+    inactivityCtrlRef.current?.recordActivity(now);
+  }, []);
+
   const triggerHeartbeat = useCallback(async () => {
     const currentUid = uidRef.current;
     const capturedSeq = authSeqRef.current;
@@ -1004,18 +1059,20 @@ export default function App() {
     }
   }, [tab, shopSubTab]);
 
-  // Track user activity for gov day & project construction
+  // Track genuine human user activity ONLY (timers/intervals/polling never reset this)
   useEffect(() => {
     const bump = () => {
-      lastActivityRef.current = Date.now();
+      recordGenuineActivity();
     };
-    window.addEventListener('pointerdown', bump, { passive: true });
-    window.addEventListener('keydown', bump, { passive: true });
+    for (const evName of GENUINE_ACTIVITY_EVENTS) {
+      window.addEventListener(evName, bump, { passive: true });
+    }
     return () => {
-      window.removeEventListener('pointerdown', bump);
-      window.removeEventListener('keydown', bump);
+      for (const evName of GENUINE_ACTIVITY_EVENTS) {
+        window.removeEventListener(evName, bump);
+      }
     };
-  }, []);
+  }, [recordGenuineActivity]);
 
   // Single-tab localStorage lock (matches original tab lock, releases cleanly on reload)
   useEffect(() => {
@@ -1092,16 +1149,16 @@ export default function App() {
   }, [refreshCloudStatus]);
 
   const performCloudSync = useCallback(
-    async (immediate = false) => {
+    async (immediate = false): Promise<boolean> => {
       const currentUid = uidRef.current;
       const capturedSeq = authSeqRef.current;
-      if (!currentUid || !cloudReadyRef.current || kickedRef.current || needsOnboardingRef.current) return;
+      if (!currentUid || !cloudReadyRef.current || kickedRef.current || needsOnboardingRef.current) return false;
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         isOnlineRef.current = false;
         pendingDirtyRef.current = true;
         syncErrorRef.current = { active: false, label: '' };
         refreshCloudStatus();
-        return;
+        return false;
       }
       if (!isOnlineRef.current && immediate) {
         isOnlineRef.current = true;
@@ -1109,9 +1166,9 @@ export default function App() {
       if (!isOnlineRef.current) {
         pendingDirtyRef.current = true;
         refreshCloudStatus();
-        return;
+        return false;
       }
-      if (!immediate && (cloudSyncPermDeniedRef.current || cloudSyncQuotaPausedRef.current)) return;
+      if (!immediate && (cloudSyncPermDeniedRef.current || cloudSyncQuotaPausedRef.current)) return false;
       if (immediate) {
         cloudSyncPermDeniedRef.current = false;
         cloudSyncQuotaPausedRef.current = false;
@@ -1135,7 +1192,15 @@ export default function App() {
         cloudDirtyRef.current = true;
         pendingDirtyRef.current = true;
         refreshCloudStatus();
-        return;
+        if (!immediate) return false;
+        const waitStarted = Date.now();
+        while (cloudSyncBusyRef.current && Date.now() - waitStarted < 6000) {
+          await new Promise((resolve) => window.setTimeout(resolve, 60));
+        }
+        if (cloudSyncBusyRef.current) return false;
+        if (!pendingDirtyRef.current && !cloudDirtyRef.current && !syncErrorRef.current.active) {
+          return true;
+        }
       }
 
       cloudSyncBusyRef.current = true;
@@ -1151,6 +1216,7 @@ export default function App() {
         stk: { ...(snapshotState.stk || {}) },
       };
       let nowSrv = Date.now() + serverOffsetMsRef.current;
+      let syncConfirmed = false;
       refreshCloudStatus();
 
       try {
@@ -1178,7 +1244,7 @@ export default function App() {
             onKicked: handleKicked,
           });
         });
-        if (!isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) return;
+        if (!isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) return false;
         walletRevRef.current = res.wallet.rev;
         syncRetryCountRef.current = 0;
         syncErrorRef.current = { active: false, label: '' };
@@ -1219,6 +1285,7 @@ export default function App() {
           if (!conflict.shouldFollowUpSync && !hasMutationsDuringWrite) {
             conflictRetryCountRef.current = 0;
             pendingDirtyRef.current = false;
+            syncConfirmed = true;
           } else if (conflictRetryCountRef.current < MAX_TRANSIENT_RETRIES && isOnlineRef.current) {
             conflictRetryCountRef.current += 1;
             pendingDirtyRef.current = true;
@@ -1248,11 +1315,12 @@ export default function App() {
             cloudDirtyRef.current = true;
           } else {
             pendingDirtyRef.current = false;
+            syncConfirmed = true;
           }
           lastHeartbeatSuccessAtRef.current = Date.now();
         }
       } catch (err) {
-        if (!isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) return;
+        if (!isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) return false;
         const classified = classifySyncError(
           err,
           typeof navigator === 'undefined' ? true : navigator.onLine !== false,
@@ -1265,14 +1333,14 @@ export default function App() {
             const pCheck = await getDocFromServer(pRef)
               .catch(() => getDoc(pRef))
               .catch(() => null);
-            if (!isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) return;
+            if (!isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) return false;
             if (pCheck && !pCheck.exists()) {
               needsOnboardingRef.current = true;
               cloudReadyRef.current = false;
               setNeedsOnboarding(true);
               setCloudReady(false);
               refreshCloudStatus();
-              return;
+              return false;
             }
           }
           cloudDirtyRef.current = true;
@@ -1309,7 +1377,7 @@ export default function App() {
                 getDocFromServer(doc(db, 'players', currentUid, 'private', 'wallet')),
                 getDocFromServer(doc(db, 'saves', currentUid)).catch(() => null),
               ]);
-              if (!isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) return;
+              if (!isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) return false;
               if (wSnap.exists()) {
                 const w = wSnap.data();
                 const srvRev = Number.isFinite(Number(w.rev)) ? Math.max(0, Math.floor(Number(w.rev))) : 0;
@@ -1402,6 +1470,7 @@ export default function App() {
           }
         }
       }
+      return syncConfirmed;
     },
     [addToast, getWriteQueue, handleKicked, refreshCloudStatus, saveLocal],
   );
@@ -1680,6 +1749,15 @@ export default function App() {
       setNotifsOpen(false);
       setSettingsOpen(false);
       setAiRestriction(null);
+      setEconomyRestriction(null);
+      economyRestrictionRef.current = null;
+      setCitizenActionBusyId(null);
+      activeDeltaSecAccRef.current = 0;
+      lastServerSessionTickAtRef.current = 0;
+      syncSessionTickBusyRef.current = false;
+      const resetNow = Date.now();
+      lastActivityRef.current = resetNow;
+      inactivityCtrlRef.current?.resetForSession(resetNow);
       refreshCloudStatus();
 
       if (nextUid === null) {
@@ -1766,6 +1844,25 @@ export default function App() {
           // Ignore optional restriction doc lookup errors
         }
 
+        // Fetch server-authoritative economy restriction & balance audit status (non-destructive)
+        let activeEcoRestricted = false;
+        if (isOnlineRef.current) {
+          const ecoStatus = await fetchEconomyRestrictionStatusOnline().catch(() => null);
+          if (!isSessionStillValid(uidRef.current, u.uid, authSeqRef.current, seq)) return;
+          if (ecoStatus?.usedServer && !ecoStatus.rejected) {
+            if (typeof ecoStatus.serverNowMs === 'number' && ecoStatus.serverNowMs > 0) {
+              updateServerOffset(ecoStatus.serverNowMs);
+            }
+            if (ecoStatus.restriction) {
+              applyEconomyRestrictionFromServer(ecoStatus.restriction);
+              activeEcoRestricted = Boolean(
+                ecoStatus.restriction.restricted &&
+                  ecoStatus.restriction.restrictedUntilMs > Date.now() + serverOffsetMsRef.current,
+              );
+            }
+          }
+        }
+
         const pRef = doc(db, 'players', u.uid);
         const pSnap = await getDocFromServer(pRef).catch(() => getDoc(pRef));
         if (!isSessionStillValid(uidRef.current, u.uid, authSeqRef.current, seq)) return;
@@ -1850,7 +1947,56 @@ export default function App() {
         let finalState = loaded;
         if (entryCheckedKeyRef.current !== cloudEntryKey && (!HAS_FIREBASE_AUTH || serverTimeVerifiedRef.current)) {
           entryCheckedKeyRef.current = cloudEntryKey;
-          const checkedRes = computeDailyAndOfflineChecks(loaded, tier, Date.now() + serverOffsetMsRef.current);
+          const nowForClaim = Date.now() + serverOffsetMsRef.current;
+          let inputForDaily: GameState = loaded;
+          let serverOfflineToast: string | null = null;
+
+          if (activeEcoRestricted) {
+            inputForDaily = {
+              ...loaded,
+              offClaimT: Math.max(loaded.offClaimT || 0, nowForClaim),
+            };
+          } else if (isOnlineRef.current) {
+            const offRes = await claimOfflineEarningsOnline({
+              sid: sidRef.current,
+              clientNowMs: nowForClaim,
+            }).catch(() => null);
+            if (!isSessionStillValid(uidRef.current, u.uid, authSeqRef.current, seq)) return;
+            if (offRes?.code === 'ECONOMY_RESTRICTED' && offRes.restriction) {
+              applyEconomyRestrictionFromServer(offRes.restriction);
+              inputForDaily = {
+                ...loaded,
+                offClaimT: Math.max(loaded.offClaimT || 0, nowForClaim),
+              };
+            } else if (offRes?.usedServer && !offRes.rejected) {
+              if (typeof offRes.walletRev === 'number') {
+                walletRevRef.current = Math.max(walletRevRef.current, offRes.walletRev);
+              }
+              const claimNow = Date.now() + serverOffsetMsRef.current;
+              inputForDaily = {
+                ...loaded,
+                ...(typeof offRes.nextCash === 'number' ? { cash: capValue(offRes.nextCash, 1e13) } : {}),
+                ...(typeof offRes.nextGems === 'number' ? { gems: capValue(offRes.nextGems, 1e9) } : {}),
+                ...(typeof offRes.nextBuddyCoins === 'number'
+                  ? { buddyCoins: capBuddyCoins(offRes.nextBuddyCoins) }
+                  : {}),
+                offClaimT: claimNow,
+                t: claimNow,
+              };
+              if ((offRes.credited || 0) >= 1) {
+                const durNote = offRes.wasCapped
+                  ? '30m max cap'
+                  : `${Math.max(1, Math.round((offRes.awaySec || 0) / 60))}m away`;
+                serverOfflineToast = `Welcome back! +₨ ${formatNumber(offRes.credited || 0)} offline earnings (20% rate · ${durNote}).`;
+              }
+            }
+          }
+
+          const checkedRes = computeDailyAndOfflineChecks(
+            inputForDaily,
+            tier,
+            Date.now() + serverOffsetMsRef.current,
+          );
           finalState = checkedRes.state;
           if (
             checkedRes.changed ||
@@ -1863,6 +2009,7 @@ export default function App() {
           ) {
             pendingDirtyRef.current = true;
           }
+          if (serverOfflineToast) addToast(serverOfflineToast);
           if (checkedRes.promoBannerText) addToast(checkedRes.promoBannerText);
           const entryDlg = buildEntryDialog(checkedRes);
           if (entryDlg) setDialog(entryDlg);
@@ -1890,8 +2037,12 @@ export default function App() {
         setCloudReady(true);
         setAuthResolved(true);
         authResolvedRef.current = true;
+        setInactivityNotice(null);
+        const sessionStartMs = Date.now();
+        lastActivityRef.current = sessionStartMs;
+        inactivityCtrlRef.current?.resetForSession(sessionStartMs);
         writeAccountSave(u.uid, finalState);
-        lastTickAtRef.current = Date.now();
+        lastTickAtRef.current = sessionStartMs;
         refreshCloudStatus();
         if (pendingDirtyRef.current) {
           void performCloudSync(true);
@@ -2016,7 +2167,24 @@ export default function App() {
     const onVisChange = () => {
       document.body.classList.toggle('doc-hidden', document.visibilityState === 'hidden');
       if (document.visibilityState === 'hidden') {
+        activeDeltaSecAccRef.current = 0;
+        lastTickAtRef.current = 0;
         flushStateOnBackground();
+        if (
+          isOnlineRef.current &&
+          uidRef.current &&
+          cloudReadyRef.current &&
+          !kickedRef.current &&
+          !needsOnboardingRef.current
+        ) {
+          void syncEconomySessionTickOnline({
+            sid: sidRef.current,
+            documentHidden: true,
+            clientActiveDeltaSec: 0,
+            clientTaxPool: stateRef.current.taxPool,
+            clientNowMs: Date.now() + serverOffsetMsRef.current,
+          }).catch(() => null);
+        }
       } else if (
         document.visibilityState === 'visible' &&
         uidRef.current &&
@@ -2024,6 +2192,7 @@ export default function App() {
         !kickedRef.current &&
         !needsOnboardingRef.current
       ) {
+        lastTickAtRef.current = Date.now();
         if (pendingDirtyRef.current && isOnlineRef.current && !cloudSyncQuotaPausedRef.current) {
           void performCloudSync(false);
         } else if (
@@ -2031,9 +2200,27 @@ export default function App() {
         ) {
           void triggerHeartbeat();
         }
+        if (isOnlineRef.current) {
+          void syncEconomySessionTickOnline({
+            sid: sidRef.current,
+            documentHidden: false,
+            clientActiveDeltaSec: 0,
+            clientTaxPool: stateRef.current.taxPool,
+            clientNowMs: Date.now() + serverOffsetMsRef.current,
+          })
+            .then((tickRes) => {
+              if (tickRes.serverNowMs) updateServerOffset(tickRes.serverNowMs);
+              if (tickRes.restriction) {
+                applyEconomyRestrictionFromServer(tickRes.restriction);
+              }
+            })
+            .catch(() => null);
+        }
       }
     };
     const onPageHide = () => {
+      activeDeltaSecAccRef.current = 0;
+      lastTickAtRef.current = 0;
       flushStateOnBackground();
     };
     window.addEventListener('offline', onOffline);
@@ -2136,37 +2323,190 @@ export default function App() {
     if (entryDlg) setDialog(entryDlg);
   }, [authResolved, gateOpen, uid, buildEntryDialog, saveLocal, addToast]);
 
+  // Two-minute genuine inactivity auto-save before Firebase sign-out (preserves session if durable save fails)
+  useEffect(() => {
+    const ctrl = new InactivityController({
+      timeoutMs: INACTIVITY_TIMEOUT_MS,
+      isEnabled: () =>
+        Boolean(
+          uidRef.current &&
+            HAS_FIREBASE_AUTH &&
+            auth &&
+            !gateOpenRef.current &&
+            !needsOnboardingRef.current &&
+            !kickedRef.current &&
+            !otherTabLockedRef.current &&
+            !signingOutRef.current &&
+            !authBusyRef.current,
+        ),
+      saveDurably: async () => {
+        const curUid = uidRef.current;
+        if (!curUid) return { ok: false, error: 'No signed-in session to save.' };
+        if ((typeof navigator !== 'undefined' && navigator.onLine === false) || !isOnlineRef.current) {
+          return {
+            ok: false,
+            error: 'Connection offline — your session was kept open so your latest progress stays safe locally.',
+          };
+        }
+        saveLocal(stateRef.current, curUid);
+        const synced = await performCloudSync(true);
+        if (
+          !synced ||
+          pendingDirtyRef.current ||
+          syncErrorRef.current.active ||
+          cloudSyncPermDeniedRef.current ||
+          cloudSyncQuotaPausedRef.current
+        ) {
+          return {
+            ok: false,
+            error:
+              syncErrorRef.current.label ||
+              'Cloud auto-save did not confirm cleanly — keeping your session active.',
+          };
+        }
+        return { ok: true };
+      },
+      signOutAndReset: async () => {
+        if (signingOutRef.current) return;
+        signingOutRef.current = true;
+        setIsSigningOut(true);
+        try {
+          teardownActiveListeners();
+          markExplicitLogout(true);
+          if (auth) {
+            await signOut(auth);
+          }
+          authSeqRef.current += 1;
+          prevAuthUidRef.current = null;
+          uidRef.current = null;
+          userRef.current = null;
+          entryCheckedKeyRef.current = 'signed-out';
+          resetSessionStateForAccountSwitch(null);
+          resetAdsSyncCache();
+          setUser(null);
+          setUid(null);
+          authResolvedRef.current = true;
+          setAuthResolved(true);
+          setInactivityNotice(
+            'Signed out automatically after 2 minutes of inactivity. Your latest progress was saved safely.',
+          );
+          setGateOpen(true);
+        } finally {
+          signingOutRef.current = false;
+          setIsSigningOut(false);
+        }
+      },
+      onStateChange: (snap) => {
+        setInactivityState({ phase: snap.phase, saveError: snap.saveError });
+      },
+    });
+    inactivityCtrlRef.current = ctrl;
+    return () => {
+      ctrl.dispose();
+      if (inactivityCtrlRef.current === ctrl) {
+        inactivityCtrlRef.current = null;
+      }
+    };
+  }, [performCloudSync, resetSessionStateForAccountSwitch, saveLocal, teardownActiveListeners]);
+
   // Run deferred daily & offline check once server clock is calibrated if initial login read missed serverTimestamp
   useEffect(() => {
     if (!uid || !cloudReady || needsOnboarding || kicked || !serverTimeVerified) return;
     const cloudEntryKey = `cloud:${uid}`;
     if (entryCheckedKeyRef.current === cloudEntryKey) return;
     entryCheckedKeyRef.current = cloudEntryKey;
-    const prev = stateRef.current;
-    const checkedRes = computeDailyAndOfflineChecks(
-      prev,
-      tradeTierRef.current,
-      Date.now() + serverOffsetMsRef.current,
-    );
-    if (
-      checkedRes.changed ||
-      checkedRes.state.lastDaily !== prev.lastDaily ||
-      checkedRes.state.cash !== prev.cash ||
-      checkedRes.state.offClaimT !== prev.offClaimT ||
-      checkedRes.state.taxPool !== prev.taxPool ||
-      checkedRes.state.questDay !== prev.questDay ||
-      checkedRes.state.subPromo !== prev.subPromo
-    ) {
-      stateRef.current = checkedRes.state;
-      setState(checkedRes.state);
-      saveLocal(checkedRes.state, uid);
-      pendingDirtyRef.current = true;
-      void performCloudSync(true);
-    }
-    if (checkedRes.promoBannerText) addToast(checkedRes.promoBannerText);
-    const entryDlg = buildEntryDialog(checkedRes);
-    if (entryDlg) setDialog(entryDlg);
-  }, [uid, cloudReady, needsOnboarding, kicked, serverTimeVerified, saveLocal, performCloudSync, addToast, buildEntryDialog]);
+    const capturedSeq = authSeqRef.current;
+    let cancelled = false;
+
+    void (async () => {
+      const prev = stateRef.current;
+      const nowForClaim = Date.now() + serverOffsetMsRef.current;
+      let inputForDaily: GameState = prev;
+      let serverOfflineToast: string | null = null;
+
+      if (isEconomyEarningRestricted(nowForClaim)) {
+        inputForDaily = {
+          ...prev,
+          offClaimT: Math.max(prev.offClaimT || 0, nowForClaim),
+        };
+      } else if (isOnlineRef.current) {
+        const offRes = await claimOfflineEarningsOnline({
+          sid: sidRef.current,
+          clientNowMs: nowForClaim,
+        }).catch(() => null);
+        if (cancelled || !isSessionStillValid(uidRef.current, uid, authSeqRef.current, capturedSeq)) return;
+        if (offRes?.code === 'ECONOMY_RESTRICTED' && offRes.restriction) {
+          applyEconomyRestrictionFromServer(offRes.restriction);
+          inputForDaily = {
+            ...prev,
+            offClaimT: Math.max(prev.offClaimT || 0, nowForClaim),
+          };
+        } else if (offRes?.usedServer && !offRes.rejected) {
+          if (typeof offRes.walletRev === 'number') {
+            walletRevRef.current = Math.max(walletRevRef.current, offRes.walletRev);
+          }
+          const claimNow = Date.now() + serverOffsetMsRef.current;
+          inputForDaily = {
+            ...prev,
+            ...(typeof offRes.nextCash === 'number' ? { cash: capValue(offRes.nextCash, 1e13) } : {}),
+            ...(typeof offRes.nextGems === 'number' ? { gems: capValue(offRes.nextGems, 1e9) } : {}),
+            ...(typeof offRes.nextBuddyCoins === 'number'
+              ? { buddyCoins: capBuddyCoins(offRes.nextBuddyCoins) }
+              : {}),
+            offClaimT: claimNow,
+            t: claimNow,
+          };
+          if ((offRes.credited || 0) >= 1) {
+            const durNote = offRes.wasCapped
+              ? '30m max cap'
+              : `${Math.max(1, Math.round((offRes.awaySec || 0) / 60))}m away`;
+            serverOfflineToast = `Welcome back! +₨ ${formatNumber(offRes.credited || 0)} offline earnings (20% rate · ${durNote}).`;
+          }
+        }
+      }
+
+      const checkedRes = computeDailyAndOfflineChecks(
+        inputForDaily,
+        tradeTierRef.current,
+        Date.now() + serverOffsetMsRef.current,
+      );
+      if (
+        checkedRes.changed ||
+        checkedRes.state.cash !== prev.cash ||
+        checkedRes.state.lastDaily !== prev.lastDaily ||
+        checkedRes.state.offClaimT !== prev.offClaimT ||
+        checkedRes.state.taxPool !== prev.taxPool ||
+        checkedRes.state.questDay !== prev.questDay ||
+        checkedRes.state.subPromo !== prev.subPromo
+      ) {
+        stateRef.current = checkedRes.state;
+        setState(checkedRes.state);
+        saveLocal(checkedRes.state, uid);
+        pendingDirtyRef.current = true;
+        void performCloudSync(true);
+      }
+      if (serverOfflineToast) addToast(serverOfflineToast);
+      if (checkedRes.promoBannerText) addToast(checkedRes.promoBannerText);
+      const entryDlg = buildEntryDialog(checkedRes);
+      if (entryDlg) setDialog(entryDlg);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    uid,
+    cloudReady,
+    needsOnboarding,
+    kicked,
+    serverTimeVerified,
+    saveLocal,
+    performCloudSync,
+    addToast,
+    buildEntryDialog,
+    isEconomyEarningRestricted,
+    applyEconomyRestrictionFromServer,
+  ]);
 
   // Trigger initial sync after sign-in if daily/offline rewards updated local state
   useEffect(() => {
@@ -3048,7 +3388,77 @@ export default function App() {
       const nowSrv = now + serverOffsetMsRef.current;
       const prevTickWallMs = lastTickAtRef.current;
       lastTickAtRef.current = now;
-      const isUserActive = !document.hidden && now - lastActivityRef.current < 120_000;
+
+      const isHidden = typeof document !== 'undefined' && document.hidden;
+      const isIdle = now - lastActivityRef.current >= INACTIVITY_TIMEOUT_MS;
+      const activeRestriction = economyRestrictionRef.current;
+      if (activeRestriction?.restricted && activeRestriction.restrictedUntilMs <= nowSrv) {
+        economyRestrictionRef.current = null;
+        setEconomyRestriction(null);
+        if (uidRef.current && isOnlineRef.current) {
+          void fetchEconomyRestrictionStatusOnline()
+            .then((st) => {
+              if (st.usedServer && !st.rejected && st.restriction) {
+                applyEconomyRestrictionFromServer(st.restriction);
+              }
+            })
+            .catch(() => null);
+        }
+      }
+      const isEcoRestricted = Boolean(
+        economyRestrictionRef.current?.restricted && economyRestrictionRef.current.restrictedUntilMs > nowSrv,
+      );
+      const isMiningPaused =
+        isHidden ||
+        otherTabLockedRef.current ||
+        kickedRef.current ||
+        isIdle ||
+        isEcoRestricted ||
+        Boolean(aiRestrictionRef.current?.restricted);
+      const isUserActive = !isMiningPaused;
+
+      // Evaluate 2-minute genuine inactivity timer (does not reset activity itself)
+      void inactivityCtrlRef.current?.evaluateIdle(now);
+
+      if (!isMiningPaused) {
+        activeDeltaSecAccRef.current += 1;
+      }
+
+      if (
+        !isHidden &&
+        uidRef.current &&
+        cloudReadyRef.current &&
+        isOnlineRef.current &&
+        !needsOnboardingRef.current &&
+        !kickedRef.current &&
+        !syncSessionTickBusyRef.current &&
+        now - lastServerSessionTickAtRef.current >= 25_000
+      ) {
+        syncSessionTickBusyRef.current = true;
+        const delta = activeDeltaSecAccRef.current;
+        activeDeltaSecAccRef.current = 0;
+        lastServerSessionTickAtRef.current = now;
+        void syncEconomySessionTickOnline({
+          sid: sidRef.current,
+          documentHidden: isHidden,
+          clientActiveDeltaSec: delta,
+          clientTaxPool: stateRef.current.taxPool,
+          clientNowMs: nowSrv,
+        })
+          .then((tickRes) => {
+            if (tickRes.serverNowMs) updateServerOffset(tickRes.serverNowMs);
+            if (tickRes.code === 'ECONOMY_RESTRICTED' && tickRes.restriction) {
+              applyEconomyRestrictionFromServer(tickRes.restriction);
+            } else if (tickRes.usedServer && !tickRes.rejected && tickRes.restriction) {
+              applyEconomyRestrictionFromServer(tickRes.restriction);
+            }
+          })
+          .catch(() => null)
+          .finally(() => {
+            syncSessionTickBusyRef.current = false;
+          });
+      }
+
       const activeTradeTier = tradeTierRef.current;
       tickCountRef.current += 1;
 
@@ -3057,17 +3467,59 @@ export default function App() {
       let passiveEvent: { kind: 'bonus' | 'fine'; amt: number } | null = null;
       const curSnap = stateRef.current;
       let resumeOfflineRes: ReturnType<typeof applyOfflineEarnings> | null = null;
-      if (prevTickWallMs > 0 && now - prevTickWallMs > 60_000) {
+
+      // Wake-from-sleep / resumed gap check: strictly single-claim 20% / max 30m, suppressed if hidden or restricted
+      if (!isHidden && !isEcoRestricted && prevTickWallMs > 0 && now - prevTickWallMs > 60_000) {
         const wakeUid = uidRef.current;
         const wakeSeq = authSeqRef.current;
         if (wakeUid && HAS_FIREBASE_AUTH) {
-          // Verify true server clock before crediting sleep/wake offline earnings to prevent local OS clock manipulation
           if (isOnlineRef.current && db && !wakeOfflineBusyRef.current) {
             wakeOfflineBusyRef.current = true;
-            const sessRef = doc(db, 'players', wakeUid, 'private', 'session');
-            void setDoc(sessRef, { sid: sidRef.current, t: serverTimestamp() })
-              .then(() => getDocFromServer(sessRef))
-              .then((sesSnap) => {
+            const claimAt = Date.now() + serverOffsetMsRef.current;
+            void claimOfflineEarningsOnline({
+              sid: sidRef.current,
+              clientNowMs: claimAt,
+            })
+              .then(async (srvRes) => {
+                if (!isSessionStillValid(uidRef.current, wakeUid, authSeqRef.current, wakeSeq)) return;
+                if (srvRes.code === 'ECONOMY_RESTRICTED' && srvRes.restriction) {
+                  applyEconomyRestrictionFromServer(srvRes.restriction);
+                  return;
+                }
+                if (srvRes.usedServer && !srvRes.rejected) {
+                  if (typeof srvRes.walletRev === 'number') {
+                    walletRevRef.current = Math.max(walletRevRef.current, srvRes.walletRev);
+                  }
+                  const verifiedNow = Date.now() + serverOffsetMsRef.current;
+                  const nextState: GameState = {
+                    ...stateRef.current,
+                    ...(typeof srvRes.nextCash === 'number' ? { cash: capValue(srvRes.nextCash, 1e13) } : {}),
+                    ...(typeof srvRes.nextGems === 'number' ? { gems: capValue(srvRes.nextGems, 1e9) } : {}),
+                    offClaimT: verifiedNow,
+                    t: verifiedNow,
+                  };
+                  stateRef.current = nextState;
+                  saveLocal(nextState, wakeUid);
+                  setState((prev) => ({
+                    ...prev,
+                    ...(typeof srvRes.nextCash === 'number' ? { cash: capValue(srvRes.nextCash, 1e13) } : {}),
+                    ...(typeof srvRes.nextGems === 'number' ? { gems: capValue(srvRes.nextGems, 1e9) } : {}),
+                    offClaimT: verifiedNow,
+                    t: verifiedNow,
+                  }));
+                  if ((srvRes.credited || 0) >= 1) {
+                    addToast(
+                      `Welcome back! +₨ ${formatNumber(srvRes.credited || 0)} offline earnings (20% rate) added to Treasury Cash.`,
+                    );
+                  }
+                  return;
+                }
+                if (srvRes.usedServer) return;
+
+                // Fallback only if server offline-claim route returned 404 / unavailable
+                const sessRef = doc(db, 'players', wakeUid, 'private', 'session');
+                await setDoc(sessRef, { sid: sidRef.current, t: serverTimestamp() });
+                const sesSnap = await getDocFromServer(sessRef);
                 if (!isSessionStillValid(uidRef.current, wakeUid, authSeqRef.current, wakeSeq)) return;
                 const srvMs = sesSnap.exists() ? timestampToMs(sesSnap.data()?.t) : 0;
                 if (srvMs <= 0) return;
@@ -3108,7 +3560,7 @@ export default function App() {
                 }
               })
               .catch(() => {
-                // Ignore transient wake check failures; verified session listener will sync when back online
+                // Ignore transient wake check failures
               })
               .finally(() => {
                 wakeOfflineBusyRef.current = false;
@@ -3121,11 +3573,13 @@ export default function App() {
           }
         }
       }
-      const queueCompleted = tickConstructionQueue(curSnap, nowSrv).completed;
-      const upgradeCompleted = tickUpgradeQueue(curSnap, nowSrv).completed;
-      const researchCompleted = tickResearchQueue(curSnap, nowSrv).completedName;
-      const megaCompleted = tickLocalMegaProjects(curSnap, nowSrv).finishedTypes;
-      const preRolledDyn = tickCountRef.current % 15 === 0 ? rollDynamicEventIfDue(curSnap, nowSrv) : curSnap;
+
+      const queueCompleted = isUserActive ? tickConstructionQueue(curSnap, nowSrv).completed : [];
+      const upgradeCompleted = isUserActive ? tickUpgradeQueue(curSnap, nowSrv).completed : [];
+      const researchCompleted = isUserActive ? tickResearchQueue(curSnap, nowSrv).completedName : null;
+      const megaCompleted = isUserActive ? tickLocalMegaProjects(curSnap, nowSrv).finishedTypes : [];
+      const preRolledDyn =
+        isUserActive && tickCountRef.current % 15 === 0 ? rollDynamicEventIfDue(curSnap, nowSrv) : curSnap;
       const newDynEvent =
         preRolledDyn.dynEvent?.id && preRolledDyn.dynEvent.id !== curSnap.dynEvent?.id
           ? DYNAMIC_EVENTS_16.find((e) => e.id === preRolledDyn.dynEvent?.id) || null
@@ -3137,9 +3591,9 @@ export default function App() {
       if (shouldNotifyExpiredSub) {
         lastExpiredSubKeyRef.current = expiredSubKey;
       }
-      if (curSnap.ev - 1 <= 0) {
+      if (isUserActive && curSnap.ev - 1 <= 0) {
         const curInc = calculateIncome(curSnap, { tradeTier: activeTradeTier, nowMs: nowSrv });
-        if (curInc.gross > 8 && isUserActive && !modalOpenRef.current && Math.random() < 0.55) {
+        if (curInc.gross > 8 && !modalOpenRef.current && Math.random() < 0.55) {
           const pick = EXEC_DECISIONS[Math.floor(Math.random() * EXEC_DECISIONS.length)];
           triggerDecisionId = pick.id;
         } else if (curInc.gross > 5 && Math.random() < 0.65) {
@@ -3154,6 +3608,27 @@ export default function App() {
       }
 
       setState((prev) => {
+        // Clear expired shop income boost & sub cleanly on server clock even while paused
+        let nextActiveFx = prev.activeFx;
+        if (nextActiveFx?.incomeBoostEnd && nextActiveFx.incomeBoostEnd <= nowSrv) {
+          nextActiveFx = { ...nextActiveFx };
+          delete nextActiveFx.incomeBoostEnd;
+          delete nextActiveFx.incomeBoostMult;
+          delete nextActiveFx.incomeBoostId;
+        }
+        const clearedSub =
+          prev.sub?.tier && prev.sub?.exp && prev.sub.exp <= nowSrv ? {} : prev.sub;
+
+        // Permanently pause background mining & passive accumulation when hidden, idle (>=2m), or restricted
+        if (isMiningPaused) {
+          return {
+            ...prev,
+            activeFx: nextActiveFx,
+            sub: clearedSub,
+            t: nowSrv,
+          };
+        }
+
         const inc = calculateIncome(prev, { tradeTier: activeTradeTier, nowMs: nowSrv });
         const capPool = Math.max(0, inc.net * getTaxPoolCapSeconds(prev));
         const prevPool = prev.taxPool || 0;
@@ -3197,52 +3672,41 @@ export default function App() {
         const nextDay = prev.day + 1 / 12;
         let nextEv = prev.ev - 1;
 
-        // Clear expired shop income boost cleanly using server clock
-        let nextActiveFx = prev.activeFx;
-        if (nextActiveFx?.incomeBoostEnd && nextActiveFx.incomeBoostEnd <= nowSrv) {
-          nextActiveFx = { ...nextActiveFx };
-          delete nextActiveFx.incomeBoostEnd;
-          delete nextActiveFx.incomeBoostMult;
-          delete nextActiveFx.incomeBoostId;
-        }
-
         // Gov infrastructure decay & daily expenses on active play
-        if (isUserActive) {
-          const acc = (prev.gx.acc || 0) + 1;
-          let nextCond = prev.gx.cond;
-          if (tickCountRef.current % 15 === 0) {
-            nextCond = { ...prev.gx.cond };
-            const decayStep = 0.15 * getInfraDecayMult(prev);
-            for (const [k] of [...GX_GOV_BUILDINGS, ...GX_ROADS]) {
-              nextCond[k] = Math.max(0, (nextCond[k] ?? 100) - decayStep);
-            }
+        const acc = (prev.gx.acc || 0) + 1;
+        let nextCond = prev.gx.cond;
+        if (tickCountRef.current % 15 === 0) {
+          nextCond = { ...prev.gx.cond };
+          const decayStep = 0.15 * getInfraDecayMult(prev);
+          for (const [k] of [...GX_GOV_BUILDINGS, ...GX_ROADS]) {
+            nextCond[k] = Math.max(0, (nextCond[k] ?? 100) - decayStep);
           }
-          let blk = prev.gx.blk || 0;
-          if (blk > 0) blk -= 1;
+        }
+        let blk = prev.gx.blk || 0;
+        if (blk > 0) blk -= 1;
 
-          if (acc >= GOV_DAY_SEC) {
-            const dailyGross = Math.max(0, inc.gross) * GOV_DAY_SEC;
-            const sal = Math.floor(dailyGross * 0.03);
-            const el = Math.floor(dailyGross * 0.015);
-            const inf = Math.floor(dailyGross * 0.015);
-            const total = sal + el + inf;
-            const paid = Math.min(nextCash, total);
-            nextCash = Math.max(0, nextCash - paid);
-            const unpaidEl = Math.max(0, el - Math.max(0, paid - sal));
-            if (unpaidEl > 0) blk = Math.max(blk, 90);
-            const dayNum = (prev.gx.exp?.n || 0) + 1;
-            const msg = `Day ${dayNum}: Paid ₨ ${formatNumber(paid)} of ₨ ${formatNumber(total)} expenses`;
-            nextGx = {
-              ...prev.gx,
-              cond: nextCond,
-              acc: 0,
-              blk,
-              exp: { sal, el, inf, total, paid, n: dayNum, t: now },
-              log: [msg, ...prev.gx.log].slice(0, 8),
-            };
-          } else {
-            nextGx = { ...prev.gx, cond: nextCond, acc, blk };
-          }
+        if (acc >= GOV_DAY_SEC) {
+          const dailyGross = Math.max(0, inc.gross) * GOV_DAY_SEC;
+          const sal = Math.floor(dailyGross * 0.03);
+          const el = Math.floor(dailyGross * 0.015);
+          const inf = Math.floor(dailyGross * 0.015);
+          const total = sal + el + inf;
+          const paid = Math.min(nextCash, total);
+          nextCash = Math.max(0, nextCash - paid);
+          const unpaidEl = Math.max(0, el - Math.max(0, paid - sal));
+          if (unpaidEl > 0) blk = Math.max(blk, 90);
+          const dayNum = (prev.gx.exp?.n || 0) + 1;
+          const msg = `Day ${dayNum}: Paid ₨ ${formatNumber(paid)} of ₨ ${formatNumber(total)} expenses`;
+          nextGx = {
+            ...prev.gx,
+            cond: nextCond,
+            acc: 0,
+            blk,
+            exp: { sal, el, inf, total, paid, n: dayNum, t: now },
+            log: [msg, ...prev.gx.log].slice(0, 8),
+          };
+        } else {
+          nextGx = { ...prev.gx, cond: nextCond, acc, blk };
         }
 
         // Apply pre-rolled passive windfall/fine or reset executive event countdown
@@ -3260,9 +3724,6 @@ export default function App() {
         if (tickCountRef.current % 5 === 0) {
           nextHist = [...prev.hist, calculateGdp({ ...prev, cash: nextCash })].slice(-60);
         }
-
-        const clearedSub =
-          prev.sub?.tier && prev.sub?.exp && prev.sub.exp <= nowSrv ? {} : prev.sub;
 
         const bondInterestTick = inc.snapshot?.bondInterestCost || 0;
         const nextFinance =
@@ -3305,7 +3766,7 @@ export default function App() {
         return nextSim;
       });
 
-      if (resumeOfflineRes) {
+      if (resumeOfflineRes && !isMiningPaused) {
         if ((stateRef.current.offClaimT || 0) < (resumeOfflineRes.state.offClaimT || 0)) {
           const patchedWake: GameState = {
             ...stateRef.current,
@@ -3720,6 +4181,8 @@ export default function App() {
       scheduleCloudSync,
       getWriteQueue,
       handleKicked,
+      applyEconomyRestrictionFromServer,
+      updateServerOffset,
     ]);
 
   // Helper to commit state + persist + sync without double-invoking updater
@@ -3739,7 +4202,12 @@ export default function App() {
   // Actions (all mutations validate atomically against both live stateRef and functional React prev)
   const handleCollectTax = useCallback(
     (e: React.MouseEvent<HTMLButtonElement>) => {
+      recordGenuineActivity();
       if (isGameplayBlocked()) return;
+      if (isEconomyEarningRestricted()) {
+        addToast(economyRestrictionRef.current?.reason || 'Tax & mining collection paused during 30m safeguard.');
+        return;
+      }
       const nowSrv = Date.now() + serverOffsetMsRef.current;
       const rolls = [Math.random(), Math.random(), Math.random(), Math.random()];
       const makeRng = () => {
@@ -3773,7 +4241,7 @@ export default function App() {
         addToast(`Trade Port Export: ${res.portDrop.sticker.n} sticker!`);
       }
     },
-    [isGameplayBlocked, tradeTier, addToast, spawnFloat, saveLocal, scheduleCloudSync],
+    [isGameplayBlocked, isEconomyEarningRestricted, recordGenuineActivity, tradeTier, addToast, spawnFloat, saveLocal, scheduleCloudSync],
   );
 
   const handleActivateGemBoost = useCallback(() => {
@@ -4025,6 +4493,10 @@ export default function App() {
   const handleClaimLocalMegaProject = useCallback(
     (projectId: string) => {
       if (isGameplayBlocked()) return;
+      if (isEconomyEarningRestricted()) {
+        addToast(economyRestrictionRef.current?.reason || 'Project reward claims paused during 30m safeguard.');
+        return;
+      }
       const nowSrv = Date.now() + serverOffsetMsRef.current;
       const res = claimLocalMegaProject(stateRef.current, projectId, nowSrv);
       if (!res.ok) {
@@ -4042,7 +4514,7 @@ export default function App() {
       scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
       addToast(`Mega Project completed! +₨ ${formatNumber(res.coinsAdded)} & +${res.gemsAdded} Diamonds`);
     },
-    [isGameplayBlocked, addToast, saveLocal, scheduleCloudSync],
+    [isGameplayBlocked, isEconomyEarningRestricted, addToast, saveLocal, scheduleCloudSync],
   );
 
   const handleAdvanceLocalMegaProjectStage = useCallback(
@@ -4071,6 +4543,10 @@ export default function App() {
   const handleClaimLocalMegaProjectStageMilestone = useCallback(
     (projectId: string) => {
       if (isGameplayBlocked()) return;
+      if (isEconomyEarningRestricted()) {
+        addToast(economyRestrictionRef.current?.reason || 'Stage milestone claims paused during 30m safeguard.');
+        return;
+      }
       const nowSrv = Date.now() + serverOffsetMsRef.current;
       const res = claimLocalMegaProjectStageMilestone(stateRef.current, projectId, nowSrv);
       if (!res.ok) {
@@ -4088,7 +4564,134 @@ export default function App() {
       scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
       addToast(`Stage ${res.stage} milestone claimed! +₨ ${formatNumber(res.coinsAdded)} & +${res.gemsAdded} Diamonds`);
     },
-    [isGameplayBlocked, addToast, saveLocal, scheduleCloudSync],
+    [isGameplayBlocked, isEconomyEarningRestricted, addToast, saveLocal, scheduleCloudSync],
+  );
+
+  const handleCitizenAction = useCallback(
+    (kind: CitizenActionKind, targetId: string) => {
+      recordGenuineActivity();
+      if (isGameplayBlocked()) return;
+      if (isEconomyEarningRestricted()) {
+        addToast(economyRestrictionRef.current?.reason || 'Citizen economy actions paused during 30m safeguard.');
+        return;
+      }
+      const lockId = `${kind}:${targetId}`;
+      if (citizenActionBusyId) return;
+
+      const nowSrv = Date.now() + serverOffsetMsRef.current;
+      const inc = calculateIncome(stateRef.current, { tradeTier: tradeTierRef.current, nowMs: nowSrv });
+      const buildingCount = Object.values(stateRef.current.b || {}).reduce((s, v) => s + Math.max(0, Number(v) || 0), 0);
+      const res = applyCitizenAction(stateRef.current, kind, targetId, nowSrv, {
+        baseNetPerSec: inc.net,
+        buildingCount,
+      });
+      if (!res.ok) {
+        if (res.reason) addToast(res.reason);
+        return;
+      }
+
+      const preOptimisticState = stateRef.current;
+      stateRef.current = res.state;
+      saveLocal(res.state);
+      setState(res.state);
+      playSfx('coin', !!res.state.set.sfx);
+      triggerBuzz(12, !!res.state.set.vib);
+      addToast(
+        kind === 'endorse_comment'
+          ? `Citizen feedback endorsed (+${Math.round(res.confidenceDelta)} confidence, +${Math.round(res.engagementDelta)} engagement)`
+          : `Milestone shared! +₨ ${formatNumber(res.coinTip)} & +${Math.round(res.tourismDelta)}% Tourism boost`,
+      );
+
+      const currentUid = uidRef.current;
+      const capturedSeq = authSeqRef.current;
+      if (currentUid && cloudReadyRef.current && isOnlineRef.current) {
+        setCitizenActionBusyId(lockId);
+        mutationSeqRef.current += 1;
+        pendingDirtyRef.current = true;
+        refreshCloudStatus();
+        void getWriteQueue(currentUid, capturedSeq)
+          .enqueue(async () => {
+            if (!isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
+              return 'aborted' as const;
+            }
+            const srv = await performCitizenActionOnline({
+              kind,
+              targetId,
+              sid: sidRef.current,
+            });
+            if (!isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
+              return 'aborted' as const;
+            }
+            if (srv.usedServer && !srv.rejected) {
+              if (typeof srv.walletRev === 'number') {
+                walletRevRef.current = Math.max(walletRevRef.current, srv.walletRev);
+              }
+              const patched: GameState = {
+                ...stateRef.current,
+                ...(typeof srv.nextCash === 'number' ? { cash: capValue(srv.nextCash, 1e13) } : {}),
+                ...(typeof srv.nextGems === 'number' ? { gems: capValue(srv.nextGems, 1e9) } : {}),
+                ...(srv.nextCitizen ? { citizen: srv.nextCitizen } : {}),
+              };
+              stateRef.current = patched;
+              saveLocal(patched, currentUid);
+              setState(patched);
+              const nowAfter = Date.now() + serverOffsetMsRef.current;
+              lastSyncedAtRef.current = Date.now();
+              lastSavedSaveHashRef.current = buildMeaningfulSaveFingerprint(patched, nowAfter);
+              pendingDirtyRef.current = false;
+              refreshCloudStatus();
+              return 'server-ok' as const;
+            }
+            if (srv.usedServer && srv.rejected) {
+              if (srv.code === 'ECONOMY_RESTRICTED' && srv.restriction) {
+                applyEconomyRestrictionFromServer(srv.restriction);
+              }
+              rollbackOptimisticMutation(
+                preOptimisticState,
+                currentUid,
+                srv.error || 'Citizen action rejected by server.',
+              );
+              return 'rejected' as const;
+            }
+            return 'fallback' as const;
+          })
+          .then((outcome) => {
+            if (
+              outcome === 'fallback' &&
+              isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)
+            ) {
+              scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
+            }
+          })
+          .catch((err) => {
+            if (isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
+              rollbackOptimisticMutation(
+                preOptimisticState,
+                currentUid,
+                extractErrorMessage(err) || 'Citizen action could not be verified.',
+              );
+            }
+          })
+          .finally(() => {
+            setCitizenActionBusyId((cur) => (cur === lockId ? null : cur));
+          });
+      } else {
+        scheduleCloudSync(SYNC_COALESCE_DEBOUNCE_MS);
+      }
+    },
+    [
+      addToast,
+      applyEconomyRestrictionFromServer,
+      citizenActionBusyId,
+      getWriteQueue,
+      isEconomyEarningRestricted,
+      isGameplayBlocked,
+      recordGenuineActivity,
+      refreshCloudStatus,
+      rollbackOptimisticMutation,
+      saveLocal,
+      scheduleCloudSync,
+    ],
   );
 
   const handleBorrowBond = useCallback(
@@ -4635,6 +5238,10 @@ export default function App() {
   const handleClaimDailySlot = useCallback(
     (e: React.MouseEvent<HTMLButtonElement>) => {
       if (isGameplayBlocked() || rewardClaimBusyRef.current.has('daily_slot')) return;
+      if (isEconomyEarningRestricted()) {
+        addToast(economyRestrictionRef.current?.reason || 'Reward claims paused during 30m safeguard.');
+        return;
+      }
       const nowSrv = Date.now() + serverOffsetMsRef.current;
       const roll = Math.random();
       const res = applyClaimDailySlot(stateRef.current, nowSrv, () => roll);
@@ -4719,6 +5326,9 @@ export default function App() {
               return 'server-ok' as const;
             }
             if (srv.usedServer && srv.rejected) {
+              if (srv.code === 'ECONOMY_RESTRICTED' && srv.restriction) {
+                applyEconomyRestrictionFromServer(srv.restriction);
+              }
               rollbackOptimisticMutation(
                 preOptimisticState,
                 currentUid,
@@ -5203,6 +5813,10 @@ export default function App() {
     (milestoneId: string, e: React.MouseEvent<HTMLButtonElement>) => {
       const lockKey = `ms_${milestoneId}`;
       if (isGameplayBlocked() || rewardClaimBusyRef.current.has(lockKey)) return;
+      if (isEconomyEarningRestricted()) {
+        addToast(economyRestrictionRef.current?.reason || 'Milestone claims paused during 30m safeguard.');
+        return;
+      }
       const res = claimMilestone(stateRef.current, milestoneId);
       if (!res.ok) {
         if (res.reason) addToast(res.reason);
@@ -5255,6 +5869,9 @@ export default function App() {
               return 'server-ok' as const;
             }
             if (srv.usedServer && srv.rejected) {
+              if (srv.code === 'ECONOMY_RESTRICTED' && srv.restriction) {
+                applyEconomyRestrictionFromServer(srv.restriction);
+              }
               rollbackOptimisticMutation(
                 preOptimisticState,
                 currentUid,
@@ -5305,6 +5922,10 @@ export default function App() {
     (missionId: string, e: React.MouseEvent<HTMLButtonElement>) => {
       const lockKey = `wk_${missionId}`;
       if (isGameplayBlocked() || rewardClaimBusyRef.current.has(lockKey)) return;
+      if (isEconomyEarningRestricted()) {
+        addToast(economyRestrictionRef.current?.reason || 'Weekly mission claims paused during 30m safeguard.');
+        return;
+      }
       const wk = weekKeyFor(Date.now() + serverOffsetMsRef.current);
       const rankPos = rankPositionRef.current;
       const res = applyClaimWeeklyMission(stateRef.current, missionId, wk, rankPos);
@@ -5361,6 +5982,9 @@ export default function App() {
               return 'server-ok' as const;
             }
             if (srv.usedServer && srv.rejected) {
+              if (srv.code === 'ECONOMY_RESTRICTED' && srv.restriction) {
+                applyEconomyRestrictionFromServer(srv.restriction);
+              }
               rollbackOptimisticMutation(
                 preOptimisticState,
                 currentUid,
@@ -5411,6 +6035,10 @@ export default function App() {
     (achievementId: string, e: React.MouseEvent<HTMLButtonElement>) => {
       const lockKey = `ach_${achievementId}`;
       if (isGameplayBlocked() || rewardClaimBusyRef.current.has(lockKey)) return;
+      if (isEconomyEarningRestricted()) {
+        addToast(economyRestrictionRef.current?.reason || 'Achievement claims paused during 30m safeguard.');
+        return;
+      }
       const res = applyClaimAchievement(stateRef.current, achievementId);
       if (!res.ok) {
         if (res.reason) addToast(res.reason);
@@ -5472,6 +6100,9 @@ export default function App() {
               return 'server-ok' as const;
             }
             if (srv.usedServer && srv.rejected) {
+              if (srv.code === 'ECONOMY_RESTRICTED' && srv.restriction) {
+                applyEconomyRestrictionFromServer(srv.restriction);
+              }
               rollbackOptimisticMutation(
                 preOptimisticState,
                 currentUid,
@@ -5522,6 +6153,10 @@ export default function App() {
     (questId: string, e: React.MouseEvent<HTMLButtonElement>) => {
       const lockKey = `dq_${questId}`;
       if (isGameplayBlocked() || rewardClaimBusyRef.current.has(lockKey)) return;
+      if (isEconomyEarningRestricted()) {
+        addToast(economyRestrictionRef.current?.reason || 'Daily quest claims paused during 30m safeguard.');
+        return;
+      }
       const nowSrv = Date.now() + serverOffsetMsRef.current;
       const activeDay = dayKeyFor(nowSrv);
       const rankPos = rankPositionRef.current;
@@ -5595,6 +6230,9 @@ export default function App() {
               return 'server-ok' as const;
             }
             if (srv.usedServer && srv.rejected) {
+              if (srv.code === 'ECONOMY_RESTRICTED' && srv.restriction) {
+                applyEconomyRestrictionFromServer(srv.restriction);
+              }
               rollbackOptimisticMutation(
                 preOptimisticState,
                 currentUid,
@@ -5645,6 +6283,10 @@ export default function App() {
     (challengeId: string, e: React.MouseEvent<HTMLButtonElement>) => {
       const lockKey = `chal_${challengeId}`;
       if (isGameplayBlocked() || rewardClaimBusyRef.current.has(lockKey)) return;
+      if (isEconomyEarningRestricted()) {
+        addToast(economyRestrictionRef.current?.reason || 'Challenge claims paused during 30m safeguard.');
+        return;
+      }
       const res = claimChallenge(stateRef.current, challengeId);
       if (!res.ok) {
         if (res.reason) addToast(res.reason);
@@ -5715,6 +6357,9 @@ export default function App() {
               return 'server-ok' as const;
             }
             if (srv.usedServer && srv.rejected) {
+              if (srv.code === 'ECONOMY_RESTRICTED' && srv.restriction) {
+                applyEconomyRestrictionFromServer(srv.restriction);
+              }
               rollbackOptimisticMutation(
                 preOptimisticState,
                 currentUid,
@@ -5858,6 +6503,9 @@ export default function App() {
               return 'server-ok' as const;
             }
             if (srv.usedServer && srv.rejected) {
+              if (srv.code === 'ECONOMY_RESTRICTED' && srv.restriction) {
+                applyEconomyRestrictionFromServer(srv.restriction);
+              }
               rollbackOptimisticMutation(
                 preOptimisticState,
                 currentUid,
@@ -6269,6 +6917,10 @@ export default function App() {
     (e: React.MouseEvent<HTMLButtonElement>) => {
       const lockKey = 'sub_daily';
       if (isGameplayBlocked() || rewardClaimBusyRef.current.has(lockKey)) return;
+      if (isEconomyEarningRestricted()) {
+        addToast(economyRestrictionRef.current?.reason || 'Charter stipend claims paused during 30m safeguard.');
+        return;
+      }
       const nowSrv = Date.now() + serverOffsetMsRef.current;
       const today = dayKeyFor(nowSrv);
       const res = claimSubscriptionDaily(stateRef.current, today, nowSrv);
@@ -6349,6 +7001,9 @@ export default function App() {
               return 'server-ok' as const;
             }
             if (srv.usedServer && srv.rejected) {
+              if (srv.code === 'ECONOMY_RESTRICTED' && srv.restriction) {
+                applyEconomyRestrictionFromServer(srv.restriction);
+              }
               rollbackOptimisticMutation(
                 preOptimisticState,
                 currentUid,
@@ -6526,6 +7181,7 @@ export default function App() {
     }
     if (authBusyRef.current) return;
     authBusyRef.current = true;
+    setInactivityNotice(null);
     setAuthMsg('Signing in with Google…');
     try {
       await signInWithPopup(auth, new GoogleAuthProvider());
@@ -6568,6 +7224,7 @@ export default function App() {
       return;
     }
     authBusyRef.current = true;
+    setInactivityNotice(null);
     setAuthMsg(register ? 'Creating account…' : 'Signing in…');
     try {
       if (register) {
@@ -6623,8 +7280,10 @@ export default function App() {
         userRef.current = null;
         entryCheckedKeyRef.current = 'signed-out';
         resetSessionStateForAccountSwitch(null);
+        resetAdsSyncCache();
         setUser(null);
         setUid(null);
+        setInactivityNotice(null);
         authResolvedRef.current = true;
         setAuthResolved(true);
         setGateOpen(true);
@@ -6986,6 +7645,11 @@ export default function App() {
       if (!currentUid || !cloudReadyRef.current || !isOnlineRef.current) {
         return { ok: false, message: 'Sign in online with your cloud account to claim ad milestones.' };
       }
+      if (isEconomyEarningRestricted()) {
+        const msg = economyRestrictionRef.current?.reason || 'Reward claims paused during 30m safeguard.';
+        addToast(msg);
+        return { ok: false, message: msg };
+      }
       const res = await claimAdMilestoneOnline({
         milestoneId,
         choice,
@@ -6995,6 +7659,9 @@ export default function App() {
         return { ok: false, message: 'Session changed while claiming.' };
       }
       if (!res.ok) {
+        if ('code' in res && res.code === 'ECONOMY_RESTRICTED' && 'restriction' in res && res.restriction) {
+          applyEconomyRestrictionFromServer(res.restriction as EconomyRestrictionInfo);
+        }
         const msg = res.error || 'Ad milestone claim rejected.';
         addToast(msg);
         return { ok: false, message: msg };
@@ -8078,6 +8745,7 @@ export default function App() {
           onPlayOffline={handlePlayOffline}
           onOpenLegalDoc={handleOpenLegalDoc}
           authMsg={authMsg}
+          inactivityNotice={inactivityNotice}
         />
       ) : uid && aiRestriction?.restricted && aiRestriction.restrictedUntilMs > Date.now() + serverOffsetMs ? (
         <TemporaryRestrictionScreen
@@ -8119,6 +8787,67 @@ export default function App() {
           onOpenDiamondStore={handleOpenDiamondStore}
         />
 
+        {(inactivityState.phase === 'saving' || inactivityState.phase === 'save_failed') && (
+          <div
+            role="status"
+            aria-live="polite"
+            className={`mx-auto mb-2 flex max-w-5xl flex-wrap items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 text-xs font-medium shadow-sm ${
+              inactivityState.phase === 'save_failed'
+                ? 'border-rose-400/60 bg-rose-500/15 text-rose-950'
+                : 'border-sky-400/50 bg-sky-500/15 text-sky-950'
+            }`}
+          >
+            <span className="flex items-center gap-2">
+              <Clock size={15} />
+              <span>
+                {inactivityState.phase === 'saving'
+                  ? 'Two minutes of inactivity detected — saving your latest progress safely before sign-out…'
+                  : inactivityState.saveError ||
+                    'Auto-save failed due to a connection error. Your session is kept open so no progress is lost.'}
+              </span>
+            </span>
+            {inactivityState.phase === 'save_failed' && (
+              <button
+                type="button"
+                className="btn sm gold"
+                onClick={() => void inactivityCtrlRef.current?.triggerDurableSaveAndLogout()}
+              >
+                Retry Save &amp; Sign Out
+              </button>
+            )}
+          </div>
+        )}
+
+        {economyRestriction?.restricted &&
+          economyRestriction.restrictedUntilMs > (state.t || Date.now() + serverOffsetMs) && (() => {
+            const remMs = Math.max(
+              0,
+              economyRestriction.restrictedUntilMs - (state.t || Date.now() + serverOffsetMs),
+            );
+            const mins = Math.floor(remMs / 60_000);
+            const secs = Math.floor((remMs % 60_000) / 1000);
+            const mmss = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+            return (
+              <div
+                role="alert"
+                className="mx-auto mb-2 flex max-w-5xl flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-500/55 bg-amber-500/15 px-3.5 py-2.5 text-xs text-amber-950 shadow-sm"
+              >
+                <div className="flex items-start gap-2">
+                  <ShieldAlert size={16} className="mt-0.5 shrink-0 text-amber-700" />
+                  <div>
+                    <b>Temporary Economy Safeguard ({mmss} remaining)</b>
+                    <p className="mt-0.5 leading-snug">
+                      {economyRestriction.reason} You can still view your nation, stats, and account while mining, tax collection, offline rewards, and reward claims automatically unlock in {mmss}.
+                    </p>
+                  </div>
+                </div>
+                <span className="rounded-lg border border-amber-600/35 bg-white/70 px-2 py-1 font-mono text-[11px] font-bold">
+                  {economyRestriction.violationCode} · {mmss}
+                </span>
+              </div>
+            );
+          })()}
+
         {createPortal(
           <HeroPanel
             state={state}
@@ -8133,6 +8862,7 @@ export default function App() {
             previewAnimId={previewAnimId}
             previewLandmarkId={previewLandmarkId}
             landmarkFocusRequest={landmarkFocusRequest}
+            economyRestriction={economyRestriction}
             onCollectTax={handleCollectTax}
             onActivateGemBoost={handleActivateGemBoost}
             onNavigateTab={setTab}
@@ -8170,6 +8900,20 @@ export default function App() {
               onNavigateShopSub={setShopSubTab}
               onOpenAvatarEditor={handleOpenAvatarEditor}
               onOpenPlayerProfile={handleOpenPlayerProfileCb}
+              citizenPanel={
+                <CitizenEconomyCard
+                  state={state}
+                  serverOffsetMs={serverOffsetMs}
+                  disabledReason={
+                    economyRestriction?.restricted &&
+                    economyRestriction.restrictedUntilMs > (state.t || Date.now() + serverOffsetMs)
+                      ? economyRestriction.reason
+                      : null
+                  }
+                  busyActionId={citizenActionBusyId}
+                  onAction={handleCitizenAction}
+                />
+              }
             />
           </div>
         ) : (
@@ -8231,7 +8975,7 @@ export default function App() {
                     projects={projects}
                     liveProjectProgress={liveProjectProgress}
                     serverOffsetMs={serverOffsetMs}
-                    isUserActive={Date.now() - lastActivityRef.current < 120_000}
+                    isUserActive={Date.now() - lastActivityRef.current < INACTIVITY_TIMEOUT_MS}
                     onChangeSubTab={setGovtSubTab}
                     onFixInfra={handleFixInfra}
                     onUpgradeBuilding={handleUpgradeBuilding}
@@ -8275,6 +9019,20 @@ export default function App() {
                     onChangeGov={handleChangeGov}
                     onResetGame={handleResetGame}
                     onSaveCloudNow={handleSaveCloudNow}
+                    citizenPanel={
+                      <CitizenEconomyCard
+                        state={state}
+                        serverOffsetMs={serverOffsetMs}
+                        disabledReason={
+                          economyRestriction?.restricted &&
+                          economyRestriction.restrictedUntilMs > (state.t || Date.now() + serverOffsetMs)
+                            ? economyRestriction.reason
+                            : null
+                        }
+                        busyActionId={citizenActionBusyId}
+                        onAction={handleCitizenAction}
+                      />
+                    }
                   />
                 </Suspense>
               )}

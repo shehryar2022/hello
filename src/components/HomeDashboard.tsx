@@ -52,6 +52,7 @@ interface HomeDashboardProps {
   onNavigateShopSub?: (sub: ShopSubTab) => void;
   onOpenAvatarEditor: () => void;
   onOpenPlayerProfile?: (targetUid: string) => void;
+  citizenPanel?: React.ReactNode;
 }
 
 export const HomeDashboard: React.FC<HomeDashboardProps> = memo(({
@@ -68,6 +69,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = memo(({
   onNavigateShopSub,
   onOpenAvatarEditor,
   onOpenPlayerProfile,
+  citizenPanel,
 }) => {
   const [lbFilter, setLbFilter] = useState<'global' | 'friends' | 'country'>('global');
 
@@ -360,6 +362,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = memo(({
               <ArrowRight size={17} color="#2563eb" />
             </button>
           </section>
+
+          {citizenPanel}
         </div>
 
         <div className="home-col-right">
@@ -570,7 +574,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = memo(({
     prev.onNavigateTab !== next.onNavigateTab ||
     prev.onNavigateShopSub !== next.onNavigateShopSub ||
     prev.onOpenAvatarEditor !== next.onOpenAvatarEditor ||
-    prev.onOpenPlayerProfile !== next.onOpenPlayerProfile
+    prev.onOpenPlayerProfile !== next.onOpenPlayerProfile ||
+    prev.citizenPanel !== next.citizenPanel
   ) {
     return false;
   }

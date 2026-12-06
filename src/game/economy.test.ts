@@ -734,3 +734,87 @@ test('15. NaN/invalid quantity guards and complete computeEconomySnapshot cache 
   const snapLowAppr = computeEconomySnapshot({ ...taxHighState, appr: 0 }, { nowMs: now });
   assert.notEqual(snapLowAppr.net, snapHighAppr.net);
 });
+
+test('16. Safe large-number math, sextillion formatting, non-destructive balance audit & multiplier soft cap', async () => {
+  const {
+    auditLegacyBalance,
+    formatCompactLargeNumber,
+    MAX_CLOUD_CASH,
+    safeAdd,
+    safeDiv,
+    safeMul,
+    safeSub,
+    softCapMultiplier,
+  } = await import('./numberSafety');
+
+  // Sextillion / Quadrillion / Quintillion formatting consistency
+  assert.equal(formatCompactLargeNumber(1.5e21), '1.50Sx');
+  assert.equal(formatCompactLargeNumber(2.25e18), '2.25Qi');
+  assert.equal(formatCompactLargeNumber(3.5e15), '3.50Qa');
+  assert.equal(formatCompactLargeNumber(9.1e12), '9.10T');
+  assert.equal(formatCompactLargeNumber(Number.NaN), '0');
+
+  // Negative cost & overflow safety
+  assert.equal(safeSub(1000, -50).ok, false);
+  assert.equal(safeSub(1000, Number.NaN).ok, false);
+  assert.equal(safeSub(1000, 1200).ok, false);
+  assert.deepEqual(safeSub(1000, 250), { ok: true, remaining: 750 });
+  assert.equal(safeAdd(MAX_CLOUD_CASH, 500_000, MAX_CLOUD_CASH), MAX_CLOUD_CASH);
+  assert.equal(safeMul(1e300, 1e300), 1e15);
+  assert.equal(safeDiv(100, 0, 7), 7);
+
+  // Soft cap compresses extreme compounding multipliers smoothly <= hardMax
+  assert.equal(softCapMultiplier(2.5), 2.5);
+  const capped25 = softCapMultiplier(25);
+  assert.ok(capped25 > 4.5 && capped25 < 10.5);
+
+  // Non-destructive audit flags extreme/NaN without wiping valid balances
+  const healthyAudit = auditLegacyBalance({
+    cash: 2_500_000,
+    gems: 40,
+    rank: 6,
+    totalBuildings: 40,
+    realGdp: 400_000,
+  });
+  assert.equal(healthyAudit.status, 'healthy');
+  assert.equal(healthyAudit.preservedWithoutReset, true);
+  assert.equal(healthyAudit.cash, 2_500_000);
+
+  const extremeAudit = auditLegacyBalance({
+    cash: 5e22,
+    gems: 100,
+    rank: 2,
+    totalBuildings: 5,
+    realGdp: 5_000,
+  });
+  assert.equal(extremeAudit.status, 'legacy_extreme');
+  assert.equal(extremeAudit.preservedWithoutReset, true);
+});
+
+test('17. Citizen Social Economy state survives lossless v2 save packing within Firestore caps', async () => {
+  const { citizenDayKey } = await import('./citizenEconomy');
+  const now = Date.now();
+  const s = freshState();
+  s.b.farms = 4;
+  s.citizen = {
+    confidence: 6.4,
+    engagement: 42,
+    tourism: 4.1,
+    sharesDay: citizenDayKey(now),
+    sharesToday: 3,
+    lastActionMs: now - 15_000,
+    recentActionMs: [now - 60_000, now - 15_000],
+    endorsedIds: ['cit_price_stability', 'cit_clean_air'],
+    sharedMilestones: ['ms_infra_growth'],
+    updatedAtMs: now - 15_000,
+  };
+
+  const cleaned = cleanSavePayload(s, now);
+  assert.ok((cleaned.provBudgetLog as string[]).length <= 50);
+  const restored = migrateState(cleaned as never);
+  assert.equal(restored.citizen?.sharesToday, 3);
+  assert.deepEqual(restored.citizen?.endorsedIds, ['cit_price_stability', 'cit_clean_air']);
+  assert.deepEqual(restored.citizen?.sharedMilestones, ['ms_infra_growth']);
+  assert.ok(Math.abs((restored.citizen?.confidence ?? 0) - 6.4) < 0.05);
+});
+

@@ -1508,15 +1508,26 @@ function createClientTxId(prefix: string): string {
   return `${safePrefix}_${Date.now()}_${rand}`;
 }
 
+export interface EconomyRestrictionInfo {
+  restricted: boolean;
+  reason: string;
+  violationCode: string;
+  restrictedAtMs: number;
+  restrictedUntilMs: number;
+  remainingMs: number;
+  justExpired: boolean;
+  violationCount: number;
+}
+
 export function classifyEconomyResponse<T extends Record<string, unknown>>(params: {
   status: number;
   ok: boolean;
   contentType: string;
-  data: (T & { ok?: boolean; error?: string; code?: string }) | null;
+  data: (T & { ok?: boolean; error?: string; code?: string; restriction?: EconomyRestrictionInfo }) | null;
   defaultError: string;
 }):
   | ({ usedServer: true; rejected?: false } & T)
-  | { usedServer: true; rejected: true; error: string }
+  | { usedServer: true; rejected: true; error: string; code?: string; restriction?: EconomyRestrictionInfo }
   | { usedServer: false; rejected?: false } {
   const isJson = params.contentType.toLowerCase().includes('application/json');
   const data = params.data;
@@ -1528,6 +1539,8 @@ export function classifyEconomyResponse<T extends Record<string, unknown>>(param
       usedServer: true,
       rejected: true,
       error: data.error || params.defaultError,
+      code: data.code,
+      restriction: data.restriction,
     };
   }
   if (!params.ok || !isJson || !data?.ok) {
@@ -1545,7 +1558,7 @@ async function postEconomyEndpoint<T extends Record<string, unknown>>(
   defaultError: string,
 ): Promise<
   | ({ usedServer: true; rejected?: false } & T)
-  | { usedServer: true; rejected: true; error: string }
+  | { usedServer: true; rejected: true; error: string; code?: string; restriction?: EconomyRestrictionInfo }
   | { usedServer: false; rejected?: false }
 > {
   const headers = await getBearerAuthHeaders({ 'Content-Type': 'application/json' });
@@ -1565,7 +1578,9 @@ async function postEconomyEndpoint<T extends Record<string, unknown>>(
     const contentType = (res.headers.get('content-type') || '').toLowerCase();
     const isJson = contentType.includes('application/json');
     const data = isJson
-      ? ((await res.json().catch(() => null)) as (T & { ok?: boolean; error?: string; code?: string }) | null)
+      ? ((await res.json().catch(() => null)) as
+          | (T & { ok?: boolean; error?: string; code?: string; restriction?: EconomyRestrictionInfo })
+          | null)
       : null;
     return classifyEconomyResponse({
       status: res.status,
@@ -1587,6 +1602,8 @@ export async function promoteRankOnline(params: {
   usedServer: boolean;
   rejected?: boolean;
   error?: string;
+  code?: string;
+  restriction?: EconomyRestrictionInfo;
   nextCash?: number;
   nextGems?: number;
   coinsAdded?: number;
@@ -1619,6 +1636,8 @@ export async function purchaseCosmeticOnline(params: {
   usedServer: boolean;
   rejected?: boolean;
   error?: string;
+  code?: string;
+  restriction?: EconomyRestrictionInfo;
   nextCash?: number;
   nextGems?: number;
   walletRev?: number;
@@ -1648,6 +1667,8 @@ export async function purchaseBundleOnline(params: {
   usedServer: boolean;
   rejected?: boolean;
   error?: string;
+  code?: string;
+  restriction?: EconomyRestrictionInfo;
   unlockedIds?: string[];
   nextCash?: number;
   nextGems?: number;
@@ -1688,6 +1709,8 @@ export async function claimRewardOnline(params: {
   usedServer: boolean;
   rejected?: boolean;
   error?: string;
+  code?: string;
+  restriction?: EconomyRestrictionInfo;
   gemsAdded?: number;
   cashAdded?: number;
   grantedStickerId?: string;
@@ -1715,6 +1738,8 @@ export async function purchaseSubscriptionOnline(params: {
   usedServer: boolean;
   rejected?: boolean;
   error?: string;
+  code?: string;
+  restriction?: EconomyRestrictionInfo;
   paidCost?: number;
   startAt?: number;
   exp?: number;
@@ -1748,6 +1773,8 @@ export async function purchaseQueueSubscriptionOnline(params: {
   usedServer: boolean;
   rejected?: boolean;
   error?: string;
+  code?: string;
+  restriction?: EconomyRestrictionInfo;
   tierId?: QueueSubscriptionTierId;
   paidDiamonds?: number;
   slotsBonus?: number;
@@ -1785,6 +1812,8 @@ export async function purchaseBoosterOnline(params: {
   usedServer: boolean;
   rejected?: boolean;
   error?: string;
+  code?: string;
+  restriction?: EconomyRestrictionInfo;
   nextActiveFx?: GameState['activeFx'];
   nextBoosterCd?: GameState['boosterCd'];
   nextCash?: number;
@@ -1813,6 +1842,8 @@ export async function purchaseStickerOnline(params: {
   usedServer: boolean;
   rejected?: boolean;
   error?: string;
+  code?: string;
+  restriction?: EconomyRestrictionInfo;
   grantedIds?: string[];
   crateCd?: number;
   nextCash?: number;
@@ -1831,6 +1862,135 @@ export async function purchaseStickerOnline(params: {
     '/api/economy/purchase-sticker',
     { mode: params.mode, stickerId: params.stickerId, sid: params.sid, txId: params.txId },
     'STICKER_PURCHASE_REJECTED',
+  );
+}
+
+export async function fetchEconomyRestrictionStatusOnline(): Promise<{
+  usedServer: boolean;
+  rejected?: boolean;
+  error?: string;
+  code?: string;
+  serverNowMs?: number;
+  restriction?: EconomyRestrictionInfo;
+  balanceAudit?: {
+    status: 'healthy' | 'high_legitimate' | 'legacy_extreme' | 'corrupt_nan';
+    preservedWithoutReset: boolean;
+    notes: string[];
+  };
+}> {
+  return postEconomyEndpoint<{
+    serverNowMs?: number;
+    restriction?: EconomyRestrictionInfo;
+    balanceAudit?: {
+      status: 'healthy' | 'high_legitimate' | 'legacy_extreme' | 'corrupt_nan';
+      preservedWithoutReset: boolean;
+      notes: string[];
+    };
+  }>('/api/economy/restriction-status', {}, 'RESTRICTION_STATUS_FAILED');
+}
+
+export async function syncEconomySessionTickOnline(params: {
+  sid: string;
+  documentHidden: boolean;
+  clientActiveDeltaSec: number;
+  clientTaxPool: number;
+  clientNowMs?: number;
+}): Promise<{
+  usedServer: boolean;
+  rejected?: boolean;
+  error?: string;
+  code?: string;
+  serverNowMs?: number;
+  allowed?: boolean;
+  restriction?: EconomyRestrictionInfo;
+  activeSecToday?: number;
+}> {
+  return postEconomyEndpoint<{
+    serverNowMs?: number;
+    allowed?: boolean;
+    restriction?: EconomyRestrictionInfo;
+    activeSecToday?: number;
+  }>(
+    '/api/economy/sync-session-tick',
+    params,
+    'SESSION_TICK_REJECTED',
+  );
+}
+
+export async function claimOfflineEarningsOnline(params: {
+  sid: string;
+  txId?: string;
+  clientNowMs?: number;
+}): Promise<{
+  usedServer: boolean;
+  rejected?: boolean;
+  error?: string;
+  code?: string;
+  restriction?: EconomyRestrictionInfo;
+  credited?: number;
+  awaySec?: number;
+  wasCapped?: boolean;
+  equivalentOnlineEarnings?: number;
+  offlineRate?: number;
+  capSec?: number;
+  nextCash?: number;
+  nextGems?: number;
+  nextBuddyCoins?: number;
+  walletRev?: number;
+}> {
+  return postEconomyEndpoint<{
+    credited?: number;
+    awaySec?: number;
+    wasCapped?: boolean;
+    equivalentOnlineEarnings?: number;
+    offlineRate?: number;
+    capSec?: number;
+    nextCash?: number;
+    nextGems?: number;
+    nextBuddyCoins?: number;
+    walletRev?: number;
+  }>(
+    '/api/economy/claim-offline',
+    params,
+    'OFFLINE_CLAIM_REJECTED',
+  );
+}
+
+export async function performCitizenActionOnline(params: {
+  kind: 'endorse_comment' | 'share_milestone';
+  targetId: string;
+  sid: string;
+  txId?: string;
+}): Promise<{
+  usedServer: boolean;
+  rejected?: boolean;
+  error?: string;
+  code?: string;
+  restriction?: EconomyRestrictionInfo;
+  appliedWeight?: number;
+  confidenceDelta?: number;
+  engagementDelta?: number;
+  tourismDelta?: number;
+  coinTip?: number;
+  nextCitizen?: GameState['citizen'];
+  nextCash?: number;
+  nextGems?: number;
+  walletRev?: number;
+}> {
+  return postEconomyEndpoint<{
+    appliedWeight?: number;
+    confidenceDelta?: number;
+    engagementDelta?: number;
+    tourismDelta?: number;
+    coinTip?: number;
+    nextCitizen?: GameState['citizen'];
+    nextCash?: number;
+    nextGems?: number;
+    walletRev?: number;
+  }>(
+    '/api/economy/citizen-action',
+    params,
+    'CITIZEN_ACTION_REJECTED',
   );
 }
 

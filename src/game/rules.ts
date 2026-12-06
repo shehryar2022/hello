@@ -48,6 +48,7 @@ import {
 import type {
   BoosterDef,
   BuildingPolicyId,
+  CitizenSentimentState,
   CityTimeMode,
   CityWeatherMode,
   CosmeticPurchaseHistoryEntry,
@@ -78,6 +79,19 @@ import {
   VALID_COSMETIC_ID_SET,
   VALID_THEME_ID_SET,
 } from './cosmetics.js';
+import {
+  MAX_CLOUD_CASH,
+  MAX_CLOUD_GEMS,
+  clampCurrency,
+  formatCompactLargeNumber,
+  formatFullSafeNumber,
+  safeAdd,
+  safeFinite,
+} from './numberSafety.js';
+import {
+  computeCitizenEconomyModifiers,
+  normalizeCitizenState,
+} from './citizenEconomy.js';
 import {
   computeReadyAchievementCount,
   getDailyQuestsView,
@@ -190,16 +204,11 @@ export * from './economy.js';
 export * from './ecosystem16.js';
 
 export function formatNumber(n: number): string {
-  const v = Math.floor(Number.isFinite(n) ? n : 0);
-  if (v >= 1e9) return (v / 1e9).toFixed(2) + 'B';
-  if (v >= 1e6) return (v / 1e6).toFixed(2) + 'M';
-  if (v >= 1e4) return (v / 1e3).toFixed(1) + 'K';
-  return v.toLocaleString('en-US');
+  return formatCompactLargeNumber(n, { trimTrailingZeros: false, kThreshold: 1e4 });
 }
 
 export function formatFullNumber(n: number): string {
-  const v = Math.floor(Number.isFinite(n) ? n : 0);
-  return v.toLocaleString('en-US');
+  return formatFullSafeNumber(n);
 }
 
 export function formatBuddyCoins(n: number): string {
@@ -463,6 +472,7 @@ interface PackedV2Extension {
   vcv?: string;
   oct?: number;
   tct?: number;
+  cz?: CitizenSentimentState;
 }
 
 function unpackV2FromProvBudgetLog(rawLog: unknown): PackedV2Extension | null {
@@ -1131,6 +1141,12 @@ export function migrateState(
   const rawLastT = Number(s.t);
   s.t = Number.isFinite(rawLastT) && rawLastT >= 0 ? Math.min(1e13, Math.floor(rawLastT)) : 0;
 
+  if (raw?.citizen !== undefined || v2Pack?.cz) {
+    s.citizen = normalizeCitizenState(raw?.citizen ?? v2Pack?.cz, now);
+  } else {
+    delete s.citizen;
+  }
+
   const migrated = migrateLegacySaveToNational(raw || {}, s);
   delete (migrated as unknown as Record<string, unknown>).provinces;
   delete (migrated as unknown as Record<string, unknown>).provBudgetLog;
@@ -1355,6 +1371,16 @@ export function cleanSavePayload(s: GameState, nowMs = Date.now()): Record<strin
   }
   if ((normalized.taxColT || 0) > 0) {
     pack.tct = Math.min(1e13, Math.floor(normalized.taxColT!));
+  }
+  if (
+    normalized.citizen &&
+    (normalized.citizen.sharesToday > 0 ||
+      normalized.citizen.endorsedIds.length > 0 ||
+      normalized.citizen.sharedMilestones.length > 0 ||
+      Math.abs(normalized.citizen.confidence) > 0.01 ||
+      normalized.citizen.engagement > 0.01)
+  ) {
+    pack.cz = normalized.citizen;
   }
 
   normalized.b = primaryB;
@@ -1615,6 +1641,7 @@ export function targetHappiness(s: GameState, nowMs = Date.now()): number {
 
   const empBoostBonus = isBoosterActive(s, 'emp_boost', nowMs) ? 4 : 0;
   const assetHapBonus = getDiamondAssetBonuses(s).hapBonus;
+  const citizenHapBonus = computeCitizenEconomyModifiers(s, nowMs).happinessDelta;
 
   return Math.max(
     5,
@@ -1625,6 +1652,7 @@ export function targetHappiness(s: GameState, nowMs = Date.now()): number {
         policyHap +
         empBoostBonus +
         assetHapBonus +
+        citizenHapBonus +
         gxHappinessMod(s) +
         s.wel * 1.45 +
         s.edu * 0.55 +
@@ -1788,8 +1816,8 @@ export function applyOfflineEarnings(
   }
 
   const away = Math.min(OFFLINE_CAP_SEC, rawAway);
-  const net = Math.max(0, calculateIncome(working, { tradeTier, nowMs, ignoreTempBoosters: true }).net);
-  const equivalentOnlineEarnings = Math.floor(net * away);
+  const net = Math.max(0, safeFinite(calculateIncome(working, { tradeTier, nowMs, ignoreTempBoosters: true }).net, 0));
+  const equivalentOnlineEarnings = Math.floor(Math.min(MAX_CLOUD_CASH, net * away));
   const credited = Math.floor(equivalentOnlineEarnings * OFFLINE_RATE);
   if (net <= 0 || credited < 1) {
     return {
@@ -1801,8 +1829,7 @@ export function applyOfflineEarnings(
     };
   }
 
-  const safeCash = Number.isFinite(working.cash) ? Math.max(0, working.cash) : 0;
-  const nextCash = Math.min(1e13, safeCash + credited);
+  const nextCash = safeAdd(working.cash, credited, MAX_CLOUD_CASH);
 
   return {
     state: {
@@ -2539,8 +2566,8 @@ export function applyCollectTax(
   const nextStk = portDrop.sticker
     ? { ...(s.stk || {}), [portDrop.sticker.id]: ((s.stk || {})[portDrop.sticker.id] || 0) + 1 }
     : s.stk;
-  const safeCash = Number.isFinite(s.cash) ? Math.max(0, s.cash) : 0;
-  const safeGems = Number.isFinite(s.gems) ? Math.max(0, Math.floor(s.gems)) : 0;
+  const safeCash = clampCurrency(s.cash, MAX_CLOUD_CASH, 0);
+  const safeGems = Math.floor(clampCurrency(s.gems, MAX_CLOUD_GEMS, 0));
   return {
     ok: true,
     collected: res.collected,
@@ -2549,11 +2576,11 @@ export function applyCollectTax(
     portDrop,
     state: {
       ...s,
-      cash: Math.min(1e13, safeCash + res.collected),
-      gems: Math.min(1e9, safeGems + portDrop.gems),
+      cash: safeAdd(safeCash, res.collected, MAX_CLOUD_CASH),
+      gems: safeAdd(safeGems, portDrop.gems, MAX_CLOUD_GEMS),
       stk: nextStk,
       taxPool: 0,
-      taxColT: Math.max(Math.floor(Number(s.taxColT) || 0), Math.floor(nowMs)),
+      taxColT: Math.max(Math.floor(safeFinite(s.taxColT, 0)), Math.floor(nowMs)),
       activeFx: res.bonusApplied ? { ...(s.activeFx || {}), taxSurge: 0 } : s.activeFx,
     },
   };

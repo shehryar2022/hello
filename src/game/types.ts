@@ -385,6 +385,8 @@ export interface EconomySnapshot {
   stabilityScore?: number;
   netBudget?: number;
   resourceNet?: Partial<Record<ResourceId, number>>;
+  citizenMult?: number;
+  citizenConfidencePct?: number;
 }
 
 export type TechCategory =
@@ -742,6 +744,20 @@ export interface GameState {
   viewedChangelogVersion?: string;
   offClaimT?: number;
   taxColT?: number;
+  citizen?: CitizenSentimentState;
+}
+
+export interface CitizenSentimentState {
+  confidence: number; // -20 .. +25
+  engagement: number; // 0 .. 100
+  tourism: number; // -10 .. +15
+  sharesDay: string;
+  sharesToday: number;
+  lastActionMs: number;
+  recentActionMs: number[];
+  endorsedIds: string[];
+  sharedMilestones: string[];
+  updatedAtMs: number;
 }
 
 export interface PlayerStats {

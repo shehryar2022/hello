@@ -27,7 +27,11 @@ import { COSMETIC_BUNDLES } from '../src/game/cosmetics';
 import { DAILY_QUEST_POOL, rewardsDayKey } from '../src/game/rewards';
 import { computeAuthoritativeCountryGdp } from './economyGdp';
 import {
+  ECONOMY_RESTRICTION_DURATION_MS,
+  handleCitizenAction,
+  handleClaimOfflineEarnings,
   handleClaimReward,
+  handleGetEconomyRestrictionStatus,
   handlePromoteRank,
   handlePurchaseBooster,
   handlePurchaseBundle,
@@ -35,6 +39,7 @@ import {
   handlePurchaseQueueSubscription,
   handlePurchaseSticker,
   handlePurchaseSubscription,
+  handleSyncSessionTick,
   type EconomyHandlerDeps,
 } from './economyHandlers';
 import type { DbAdapter, DbDocSnapshot, DbTx } from './firestoreClient';
@@ -588,4 +593,167 @@ test('purchaseBundle writes per-item cosmeticReceipts for newly unlocked items a
   );
 });
 
+test('syncSessionTick allows legitimate visible activity, detects background mining & clock tamper, and auto-expires 30m restriction', async () => {
+  const uid = 'u_anticheat';
+  let nowMs = 1_780_000_000_000;
+  const store = seedPlayerStore(uid, { cash: 500_000, buildings: 15, hap: 75 });
+  const deps = (): EconomyHandlerDeps => makeDeps(uid, store, nowMs);
 
+  // 1. Status check shows clean account + balanceAudit
+  const st1 = makeMockReqRes({ authHeader: 'Bearer valid-token', body: {} });
+  await handleGetEconomyRestrictionStatus(st1.req, st1.res, deps());
+  assert.equal(st1.result().status, 200);
+  assert.equal((st1.result().json?.restriction as { restricted: boolean }).restricted, false);
+  assert.equal((st1.result().json?.balanceAudit as { preservedWithoutReset: boolean }).preservedWithoutReset, true);
+
+  // 2. Normal visible tab tick succeeds with zero false positives (even with 35s lag variance)
+  const tick1 = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { sid: 's1', documentHidden: false, clientActiveDeltaSec: 25, clientTaxPool: 120, clientNowMs: nowMs },
+  });
+  await handleSyncSessionTick(tick1.req, tick1.res, deps());
+  assert.equal(tick1.result().status, 200);
+  assert.equal(tick1.result().json?.allowed, true);
+
+  nowMs += 30_000;
+  const tick2 = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { sid: 's1', documentHidden: false, clientActiveDeltaSec: 28, clientTaxPool: 380, clientNowMs: nowMs + 500 },
+  });
+  await handleSyncSessionTick(tick2.req, tick2.res, deps());
+  assert.equal(tick2.result().status, 200);
+
+  // 3. Background hidden tab attempting to mine active seconds triggers 30m restriction + violation audit log
+  nowMs += 30_000;
+  const cheatTick = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { sid: 's1', documentHidden: true, clientActiveDeltaSec: 25, clientTaxPool: 1_500, clientNowMs: nowMs },
+  });
+  await handleSyncSessionTick(cheatTick.req, cheatTick.res, deps());
+  assert.equal(cheatTick.result().status, 403);
+  assert.equal(cheatTick.result().json?.code, 'ECONOMY_RESTRICTED');
+  const restr = cheatTick.result().json?.restriction as { restricted: boolean; remainingMs: number; violationCode: string };
+  assert.equal(restr.restricted, true);
+  assert.equal(restr.remainingMs, ECONOMY_RESTRICTION_DURATION_MS);
+  assert.equal(restr.violationCode, 'BACKGROUND_MINING_BYPASS');
+  assert.ok([...store.docs.keys()].some((k) => k.startsWith(`players/${uid}/economyViolations/`)));
+
+  // 4. While restricted: reward claims & offline claims are blocked, yet status/account viewing remains accessible
+  const claimBlocked = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { kind: 'daily_slot', rewardId: 'day_1', txId: 'blocked_claim_01' },
+  });
+  await handleClaimReward(claimBlocked.req, claimBlocked.res, deps());
+  assert.equal(claimBlocked.result().status, 403);
+  assert.equal(claimBlocked.result().json?.code, 'ECONOMY_RESTRICTED');
+
+  const statusStillWorks = makeMockReqRes({ authHeader: 'Bearer valid-token', body: {} });
+  await handleGetEconomyRestrictionStatus(statusStillWorks.req, statusStillWorks.res, deps());
+  assert.equal(statusStillWorks.result().status, 200);
+  assert.equal((statusStillWorks.result().json?.restriction as { restricted: boolean }).restricted, true);
+
+  // 5. After 30 minutes elapse, restriction automatically lifts
+  nowMs += ECONOMY_RESTRICTION_DURATION_MS + 1_000;
+  const statusCleared = makeMockReqRes({ authHeader: 'Bearer valid-token', body: {} });
+  await handleGetEconomyRestrictionStatus(statusCleared.req, statusCleared.res, deps());
+  assert.equal(statusCleared.result().status, 200);
+  const clearedRestr = statusCleared.result().json?.restriction as { restricted: boolean; justExpired: boolean };
+  assert.equal(clearedRestr.restricted, false);
+  assert.equal(clearedRestr.justExpired, true);
+});
+
+test('claimOfflineEarnings enforces 20% / 30m cap, single claim per session, and restricts client parameter spoofing', async () => {
+  const uid = 'u_offline_srv';
+  const nowMs = 1_780_500_000_000;
+  const store = seedPlayerStore(uid, { cash: 10_000, buildings: 12, hap: 80 });
+  // Set save timestamp 8 hours in the past
+  const saveDoc = store.docs.get(`saves/${uid}`) as { save: Record<string, unknown> };
+  saveDoc.save.t = nowMs - 8 * 3_600_000;
+  saveDoc.save.offClaimT = 0;
+
+  const deps = makeDeps(uid, store, nowMs);
+  const c1 = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { txId: 'offline_claim_01', sid: 's1', clientNowMs: nowMs },
+  });
+  await handleClaimOfflineEarnings(c1.req, c1.res, deps);
+  const r1 = c1.result();
+  assert.equal(r1.status, 200);
+  assert.equal(r1.json?.wasCapped, true);
+  assert.equal(r1.json?.awaySec, 1_800);
+  assert.equal(r1.json?.offlineRate, 0.2);
+  assert.equal(r1.json?.capSec, 1_800);
+  assert.equal(r1.json?.credited, Math.floor(Number(r1.json?.equivalentOnlineEarnings) * 0.2));
+  assert.ok(Number(r1.json?.credited) > 0);
+
+  // Immediate second claim with a new txId yields 0 (single claim per eligible session)
+  const c2 = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { txId: 'offline_claim_02', sid: 's1', clientNowMs: nowMs + 5_000 },
+  });
+  await handleClaimOfflineEarnings(c2.req, c2.res, makeDeps(uid, store, nowMs + 5_000));
+  assert.equal(c2.result().status, 200);
+  assert.equal(c2.result().json?.credited, 0);
+
+  // Tampered client parameters trigger 30m anti-cheat restriction
+  const cheatOff = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { txId: 'offline_cheat_01', forcedAwaySec: 28_800, forcedRate: 1.0 },
+  });
+  await handleClaimOfflineEarnings(cheatOff.req, cheatOff.res, makeDeps(uid, store, nowMs + 10_000));
+  assert.equal(cheatOff.result().status, 403);
+  assert.equal(cheatOff.result().json?.code, 'ECONOMY_RESTRICTED');
+});
+
+test('citizenAction validates endorse/share rates, cooldowns, deduplication, idempotent txId replay, and restriction lock', async () => {
+  const uid = 'u_citizen_srv';
+  let nowMs = 1_781_000_000_000;
+  const store = seedPlayerStore(uid, { cash: 100_000, buildings: 10, hap: 75 });
+
+  // Endorse a citizen comment
+  const e1 = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { kind: 'endorse_comment', targetId: 'cit_clean_air', txId: 'cit_tx_00001' },
+  });
+  await handleCitizenAction(e1.req, e1.res, makeDeps(uid, store, nowMs));
+  const r1 = e1.result();
+  assert.equal(r1.status, 200);
+  assert.equal(r1.json?.ok, true);
+  assert.equal(r1.json?.appliedWeight, 1);
+  assert.ok(Number(r1.json?.coinTip) > 0 && Number(r1.json?.coinTip) <= 25_000);
+
+  // Idempotent txId replay returns original response without double-crediting
+  const replay = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { kind: 'endorse_comment', targetId: 'cit_clean_air', txId: 'cit_tx_00001' },
+  });
+  await handleCitizenAction(replay.req, replay.res, makeDeps(uid, store, nowMs));
+  assert.equal(replay.result().status, 200);
+  assert.equal(replay.result().json?.idempotentReplay, true);
+
+  // Immediate action within 12s cooldown rejected
+  nowMs += 3_000;
+  const tooSoon = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { kind: 'share_milestone', targetId: 'ms_infra_growth', txId: 'cit_tx_00002' },
+  });
+  await handleCitizenAction(tooSoon.req, tooSoon.res, makeDeps(uid, store, nowMs));
+  assert.equal(tooSoon.result().status, 400);
+
+  // After cooldown, duplicate target rejected, fresh milestone share succeeds with diminishing weight
+  nowMs += 15_000;
+  const dupTarget = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { kind: 'endorse_comment', targetId: 'cit_clean_air', txId: 'cit_tx_00003' },
+  });
+  await handleCitizenAction(dupTarget.req, dupTarget.res, makeDeps(uid, store, nowMs));
+  assert.equal(dupTarget.result().status, 400);
+
+  const share1 = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { kind: 'share_milestone', targetId: 'ms_infra_growth', txId: 'cit_tx_00004' },
+  });
+  await handleCitizenAction(share1.req, share1.res, makeDeps(uid, store, nowMs));
+  assert.equal(share1.result().status, 200);
+  assert.ok(Number(share1.result().json?.appliedWeight) < 1);
+});

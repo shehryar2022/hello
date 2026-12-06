@@ -13,6 +13,7 @@ interface LoginGateProps {
   onPlayOffline: () => void;
   onOpenLegalDoc?: (docId: LegalDocId) => void;
   authMsg: string;
+  inactivityNotice?: string | null;
 }
 
 export const GoogleIcon: React.FC = () => (
@@ -44,6 +45,7 @@ export const LoginGate: React.FC<LoginGateProps> = React.memo(({
   onPlayOffline,
   onOpenLegalDoc,
   authMsg,
+  inactivityNotice,
 }) => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -90,6 +92,14 @@ export const LoginGate: React.FC<LoginGateProps> = React.memo(({
         </section>
 
         <div className="gc card">
+          {inactivityNotice && (
+            <div
+              role="status"
+              className="mb-3 rounded-xl border border-amber-400/50 bg-amber-500/15 px-3 py-2 text-xs font-medium text-amber-900"
+            >
+              {inactivityNotice}
+            </div>
+          )}
           <h2>Start your nation</h2>
           <p className="dim g-sub">Pick a flag, then sign in to save your progress.</p>
           <span className="g-lbl">Your country&apos;s flag</span>

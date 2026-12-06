@@ -11,8 +11,8 @@ import {
 test('changelog defines current version and truthful non-empty sections', () => {
   const latest = getLatestChangelogEntry();
   assert.equal(latest.version, CURRENT_APP_VERSION);
-  assert.equal(CURRENT_APP_VERSION, '2.8.1');
-  assert.equal(latest.releaseDate, 'Dec 3, 2026');
+  assert.equal(CURRENT_APP_VERSION, '2.9.0');
+  assert.equal(latest.releaseDate, 'Dec 5, 2026');
   assert.ok(CHANGELOG_ENTRIES.length >= 2);
   assert.ok(latest.sections.length >= 1);
   const validCategories = new Set(['features', 'improvements', 'fixes', 'removed', 'notices']);
@@ -27,9 +27,21 @@ test('changelog defines current version and truthful non-empty sections', () => 
     .map((i) => `${i.title} ${i.description}`)
     .join(' ')
     .toLowerCase();
-  assert.match(latestCopy, /request spikes|deduplication/);
-  assert.match(latestCopy, /401\/403/);
-  assert.match(latestCopy, /firebase admin sdk/);
+  assert.match(latestCopy, /citizen/);
+  assert.match(latestCopy, /20%/);
+  assert.match(latestCopy, /30-minute/);
+  assert.match(latestCopy, /inactivity/);
+
+  const v281 = CHANGELOG_ENTRIES.find((e) => e.version === '2.8.1');
+  assert.ok(v281);
+  const v281Copy = v281.sections
+    .flatMap((s) => s.items)
+    .map((i) => `${i.title} ${i.description}`)
+    .join(' ')
+    .toLowerCase();
+  assert.match(v281Copy, /request spikes|deduplication/);
+  assert.match(v281Copy, /401\/403/);
+  assert.match(v281Copy, /firebase admin sdk/);
 
   const v280 = CHANGELOG_ENTRIES.find((e) => e.version === '2.8.0');
   assert.ok(v280);

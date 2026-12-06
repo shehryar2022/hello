@@ -1,5 +1,8 @@
 import {
+  handleCitizenAction,
+  handleClaimOfflineEarnings,
   handleClaimReward,
+  handleGetEconomyRestrictionStatus,
   handlePromoteRank,
   handlePurchaseBooster,
   handlePurchaseBundle,
@@ -7,6 +10,7 @@ import {
   handlePurchaseQueueSubscription,
   handlePurchaseSticker,
   handlePurchaseSubscription,
+  handleSyncSessionTick,
 } from '../../server/economyHandlers.js';
 import {
   applyCorsHeaders,
@@ -21,6 +25,8 @@ const ECONOMY_ACTION_HANDLERS: Record<
   string,
   (req: ApiRequest, res: ApiResponse) => Promise<void>
 > = {
+  'citizen-action': handleCitizenAction,
+  'claim-offline': handleClaimOfflineEarnings,
   'claim-reward': handleClaimReward,
   'promote-rank': handlePromoteRank,
   'purchase-booster': handlePurchaseBooster,
@@ -29,6 +35,8 @@ const ECONOMY_ACTION_HANDLERS: Record<
   'purchase-queue-subscription': handlePurchaseQueueSubscription,
   'purchase-sticker': handlePurchaseSticker,
   'purchase-subscription': handlePurchaseSubscription,
+  'restriction-status': handleGetEconomyRestrictionStatus,
+  'sync-session-tick': handleSyncSessionTick,
 };
 
 function extractActionFromRequest(req: ApiRequest): string {

@@ -1,6 +1,16 @@
-import { BOOSTERS, CLOUD_MAX_RANK, QUEUE_SUBSCRIPTIONS, SUBSCRIPTIONS } from '../src/game/constants.js';
+import crypto from 'node:crypto';
+import {
+  BOOSTERS,
+  CLOUD_MAX_RANK,
+  OFFLINE_CAP_SEC,
+  OFFLINE_RATE,
+  QUEUE_SUBSCRIPTIONS,
+  SUBSCRIPTIONS,
+} from '../src/game/constants.js';
+import { applyCitizenAction, type CitizenActionKind } from '../src/game/citizenEconomy.js';
 import { applyBuyQueueSubscription, MAX_PLAYER_LEVEL } from '../src/game/economy.js';
 import { COSMETIC_BUNDLES } from '../src/game/cosmetics.js';
+import { auditLegacyBalance, clampCurrency, safeFinite } from '../src/game/numberSafety.js';
 import {
   applyBuyBooster,
   applyBuyCosmeticBundle,
@@ -12,8 +22,10 @@ import {
   applyClaimDailyQuest,
   applyClaimDailySlot,
   applyClaimWeeklyMission,
+  applyOfflineEarnings,
   buyStickerCrate,
   calculateGdp,
+  calculateIncome,
   claimChallenge,
   claimMilestone,
   claimSubscriptionDaily,
@@ -26,16 +38,20 @@ import {
   playerLevel,
   rewardsDayKey,
   sanitizeCosmeticIdField,
+  totalBuildings,
   weekKeyFor,
 } from '../src/game/rules.js';
 import type { GameState } from '../src/game/types.js';
 import {
+  isServiceAccountConfigured,
   verifyBearerAuth,
   type VerifiedBearerAuth,
 } from './firebaseAdmin.js';
 import {
   getServerFirestoreAdapter,
+  isFirestorePermissionDenied,
   type DbAdapter,
+  type DbDocSnapshot,
   type DbTx,
 } from './firestoreClient.js';
 import {
@@ -50,8 +66,22 @@ import {
 export interface EconomyHandlerDeps {
   verifyAuth?: (authHeader: string | undefined) => Promise<VerifiedBearerAuth | null>;
   createDb?: (idToken: string) => DbAdapter;
+  isAdminConfigured?: () => boolean;
   nowFn?: () => number;
   rng?: () => number;
+}
+
+export const ECONOMY_RESTRICTION_DURATION_MS = 30 * 60 * 1000; // 30 minutes server-authoritative
+
+export interface EconomyRestrictionStatus {
+  restricted: boolean;
+  reason: string;
+  violationCode: string;
+  restrictedAtMs: number;
+  restrictedUntilMs: number;
+  remainingMs: number;
+  justExpired: boolean;
+  violationCount: number;
 }
 
 type RewardKind =
@@ -72,16 +102,20 @@ type EconomyReceiptKind =
   | 'queue_subscription'
   | 'booster'
   | 'sticker_crate'
-  | 'sticker_unlock';
+  | 'sticker_unlock'
+  | 'offline_claim'
+  | 'citizen_action';
 
 class EconomyError extends Error {
   public readonly status: number;
   public readonly code: string;
+  public readonly extra?: Record<string, unknown>;
 
-  constructor(code: string, message: string, status = 400) {
+  constructor(code: string, message: string, status = 400, extra?: Record<string, unknown>) {
     super(message);
     this.code = code;
     this.status = status;
+    this.extra = extra;
   }
 }
 
@@ -160,12 +194,169 @@ async function prepareAuthorizedRequest(
   return { auth, body, db: createDb(auth.idToken) };
 }
 
+function hasServerAdminPrivileges(deps?: EconomyHandlerDeps): boolean {
+  if (deps?.createDb) return true;
+  if (deps?.isAdminConfigured) return Boolean(deps.isAdminConfigured());
+  try {
+    return isServiceAccountConfigured();
+  } catch {
+    return false;
+  }
+}
+
+function emptyEconomyRestriction(violationCount = 0, justExpired = false): EconomyRestrictionStatus {
+  return {
+    restricted: false,
+    reason: '',
+    violationCode: '',
+    restrictedAtMs: 0,
+    restrictedUntilMs: 0,
+    remainingMs: 0,
+    justExpired,
+    violationCount,
+  };
+}
+
+function parseEconomyRestrictionSnap(
+  restrictionSnap: DbDocSnapshot,
+  abuseSnap: DbDocSnapshot | undefined,
+  nowMs: number,
+): EconomyRestrictionStatus {
+  const abuseData = abuseSnap?.exists && abuseSnap.data ? abuseSnap.data : {};
+  const abuseCount = Math.max(0, capNum(abuseData.violationCount, 10_000));
+  if (!restrictionSnap.exists || !restrictionSnap.data) {
+    return emptyEconomyRestriction(abuseCount, false);
+  }
+  const d = restrictionSnap.data;
+  const active = Boolean(d.active);
+  const restrictedAtMs = capNum(d.restrictedAtMs, 1e14);
+  const restrictedUntilMs = capNum(d.restrictedUntilMs, 1e14);
+  const vCount = Math.max(abuseCount, capNum(d.violationCount, 10_000));
+  if (active && restrictedUntilMs > nowMs) {
+    return {
+      restricted: true,
+      reason: String(
+        d.reason ||
+          'A confirmed economy exploit bypass triggered a 30-minute temporary income and claim restriction.',
+      ),
+      violationCode: String(d.violationCode || 'ECONOMY_BYPASS'),
+      restrictedAtMs,
+      restrictedUntilMs,
+      remainingMs: restrictedUntilMs - nowMs,
+      justExpired: false,
+      violationCount: vCount,
+    };
+  }
+  const justExpired = active && restrictedUntilMs > 0 && nowMs >= restrictedUntilMs;
+  return emptyEconomyRestriction(vCount, justExpired);
+}
+
+function applyEconomyViolationRestrictionInTx(params: {
+  tx: DbTx;
+  uid: string;
+  abuseSnap: DbDocSnapshot;
+  nowMs: number;
+  code: string;
+  reason: string;
+  evidence: Record<string, unknown>;
+  canWriteServerDocs: boolean;
+}): EconomyRestrictionStatus {
+  const { tx, uid, abuseSnap, nowMs, code, reason, evidence, canWriteServerDocs } = params;
+  const prevData = abuseSnap.exists && abuseSnap.data ? abuseSnap.data : {};
+  const prevCount = capNum(prevData.violationCount, 10_000);
+  const nextCount = prevCount + 1;
+  const prevRecent = Array.isArray(prevData.recentViolations) ? prevData.recentViolations.slice(-14) : [];
+  const violationId = `viol_${Math.floor(nowMs)}_${crypto.randomBytes(4).toString('hex')}`;
+  const restrictedUntilMs = Math.floor(nowMs) + ECONOMY_RESTRICTION_DURATION_MS;
+  const entry = {
+    violationId,
+    code: sanitizeDocId(code, 48),
+    reason: String(reason).slice(0, 180),
+    createdAtMs: Math.floor(nowMs),
+    restrictedUntilMs,
+  };
+
+  if (canWriteServerDocs) {
+    tx.set(`players/${uid}/economyViolations/${violationId}`, {
+      ...entry,
+      uid,
+      evidence,
+    });
+    tx.set(`players/${uid}/private/economyAbuse`, {
+      uid,
+      violationCount: nextCount,
+      recentViolations: [...prevRecent, entry],
+      lastViolationAtMs: Math.floor(nowMs),
+      updatedAtMs: Math.floor(nowMs),
+    });
+    tx.set(`players/${uid}/private/economyRestriction`, {
+      uid,
+      active: true,
+      reason: entry.reason,
+      violationCode: entry.code,
+      restrictedAtMs: Math.floor(nowMs),
+      restrictedUntilMs,
+      violationCount: nextCount,
+      updatedAtMs: Math.floor(nowMs),
+    });
+  }
+
+  return {
+    restricted: true,
+    reason: entry.reason,
+    violationCode: entry.code,
+    restrictedAtMs: Math.floor(nowMs),
+    restrictedUntilMs,
+    remainingMs: ECONOMY_RESTRICTION_DURATION_MS,
+    justExpired: false,
+    violationCount: nextCount,
+  };
+}
+
+async function readEconomyRestrictionSafe(
+  db: DbAdapter,
+  uid: string,
+  nowMs: number,
+  canWriteServerDocs: boolean,
+): Promise<EconomyRestrictionStatus> {
+  const [rSnap, aSnap] = await Promise.all([
+    db.getDoc(`players/${uid}/private/economyRestriction`).catch((err) => {
+      if (isFirestorePermissionDenied(err)) return { exists: false } as DbDocSnapshot;
+      throw err;
+    }),
+    canWriteServerDocs
+      ? db.getDoc(`players/${uid}/private/economyAbuse`).catch((err) => {
+          if (isFirestorePermissionDenied(err)) return { exists: false } as DbDocSnapshot;
+          throw err;
+        })
+      : Promise.resolve({ exists: false } as DbDocSnapshot),
+  ]);
+  const status = parseEconomyRestrictionSnap(rSnap, aSnap, nowMs);
+  if (status.justExpired && canWriteServerDocs) {
+    await db
+      .setDoc(`players/${uid}/private/economyRestriction`, {
+        uid,
+        active: false,
+        reason: '',
+        violationCode: '',
+        restrictedAtMs: 0,
+        restrictedUntilMs: 0,
+        clearedAtMs: Math.floor(nowMs),
+        violationCount: status.violationCount,
+        updatedAtMs: Math.floor(nowMs),
+      })
+      .catch(() => null);
+  }
+  return status;
+}
+
 function handleEconomyFailure(res: ApiResponse, err: unknown, fallbackCode: string): void {
   if (err instanceof EconomyError) {
     sendJson(res, err.status, {
       ok: false,
       code: err.code,
       error: err.message,
+      ...(err.extra || {}),
     });
     return;
   }
@@ -369,11 +560,21 @@ export async function handlePromoteRank(
       const replay = await checkIdempotentReplay(tx, auth.uid, txId);
       if (replay) return replay;
 
-      const [saveSnap, walletSnap, playerSnap] = await Promise.all([
+      const [saveSnap, walletSnap, playerSnap, restrictionSnap] = await Promise.all([
         tx.get(`saves/${auth.uid}`),
         tx.get(`players/${auth.uid}/private/wallet`),
         tx.get(`players/${auth.uid}`),
+        tx.get(`players/${auth.uid}/private/economyRestriction`),
       ]);
+      const restriction = parseEconomyRestrictionSnap(restrictionSnap, undefined, nowMs);
+      if (restriction.restricted) {
+        throw new EconomyError(
+          'ECONOMY_RESTRICTED',
+          restriction.reason,
+          403,
+          { restriction },
+        );
+      }
       if (!saveSnap.exists || !walletSnap.exists || !playerSnap.exists) {
         throw new EconomyError('PLAYER_NOT_READY', 'Player save or wallet not initialized.', 409);
       }
@@ -671,12 +872,22 @@ export async function handleClaimReward(
       const replay = await checkIdempotentReplay(tx, auth.uid, txId);
       if (replay) return replay;
 
-      const [saveSnap, walletSnap, playerSnap, claimSnap] = await Promise.all([
+      const [saveSnap, walletSnap, playerSnap, claimSnap, restrictionSnap] = await Promise.all([
         tx.get(`saves/${auth.uid}`),
         tx.get(`players/${auth.uid}/private/wallet`),
         tx.get(`players/${auth.uid}`),
         tx.get(`players/${auth.uid}/rewardClaims/${claimId}`),
+        tx.get(`players/${auth.uid}/private/economyRestriction`),
       ]);
+      const restriction = parseEconomyRestrictionSnap(restrictionSnap, undefined, nowMs);
+      if (restriction.restricted) {
+        throw new EconomyError(
+          'ECONOMY_RESTRICTED',
+          restriction.reason,
+          403,
+          { restriction },
+        );
+      }
       if (!saveSnap.exists || !walletSnap.exists || !playerSnap.exists) {
         throw new EconomyError('PLAYER_NOT_READY', 'Player save or wallet not initialized.', 409);
       }
@@ -1118,5 +1329,501 @@ export async function handlePurchaseSticker(
     sendJson(res, 200, out);
   } catch (err) {
     handleEconomyFailure(res, err, 'STICKER_PURCHASE_FAILED');
+  }
+}
+
+// ==================== 8. ECONOMY RESTRICTION STATUS & NON-DESTRUCTIVE BALANCE AUDIT ====================
+
+export async function handleGetEconomyRestrictionStatus(
+  req: ApiRequest,
+  res: ApiResponse,
+  deps?: EconomyHandlerDeps,
+): Promise<void> {
+  const prep = await prepareAuthorizedRequest(req, res, deps);
+  if (!prep) return;
+  const { auth, db } = prep;
+  const nowMs = Math.floor((deps?.nowFn || Date.now)());
+  const canWriteServerDocs = hasServerAdminPrivileges(deps);
+
+  try {
+    const [restriction, saveSnap, walletSnap] = await Promise.all([
+      readEconomyRestrictionSafe(db, auth.uid, nowMs, canWriteServerDocs),
+      db.getDoc(`saves/${auth.uid}`).catch(() => ({ exists: false } as DbDocSnapshot)),
+      db.getDoc(`players/${auth.uid}/private/wallet`).catch(() => ({ exists: false } as DbDocSnapshot)),
+    ]);
+
+    const rawSave = (saveSnap.data?.save && typeof saveSnap.data.save === 'object'
+      ? saveSnap.data.save
+      : {}) as Record<string, unknown>;
+    const walletData = walletSnap.exists && walletSnap.data ? walletSnap.data : undefined;
+    const ctx = hydrateAuthoritativeState(saveSnap.data, walletData, nowMs);
+    const balanceAudit = auditLegacyBalance({
+      cash: walletData?.cash ?? rawSave.cash ?? ctx.walletCash,
+      gems: walletData?.gems ?? rawSave.gems ?? ctx.walletGems,
+      rank: ctx.state.rank,
+      totalBuildings: totalBuildings(ctx.state),
+      realGdp: calculateGdp(ctx.state),
+    });
+
+    sendJson(res, 200, {
+      ok: true,
+      serverNowMs: nowMs,
+      restriction,
+      balanceAudit,
+    });
+  } catch (err) {
+    handleEconomyFailure(res, err, 'RESTRICTION_STATUS_FAILED');
+  }
+}
+
+// ==================== 9. AUTHORITATIVE SESSION TICK & ANTI-BACKGROUND-MINING GUARD ====================
+
+export async function handleSyncSessionTick(
+  req: ApiRequest,
+  res: ApiResponse,
+  deps?: EconomyHandlerDeps,
+): Promise<void> {
+  const prep = await prepareAuthorizedRequest(req, res, deps);
+  if (!prep) return;
+  const { auth, body, db } = prep;
+  const nowMs = Math.floor((deps?.nowFn || Date.now)());
+  const canWriteServerDocs = hasServerAdminPrivileges(deps);
+
+  try {
+    const sid = sanitizeSid(body.sid);
+    const documentHidden = Boolean(body.documentHidden);
+    const rawDeltaSec = Number(body.clientActiveDeltaSec ?? 0);
+    const rawTaxPool = Number(body.clientTaxPool ?? 0);
+    const rawClientNowMs = body.clientNowMs !== undefined ? Number(body.clientNowMs) : nowMs;
+
+    if (!Number.isFinite(rawDeltaSec) || !Number.isFinite(rawTaxPool) || rawTaxPool < -1 || rawDeltaSec < -5) {
+      if (canWriteServerDocs) {
+        const restricted = await db.runTransaction(async (tx) => {
+          const abuseSnap = await tx.get(`players/${auth.uid}/private/economyAbuse`);
+          return applyEconomyViolationRestrictionInTx({
+            tx,
+            uid: auth.uid,
+            abuseSnap,
+            nowMs,
+            code: 'INVALID_SESSION_TELEMETRY',
+            reason: 'Corrupted or negative production tick telemetry detected.',
+            evidence: { rawDeltaSec, rawTaxPool },
+            canWriteServerDocs,
+          });
+        });
+        throw new EconomyError('ECONOMY_RESTRICTED', restricted.reason, 403, { restriction: restricted });
+      }
+      throw new EconomyError('INVALID_SESSION_TELEMETRY', 'Invalid session tick parameters.', 400);
+    }
+
+    const out = await db.runTransaction(async (tx) => {
+      const [saveSnap, walletSnap, restrictionSnap, sessionSnap, abuseSnap] = await Promise.all([
+        tx.get(`saves/${auth.uid}`),
+        tx.get(`players/${auth.uid}/private/wallet`),
+        tx.get(`players/${auth.uid}/private/economyRestriction`),
+        canWriteServerDocs
+          ? tx.get(`players/${auth.uid}/private/economySession`)
+          : Promise.resolve({ exists: false } as DbDocSnapshot),
+        canWriteServerDocs
+          ? tx.get(`players/${auth.uid}/private/economyAbuse`)
+          : Promise.resolve({ exists: false } as DbDocSnapshot),
+      ]);
+
+      const restriction = parseEconomyRestrictionSnap(restrictionSnap, abuseSnap, nowMs);
+      if (restriction.restricted) {
+        throw new EconomyError('ECONOMY_RESTRICTED', restriction.reason, 403, { restriction });
+      }
+
+      if (!saveSnap.exists || !walletSnap.exists) {
+        throw new EconomyError('PLAYER_NOT_READY', 'Player save or wallet not initialized.', 409);
+      }
+
+      // 1. Detect forward client clock manipulation (> 2 minutes ahead of server time)
+      if (Number.isFinite(rawClientNowMs) && rawClientNowMs > nowMs + 120_000) {
+        const triggered = applyEconomyViolationRestrictionInTx({
+          tx,
+          uid: auth.uid,
+          abuseSnap,
+          nowMs,
+          code: 'CLIENT_CLOCK_TAMPERING',
+          reason: 'Client clock appears significantly ahead of server-authoritative time.',
+          evidence: { rawClientNowMs, nowMs },
+          canWriteServerDocs,
+        });
+        return { rejectedRestriction: triggered };
+      }
+
+      const sessionData = sessionSnap.exists && sessionSnap.data ? sessionSnap.data : {};
+      const prevTickMs = capNum(sessionData.lastActiveTickMs, 1e14);
+      const prevTaxPool = Math.max(0, safeFinite(sessionData.lastTaxPool, 0));
+      const serverElapsedSec = prevTickMs > 0 ? Math.max(0, (nowMs - prevTickMs) / 1000) : 60;
+      const reportedTaxPool = clampCurrency(rawTaxPool, 1e13, 0);
+      const taxPoolDelta = sessionSnap.exists ? Math.max(0, reportedTaxPool - prevTaxPool) : 0;
+
+      // 2. Background mining exploit detection: hidden tab attempting to accumulate production
+      if (documentHidden && (rawDeltaSec > 2 || taxPoolDelta > 100)) {
+        const triggered = applyEconomyViolationRestrictionInTx({
+          tx,
+          uid: auth.uid,
+          abuseSnap,
+          nowMs,
+          code: 'BACKGROUND_MINING_BYPASS',
+          reason: 'Background tab attempted to accumulate mining production while inactive.',
+          evidence: { documentHidden, rawDeltaSec, taxPoolDelta },
+          canWriteServerDocs,
+        });
+        return { rejectedRestriction: triggered };
+      }
+
+      // 3. Speed-hack / impossible active time delta compared to wall clock
+      if (prevTickMs > 0 && rawDeltaSec > Math.max(25, serverElapsedSec + 25)) {
+        const triggered = applyEconomyViolationRestrictionInTx({
+          tx,
+          uid: auth.uid,
+          abuseSnap,
+          nowMs,
+          code: 'PRODUCTION_TIMER_MANIPULATION',
+          reason: 'Active production time exceeded server-authoritative elapsed wall clock time.',
+          evidence: { rawDeltaSec, serverElapsedSec },
+          canWriteServerDocs,
+        });
+        return { rejectedRestriction: triggered };
+      }
+
+      // 4. Multi-tab / multiplier tamper check on tax pool growth
+      const ctx = hydrateAuthoritativeState(saveSnap.data, walletSnap.data, nowMs);
+      const inc = calculateIncome(ctx.state, { nowMs });
+      const theoreticalMaxTaxGain =
+        Math.max(1, inc.gross) * Math.max(15, serverElapsedSec + 8) * 2.8 + 500;
+      if (sessionSnap.exists && taxPoolDelta > theoreticalMaxTaxGain) {
+        const triggered = applyEconomyViolationRestrictionInTx({
+          tx,
+          uid: auth.uid,
+          abuseSnap,
+          nowMs,
+          code: 'MULTIPLIER_OR_MULTI_TAB_EXPLOIT',
+          reason: 'Tax pool growth exceeded the maximum server-authoritative production limit.',
+          evidence: { taxPoolDelta, theoreticalMaxTaxGain, serverElapsedSec },
+          canWriteServerDocs,
+        });
+        return { rejectedRestriction: triggered };
+      }
+
+      const todayKey = dayKeyFor(nowMs);
+      const sameDay = sessionData.dayKey === todayKey;
+      const clampedDeltaSec = Math.max(0, Math.min(serverElapsedSec + 5, rawDeltaSec));
+      const nextActiveSecToday =
+        (sameDay ? capNum(sessionData.activeSecToday, 86_400) : 0) + Math.floor(clampedDeltaSec);
+
+      if (canWriteServerDocs) {
+        if (restriction.justExpired) {
+          tx.set(`players/${auth.uid}/private/economyRestriction`, {
+            uid: auth.uid,
+            active: false,
+            reason: '',
+            violationCode: '',
+            restrictedAtMs: 0,
+            restrictedUntilMs: 0,
+            clearedAtMs: nowMs,
+            violationCount: restriction.violationCount,
+            updatedAtMs: nowMs,
+          });
+        }
+        tx.set(`players/${auth.uid}/private/economySession`, {
+          uid: auth.uid,
+          sid,
+          dayKey: todayKey,
+          activeSecToday: Math.min(86_400, nextActiveSecToday),
+          lastActiveTickMs: nowMs,
+          lastTaxPool: reportedTaxPool,
+          updatedAtMs: nowMs,
+        });
+      }
+
+      return {
+        ok: true,
+        serverNowMs: nowMs,
+        allowed: true,
+        restriction: emptyEconomyRestriction(restriction.violationCount, restriction.justExpired),
+        activeSecToday: Math.min(86_400, nextActiveSecToday),
+      };
+    });
+
+    if ('rejectedRestriction' in out && out.rejectedRestriction) {
+      throw new EconomyError(
+        'ECONOMY_RESTRICTED',
+        out.rejectedRestriction.reason,
+        403,
+        { restriction: out.rejectedRestriction },
+      );
+    }
+
+    sendJson(res, 200, out);
+  } catch (err) {
+    handleEconomyFailure(res, err, 'SESSION_TICK_FAILED');
+  }
+}
+
+// ==================== 10. AUTHORITATIVE OFFLINE EARNINGS (20% RATE, 30 MIN CAP, SINGLE CLAIM) ====================
+
+export async function handleClaimOfflineEarnings(
+  req: ApiRequest,
+  res: ApiResponse,
+  deps?: EconomyHandlerDeps,
+): Promise<void> {
+  const prep = await prepareAuthorizedRequest(req, res, deps);
+  if (!prep) return;
+  const { auth, body, db } = prep;
+  const nowMs = Math.floor((deps?.nowFn || Date.now)());
+  const canWriteServerDocs = hasServerAdminPrivileges(deps);
+
+  try {
+    const txId = sanitizeOptionalTxId(body.txId);
+    const rawClientNowMs = body.clientNowMs !== undefined ? Number(body.clientNowMs) : nowMs;
+    const suspiciousClientOverride =
+      body.forcedAwaySec !== undefined || body.forcedRate !== undefined || body.creditedOverride !== undefined;
+
+    const out = await db.runTransaction(async (tx) => {
+      const replay = await checkIdempotentReplay(tx, auth.uid, txId);
+      if (replay) return replay;
+
+      const [saveSnap, walletSnap, playerSnap, restrictionSnap, sessionSnap, abuseSnap] = await Promise.all([
+        tx.get(`saves/${auth.uid}`),
+        tx.get(`players/${auth.uid}/private/wallet`),
+        tx.get(`players/${auth.uid}`),
+        tx.get(`players/${auth.uid}/private/economyRestriction`),
+        canWriteServerDocs
+          ? tx.get(`players/${auth.uid}/private/economySession`)
+          : Promise.resolve({ exists: false } as DbDocSnapshot),
+        canWriteServerDocs
+          ? tx.get(`players/${auth.uid}/private/economyAbuse`)
+          : Promise.resolve({ exists: false } as DbDocSnapshot),
+      ]);
+
+      const restriction = parseEconomyRestrictionSnap(restrictionSnap, abuseSnap, nowMs);
+      if (restriction.restricted) {
+        throw new EconomyError('ECONOMY_RESTRICTED', restriction.reason, 403, { restriction });
+      }
+      if (!saveSnap.exists || !walletSnap.exists || !playerSnap.exists) {
+        throw new EconomyError('PLAYER_NOT_READY', 'Player save or wallet not initialized.', 409);
+      }
+
+      if (suspiciousClientOverride || (Number.isFinite(rawClientNowMs) && rawClientNowMs > nowMs + 120_000)) {
+        const triggered = applyEconomyViolationRestrictionInTx({
+          tx,
+          uid: auth.uid,
+          abuseSnap,
+          nowMs,
+          code: 'OFFLINE_LIMIT_BYPASS',
+          reason: 'Tampered offline earning parameters or forged clock offset detected.',
+          evidence: { rawClientNowMs, nowMs, suspiciousClientOverride },
+          canWriteServerDocs,
+        });
+        return { rejectedRestriction: triggered };
+      }
+
+      const ctx = hydrateAuthoritativeState(saveSnap.data, walletSnap.data, nowMs);
+      // Use authoritative server session timestamps so returning or claiming twice cannot duplicate
+      const saveTime = Math.floor(safeFinite(ctx.state.t, nowMs));
+      const lastOffClaim = Math.floor(safeFinite(ctx.state.offClaimT, 0));
+      const serverSessionOfflineClaim = capNum(sessionSnap.data?.lastOfflineClaimMs, 1e14);
+      const lastTickAnchor = Math.max(saveTime, lastOffClaim, serverSessionOfflineClaim);
+      ctx.state.t = Math.min(nowMs, lastTickAnchor || nowMs);
+
+      const off = applyOfflineEarnings(ctx.state, nowMs, 0);
+      if (off.credited <= 0) {
+        if (canWriteServerDocs) {
+          tx.set(
+            `players/${auth.uid}/private/economySession`,
+            {
+              ...(sessionSnap.exists && sessionSnap.data ? sessionSnap.data : {}),
+              uid: auth.uid,
+              lastOfflineClaimMs: nowMs,
+              updatedAtMs: nowMs,
+            },
+            { merge: true },
+          );
+        }
+        return {
+          ok: true,
+          credited: 0,
+          awaySec: off.awaySec,
+          wasCapped: false,
+          equivalentOnlineEarnings: 0,
+          offlineRate: OFFLINE_RATE,
+          capSec: OFFLINE_CAP_SEC,
+          nextCash: ctx.walletCash,
+          nextGems: ctx.walletGems,
+          nextBuddyCoins: ctx.walletBuddyCoins,
+          walletRev: ctx.walletRev,
+        };
+      }
+
+      off.state.offClaimT = nowMs;
+      off.state.t = nowMs;
+
+      if (canWriteServerDocs) {
+        tx.set(
+          `players/${auth.uid}/private/economySession`,
+          {
+            ...(sessionSnap.exists && sessionSnap.data ? sessionSnap.data : {}),
+            uid: auth.uid,
+            lastOfflineClaimMs: nowMs,
+            lastActiveTickMs: nowMs,
+            updatedAtMs: nowMs,
+          },
+          { merge: true },
+        );
+      }
+
+      const committed = commitAuthoritativeMutation({
+        tx,
+        uid: auth.uid,
+        ctx,
+        nextState: off.state,
+        nowMs,
+        sid: sanitizeSid(body.sid, ctx.walletSid),
+        txId,
+        receiptKind: 'offline_claim',
+        targetId: `offline_${Math.floor(nowMs / 1000)}`,
+        meta: {
+          credited: off.credited,
+          awaySec: off.awaySec,
+          wasCapped: off.wasCapped,
+          equivalentOnlineEarnings: off.equivalentOnlineEarnings,
+          offlineRate: OFFLINE_RATE,
+          capSec: OFFLINE_CAP_SEC,
+        },
+      });
+
+      return {
+        ok: true,
+        credited: off.credited,
+        awaySec: off.awaySec,
+        wasCapped: off.wasCapped,
+        equivalentOnlineEarnings: off.equivalentOnlineEarnings,
+        offlineRate: OFFLINE_RATE,
+        capSec: OFFLINE_CAP_SEC,
+        ...committed,
+      };
+    });
+
+    const rejected =
+      out && typeof out === 'object' && 'rejectedRestriction' in out
+        ? (out as { rejectedRestriction?: EconomyRestrictionStatus }).rejectedRestriction
+        : undefined;
+    if (rejected) {
+      throw new EconomyError(
+        'ECONOMY_RESTRICTED',
+        rejected.reason,
+        403,
+        { restriction: rejected },
+      );
+    }
+
+    sendJson(res, 200, out);
+  } catch (err) {
+    handleEconomyFailure(res, err, 'OFFLINE_CLAIM_FAILED');
+  }
+}
+
+// ==================== 11. CITIZEN COMMENTS & MILESTONE SHARES SOCIAL ECONOMY ====================
+
+export async function handleCitizenAction(
+  req: ApiRequest,
+  res: ApiResponse,
+  deps?: EconomyHandlerDeps,
+): Promise<void> {
+  const prep = await prepareAuthorizedRequest(req, res, deps);
+  if (!prep) return;
+  const { auth, body, db } = prep;
+  const nowMs = Math.floor((deps?.nowFn || Date.now)());
+
+  try {
+    const kind = String(body.kind ?? '').trim() as CitizenActionKind;
+    if (kind !== 'endorse_comment' && kind !== 'share_milestone') {
+      throw new EconomyError('INVALID_CITIZEN_ACTION', 'Unknown citizen action type.', 400);
+    }
+    const targetId = sanitizeDocId(body.targetId, 48);
+    if (!targetId) {
+      throw new EconomyError('INVALID_CITIZEN_TARGET', 'Invalid citizen comment or milestone ID.', 400);
+    }
+    const txId = sanitizeOptionalTxId(body.txId);
+
+    const out = await db.runTransaction(async (tx) => {
+      const replay = await checkIdempotentReplay(tx, auth.uid, txId);
+      if (replay) return replay;
+
+      const [saveSnap, walletSnap, playerSnap, restrictionSnap] = await Promise.all([
+        tx.get(`saves/${auth.uid}`),
+        tx.get(`players/${auth.uid}/private/wallet`),
+        tx.get(`players/${auth.uid}`),
+        tx.get(`players/${auth.uid}/private/economyRestriction`),
+      ]);
+      const restriction = parseEconomyRestrictionSnap(restrictionSnap, undefined, nowMs);
+      if (restriction.restricted) {
+        throw new EconomyError('ECONOMY_RESTRICTED', restriction.reason, 403, { restriction });
+      }
+      if (!saveSnap.exists || !walletSnap.exists || !playerSnap.exists) {
+        throw new EconomyError('PLAYER_NOT_READY', 'Player save or wallet not initialized.', 409);
+      }
+
+      const ctx = hydrateAuthoritativeState(saveSnap.data, walletSnap.data, nowMs);
+      const baseNetPerSec = Math.max(
+        0,
+        calculateIncome(ctx.state, { nowMs, ignoreTempBoosters: true }).net,
+      );
+      const bCount = totalBuildings(ctx.state);
+      const actRes = applyCitizenAction(ctx.state, kind, targetId, nowMs, {
+        baseNetPerSec,
+        buildingCount: bCount,
+      });
+
+      if (!actRes.ok) {
+        throw new EconomyError(
+          'CITIZEN_ACTION_REJECTED',
+          actRes.reason || 'Citizen outreach is currently cooling down.',
+          400,
+        );
+      }
+
+      const committed = commitAuthoritativeMutation({
+        tx,
+        uid: auth.uid,
+        ctx,
+        nextState: actRes.state,
+        nowMs,
+        sid: sanitizeSid(body.sid, ctx.walletSid),
+        txId,
+        receiptKind: 'citizen_action',
+        targetId: `${kind}_${targetId}`.slice(0, 96),
+        meta: {
+          kind,
+          targetId,
+          appliedWeight: actRes.appliedWeight,
+          confidenceDelta: actRes.confidenceDelta,
+          engagementDelta: actRes.engagementDelta,
+          tourismDelta: actRes.tourismDelta,
+          coinTip: actRes.coinTip,
+        },
+      });
+
+      return {
+        ok: true,
+        kind,
+        targetId,
+        appliedWeight: actRes.appliedWeight,
+        confidenceDelta: actRes.confidenceDelta,
+        engagementDelta: actRes.engagementDelta,
+        tourismDelta: actRes.tourismDelta,
+        coinTip: actRes.coinTip,
+        nextCitizen: actRes.state.citizen,
+        ...committed,
+      };
+    });
+
+    sendJson(res, 200, out);
+  } catch (err) {
+    handleEconomyFailure(res, err, 'CITIZEN_ACTION_FAILED');
   }
 }

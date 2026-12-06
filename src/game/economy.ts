@@ -44,6 +44,13 @@ import {
   getBondLimits,
   getDiplomacyBonuses,
 } from './ecosystem16.js';
+import { computeCitizenEconomyModifiers } from './citizenEconomy.js';
+import {
+  MAX_CLOUD_CASH,
+  clampCurrency,
+  safeFinite,
+  softCapMultiplier,
+} from './numberSafety.js';
 import type {
   BoosterDef,
   BoosterId,
@@ -1276,14 +1283,14 @@ export function applyDemolishBuilding(
     delete nextPolicies[id];
     nextUpgQueue = nextUpgQueue.filter((slot) => slot.buildingId !== id);
   }
-  const safeCash = Number.isFinite(s.cash) ? Math.max(0, s.cash) : 0;
+  const safeCash = clampCurrency(s.cash, MAX_CLOUD_CASH, 0);
   return {
     ok: true,
     refund: check.refund,
     newCount,
     state: {
       ...s,
-      cash: Math.min(1e13, safeCash + check.refund),
+      cash: clampCurrency(safeCash + check.refund, MAX_CLOUD_CASH, 0),
       b: nextB,
       bPolicies: nextPolicies,
       upgQueue: nextUpgQueue,
@@ -1949,18 +1956,26 @@ export function taxInfo(s: GameState) {
   const customsDutyMult = pMar === 2 ? 0.95 : 1;
 
   const b = s.b || {};
+  const corpBase = Math.min(0.8, (b.business_districts || 0) * 0.05);
+  const gstBase = Math.min(0.65, (b.shopping_centers || 0) * 0.04);
+  const portCount =
+    (b.ports || 0) + (b.airports || 0) + (b.deep_sea_port || 0) + (b.intl_airport_terminal || 0);
+  const dutyBase = Math.min(0.85, portCount * 0.06);
+  const tourBase = Math.min(0.75, ((b.airports || 0) + (b.shopping_centers || 0) + (b.intl_hotel || 0)) * 0.05);
+  const digBase = Math.min(0.75, ((b.tech_parks || 0) + (b.data_centers || 0)) * 0.05);
+  const wealthBase = Math.min(0.65, (b.business_districts || 0) * 0.04);
   const raw =
     0.45 +
     t / 50 +
     c / 100 +
     l / 120 +
-    (co / 150) * corpPatentMult * (1 + (b.business_districts || 0) * 0.05) +
-    (g / 70) * (1 + (b.shopping_centers || 0) * 0.04) +
+    (co / 150) * corpPatentMult * (1 + corpBase) +
+    (g / 70) * (1 + gstBase) +
     (p / 60) * Math.max(0.6, Math.min(2, (s.pop || 48) / 50)) +
-    (d / 90) * customsDutyMult * (1 + ((b.ports || 0) + (b.airports || 0) + (b.deep_sea_port || 0) + (b.intl_airport_terminal || 0)) * 0.06) +
-    (tr / 85) * (1 + ((b.airports || 0) + (b.shopping_centers || 0) + (b.intl_hotel || 0)) * 0.05) +
-    (dg / 90) * (1 + ((b.tech_parks || 0) + (b.data_centers || 0)) * 0.05) +
-    (w / 105) * (1 + (b.business_districts || 0) * 0.04);
+    (d / 90) * customsDutyMult * (1 + dutyBase) +
+    (tr / 85) * (1 + tourBase) +
+    (dg / 90) * (1 + digBase) +
+    (w / 105) * (1 + wealthBase);
 
   const burden =
     t + co * 0.8 + g + p + d * 0.6 + c * 0.7 + l * 0.5 + f * 0.4 + tr * 0.4 + dg * 0.5 + w * 0.35;
@@ -1973,7 +1988,7 @@ export function taxInfo(s: GameState) {
   else if (pTax === 2) policyTaxMult *= 1.14;
   if (pEmp === 1) policyTaxMult *= 0.94;
 
-  return { mult: raw * (1 - ev) * policyTaxMult, raw, burden, ev };
+  return { mult: Math.max(0.1, raw * (1 - ev) * policyTaxMult), raw, burden, ev };
 }
 
 export function getTechIncomeMult(s: GameState): number {
@@ -2057,6 +2072,9 @@ function buildSnapshotCacheKey(
   const resSig = hashMapValues(s.resources);
   const treatySig = Array.isArray(s.diplomacy?.treaties) ? s.diplomacy!.treaties.join(',') : '';
   const cosSig = Array.isArray(s.cos) ? s.cos.join(',') : '';
+  const citizenSig = s.citizen
+    ? `${s.citizen.confidence}:${s.citizen.engagement}:${s.citizen.tourism}:${s.citizen.updatedAtMs}`
+    : '';
   const megaSig = Array.isArray(s.megaProjects)
     ? s.megaProjects.map((m) => `${m.type}:${m.paid}:${m.claimed ? 1 : 0}`).join(',')
     : '';
@@ -2092,6 +2110,7 @@ function buildSnapshotCacheKey(
     s.finance?.debt ?? 0,
     s.diplomacy?.rep ?? 52,
     s.diplomacy?.sanctionTarget ?? '',
+    citizenSig,
     bSig,
     lvlSig,
     condSig,
@@ -2140,6 +2159,7 @@ function sameEconomyInputs(a: GameState, b: GameState): boolean {
     a.resources === b.resources &&
     a.finance === b.finance &&
     a.diplomacy === b.diplomacy &&
+    a.citizen === b.citizen &&
     a.megaProjects === b.megaProjects &&
     a.cos === b.cos
   );
@@ -2480,11 +2500,13 @@ export function computeEconomySnapshot(
 
   const ecoRes = computeResourceEcosystem(s);
   const dip = getDiplomacyBonuses(s);
+  const citizenMods = computeCitizenEconomyModifiers(s, nowMs);
 
   let baseTradeExportBonus =
     tradeTier * 0.05 +
     getTechTradeBonus(s) +
     dip.tradeBonusPct / 100 +
+    citizenMods.tourismInvestmentBonus +
     Math.min(
       0.38,
       (b.ports || 0) * 0.02 +
@@ -2512,7 +2534,6 @@ export function computeEconomySnapshot(
     -0.08,
     Math.min(0.72, baseTradeExportBonus + (growthBoostActive ? 0.2 : 0)),
   );
-  const growthTradeLift = (1 + tradeExportBonus) / Math.max(0.5, 1 + baseTradeExportBonus);
   const tradeImportDrag = pTrd === 1 ? 0.03 : 0;
 
   const ti = taxInfo(s);
@@ -2550,6 +2571,7 @@ export function computeEconomySnapshot(
     ecoRes.resourceMult *
     wf.skilledRatio *
     wf.healthcareProductivity *
+    citizenMods.productivityMod *
     (1 + tradeExportBonus) *
     (1 - tradeImportDrag);
   if (prodBoostActive) prodMult *= 1.3;
@@ -2560,6 +2582,7 @@ export function computeEconomySnapshot(
   const gov = getGovDefinition(s);
   const subMult = activeSub?.def.incomeMult ?? 1;
   const gemBoost = gemBoostActive ? 2 : 1;
+  const growthTradeLift = (1 + tradeExportBonus) / Math.max(0.5, 1 + baseTradeExportBonus);
   const tempMult = Math.min(2.5 / Math.max(1, growthTradeLift), shopBoostInfo.mult * gemBoost);
 
   const rankDef = RANKS[Math.max(MIN_RANK, Math.min(MAX_RANK, Math.floor(s.rank || MIN_RANK)))] || RANKS[MIN_RANK];
@@ -2577,18 +2600,17 @@ export function computeEconomySnapshot(
   const rAndDSynergy = 1 + Math.min(0.35, ((b.research_centers || 0) + (b.universities || 0) + (b.central_lab || 0) + (b.space_center || 0) + (b.ai_research_campus || 0) + (b.quantum_lab || 0) + (b.national_space_center || 0) + (b.singularity_rnd_citadel || 0)) * 0.014);
   const fdiMult = 1 + dip.fdiBonusPct / 100;
 
-  const macroMult =
+  const nonRankMacroMult =
     ti.mult *
-    (1 + (s.hap - 50) / 200) *
+    (1 + (safeFinite(s.hap, 60) - 50) / 200) *
     rAndDSynergy *
     tempMult *
-    (1 + (s.edu || 0) / 200) *
-    (1 + (s.rd || 0) / 140) *
+    (1 + safeFinite(s.edu, 0) / 200) *
+    (1 + safeFinite(s.rd, 0) / 140) *
     greenSynergy *
     transitSynergy *
-    (1 + (s.fuel || 0) / 160) *
+    (1 + safeFinite(s.fuel, 0) / 160) *
     (1 + stickerBonus(s)) *
-    rankMult *
     gxMultiplier(s) *
     evMult *
     gov.inc *
@@ -2597,12 +2619,15 @@ export function computeEconomySnapshot(
     fdiMult *
     assetBonuses.incomeMult;
 
-  const totalMult = macroMult * prodMult;
-  const buildingGross = baseGross * totalMult;
+  // Preserve exact rank scaling (e.g. Rank 25 = 1.8x Rank 1) and linear starter/mid multipliers,
+  // while smoothly dampening runaway multi-factor compounding above 4.5x for MEDIUM difficulty.
+  const cappedNonRankMult = softCapMultiplier(nonRankMacroMult * prodMult, 4.5, 16);
+  const totalMult = safeFinite(cappedNonRankMult * rankMult, 0);
+  const buildingGross = Math.min(1e12, Math.max(0, safeFinite(baseGross * totalMult, 0)));
 
   const sectorIncome = { ...sectorRaw };
   for (const k of Object.keys(sectorIncome) as ExcludeAllBuildingCategory[]) {
-    sectorIncome[k] = sectorIncome[k] * totalMult;
+    sectorIncome[k] = Math.min(1e12, Math.max(0, safeFinite(sectorIncome[k] * totalMult, 0)));
   }
 
   const maintCost = Math.min(buildingGross * 0.3, maintCostRaw * Math.max(0.75, ti.mult * 0.5));
@@ -2610,7 +2635,7 @@ export function computeEconomySnapshot(
   const salaryCost = Math.min(buildingGross * 0.16, jobsCreated * salaryScale);
   const policySpendShare = Math.min(
     0.55,
-    (((s.wel + s.edu) * 0.65 + (s.rd || 0) * 0.5 + (s.green || 0) * 0.4 + (s.transitSub || 0) * 0.35) / 100) * gov.wel,
+    (((safeFinite(s.wel, 0) + safeFinite(s.edu, 0)) * 0.65 + safeFinite(s.rd, 0) * 0.5 + safeFinite(s.green, 0) * 0.4 + safeFinite(s.transitSub, 0) * 0.35) / 100) * gov.wel,
   );
   const welfareCost = buildingGross * policySpendShare;
   const megaMaintCost = Math.min(buildingGross * 0.08, computeMegaProjectMaintPerSec(s));
@@ -2625,13 +2650,13 @@ export function computeEconomySnapshot(
     Math.floor(preDebtFlow * 12 * Math.min(1, tCnt / 30));
   const realGdp = Math.max(
     1000,
-    Math.min(1e13, Math.floor(capitalEquity + preDebtFlow * 180 + humanCapital)),
+    Math.min(MAX_CLOUD_CASH, Math.floor(capitalEquity + preDebtFlow * 180 + humanCapital)),
   );
 
   const stabilityScore = computeNationalStability(s, energyRatio, inflationRate, realGdp);
   const bondLimits = getBondLimits(s, realGdp, stabilityScore);
   const bondInterestCost = Math.min(Math.max(0, preDebtNet * 0.35), bondLimits.interestPerSec);
-  const net = preDebtNet - bondInterestCost;
+  const net = safeFinite(preDebtNet - bondInterestCost, 0);
 
   const result: EconomySnapshot = {
     gross: buildingGross,
@@ -2674,6 +2699,8 @@ export function computeEconomySnapshot(
     stabilityScore,
     netBudget: net,
     resourceNet: ecoRes.net,
+    citizenMult: citizenMods.productivityMod,
+    citizenConfidencePct: citizenMods.confidencePctDisplay,
   };
 
   if (!perStateMap) {

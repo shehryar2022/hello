@@ -1,4 +1,5 @@
 import { MIN_RANK } from './constants.js';
+import { formatCompactLargeNumber } from './numberSafety.js';
 import type {
   CosmeticBundleDef,
   CosmeticCategory,
@@ -1826,23 +1827,7 @@ export function applyBuyCosmeticItem(
 }
 
 export function formatCoinsCompact(amount: number): string {
-  const v = Math.max(0, Math.floor(Number.isFinite(amount) ? amount : 0));
-  if (v >= 999_995_000) {
-    const b = v / 1_000_000_000;
-    const roundedB = Number(b.toFixed(2));
-    return `${Number.isInteger(roundedB) ? roundedB : roundedB}B`;
-  }
-  if (v >= 999_950) {
-    const m = v / 1_000_000;
-    const roundedM = Number(m.toFixed(2));
-    return `${Number.isInteger(roundedM) ? roundedM : roundedM}M`;
-  }
-  if (v >= 10_000) {
-    const k = v / 1_000;
-    const roundedK = Number(k.toFixed(1));
-    return `${Number.isInteger(roundedK) ? roundedK : roundedK}K`;
-  }
-  return v.toLocaleString('en-US');
+  return formatCompactLargeNumber(amount, { trimTrailingZeros: true, kThreshold: 1e4 });
 }
 
 export function getRarityWeight(rarity: CosmeticRarity): number {
