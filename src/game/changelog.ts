@@ -19,12 +19,34 @@ export interface ChangelogEntry {
   sections: ChangelogSection[];
 }
 
-export const CURRENT_APP_VERSION = '2.9.0';
+export const CURRENT_APP_VERSION = '2.9.1';
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
-    version: '2.9.0',
+    version: '2.9.1',
     badgeLabel: 'New',
+    title: 'Vercel Serverless Deployment & Functions Pattern Fix v2.9.1',
+    summary:
+      'Fixed the Vercel production build error where the literal bracket path "api/ads/[action].ts" in vercel.json failed glob matching, preserving all Ads, Economy anti-cheat, Avatar, and Update endpoints.',
+    releaseDate: 'Dec 6, 2026',
+    sections: [
+      {
+        category: 'fixes',
+        title: 'Vercel Build Configuration & Serverless Asset Bundling',
+        items: [
+          {
+            id: 'v291-vercel-functions-glob',
+            title: 'Fixed vercel.json Functions Glob Pattern for Dynamic Ads Route',
+            description:
+              'Updated vercel.json functions configuration from "api/ads/[action].ts" (interpreted by Vercel glob matching as a character class rather than literal brackets) to "api/ads/*.ts", ensuring api/ads/[action].ts bundles firebase-applet-config.json and promotional videos cleanly alongside all economy anti-cheat and profile routes.',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    version: '2.9.0',
+    badgeLabel: 'Archive',
     title: 'Economy Rebalance, Anti-Exploit & Citizen Social Economy v2.9.0',
     summary:
       'Delivered a complete Medium-difficulty economy rebalance with safe large-number arithmetic, halted background-tab mining, enforced exact 20% / 30m offline earnings, added 2-minute inactivity auto-save & logout, introduced server-authoritative 30-minute anti-cheat restrictions, and launched Citizen Comments & Milestone Shares.',

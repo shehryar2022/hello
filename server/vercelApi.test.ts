@@ -508,7 +508,22 @@ test('Vercel /api and /server modules avoid import.meta, top-level firebase-admi
     functions?: Record<string, { includeFiles?: string }>;
   };
   assert.match(vercelCfg.functions?.['api/**/*.ts']?.includeFiles || '', /firebase-applet-config\.json/);
-  assert.match(vercelCfg.functions?.['api/ads/[action].ts']?.includeFiles || '', /promo-videos/);
+  assert.match(vercelCfg.functions?.['api/ads/*.ts']?.includeFiles || '', /promo-videos/);
+
+  const actualApiRelFiles = listFilesRecursive(path.resolve(process.cwd(), 'api'))
+    .map((f) => path.relative(process.cwd(), f).replace(/\\/g, '/'))
+    .sort();
+  const functionPatterns = Object.keys(vercelCfg.functions || {});
+  assert.ok(functionPatterns.length > 0, 'vercel.json functions must define at least one pattern');
+  for (const pattern of functionPatterns) {
+    const matched = actualApiRelFiles.filter((file) => path.matchesGlob(file, pattern));
+    assert.ok(
+      matched.length > 0,
+      `vercel.json functions pattern "${pattern}" must match at least one Serverless Function in api/ (found: ${actualApiRelFiles.join(', ')})`,
+    );
+  }
+  const promoMatched = actualApiRelFiles.filter((file) => path.matchesGlob(file, 'api/ads/*.ts'));
+  assert.deepEqual(promoMatched, ['api/ads/[action].ts']);
 });
 
 

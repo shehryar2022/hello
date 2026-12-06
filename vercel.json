@@ -3,7 +3,7 @@
     "api/**/*.ts": {
       "includeFiles": "firebase-applet-config.json"
     },
-    "api/ads/[action].ts": {
+    "api/ads/*.ts": {
       "includeFiles": "{firebase-applet-config.json,public/promo-videos/**}"
     }
   },
