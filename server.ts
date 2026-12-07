@@ -45,6 +45,7 @@ import {
   handleUpdatePushStatus,
 } from './server/updatePushHandlers.js';
 import {
+  handleAcceptMission,
   handleAdminAuditView,
   handleAdminEventAction,
   handleAdminSaveEvent,
@@ -53,6 +54,8 @@ import {
   handleEventHistory,
   handleEventsOverview,
   handleFinalizeWeek,
+  handleOpenCrate,
+  handleUseEventItem,
   handleVerifyMission,
   handleVerifyQuestStep,
   handleWeeklyLeaderboard,
@@ -209,6 +212,10 @@ async function startServer(): Promise<void> {
     void handleEventsOverview(req as unknown as ApiRequest, res as unknown as ApiResponse);
   });
 
+  app.all('/api/events/accept-mission', (req, res) => {
+    void handleAcceptMission(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
   app.all('/api/events/verify-mission', (req, res) => {
     void handleVerifyMission(req as unknown as ApiRequest, res as unknown as ApiResponse);
   });
@@ -219,6 +226,14 @@ async function startServer(): Promise<void> {
 
   app.all('/api/events/claim-milestone', (req, res) => {
     void handleClaimMilestone(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/events/open-crate', (req, res) => {
+    void handleOpenCrate(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/events/use-item', (req, res) => {
+    void handleUseEventItem(req as unknown as ApiRequest, res as unknown as ApiResponse);
   });
 
   app.all('/api/events/leaderboard', (req, res) => {

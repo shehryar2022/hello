@@ -40,15 +40,26 @@ import type {
   AiAdVideoMeta,
 } from '../game/aiAds';
 import type {
+  AdaptiveMissionDef,
+  AdaptiveQuestDef,
+  EligibleSevenDaySubscriptionOption,
   EventAuditLogEntry,
   EventConfig,
+  EventConsumableItemDef,
+  EventCrateDef,
+  EventCrateDropEntry,
+  EventCrateId,
+  EventCrateOpenHistoryEntry,
   EventEconomySimulationResult,
   EventLeaderboardRow,
   EventParticipantState,
   EventPointLedgerEntry,
+  EventSubscriptionRewardClaim,
   EventSuspiciousEntry,
   EventWeekBounds,
   EventWeeklyWinnerRecord,
+  LockedMissionRecord,
+  PlayerProgressionAnalysis,
 } from '../game/events';
 import { PRESENCE_QUERY_BUFFER_MS } from './presence';
 import {
@@ -2670,6 +2681,15 @@ export interface EventsOverviewResponse {
   weekBounds?: EventWeekBounds[];
   weeklyWinners?: EventWeeklyWinnerRecord[];
   restriction?: EconomyRestrictionInfo;
+  adaptive?: {
+    analysis: PlayerProgressionAnalysis;
+    dayKey: string;
+    missions: AdaptiveMissionDef[];
+    quests: AdaptiveQuestDef[];
+  };
+  crateCatalog?: readonly EventCrateDef[];
+  itemCatalog?: readonly EventConsumableItemDef[];
+  eligibleSubscriptions?: EligibleSevenDaySubscriptionOption[];
 }
 
 export interface EventMutationResponse {
@@ -2683,6 +2703,23 @@ export interface EventMutationResponse {
   ledgerEntry?: EventPointLedgerEntry;
   winner?: EventWeeklyWinnerRecord;
   buddyCoinsAwarded?: number;
+  grantedCrateId?: EventCrateId | null;
+  subscriptionClaim?: EventSubscriptionRewardClaim | null;
+  lockedMission?: LockedMissionRecord;
+  alreadyLocked?: boolean;
+  crate?: EventCrateDef;
+  drop?: EventCrateDropEntry;
+  rollBps?: number;
+  applied?: {
+    cashGranted: number;
+    diamondsGranted: number;
+    itemsGranted: Record<string, number>;
+    stickersGranted: string[];
+    cosmeticsGranted: string[];
+  };
+  historyEntry?: EventCrateOpenHistoryEntry;
+  itemId?: string;
+  effectSummary?: string;
   save?: Partial<GameState>;
   nextCash?: number;
   nextGems?: number;
@@ -2778,6 +2815,16 @@ export function fetchEventsOverviewOnline(eventId?: string): Promise<EventsOverv
   return callEventsApi<EventsOverviewResponse>('overview', 'GET', undefined, q);
 }
 
+export function acceptEventMissionOnline(payload: {
+  eventId: string;
+  missionId?: string;
+  questId?: string;
+  stepId?: string;
+  clientNowMs?: number;
+}): Promise<EventMutationResponse> {
+  return callEventsApi<EventMutationResponse>('accept-mission', 'POST', payload);
+}
+
 export function verifyEventMissionOnline(payload: {
   eventId: string;
   missionId: string;
@@ -2802,11 +2849,32 @@ export function verifyEventQuestStepOnline(payload: {
 export function claimEventMilestoneOnline(payload: {
   eventId: string;
   milestoneId: string;
+  subscriptionChoice?: string;
   txId: string;
   sid: string;
   clientNowMs?: number;
 }): Promise<EventMutationResponse> {
   return callEventsApi<EventMutationResponse>('claim-milestone', 'POST', payload);
+}
+
+export function openEventCrateOnline(payload: {
+  eventId: string;
+  crateId: EventCrateId;
+  txId: string;
+  sid: string;
+  clientNowMs?: number;
+}): Promise<EventMutationResponse> {
+  return callEventsApi<EventMutationResponse>('open-crate', 'POST', payload);
+}
+
+export function useEventItemOnline(payload: {
+  eventId: string;
+  itemId: string;
+  txId: string;
+  sid: string;
+  clientNowMs?: number;
+}): Promise<EventMutationResponse> {
+  return callEventsApi<EventMutationResponse>('use-item', 'POST', payload);
 }
 
 export function fetchEventLeaderboardOnline(

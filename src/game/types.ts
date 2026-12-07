@@ -775,6 +775,8 @@ export interface GameState {
   offClaimT?: number;
   taxColT?: number;
   macro?: MacroEconomyState;
+  eventInventory?: Record<string, number>;
+  eventCrates?: Record<string, number>;
 }
 
 export interface PlayerStats {

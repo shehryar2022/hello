@@ -7805,6 +7805,10 @@ export default function App() {
       const base = res.save ? migrateState(res.save as Partial<GameState>, srvNow) : stateRef.current;
       const patched: GameState = {
         ...base,
+        ...(res.participant?.crates && !res.save ? { eventCrates: { ...res.participant.crates } } : {}),
+        ...(res.participant?.inventory && !res.save
+          ? { eventInventory: { ...res.participant.inventory } }
+          : {}),
         ...(typeof res.nextCash === 'number' ? { cash: capValue(res.nextCash, 1e13) } : {}),
         ...(typeof res.nextGems === 'number' ? { gems: capValue(res.nextGems, 1e9) } : {}),
         ...(typeof res.nextBuddyCoins === 'number'

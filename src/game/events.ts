@@ -19,12 +19,26 @@ import type {
   QueueSubscriptionTierId,
   SubscriptionTierId,
 } from './types.js';
+import {
+  EVENT_CRATES,
+  EVENT_CRATES_BY_ID,
+  EVENT_ITEMS_BY_ID,
+  type EventCrateId,
+} from './eventCrates.js';
+import type {
+  AdaptiveDifficultyTier,
+  LockedMissionRecord,
+} from './eventAdaptive.js';
+
+export * from './eventCrates.js';
+export * from './eventAdaptive.js';
 
 export const EVENT_DAY_MS = 86_400_000;
 export const WINTER_FESTIVAL_DURATION_DAYS = 30;
 export const WINTER_FESTIVAL_DURATION_MS = WINTER_FESTIVAL_DURATION_DAYS * EVENT_DAY_MS;
 export const WINTER_FESTIVAL_ID = 'cety_winter_festival_v1';
 export const WEEKLY_WINNER_BUDDY_COINS = 10; // Fixed 10 Buddy Coins per weekly winner, never scaled
+export const MAX_EVENT_MILESTONE_POINTS = 50_000;
 
 // Anchor default 30-day Winter Festival window: Dec 1 2026 00:00:00Z -> Dec 31 2026 00:00:00Z
 export const DEFAULT_WINTER_START_MS = Date.UTC(2026, 11, 1, 0, 0, 0, 0);
@@ -80,6 +94,9 @@ export interface EventRewardGrant {
   queueSubscriptionTier?: QueueSubscriptionTierId;
   cosmeticIds?: string[];
   achievementId?: string;
+  crateId?: EventCrateId;
+  items?: Record<string, number>;
+  requiresSubscriptionChoice?: boolean;
 }
 
 export interface EventMissionDef {
@@ -123,7 +140,9 @@ export interface EventMilestoneDef {
   description: string;
   pointsRequired: number;
   isGrandReward?: boolean;
-  visualAsset?: 'chest' | 'frozen_castle';
+  requiresSubscriptionChoice?: boolean;
+  crateId?: EventCrateId;
+  visualAsset?: 'chest' | 'frozen_castle' | 'crate_3d' | 'subscription_crown';
   reward: EventRewardGrant;
 }
 
@@ -208,11 +227,40 @@ export interface EventWeeklyWinnerRecord {
   runnerUpPoints?: number;
 }
 
+export interface EventCrateOpenHistoryEntry {
+  txId: string;
+  crateId: EventCrateId;
+  crateName: string;
+  dropId: string;
+  dropLabel: string;
+  cashGranted: number;
+  diamondsGranted: number;
+  itemsGranted: Record<string, number>;
+  stickersGranted: string[];
+  cosmeticsGranted: string[];
+  openedAtMs: number;
+}
+
+export interface EventSubscriptionRewardClaim {
+  tier: SubscriptionTierId | QueueSubscriptionTierId;
+  subKind: 'account' | 'queue';
+  title: string;
+  activatedAtMs: number;
+  expiresAtMs: number;
+}
+
 export interface EventPointLedgerEntry {
   txId: string;
   eventId: string;
   uid: string;
-  sourceType: 'mission' | 'quest_step' | 'milestone' | 'weekly_winner' | 'admin_adjustment';
+  sourceType:
+    | 'mission'
+    | 'quest_step'
+    | 'milestone'
+    | 'weekly_winner'
+    | 'admin_adjustment'
+    | 'crate_open'
+    | 'sub_choice';
   sourceId: string;
   title: string;
   overallPointsDelta: number;
@@ -238,6 +286,12 @@ export interface EventParticipantState {
   claimedQuestSteps: Record<string, number>;
   claimedMilestones: Record<string, number>;
   claimedWeeklyWins: Record<string, number>;
+  crates?: Record<string, number>;
+  inventory?: Record<string, number>;
+  crateHistory?: EventCrateOpenHistoryEntry[];
+  acceptedMissions?: Record<string, LockedMissionRecord>;
+  adaptiveTier?: AdaptiveDifficultyTier;
+  subscriptionRewardClaim?: EventSubscriptionRewardClaim;
   lastActiveAtMs: number;
   updatedAtMs: number;
 }
@@ -321,7 +375,7 @@ export function createDefaultWinterFestivalConfig(
   return {
     id: WINTER_FESTIVAL_ID,
     title: 'CETY Winter Festival',
-    subtitle: '30-Day Seasonal Economic Championship · Grand Reward: Frozen Castle',
+    subtitle: '30-Day Adaptive Economic Championship · 10 Crate Tiers & 50,000-Pt 7-Day Subscription',
     theme: 'winter_festival',
     bannerIcon: '☃️',
     status: 'active',
@@ -335,11 +389,11 @@ export function createDefaultWinterFestivalConfig(
     weeklyPrizeBuddyCoins: WEEKLY_WINNER_BUDDY_COINS,
     rulesSummary: [
       'Exactly 30 days on the server-authoritative clock for every nation worldwide.',
-      'Zero daily login rewards or free entry points — Event Points are earned solely by completing verified gameplay missions and quest steps.',
-      'Overall Event Points accumulate across all 30 days toward the Frozen Castle Grand Reward (3,000 pts).',
+      'Zero daily login rewards — Event Points come strictly from verified Adaptive Daily Missions and Multi-Step Quest Chains tailored to your real economy.',
+      'Cumulative Overall Event Points progress from 500 to 50,000 across 10 functional 3D Crate milestones and the final 50,000-pt 7-Day Subscription choice.',
       'Weekly Competition Points reset every week across 4 rounds (Days 1–7, 8–14, 15–21, 22–30) and never erase your 30-day Overall Points.',
       'Each week’s #1 Winner earns a fixed 10 Buddy Coins (single winner, deterministic tie-break: earliest score timestamp, then UID).',
-      'Event Points cannot be purchased with Cash or Diamonds; tampering triggers the server 30-minute economy restriction.',
+      'Crate openings and mission verifications execute authoritatively on the server; tampering triggers the 30-minute restriction.',
     ],
     missions: [
       // A. Economy Missions
@@ -706,82 +760,37 @@ export function createDefaultWinterFestivalConfig(
       },
     ],
     milestones: [
-      {
-        id: 'ms_wf_400',
-        order: 1,
-        title: 'Glacier Supply Chest',
-        description: 'Early winter momentum unlocks the Frost Crown Frame & treasury support.',
-        pointsRequired: 400,
-        visualAsset: 'chest',
+      ...EVENT_CRATES.map((crate) => ({
+        id: `ms_wf_${crate.pointsRequired}`,
+        order: crate.tierOrder,
+        title: crate.name,
+        description: crate.description,
+        pointsRequired: crate.pointsRequired,
+        crateId: crate.id,
+        visualAsset: 'crate_3d' as const,
         reward: {
-          cash: 35_000,
-          diamonds: 5,
-          cosmeticIds: ['frame_frost_crown'],
+          crateId: crate.id,
         },
-      },
+      })),
       {
-        id: 'ms_wf_900',
-        order: 2,
-        title: 'Aurora Decree Chest',
-        description: 'Unlocks Blizzard Crystal typography, Winter Pioneer achievement & Diamonds.',
-        pointsRequired: 900,
-        visualAsset: 'chest',
-        reward: {
-          cash: 85_000,
-          diamonds: 8,
-          cosmeticIds: ['nfx_blizzard_ice'],
-          achievementId: 'ach_winter_pioneer',
-        },
-      },
-      {
-        id: 'ms_wf_1500',
-        order: 3,
-        title: 'Frostwork Vanguard Chest',
-        description: 'Grants Alpine Snowfall Aura and an official 2-Hour Basic Plan subscription grant.',
-        pointsRequired: 1_500,
-        visualAsset: 'chest',
-        reward: {
-          cash: 150_000,
-          diamonds: 12,
-          cosmeticIds: ['anim_snowfall_aura'],
-          subscriptionTier: 'daily',
-        },
-      },
-      {
-        id: 'ms_wf_2200',
-        order: 4,
-        title: 'Glacial Express Vault',
-        description: 'Grants Glacier Frost Leaderboard FX and a 2-Hour Express Queue Pass.',
-        pointsRequired: 2_200,
-        visualAsset: 'chest',
-        reward: {
-          cash: 250_000,
-          diamonds: 15,
-          cosmeticIds: ['lb_winter_frost'],
-          queueSubscriptionTier: 'q_2h',
-        },
-      },
-      {
-        id: 'ms_wf_3000',
-        order: 5,
-        title: 'Frozen Castle Grand Reward',
+        id: 'ms_wf_50000',
+        order: 11,
+        title: '7-Day Subscription Choice',
         description:
-          'Complete the 30-Day Winter Festival milestone ladder to claim the Frozen Castle Citadel Frame, Frozen Sovereign Badge, 3-Day Pro Plan, and Sovereign of the Frozen Castle trophy.',
-        pointsRequired: 3_000,
+          'Reach 50,000 cumulative Event Points to choose ONE genuine 7-day subscription: Ultimate Plan (7 Days) OR Weekly Mega Queue (7 Days).',
+        pointsRequired: MAX_EVENT_MILESTONE_POINTS,
         isGrandReward: true,
-        visualAsset: 'frozen_castle',
+        requiresSubscriptionChoice: true,
+        visualAsset: 'subscription_crown' as const,
         reward: {
-          cash: 500_000,
-          diamonds: 25,
-          cosmeticIds: ['frame_frozen_castle', 'badge_frozen_sovereign'],
-          subscriptionTier: 'weekly',
+          requiresSubscriptionChoice: true,
           achievementId: 'ach_winter_grand_castle',
         },
       },
     ],
     economyBudget: {
-      maxCoinsPerPlayer: 2_000_000,
-      maxDiamondsPerPlayer: 135,
+      maxCoinsPerPlayer: 4_500_000,
+      maxDiamondsPerPlayer: 500,
       maxBuddyCoinsFromMilestonesPerPlayer: 0,
       maxWeeklyWinnerBuddyCoins: WEEKLY_WINNER_BUDDY_COINS,
       maxSubscriptionDaysPerPlayer: 7,
@@ -1133,6 +1142,23 @@ export function simulateEventEconomyImpact(
     maxDiamondsPerPlayer += t.diamonds;
     maxBuddyCoinsPerPlayerFromMilestones += t.buddyCoins;
     maxSubscriptionDaysPerPlayer += t.subscriptionDays;
+    if (grant.crateId) {
+      const crateDef = EVENT_CRATES_BY_ID.get(grant.crateId);
+      if (!crateDef) {
+        errors.push(`${label} references an unknown crate '${grant.crateId}'.`);
+      } else {
+        const worstCash = Math.max(0, ...crateDef.pool.map((d) => d.cash || 0));
+        const worstDiamonds = Math.max(
+          0,
+          ...crateDef.pool.map((d) => (d.diamonds || 0) + (d.fallbackDiamondsIfOwnedCosmetic || 0)),
+        );
+        maxCoinsPerPlayer += worstCash;
+        maxDiamondsPerPlayer += worstDiamonds;
+      }
+    }
+    if (grant.requiresSubscriptionChoice) {
+      maxSubscriptionDaysPerPlayer += 7;
+    }
     if (grant.subscriptionTier && !SUBSCRIPTIONS.some((s) => s.id === grant.subscriptionTier)) {
       errors.push(`${label} references an invalid subscription tier.`);
     }
@@ -1150,8 +1176,8 @@ export function simulateEventEconomyImpact(
   };
 
   for (const m of config.missions) {
-    if (m.points <= 0 || m.points > 1000) {
-      errors.push(`Mission '${m.id}' points (${m.points}) out of safe bounds (1..1000).`);
+    if (m.points <= 0 || m.points > 2000) {
+      errors.push(`Mission '${m.id}' points (${m.points}) out of safe bounds (1..2000).`);
     }
     maxMissionPoints += Math.max(0, m.points);
     inspectGrant(m.reward, `Mission '${m.id}'`);
@@ -1159,7 +1185,7 @@ export function simulateEventEconomyImpact(
 
   for (const q of config.quests) {
     for (const s of q.steps) {
-      if (s.points <= 0 || s.points > 1000) {
+      if (s.points <= 0 || s.points > 2000) {
         errors.push(`Quest step '${q.id}/${s.stepId}' points out of safe bounds.`);
       }
       maxQuestPoints += Math.max(0, s.points);
@@ -1175,7 +1201,13 @@ export function simulateEventEconomyImpact(
     inspectGrant(ms.reward, `Milestone '${ms.id}'`);
   }
 
-  const totalPossiblePoints = maxMissionPoints + maxQuestPoints;
+  // Account for the adaptive mission & quest pool across the event period (5,200/day + 16,000 quests)
+  const adaptiveDailyTotal = Math.max(1, config.durationDays) * 5_200;
+  const adaptiveQuestTotal = 16_000;
+  const totalPossiblePoints = Math.max(
+    maxMissionPoints + maxQuestPoints,
+    adaptiveDailyTotal + adaptiveQuestTotal,
+  );
   if (grandRewardPointsRequired > totalPossiblePoints) {
     errors.push(
       `Grand milestone (${grandRewardPointsRequired} pts) exceeds total achievable points (${totalPossiblePoints} pts).`,
@@ -1348,6 +1380,22 @@ export function applyEventRewardGrantToState(
     achievementGranted = grant.achievementId;
   }
 
+  // Event Inventory Items
+  const nextEventInv = { ...(state.eventInventory || {}) };
+  for (const [itemId, rawQty] of Object.entries(grant.items || {})) {
+    if (!EVENT_ITEMS_BY_ID.has(itemId)) continue;
+    const qty = Math.max(0, Math.floor(Number(rawQty) || 0));
+    if (qty > 0) {
+      nextEventInv[itemId] = Math.min(999, (nextEventInv[itemId] || 0) + qty);
+    }
+  }
+
+  // Sealed Event Crates
+  const nextEventCrates = { ...(state.eventCrates || {}) };
+  if (grant.crateId && EVENT_CRATES_BY_ID.has(grant.crateId)) {
+    nextEventCrates[grant.crateId] = Math.min(99, (nextEventCrates[grant.crateId] || 0) + 1);
+  }
+
   const existingLog = Array.isArray(state.gx?.log) ? state.gx.log : [];
   const logEntry = `Winter Event: ${label}`.slice(0, 120);
 
@@ -1361,6 +1409,8 @@ export function applyEventRewardGrantToState(
       sub: nextSub,
       queueSub: nextQueueSub,
       achievements: nextAch,
+      eventInventory: nextEventInv,
+      eventCrates: nextEventCrates,
       gx: {
         ...state.gx,
         log: [logEntry, ...existingLog].slice(0, 8),

@@ -1,23 +1,45 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import frozenCastleImg from '../../assets/images/winter_frozen_castle_1796664671969.jpg';
-import rewardChestImg from '../../assets/images/winter_reward_chest_1796664672036.jpg';
 import {
+  acceptEventMissionOnline,
   claimEventMilestoneOnline,
   claimEventWeeklyWinnerOnline,
   fetchEventHistoryOnline,
   fetchEventLeaderboardOnline,
   fetchEventsOverviewOnline,
+  openEventCrateOnline,
+  useEventItemOnline,
   verifyEventMissionOnline,
   verifyEventQuestStepOnline,
   type EventMutationResponse,
 } from '../../firebase/api';
 import { COSMETIC_BY_ID } from '../../game/cosmetics';
 import {
+  analyzePlayerProgression,
+  buildAdaptiveQuestChains,
+  buildDailyAdaptiveMissions,
+  evaluateAdaptiveMetric,
+  getKarachiEventDayKey,
+  type AdaptiveDifficultyTier,
+  type AdaptiveMissionDef,
+  type AdaptiveQuestDef,
+  type PlayerProgressionAnalysis,
+} from '../../game/eventAdaptive';
+import {
+  EVENT_CRATES,
+  EVENT_CRATES_BY_ID,
+  getEligibleSevenDaySubscriptionOptions,
+  type EligibleSevenDaySubscriptionOption,
+  type EventCrateDef,
+  type EventCrateId,
+} from '../../game/eventCrates';
+import {
   createDefaultWinterFestivalConfig,
   DEFAULT_WINTER_START_MS,
   evaluateEventMetric,
   getActiveEventWeekIndex,
   getEventWeekBounds,
+  MAX_EVENT_MILESTONE_POINTS,
   resolveEffectiveEventStatus,
   WEEKLY_WINNER_BUDDY_COINS,
   type EventConfig,
@@ -47,6 +69,7 @@ import {
   Gift,
   Info,
   Lock,
+  Package,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
@@ -54,7 +77,11 @@ import {
   Sparkles,
   Trophy,
 } from '../GameIcons';
+import { Crate3DModal } from '../events/Crate3DModal';
+import { Crate3DVisual } from '../events/Crate3DVisual';
 import { EventAdminPanel } from '../events/EventAdminPanel';
+import { EventInventoryPanel } from '../events/EventInventoryPanel';
+import { SubscriptionChoiceModal } from '../events/SubscriptionChoiceModal';
 import { WinterSceneBanner } from '../events/WinterSceneBanner';
 
 type EventsSubTab =
@@ -98,6 +125,21 @@ const MISSION_CATEGORY_LABELS: Array<{ id: 'all' | EventMissionCategory; label: 
   { id: 'special_winter', label: 'Special Winter' },
 ];
 
+const TIER_ORDER_MAP: Record<AdaptiveDifficultyTier, 1 | 2 | 3 | 4 | 5 | 6> = {
+  Beginner: 1,
+  Intermediate: 2,
+  Advanced: 3,
+  Expert: 4,
+  Elite: 5,
+  'Trillion-tier': 6,
+};
+
+const DELTA_ADAPTIVE_METRICS = new Set([
+  'buildings_delta',
+  'upgrades_delta',
+  'resource_stock_delta',
+]);
+
 function makeClientTxId(prefix: string): string {
   const rand =
     typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -109,19 +151,32 @@ function makeClientTxId(prefix: string): string {
 function formatGrantSummary(grant?: EventRewardGrant): string {
   if (!grant) return '';
   const parts: string[] = [];
+  if (grant.crateId) {
+    const crate = EVENT_CRATES_BY_ID.get(grant.crateId);
+    if (crate) parts.push(`${crate.name} (${crate.rarity})`);
+  }
+  if (grant.requiresSubscriptionChoice) {
+    parts.push('Choose ONE 7-Day Subscription (Ultimate Plan or Weekly Mega Queue)');
+  }
   if (grant.cash) parts.push(`+$${grant.cash.toLocaleString('en-US')}`);
   if (grant.diamonds) parts.push(`+${grant.diamonds} Diamonds`);
   if (grant.buddyCoins) parts.push(`+${grant.buddyCoins} Buddy Coins`);
   if (grant.subscriptionTier) {
-    parts.push(grant.subscriptionTier === 'weekly' ? '3-Day Pro Plan' : grant.subscriptionTier === 'daily' ? '2h Basic Plan' : 'Monthly Plan');
-  }
-  if (grant.queueSubscriptionTier) parts.push('2h Express Queue Pass');
-  if (grant.cosmeticIds?.length) {
     parts.push(
-      grant.cosmeticIds
-        .map((id) => COSMETIC_BY_ID.get(id)?.name || id)
-        .join(' + '),
+      grant.subscriptionTier === 'monthly'
+        ? 'Ultimate Plan (7 Days)'
+        : grant.subscriptionTier === 'weekly'
+          ? 'Pro Plan'
+          : 'Basic Plan',
     );
+  }
+  if (grant.queueSubscriptionTier) {
+    parts.push(
+      grant.queueSubscriptionTier === 'q_7d' ? 'Weekly Mega Queue (7 Days)' : 'Express Queue Pass',
+    );
+  }
+  if (grant.cosmeticIds?.length) {
+    parts.push(grant.cosmeticIds.map((id) => COSMETIC_BY_ID.get(id)?.name || id).join(' + '));
   }
   return parts.join(' · ');
 }
@@ -178,6 +233,19 @@ export const EventsTab: React.FC<EventsTabProps> = ({
   const [ledgerHistory, setLedgerHistory] = useState<EventPointLedgerEntry[]>([]);
   const [restrictionReason, setRestrictionReason] = useState<string>('');
 
+  const [serverAdaptive, setServerAdaptive] = useState<{
+    analysis: PlayerProgressionAnalysis;
+    dayKey: string;
+    missions: AdaptiveMissionDef[];
+    quests: AdaptiveQuestDef[];
+  } | null>(null);
+  const [eligibleSubs, setEligibleSubs] = useState<EligibleSevenDaySubscriptionOption[]>(() =>
+    getEligibleSevenDaySubscriptionOptions(),
+  );
+  const [inspectCrate, setInspectCrate] = useState<EventCrateDef | null>(null);
+  const [subChoiceModalMilestoneId, setSubChoiceModalMilestoneId] = useState<string | null>(null);
+  const [showLegacyChallenges, setShowLegacyChallenges] = useState(false);
+
   const [reducedMotionPref, setReducedMotionPref] = useState<boolean>(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
       ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -225,6 +293,43 @@ export const EventsTab: React.FC<EventsTabProps> = ({
     [weekBounds, activeWeekIndex],
   );
 
+  // Local reactive adaptive computation (used offline & updated with server authoritative snapshot when online)
+  const localAdaptive = useMemo(() => {
+    const dayKey = getKarachiEventDayKey(tickNowMs);
+    const daily = buildDailyAdaptiveMissions({
+      state,
+      nowMs: tickNowMs,
+      dayKey,
+      lockedMissions: participant?.acceptedMissions || {},
+      claimedMissionsCount: Object.keys(participant?.claimedMissions || {}).length,
+      claimedQuestStepsCount: Object.keys(participant?.claimedQuestSteps || {}).length,
+    });
+    const quests = buildAdaptiveQuestChains(state, tickNowMs, participant?.acceptedMissions || {});
+    return {
+      analysis: daily.analysis,
+      dayKey: daily.dayKey,
+      missions: daily.missions,
+      quests,
+    };
+  }, [state, tickNowMs, participant]);
+
+  const currentAnalysis: PlayerProgressionAnalysis = useMemo(
+    () => analyzePlayerProgression(state, { nowMs: tickNowMs }),
+    [state, tickNowMs],
+  );
+
+  const adaptiveMissions = useMemo(() => {
+    if (serverAdaptive && serverAdaptive.dayKey === getKarachiEventDayKey(tickNowMs)) {
+      return serverAdaptive.missions;
+    }
+    return localAdaptive.missions;
+  }, [serverAdaptive, localAdaptive, tickNowMs]);
+
+  const adaptiveQuests = useMemo(
+    () => (serverAdaptive?.quests?.length ? serverAdaptive.quests : localAdaptive.quests),
+    [serverAdaptive, localAdaptive],
+  );
+
   const loadOverview = useCallback(
     async (targetId?: string) => {
       if (!uid || !isOnline) return;
@@ -248,6 +353,8 @@ export const EventsTab: React.FC<EventsTabProps> = ({
       if (res.participant !== undefined) setParticipant(res.participant || null);
       if (res.weeklyWinners) setWeeklyWinners(res.weeklyWinners);
       if (res.activeWeekIndex) setSelectedWeek(res.activeWeekIndex);
+      if (res.adaptive) setServerAdaptive(res.adaptive);
+      if (res.eligibleSubscriptions?.length) setEligibleSubs(res.eligibleSubscriptions);
       setRestrictionReason(res.restriction?.restricted ? res.restriction.reason : '');
     },
     [uid, isOnline, selectedEventId, onToast],
@@ -294,16 +401,69 @@ export const EventsTab: React.FC<EventsTabProps> = ({
   const overallPoints = participant?.overallPoints || 0;
   const currentWeekPoints = participant?.weeklyPointsByWeek?.[String(activeWeekIndex)] || 0;
   const maxMilestonePoints =
-    selectedEvent.milestones[selectedEvent.milestones.length - 1]?.pointsRequired || 3000;
+    selectedEvent.milestones[selectedEvent.milestones.length - 1]?.pointsRequired ||
+    MAX_EVENT_MILESTONE_POINTS;
   const overallProgressPct = Math.min(100, Math.round((overallPoints / maxMilestonePoints) * 100));
 
   const nextUnclaimedMilestone = useMemo(
     () =>
-      selectedEvent.milestones.find(
-        (m) => !participant?.claimedMilestones?.[m.id],
-      ) || selectedEvent.milestones[selectedEvent.milestones.length - 1],
+      selectedEvent.milestones.find((m) => !participant?.claimedMilestones?.[m.id]) ||
+      selectedEvent.milestones[selectedEvent.milestones.length - 1],
     [selectedEvent.milestones, participant],
   );
+
+  const unopenedCrateTotal = useMemo(
+    () =>
+      EVENT_CRATES.reduce(
+        (sum, c) => sum + Math.max(participant?.crates?.[c.id] || 0, state.eventCrates?.[c.id] || 0),
+        0,
+      ),
+    [participant, state.eventCrates],
+  );
+
+  const claimableMilestoneCount = useMemo(
+    () =>
+      selectedEvent.milestones.filter(
+        (m) => !participant?.claimedMilestones?.[m.id] && overallPoints >= m.pointsRequired,
+      ).length,
+    [selectedEvent.milestones, participant, overallPoints],
+  );
+
+  const handleAcceptMission = async (params: {
+    missionId?: string;
+    questId?: string;
+    stepId?: string;
+    title: string;
+  }) => {
+    if (!uid) {
+      onOpenLogin();
+      return;
+    }
+    if (!isOnline) {
+      onToast('Connect online to lock this objective baseline.');
+      return;
+    }
+    const busyKey = params.missionId
+      ? `acc_m_${params.missionId}`
+      : `acc_q_${params.questId}_${params.stepId}`;
+    if (actionBusyId) return;
+    setActionBusyId(busyKey);
+    const res = await acceptEventMissionOnline({
+      eventId: selectedEvent.id,
+      ...(params.missionId ? { missionId: params.missionId } : {}),
+      ...(params.questId ? { questId: params.questId } : {}),
+      ...(params.stepId ? { stepId: params.stepId } : {}),
+      clientNowMs: Date.now() + serverOffsetMs,
+    });
+    setActionBusyId(null);
+    if (!res.ok) {
+      if (res.restriction?.restricted) setRestrictionReason(res.restriction.reason);
+      onToast(res.error || 'Could not accept mission.');
+      return;
+    }
+    if (res.participant) setParticipant(res.participant);
+    onToast(`Accepted & locked: ${params.title}. Progress tracked from your locked baseline!`);
+  };
 
   const handleVerifyMission = async (missionId: string, title: string, points: number) => {
     if (!uid) {
@@ -331,7 +491,7 @@ export const EventsTab: React.FC<EventsTabProps> = ({
     }
     if (res.participant) setParticipant(res.participant);
     if (res.ledgerEntry) setLedgerHistory((prev) => [res.ledgerEntry!, ...prev]);
-    onServerStateSynced(res, `Mission verified: ${title} (+${points} pts)!`);
+    onServerStateSynced(res, `Mission verified: ${title} (+${points.toLocaleString('en-US')} pts)!`);
     void loadLeaderboard(selectedEvent.id, selectedWeek);
   };
 
@@ -367,11 +527,11 @@ export const EventsTab: React.FC<EventsTabProps> = ({
     }
     if (res.participant) setParticipant(res.participant);
     if (res.ledgerEntry) setLedgerHistory((prev) => [res.ledgerEntry!, ...prev]);
-    onServerStateSynced(res, `Quest step verified: ${stepTitle} (+${points} pts)!`);
+    onServerStateSynced(res, `Quest step verified: ${stepTitle} (+${points.toLocaleString('en-US')} pts)!`);
     void loadLeaderboard(selectedEvent.id, selectedWeek);
   };
 
-  const handleClaimMilestone = async (milestoneId: string) => {
+  const handleClaimMilestone = async (milestoneId: string, subscriptionChoice?: string) => {
     if (!uid) {
       onOpenLogin();
       return;
@@ -382,10 +542,17 @@ export const EventsTab: React.FC<EventsTabProps> = ({
     }
     if (actionBusyId) return;
     const ms = selectedEvent.milestones.find((m) => m.id === milestoneId);
+    const needsSub = Boolean(ms?.requiresSubscriptionChoice || ms?.reward?.requiresSubscriptionChoice);
+    if (needsSub && !subscriptionChoice) {
+      setSubChoiceModalMilestoneId(milestoneId);
+      return;
+    }
+
     setActionBusyId(`ms_${milestoneId}`);
     const res = await claimEventMilestoneOnline({
       eventId: selectedEvent.id,
       milestoneId,
+      ...(subscriptionChoice ? { subscriptionChoice } : {}),
       txId: makeClientTxId('ev_ms'),
       sid,
       clientNowMs: Date.now() + serverOffsetMs,
@@ -396,20 +563,96 @@ export const EventsTab: React.FC<EventsTabProps> = ({
       onToast(res.error || 'Unable to claim milestone.');
       return;
     }
+    setSubChoiceModalMilestoneId(null);
     if (res.participant) setParticipant(res.participant);
     if (res.ledgerEntry) setLedgerHistory((prev) => [res.ledgerEntry!, ...prev]);
+
+    const grantedCrate = res.grantedCrateId ? EVENT_CRATES_BY_ID.get(res.grantedCrateId) : undefined;
     const celebration: UnlockCelebrationInfo | undefined = ms
       ? {
-          title: ms.title,
-          subtitle: ms.isGrandReward
-            ? '30-Day Winter Festival Grand Reward Unlocked!'
-            : 'Winter Festival Progression Chest Unlocked!',
+          title: grantedCrate ? `${grantedCrate.name} Unlocked!` : ms.title,
+          subtitle: res.subscriptionClaim
+            ? `${res.subscriptionClaim.title} activated for exactly 7 Days!`
+            : grantedCrate
+              ? `${grantedCrate.rarity} Crate added to your Event Vault — open it now!`
+              : 'Milestone Reward Unlocked!',
           icon: ms.reward.cosmeticIds?.[0] || 'gift',
-          rarityLabel: ms.isGrandReward ? 'Grand Reward' : 'Seasonal Chest',
-          rewardSummary: formatGrantSummary(ms.reward),
+          rarityLabel: res.subscriptionClaim ? '7-Day Subscription' : grantedCrate?.rarity || 'Milestone',
+          rewardSummary: res.subscriptionClaim
+            ? `${res.subscriptionClaim.title} · Active 7 Days`
+            : formatGrantSummary(ms.reward),
         }
       : undefined;
-    onServerStateSynced(res, `Claimed ${ms?.title || 'Milestone'}!`, celebration);
+    onServerStateSynced(
+      res,
+      res.subscriptionClaim
+        ? `Activated 7-day ${res.subscriptionClaim.title}!`
+        : grantedCrate
+          ? `Claimed ${grantedCrate.name}! Open it in your Vault or inspect odds now.`
+          : `Claimed ${ms?.title || 'Milestone'}!`,
+      celebration,
+    );
+    if (grantedCrate) {
+      setInspectCrate(grantedCrate);
+    }
+  };
+
+  const handleOpenCrate = async (crateId: EventCrateId): Promise<EventMutationResponse | null> => {
+    if (!uid) {
+      onOpenLogin();
+      return null;
+    }
+    if (!isOnline) {
+      onToast('Connect online to open server-verified crates.');
+      return null;
+    }
+    if (actionBusyId) return null;
+    setActionBusyId(`crate_${crateId}`);
+    const res = await openEventCrateOnline({
+      eventId: selectedEvent.id,
+      crateId,
+      txId: makeClientTxId('ev_crate'),
+      sid,
+      clientNowMs: Date.now() + serverOffsetMs,
+    });
+    setActionBusyId(null);
+    if (!res.ok) {
+      if (res.restriction?.restricted) setRestrictionReason(res.restriction.reason);
+      onToast(res.error || 'Could not open crate.');
+      return res;
+    }
+    if (res.participant) setParticipant(res.participant);
+    if (res.ledgerEntry) setLedgerHistory((prev) => [res.ledgerEntry!, ...prev]);
+    onServerStateSynced(res, `Opened ${res.crate?.name || crateId}: ${res.drop?.label || 'Reward'}!`);
+    return res;
+  };
+
+  const handleUseEventItem = async (itemId: string) => {
+    if (!uid) {
+      onOpenLogin();
+      return;
+    }
+    if (!isOnline) {
+      onToast('Connect online to activate event inventory items.');
+      return;
+    }
+    if (actionBusyId) return;
+    setActionBusyId(`use_${itemId}`);
+    const res = await useEventItemOnline({
+      eventId: selectedEvent.id,
+      itemId,
+      txId: makeClientTxId('ev_use'),
+      sid,
+      clientNowMs: Date.now() + serverOffsetMs,
+    });
+    setActionBusyId(null);
+    if (!res.ok) {
+      if (res.restriction?.restricted) setRestrictionReason(res.restriction.reason);
+      onToast(res.error || 'Cannot use this item right now.');
+      return;
+    }
+    if (res.participant) setParticipant(res.participant);
+    onServerStateSynced(res, res.effectSummary || 'Activated event inventory item!');
   };
 
   const handleClaimWeeklyWin = async (wkIdx: 1 | 2 | 3 | 4) => {
@@ -438,9 +681,7 @@ export const EventsTab: React.FC<EventsTabProps> = ({
     }
     if (res.participant) setParticipant(res.participant);
     if (res.winner) {
-      setWeeklyWinners((prev) =>
-        prev.map((w) => (w.weekIndex === wkIdx ? res.winner! : w)),
-      );
+      setWeeklyWinners((prev) => prev.map((w) => (w.weekIndex === wkIdx ? res.winner! : w)));
     }
     if (res.ledgerEntry) setLedgerHistory((prev) => [res.ledgerEntry!, ...prev]);
     onServerStateSynced(
@@ -456,11 +697,13 @@ export const EventsTab: React.FC<EventsTabProps> = ({
     );
   };
 
-  const filteredMissions = useMemo(
-    () =>
-      selectedEvent.missions.filter(
-        (m) => missionCategory === 'all' || m.category === missionCategory,
-      ),
+  const filteredAdaptiveMissions = useMemo(
+    () => adaptiveMissions.filter((m) => missionCategory === 'all' || m.category === missionCategory),
+    [adaptiveMissions, missionCategory],
+  );
+
+  const filteredLegacyMissions = useMemo(
+    () => selectedEvent.missions.filter((m) => missionCategory === 'all' || m.category === missionCategory),
     [selectedEvent.missions, missionCategory],
   );
 
@@ -470,6 +713,10 @@ export const EventsTab: React.FC<EventsTabProps> = ({
       : directoryBucket === 'upcoming'
         ? upcomingEvents
         : completedEvents;
+
+  const nextCrateDef = nextUnclaimedMilestone?.crateId
+    ? EVENT_CRATES_BY_ID.get(nextUnclaimedMilestone.crateId)
+    : EVENT_CRATES[EVENT_CRATES.length - 1];
 
   return (
     <div
@@ -529,6 +776,9 @@ export const EventsTab: React.FC<EventsTabProps> = ({
               ))}
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span className="winter-ev-badge" data-testid="adaptive-tier-badge">
+                Tier: {currentAnalysis.tier}
+              </span>
               {directoryEvents.length > 1 && (
                 <select
                   aria-label="Select Event"
@@ -562,8 +812,7 @@ export const EventsTab: React.FC<EventsTabProps> = ({
           </div>
           {directoryEvents.length === 0 && (
             <p style={{ margin: '8px 0 0', fontSize: 12, color: '#bae6fd' }}>
-              No {directoryBucket} events in this category right now. Viewing{' '}
-              <b>{selectedEvent.title}</b>.
+              No {directoryBucket} events in this category right now. Viewing <b>{selectedEvent.title}</b>.
             </p>
           )}
         </div>
@@ -574,9 +823,9 @@ export const EventsTab: React.FC<EventsTabProps> = ({
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <Lock size={18} color="#7dd3fc" />
               <div>
-                <strong style={{ fontSize: 13.5 }}>Sign in to earn persistent Event Points</strong>
+                <strong style={{ fontSize: 13.5 }}>Sign in to earn persistent Event Points &amp; Open 3D Crates</strong>
                 <div style={{ fontSize: 12, color: '#bae6fd' }}>
-                  You can preview Winter Festival missions and quests offline, then sign in to verify progress and compete on the Weekly Leaderboard.
+                  Preview your adaptive {currentAnalysis.tier} missions offline, then sign in to verify progress, open the 10 tier crates, and compete on the Weekly Leaderboard.
                 </div>
               </div>
             </div>
@@ -605,7 +854,7 @@ export const EventsTab: React.FC<EventsTabProps> = ({
         {/* Dual Point & Arena KPI Strip */}
         <div className="winter-ev-kpi-grid">
           <div className="winter-ev-glass-card">
-            <div className="winter-ev-kpi-label">30-Day Overall Points</div>
+            <div className="winter-ev-kpi-label">Cumulative Event Points</div>
             <div className="winter-ev-kpi-val" data-testid="winter-overall-points">
               {overallPoints.toLocaleString('en-US')} pts
             </div>
@@ -620,7 +869,7 @@ export const EventsTab: React.FC<EventsTabProps> = ({
               {currentWeekPoints.toLocaleString('en-US')} pts
             </div>
             <div className="winter-ev-kpi-hint">
-              {myStandingRank ? `Current Rank: #${myStandingRank}` : 'Resets every 7 days (Wk 4: 9d)'}
+              {myStandingRank ? `Current Rank: #${myStandingRank}` : 'Separate weekly race (Resets every 7d)'}
             </div>
           </div>
 
@@ -634,13 +883,15 @@ export const EventsTab: React.FC<EventsTabProps> = ({
           </div>
 
           <div className="winter-ev-glass-card">
-            <div className="winter-ev-kpi-label">Missions &amp; Quests Done</div>
+            <div className="winter-ev-kpi-label">Crates Ready &amp; Tier</div>
             <div className="winter-ev-kpi-val">
-              {Object.keys(participant?.claimedMissions || {}).length}/{selectedEvent.missions.length} ·{' '}
-              {Object.keys(participant?.claimedQuestSteps || {}).length}/
-              {selectedEvent.quests.reduce((a, q) => a + q.steps.length, 0)}
+              {unopenedCrateTotal} Ready · {currentAnalysis.tier}
             </div>
-            <div className="winter-ev-kpi-hint">Strict server-verified objectives</div>
+            <div className="winter-ev-kpi-hint">
+              {claimableMilestoneCount > 0
+                ? `${claimableMilestoneCount} milestone(s) ready to claim`
+                : '10 Crates (500–40k) + 50k Sub Choice'}
+            </div>
           </div>
         </div>
 
@@ -649,9 +900,16 @@ export const EventsTab: React.FC<EventsTabProps> = ({
           {(
             [
               { id: 'overview', label: 'Overview', icon: Snowflake },
-              { id: 'missions', label: 'Missions', icon: Award },
+              { id: 'missions', label: 'Adaptive Missions', icon: Award },
               { id: 'quests', label: 'Quest Chains', icon: Sparkles },
-              { id: 'rewards', label: 'Rewards & History', icon: Gift },
+              {
+                id: 'rewards',
+                label:
+                  unopenedCrateTotal + claimableMilestoneCount > 0
+                    ? `Crates & Vault (${unopenedCrateTotal + claimableMilestoneCount})`
+                    : 'Crates & Vault',
+                icon: Gift,
+              },
               { id: 'arena', label: 'Weekly Leaderboard', icon: Trophy },
               { id: 'rules', label: 'Info & Rules', icon: Info },
               ...(isAdmin ? [{ id: 'admin' as const, label: 'Admin Studio', icon: ShieldCheck }] : []),
@@ -679,24 +937,33 @@ export const EventsTab: React.FC<EventsTabProps> = ({
         {subTab === 'overview' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <div className="winter-ev-castle-hero">
-              <div className="winter-ev-artwork-box">
-                <img src={frozenCastleImg} alt="Frozen Castle Grand Reward" />
+              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
+                {nextCrateDef && !nextUnclaimedMilestone?.requiresSubscriptionChoice ? (
+                  <Crate3DVisual crate={nextCrateDef} size="lg" stage="sealed" />
+                ) : (
+                  <div className="winter-ev-artwork-box">
+                    <img src={frozenCastleImg} alt="50,000-Point 7-Day Subscription Final Reward" />
+                  </div>
+                )}
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                   <span className="winter-ev-badge">
-                    <Crown size={13} /> Grand Reward · {maxMilestonePoints.toLocaleString('en-US')} Event Points
+                    <Crown size={13} /> Final Milestone · 50,000 Event Points
+                  </span>
+                  <span className="winter-ev-badge">
+                    10 Crate Tiers + 7-Day Plan Choice
                   </span>
                 </div>
                 <h3 style={{ margin: 0, font: '900 20px/1.15 var(--d)' }}>
-                  Frozen Castle Citadel Grand Reward
+                  50,000-Point Crate Ladder &amp; 7-Day Plan Finale
                 </h3>
                 <p style={{ margin: 0, fontSize: 13, color: '#cfe9ff', lineHeight: 1.5 }}>
-                  Earn Event Points across all 5 mission categories and multi-step Quest Chains to unlock frosted chests and claim the sovereign Frozen Castle Frame, Frozen Sovereign Badge, 25 Diamonds, $500K Sovereign Cash, and a 3-Day Pro Plan.
+                  Complete your adaptive <b>{currentAnalysis.tier}</b> missions (~5,200 pts/day) and 4 adaptive quest chains (16,000 pts) to unlock all <b>10 distinct 3D Crates</b> from 500 to 40,000 points, then choose ONE genuine 7-day subscription (<b>Ultimate Plan</b> or <b>Weekly Mega Queue</b>) at 50,000 points.
                 </p>
                 <div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 5 }}>
-                    <span>30-Day Ladder Progress</span>
+                    <span>Cumulative Ladder Progress (500 → 50,000 pts)</span>
                     <b>
                       {overallPoints.toLocaleString('en-US')} / {maxMilestonePoints.toLocaleString('en-US')} pts ({overallProgressPct}%)
                     </b>
@@ -707,15 +974,31 @@ export const EventsTab: React.FC<EventsTabProps> = ({
                 </div>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   <button type="button" className="winter-ev-btn" onClick={() => setSubTab('missions')}>
-                    Browse 15 Missions
+                    Open {currentAnalysis.tier} Missions
                   </button>
-                  <button type="button" className="winter-ev-btn winter-ev-btn--ghost" onClick={() => setSubTab('quests')}>
-                    Open Quest Chains
+                  <button type="button" className="winter-ev-btn winter-ev-btn--ghost" onClick={() => setSubTab('rewards')}>
+                    Inspect 10 Crates &amp; Vault
                   </button>
                   <button type="button" className="winter-ev-btn winter-ev-btn--ghost" onClick={() => setSubTab('arena')}>
-                    View Weekly Arena (10 BC)
+                    Weekly Competition (10 BC)
                   </button>
                 </div>
+              </div>
+            </div>
+
+            {/* Player Progression Analysis Strip */}
+            <div className="winter-ev-glass-card">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 6 }}>
+                <strong style={{ fontSize: 14 }}>Adaptive Difficulty Analysis · {currentAnalysis.tier}</strong>
+                <span className="winter-ev-badge">{currentAnalysis.summaryLabel}</span>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8, fontSize: 12, color: '#cfe9ff' }}>
+                <div>Level: <b>{currentAnalysis.level}</b></div>
+                <div>Real GDP: <b>${Math.round(currentAnalysis.realGdp).toLocaleString('en-US')}</b></div>
+                <div>Buildings: <b>{currentAnalysis.totalBuildings}</b> (+{currentAnalysis.totalUpgradeLevels} lvls)</div>
+                <div>Net Income: <b>${Math.round(currentAnalysis.netPerSec).toLocaleString('en-US')}/s</b></div>
+                <div>Employment: <b>{Math.round(currentAnalysis.employmentRate)}%</b></div>
+                <div>Capacity: <b>{Math.round(currentAnalysis.productionCapacityMW)} MW</b></div>
               </div>
             </div>
 
@@ -725,7 +1008,7 @@ export const EventsTab: React.FC<EventsTabProps> = ({
                   {activeWeekObj.label} Competition ({activeWeekObj.dayRangeLabel})
                 </h4>
                 <p style={{ margin: '0 0 10px', fontSize: 12.5, color: '#cfe9ff', lineHeight: 1.45 }}>
-                  Weekly competition resets after Days 7, 14, and 21 (final round Days 22–30) while your 30-day overall Event Points keep accumulating toward the Frozen Castle.
+                  Weekly competition resets after Days 7, 14, and 21 (final round Days 22–30) while your cumulative Event Points keep accumulating toward 50,000 points.
                 </p>
                 {leaderboardRows.slice(0, 3).map((row, idx) => (
                   <div key={row.uid} className={`winter-ev-table-row${row.uid === uid ? ' is-me' : ''}`} style={{ marginBottom: 6 }}>
@@ -757,7 +1040,7 @@ export const EventsTab: React.FC<EventsTabProps> = ({
                     {weeklyWinners.map((w) => (
                       <div key={w.weekIndex} className="winter-ev-table-row">
                         <div style={{ fontSize: 12 }}>
-                          <b>{w.weekLabel}</b>: {w.winnerUsername} ({w.winningPoints} pts)
+                          <b>{w.weekLabel}</b>: {w.winnerUsername} ({w.winningPoints.toLocaleString('en-US')} pts)
                         </div>
                         <span className="winter-ev-badge">+{w.prizeBuddyCoins} BC</span>
                       </div>
@@ -769,9 +1052,23 @@ export const EventsTab: React.FC<EventsTabProps> = ({
           </div>
         )}
 
-        {/* ==================== MISSIONS ==================== */}
+        {/* ==================== ADAPTIVE MISSIONS ==================== */}
         {subTab === 'missions' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div className="winter-ev-glass-card">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                <div>
+                  <div style={{ fontWeight: 900, fontSize: 15 }}>
+                    Daily Adaptive Missions · {currentAnalysis.tier} Tier
+                  </div>
+                  <div style={{ fontSize: 12, color: '#bae6fd', marginTop: 2 }}>
+                    Day {getKarachiEventDayKey(tickNowMs)} · Up to 5,200 pts/day tailored to Level {currentAnalysis.level}, ${Math.round(currentAnalysis.realGdp).toLocaleString('en-US')} GDP &amp; {currentAnalysis.totalBuildings} buildings.
+                  </div>
+                </div>
+                <span className="winter-ev-badge">Delta objectives lock starting baseline</span>
+              </div>
+            </div>
+
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
               {MISSION_CATEGORY_LABELS.map((cat) => (
                 <button
@@ -786,51 +1083,80 @@ export const EventsTab: React.FC<EventsTabProps> = ({
             </div>
 
             <div className="winter-ev-grid-2">
-              {filteredMissions.map((m) => {
+              {filteredAdaptiveMissions.map((m) => {
                 const claimedAt = participant?.claimedMissions?.[m.id];
-                const evalRes = evaluateEventMetric(state, m.metric, tickNowMs);
-                const pct = Math.min(100, Math.round((evalRes.current / Math.max(1, m.target)) * 100));
-                const ready = evalRes.current >= m.target;
-                const busy = actionBusyId === `m_${m.id}`;
+                const locked = participant?.acceptedMissions?.[m.id];
+                const isDelta = DELTA_ADAPTIVE_METRICS.has(m.metric);
+                const needsAccept = isDelta && !locked && !claimedAt;
+                const evalRes = evaluateAdaptiveMetric({
+                  state,
+                  metric: locked?.metric || m.metric,
+                  tierOrder: TIER_ORDER_MAP[locked?.tier || m.tier] || currentAnalysis.tierOrder,
+                  baselineValue: locked?.baselineValue ?? m.baselineSnapshot ?? 0,
+                  nowMs: tickNowMs,
+                });
+                const target = locked?.target || m.target;
+                const pct = Math.min(100, Math.round((evalRes.current / Math.max(1, target)) * 100));
+                const ready = !needsAccept && evalRes.current >= target;
+                const busyVerify = actionBusyId === `m_${m.id}`;
+                const busyAccept = actionBusyId === `acc_m_${m.id}`;
+
                 return (
                   <div key={m.id} className="winter-ev-glass-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
                       <div>
                         <span className="winter-ev-badge" style={{ marginBottom: 6 }}>
-                          {m.category.replace('_', ' ')} · {m.difficulty}
+                          {m.category.replace('_', ' ')} · {locked?.tier || m.tier}
                         </span>
                         <h4 style={{ margin: '4px 0 2px', font: '800 15px/1.2 var(--d)' }}>{m.title}</h4>
                         <p style={{ margin: 0, fontSize: 12, color: '#cfe9ff', lineHeight: 1.45 }}>{m.description}</p>
                       </div>
-                      <span className="winter-ev-badge" style={{ flexShrink: 0 }}>+{m.points} pts</span>
+                      <span className="winter-ev-badge" style={{ flexShrink: 0 }}>
+                        +{(locked?.points || m.points).toLocaleString('en-US')} pts
+                      </span>
                     </div>
 
                     <div>
                       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, marginBottom: 4 }}>
-                        <span style={{ color: '#93c5fd' }}>{m.objectiveLabel}</span>
-                        <b>{evalRes.displayValue} ({pct}%)</b>
+                        <span style={{ color: '#93c5fd' }}>{locked?.objectiveLabel || m.objectiveLabel}</span>
+                        <b>
+                          {needsAccept ? `Locked Target: +${target.toLocaleString('en-US')}` : `${evalRes.displayValue} / ${target.toLocaleString('en-US')} (${pct}%)`}
+                        </b>
                       </div>
                       <div className="winter-ev-progress-track">
-                        <div className="winter-ev-progress-fill" style={{ width: `${pct}%` }} />
+                        <div className="winter-ev-progress-fill" style={{ width: `${needsAccept ? 0 : pct}%` }} />
                       </div>
                     </div>
 
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginTop: 'auto' }}>
                       <span style={{ fontSize: 11.5, color: '#bae6fd' }}>
-                        {m.reward ? `Bonus: ${formatGrantSummary(m.reward)}` : 'Event Points'}
+                        {m.rewardCash || m.rewardDiamonds
+                          ? `Bonus: ${m.rewardCash ? `+$${m.rewardCash.toLocaleString('en-US')}` : ''}${m.rewardDiamonds ? ` +${m.rewardDiamonds} Diamonds` : ''}`
+                          : 'Cumulative + Weekly Points'}
                       </span>
                       {claimedAt ? (
                         <button type="button" disabled className="winter-ev-btn winter-ev-btn--claimed">
                           <CheckCircle2 size={14} /> Claimed
                         </button>
+                      ) : needsAccept ? (
+                        <button
+                          type="button"
+                          className="winter-ev-btn"
+                          data-testid={`accept-mission-${m.id}`}
+                          disabled={busyAccept || effectiveStatus !== 'active'}
+                          onClick={() => void handleAcceptMission({ missionId: m.id, title: m.title })}
+                        >
+                          {busyAccept ? 'Locking…' : 'Accept & Lock'}
+                        </button>
                       ) : (
                         <button
                           type="button"
                           className="winter-ev-btn"
-                          disabled={busy || !ready || effectiveStatus !== 'active'}
-                          onClick={() => void handleVerifyMission(m.id, m.title, m.points)}
+                          data-testid={`verify-mission-${m.id}`}
+                          disabled={busyVerify || !ready || effectiveStatus !== 'active'}
+                          onClick={() => void handleVerifyMission(m.id, m.title, locked?.points || m.points)}
                         >
-                          {busy ? 'Verifying…' : ready ? 'Verify & Claim' : 'In Progress'}
+                          {busyVerify ? 'Verifying…' : ready ? 'Verify & Claim' : 'In Progress'}
                         </button>
                       )}
                     </div>
@@ -838,22 +1164,89 @@ export const EventsTab: React.FC<EventsTabProps> = ({
                 );
               })}
             </div>
+
+            {/* Optional Seasonal Citadel Challenges */}
+            <div className="winter-ev-glass-card">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <div>
+                  <strong style={{ fontSize: 14 }}>Season Milestone Challenges ({selectedEvent.missions.length})</strong>
+                  <div style={{ fontSize: 11.5, color: '#bae6fd' }}>
+                    One-time seasonal objectives for extra points &amp; milestone acceleration.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="winter-ev-btn winter-ev-btn--ghost"
+                  onClick={() => setShowLegacyChallenges((v) => !v)}
+                >
+                  {showLegacyChallenges ? 'Hide Bonus Challenges' : 'Show Bonus Challenges'}
+                </button>
+              </div>
+              {showLegacyChallenges && (
+                <div className="winter-ev-grid-2" style={{ marginTop: 12 }}>
+                  {filteredLegacyMissions.map((m) => {
+                    const claimedAt = participant?.claimedMissions?.[m.id];
+                    const evalRes = evaluateEventMetric(state, m.metric, tickNowMs);
+                    const pct = Math.min(100, Math.round((evalRes.current / Math.max(1, m.target)) * 100));
+                    const ready = evalRes.current >= m.target;
+                    const busy = actionBusyId === `m_${m.id}`;
+                    return (
+                      <div key={m.id} className="winter-ev-table-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                          <div>
+                            <div style={{ fontWeight: 800, fontSize: 13.5 }}>{m.title}</div>
+                            <div style={{ fontSize: 11.5, color: '#cfe9ff' }}>{m.description}</div>
+                          </div>
+                          <span className="winter-ev-badge" style={{ flexShrink: 0 }}>+{m.points} pts</span>
+                        </div>
+                        <div style={{ fontSize: 11, color: '#93c5fd' }}>
+                          {m.objectiveLabel}: <b>{evalRes.displayValue} ({pct}%)</b>
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                          {claimedAt ? (
+                            <button type="button" disabled className="winter-ev-btn winter-ev-btn--claimed">
+                              <CheckCircle2 size={13} /> Claimed
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              className="winter-ev-btn"
+                              disabled={busy || !ready || effectiveStatus !== 'active'}
+                              onClick={() => void handleVerifyMission(m.id, m.title, m.points)}
+                            >
+                              {busy ? 'Verifying…' : ready ? 'Verify & Claim' : 'In Progress'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </div>
         )}
 
-        {/* ==================== QUESTS ==================== */}
+        {/* ==================== ADAPTIVE QUEST CHAINS ==================== */}
         {subTab === 'quests' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            {selectedEvent.quests.map((q) => {
+            <div className="winter-ev-glass-card">
+              <strong style={{ fontSize: 14.5 }}>Adaptive Event Quest Chains · 16,000 Total Points</strong>
+              <div style={{ fontSize: 12, color: '#bae6fd', marginTop: 2 }}>
+                4 multi-step progression chains scaled to your {currentAnalysis.tier} economy. Start &amp; lock delta steps when ready so targets stay fixed once accepted.
+              </div>
+            </div>
+
+            {adaptiveQuests.map((q) => {
               const sortedSteps = [...q.steps].sort((a, b) => a.order - b.order);
-              const completedSteps = sortedSteps.filter(
-                (s) => Boolean(participant?.claimedQuestSteps?.[`${q.id}__${s.stepId}`]),
+              const completedSteps = sortedSteps.filter((s) =>
+                Boolean(participant?.claimedQuestSteps?.[`${q.id}__${s.stepId}`]),
               ).length;
               return (
                 <div key={q.id} className="winter-ev-glass-card">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
                     <div>
-                      <span className="winter-ev-badge">{q.difficulty} Quest Chain</span>
+                      <span className="winter-ev-badge">{q.difficulty} Adaptive Chain</span>
                       <h3 style={{ margin: '6px 0 3px', font: '900 17px/1.2 var(--d)' }}>{q.title}</h3>
                       <p style={{ margin: 0, fontSize: 12.5, color: '#cfe9ff' }}>{q.description}</p>
                     </div>
@@ -868,26 +1261,41 @@ export const EventsTab: React.FC<EventsTabProps> = ({
                       const claimedAt = participant?.claimedQuestSteps?.[claimKey];
                       const prevDone =
                         idx === 0 ||
-                        Boolean(
-                          participant?.claimedQuestSteps?.[
-                            `${q.id}__${sortedSteps[idx - 1].stepId}`
-                          ],
-                        );
-                      const evalRes = evaluateEventMetric(state, step.metric, tickNowMs);
-                      const ready = prevDone && evalRes.current >= step.target;
-                      const busy = actionBusyId === `q_${q.id}_${step.stepId}`;
+                        Boolean(participant?.claimedQuestSteps?.[`${q.id}__${sortedSteps[idx - 1].stepId}`]);
+                      const locked = participant?.acceptedMissions?.[claimKey];
+                      const isDelta = DELTA_ADAPTIVE_METRICS.has(step.metric);
+                      const needsAccept = prevDone && !claimedAt && isDelta && !locked;
+                      const evalRes = evaluateAdaptiveMetric({
+                        state,
+                        metric: locked?.metric || step.metric,
+                        tierOrder: TIER_ORDER_MAP[locked?.tier || q.difficulty] || currentAnalysis.tierOrder,
+                        baselineValue: locked?.baselineValue ?? 0,
+                        nowMs: tickNowMs,
+                      });
+                      const target = locked?.target || step.target;
+                      const ready = prevDone && !needsAccept && evalRes.current >= target;
+                      const busyVerify = actionBusyId === `q_${q.id}_${step.stepId}`;
+                      const busyAccept = actionBusyId === `acc_q_${q.id}_${step.stepId}`;
                       return (
                         <div key={step.stepId} className="winter-ev-table-row" style={{ flexWrap: 'wrap' }}>
                           <div style={{ flex: '1 1 260px' }}>
                             <div style={{ fontSize: 13, fontWeight: 800 }}>
-                              Step {step.order}: {step.title} (+{step.points} pts)
+                              Step {step.order}: {step.title} (+{(locked?.points || step.points).toLocaleString('en-US')} pts)
                             </div>
                             <div style={{ fontSize: 11.5, color: '#cfe9ff', marginTop: 2 }}>
-                              {step.description} · Progress: <b>{evalRes.displayValue}</b>
+                              {step.description} ·{' '}
+                              {needsAccept ? (
+                                <b>Target: +{target.toLocaleString('en-US')} (Lock to begin)</b>
+                              ) : (
+                                <>
+                                  Progress: <b>{evalRes.displayValue} / {target.toLocaleString('en-US')}</b>
+                                </>
+                              )}
                             </div>
-                            {step.reward && (
+                            {(step.rewardCash || step.rewardDiamonds) && (
                               <div style={{ fontSize: 11, color: '#7dd3fc', marginTop: 2 }}>
-                                Bonus: {formatGrantSummary(step.reward)}
+                                Bonus: {step.rewardCash ? `+$${step.rewardCash.toLocaleString('en-US')}` : ''}
+                                {step.rewardDiamonds ? ` +${step.rewardDiamonds} Diamonds` : ''}
                               </div>
                             )}
                           </div>
@@ -899,14 +1307,38 @@ export const EventsTab: React.FC<EventsTabProps> = ({
                             <button type="button" disabled className="winter-ev-btn winter-ev-btn--ghost">
                               <Lock size={13} /> Complete Step {step.order - 1}
                             </button>
+                          ) : needsAccept ? (
+                            <button
+                              type="button"
+                              className="winter-ev-btn"
+                              data-testid={`accept-quest-${q.id}-${step.stepId}`}
+                              disabled={busyAccept || effectiveStatus !== 'active'}
+                              onClick={() =>
+                                void handleAcceptMission({
+                                  questId: q.id,
+                                  stepId: step.stepId,
+                                  title: `${q.title}: ${step.title}`,
+                                })
+                              }
+                            >
+                              {busyAccept ? 'Locking…' : 'Start & Lock'}
+                            </button>
                           ) : (
                             <button
                               type="button"
                               className="winter-ev-btn"
-                              disabled={busy || !ready || effectiveStatus !== 'active'}
-                              onClick={() => void handleVerifyQuestStep(q.id, step.stepId, step.title, step.points)}
+                              data-testid={`verify-quest-${q.id}-${step.stepId}`}
+                              disabled={busyVerify || !ready || effectiveStatus !== 'active'}
+                              onClick={() =>
+                                void handleVerifyQuestStep(
+                                  q.id,
+                                  step.stepId,
+                                  step.title,
+                                  locked?.points || step.points,
+                                )
+                              }
                             >
-                              {busy ? 'Verifying…' : ready ? 'Verify Step' : 'In Progress'}
+                              {busyVerify ? 'Verifying…' : ready ? 'Verify Step' : 'In Progress'}
                             </button>
                           )}
                         </div>
@@ -919,39 +1351,86 @@ export const EventsTab: React.FC<EventsTabProps> = ({
           </div>
         )}
 
-        {/* ==================== REWARDS & HISTORY ==================== */}
+        {/* ==================== 10 CRATES, 50K SUBSCRIPTION, VAULT & HISTORY ==================== */}
         {subTab === 'rewards' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div className="winter-ev-glass-card">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 6 }}>
+                <strong style={{ fontSize: 15 }}>
+                  10 Functional Crates (500–40,000 pts) + 50,000-Pt 7-Day Subscription
+                </strong>
+                <b>
+                  {overallPoints.toLocaleString('en-US')} / {maxMilestonePoints.toLocaleString('en-US')} pts ({overallProgressPct}%)
+                </b>
+              </div>
+              <div className="winter-ev-progress-track">
+                <div className="winter-ev-progress-fill" style={{ width: `${overallProgressPct}%` }} />
+              </div>
+            </div>
+
             <div className="winter-ev-grid-2">
               {selectedEvent.milestones.map((ms) => {
                 const claimed = Boolean(participant?.claimedMilestones?.[ms.id]);
                 const unlocked = overallPoints >= ms.pointsRequired;
                 const busy = actionBusyId === `ms_${ms.id}`;
-                const artSrc = ms.visualAsset === 'frozen_castle' ? frozenCastleImg : rewardChestImg;
+                const crateDef = ms.crateId ? EVENT_CRATES_BY_ID.get(ms.crateId) : undefined;
+                const ownedCrateQty = crateDef
+                  ? Math.max(participant?.crates?.[crateDef.id] || 0, state.eventCrates?.[crateDef.id] || 0)
+                  : 0;
+                const isSubMilestone = Boolean(
+                  ms.requiresSubscriptionChoice || ms.reward?.requiresSubscriptionChoice,
+                );
+
                 return (
                   <div
                     key={ms.id}
-                    className="winter-ev-glass-card"
-                    style={{
-                      display: 'flex',
-                      gap: 12,
-                      alignItems: 'center',
-                      borderColor: ms.isGrandReward ? 'rgba(224,242,254,0.58)' : undefined,
-                    }}
+                    className="crate3d-tier-card"
+                    data-testid={`milestone-card-${ms.pointsRequired}`}
+                    style={
+                      ms.isGrandReward
+                        ? { gridColumn: '1 / -1', borderColor: 'rgba(224,242,254,0.65)' }
+                        : undefined
+                    }
                   >
-                    <div className="winter-ev-artwork-box" style={{ width: 82, flexShrink: 0 }}>
-                      <img src={artSrc} alt={ms.title} />
-                    </div>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6, alignItems: 'center' }}>
-                        <span className="winter-ev-badge">{ms.pointsRequired.toLocaleString('en-US')} pts</span>
-                        {ms.isGrandReward && <span className="winter-ev-badge">Grand Reward</span>}
+                    {crateDef ? (
+                      <Crate3DVisual crate={crateDef} size="sm" stage={claimed && ownedCrateQty === 0 ? 'opened' : 'sealed'} />
+                    ) : (
+                      <div className="winter-ev-artwork-box" style={{ width: 76, flexShrink: 0 }}>
+                        <img src={frozenCastleImg} alt={ms.title} />
                       </div>
+                    )}
+
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                        <span className="winter-ev-badge">{ms.pointsRequired.toLocaleString('en-US')} pts</span>
+                        {crateDef && <span className="winter-ev-badge">{crateDef.rarity} · {crateDef.shortTheme}</span>}
+                        {isSubMilestone && <span className="winter-ev-badge">7-Day Plan Finale</span>}
+                      </div>
+
                       <h4 style={{ margin: '6px 0 3px', font: '800 14.5px/1.2 var(--d)' }}>{ms.title}</h4>
-                      <p style={{ margin: '0 0 6px', fontSize: 11.5, color: '#cfe9ff', lineHeight: 1.4 }}>
-                        {formatGrantSummary(ms.reward)}
+                      <p style={{ margin: '0 0 8px', fontSize: 11.5, color: '#cfe9ff', lineHeight: 1.4 }}>
+                        {ms.description}
                       </p>
+
+                      {isSubMilestone && participant?.subscriptionRewardClaim && (
+                        <div style={{ fontSize: 11.5, color: '#d1fae5', marginBottom: 6 }}>
+                          Active Claim: <b>{participant.subscriptionRewardClaim.title}</b> · Expires{' '}
+                          {new Date(participant.subscriptionRewardClaim.expiresAtMs).toUTCString()}
+                        </div>
+                      )}
+
                       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        {crateDef && (
+                          <button
+                            type="button"
+                            className="winter-ev-btn winter-ev-btn--ghost"
+                            data-testid={`inspect-crate-${crateDef.id}`}
+                            onClick={() => setInspectCrate(crateDef)}
+                          >
+                            {ownedCrateQty > 0 ? `Open 3D (×${ownedCrateQty})` : 'View Odds'}
+                          </button>
+                        )}
+
                         {claimed ? (
                           <button type="button" disabled className="winter-ev-btn winter-ev-btn--claimed">
                             <CheckCircle2 size={13} /> Claimed
@@ -960,12 +1439,20 @@ export const EventsTab: React.FC<EventsTabProps> = ({
                           <button
                             type="button"
                             className="winter-ev-btn"
+                            data-testid={`claim-milestone-${ms.pointsRequired}`}
                             disabled={busy || !unlocked || effectiveStatus !== 'active'}
                             onClick={() => void handleClaimMilestone(ms.id)}
                           >
-                            {busy ? 'Claiming…' : unlocked ? 'Claim Reward' : `Need ${ms.pointsRequired - overallPoints} pts`}
+                            {busy
+                              ? 'Claiming…'
+                              : unlocked
+                                ? isSubMilestone
+                                  ? 'Choose 7-Day Subscription'
+                                  : `Claim ${crateDef?.name || 'Reward'}`
+                                : `Need ${(ms.pointsRequired - overallPoints).toLocaleString('en-US')} pts`}
                           </button>
                         )}
+
                         {(ms.reward.cosmeticIds || []).map((cid) => {
                           const slot = getSlotForCosmetic(cid);
                           const owned = state.cos?.includes(cid);
@@ -989,13 +1476,25 @@ export const EventsTab: React.FC<EventsTabProps> = ({
               })}
             </div>
 
+            {/* Crate Vault & Functional Consumable Inventory */}
+            <EventInventoryPanel
+              state={state}
+              participant={participant}
+              busyId={actionBusyId}
+              isActiveEvent={effectiveStatus === 'active'}
+              onInspectOrOpenCrate={(c) => setInspectCrate(c)}
+              onUseItem={(itemId) => void handleUseEventItem(itemId)}
+            />
+
+            {/* Point & Reward Claim History */}
             <div className="winter-ev-glass-card">
               <h4 style={{ margin: '0 0 8px', font: '800 15px/1.2 var(--d)' }}>
+                <Package size={15} style={{ display: 'inline', verticalAlign: '-2px', marginRight: 6 }} />
                 Verified Point &amp; Reward Claim History ({ledgerHistory.length})
               </h4>
               {ledgerHistory.length === 0 ? (
                 <p style={{ margin: 0, fontSize: 12, color: '#bae6fd' }}>
-                  No claims recorded in this event ledger yet. Complete missions, quest steps, or milestones to log server-verified payouts.
+                  No claims recorded in this event ledger yet. Complete missions, quest steps, crates, or milestones to log server-verified payouts.
                 </p>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -1035,7 +1534,7 @@ export const EventsTab: React.FC<EventsTabProps> = ({
                     Weekly Competition Arena · Fixed {WEEKLY_WINNER_BUDDY_COINS} Buddy Coins
                   </h3>
                   <p style={{ margin: '3px 0 0', fontSize: 12, color: '#cfe9ff' }}>
-                    Tie-breaker order: Highest Weekly Points → Earliest Timestamp Reaching Score → Deterministic UID.
+                    Separate from overall 50,000-pt milestones · Tie-breaker: Highest Weekly Points → Earliest Timestamp → Deterministic UID.
                   </p>
                 </div>
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -1062,7 +1561,7 @@ export const EventsTab: React.FC<EventsTabProps> = ({
                   >
                     <div>
                       <div style={{ fontSize: 13, fontWeight: 800 }}>
-                        🏆 {w.weekLabel} Champion: {w.winnerUsername} ({w.winningPoints} pts)
+                        🏆 {w.weekLabel} Champion: {w.winnerUsername} ({w.winningPoints.toLocaleString('en-US')} pts)
                       </div>
                       <div style={{ fontSize: 11.5, color: '#d1fae5' }}>
                         Reward: Exact {w.prizeBuddyCoins} Buddy Coins
@@ -1137,17 +1636,20 @@ export const EventsTab: React.FC<EventsTabProps> = ({
         {subTab === 'rules' && (
           <div className="winter-ev-glass-card">
             <h3 style={{ margin: '0 0 10px', font: '900 17px/1.2 var(--d)' }}>
-              Official Event Rules &amp; Economy Integrity
+              Official Event Rules, 10-Crate Odds &amp; Economy Integrity
             </h3>
             <ul style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13, color: '#dbeafe', lineHeight: 1.5 }}>
               {selectedEvent.rulesSummary.map((rule, idx) => (
                 <li key={idx}>{rule}</li>
               ))}
               <li>
+                <b>Adaptive Progression &amp; 7-Day Pacing:</b> Daily missions (5,200 pts/day) and 4 adaptive quest chains (16,000 pts) adapt to your actual progression tier (Beginner → Trillion-tier). Accepting a delta mission locks your starting baseline so mid-task growth never shifts your target.
+              </li>
+              <li>
                 <b>Weekly Rewards &amp; Currencies:</b> Weekly competition winners receive an immutable fixed reward of{' '}
                 <b>{WEEKLY_WINNER_BUDDY_COINS} Buddy Coins</b> regardless of participant count. All Sovereign Cash,{' '}
                 <GemDiamondIcon size={12} style={{ display: 'inline' }} /> Diamonds,{' '}
-                <CashCoinIcon size={12} style={{ display: 'inline' }} /> Coins, and non-permanent Subscription Charter grants are verified server-side.
+                <CashCoinIcon size={12} style={{ display: 'inline' }} /> Coins, 3D Crate drops, consumable items, and the 50,000-pt 7-day subscription choice are verified server-side.
               </li>
               <li>
                 <b>Fair Play &amp; Anti-Cheat:</b> Tampering with device clocks, submitting fabricated scores, or attempting duplicate claim exploits logs an audit incident and triggers an automatic 30-minute temporary restriction. Network retries sharing the same transaction ID are safely deduplicated.
@@ -1177,6 +1679,31 @@ export const EventsTab: React.FC<EventsTabProps> = ({
           />
         )}
       </div>
+
+      {/* 3D Crate Inspector & Opener Modal */}
+      {inspectCrate && (
+        <Crate3DModal
+          crate={inspectCrate}
+          ownedCount={Math.max(
+            participant?.crates?.[inspectCrate.id] || 0,
+            state.eventCrates?.[inspectCrate.id] || 0,
+          )}
+          animationsAllowed={animationsAllowed}
+          busy={actionBusyId === `crate_${inspectCrate.id}`}
+          onOpenCrate={handleOpenCrate}
+          onClose={() => setInspectCrate(null)}
+        />
+      )}
+
+      {/* 50,000-Point 7-Day Subscription Choice Modal */}
+      {subChoiceModalMilestoneId && (
+        <SubscriptionChoiceModal
+          options={eligibleSubs}
+          busy={actionBusyId === `ms_${subChoiceModalMilestoneId}`}
+          onConfirmChoice={(tier) => handleClaimMilestone(subChoiceModalMilestoneId, tier)}
+          onClose={() => setSubChoiceModalMilestoneId(null)}
+        />
+      )}
     </div>
   );
 };

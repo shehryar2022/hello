@@ -11,7 +11,7 @@ import {
 test('changelog defines current version and truthful non-empty sections', () => {
   const latest = getLatestChangelogEntry();
   assert.equal(latest.version, CURRENT_APP_VERSION);
-  assert.equal(CURRENT_APP_VERSION, '2.12.0');
+  assert.equal(CURRENT_APP_VERSION, '2.13.0');
   assert.equal(latest.releaseDate, 'Dec 7, 2026');
   assert.ok(CHANGELOG_ENTRIES.length >= 2);
   assert.ok(latest.sections.length >= 1);
@@ -27,10 +27,22 @@ test('changelog defines current version and truthful non-empty sections', () => 
     .map((i) => `${i.title} ${i.description}`)
     .join(' ')
     .toLowerCase();
-  assert.match(latestCopy, /50 diamonds/);
-  assert.match(latestCopy, /5 buddy coins/);
-  assert.match(latestCopy, /30 verified ads/);
-  assert.match(latestCopy, /daily/i);
+  assert.match(latestCopy, /50,000/);
+  assert.match(latestCopy, /10 distinct 3d crates/);
+  assert.match(latestCopy, /ultimate plan/);
+  assert.match(latestCopy, /adaptive/);
+
+  const v2120 = CHANGELOG_ENTRIES.find((e) => e.version === '2.12.0');
+  assert.ok(v2120);
+  const v2120Copy = v2120.sections
+    .flatMap((s) => s.items)
+    .map((i) => `${i.title} ${i.description}`)
+    .join(' ')
+    .toLowerCase();
+  assert.match(v2120Copy, /50 diamonds/);
+  assert.match(v2120Copy, /5 buddy coins/);
+  assert.match(v2120Copy, /30 verified ads/);
+  assert.match(v2120Copy, /daily/i);
 
   const v2110 = CHANGELOG_ENTRIES.find((e) => e.version === '2.11.0');
   assert.ok(v2110);

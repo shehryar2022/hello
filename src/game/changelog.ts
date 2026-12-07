@@ -19,12 +19,52 @@ export interface ChangelogEntry {
   sections: ChangelogSection[];
 }
 
-export const CURRENT_APP_VERSION = '2.12.0';
+export const CURRENT_APP_VERSION = '2.13.0';
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
-    version: '2.12.0',
+    version: '2.13.0',
     badgeLabel: 'New',
+    title: 'Events 50,000-Pt 10-Crate Ladder & Adaptive Missions v2.13.0',
+    summary:
+      'Upgraded the CETY Events system with 10 distinct 3D Crates (500–40,000 pts), a final 50,000-pt choice of one 7-day subscription, 11 functional consumable inventory items, and an adaptive 6-tier mission & quest engine tuned for ~7-day completion.',
+    releaseDate: 'Dec 7, 2026',
+    sections: [
+      {
+        category: 'features',
+        title: '10-Crate Milestone Ladder & 50,000-Pt Subscription Choice',
+        items: [
+          {
+            id: 'v2130-10-crates-and-50k-sub',
+            title: '10 Distinct 3D Crates (500–40,000) + 50,000-Pt 7-Day Plan',
+            description:
+              'Added Normal (500), Epic (1,000), Advanced (2,000), Rare (4,000), Premium (7,000), Industrial (11,000), Elite (16,000), Royal (22,000), Legendary (30,000), and Grand (40,000) 3D Crates with visible 100% drop-probability tables, server-verified RNG, and a final 50,000-pt choice between Ultimate Plan (7 Days) or Weekly Mega Queue (7 Days).',
+          },
+          {
+            id: 'v2130-functional-event-inventory',
+            title: '11 Functional Consumables & Crate Vault',
+            description:
+              'Added persistent Repair Kits, 2m/10m Construction Accelerators, Building Upgrade Vouchers, Research Accelerators, Supply Convoys, Production Overdrive, Civic Harmony, Tax Collection Charters, and Sovereign Stimulus Boosters—each stored in your cloud save and usable for real gameplay effects.',
+          },
+        ],
+      },
+      {
+        category: 'improvements',
+        title: 'Adaptive 6-Tier Difficulty & Weekly Arena Separation',
+        items: [
+          {
+            id: 'v2130-adaptive-missions-and-pacing',
+            title: 'Adaptive Progression Missions & Baseline Locking (~7-Day Pace)',
+            description:
+              'Events missions and 4 quest chains now adapt across 6 tiers (Beginner to Trillion-tier) based on your level, Real GDP, buildings, upgrades, capacity, and net income. Delta missions lock your starting baseline upon acceptance so targets stay fair and steady toward 50,000 points.',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    version: '2.12.0',
+    badgeLabel: 'Archive',
     title: 'Ads Rewards Overhaul (5/15/30) & Daily Challenge Vault v2.12.0',
     summary:
       'Updated Promotional Ads cumulative milestones to 5 ads (50 Diamonds), 15 ads (5 Buddy Coins), and 30 ads (choose one 7-day subscription), added server-authoritative reward reconciliation and hardened Firestore progress rules, and redesigned Daily Rewards with active gameplay objectives.',

@@ -1,4 +1,5 @@
 import {
+  handleAcceptMission,
   handleAdminAuditView,
   handleAdminEventAction,
   handleAdminSaveEvent,
@@ -7,6 +8,8 @@ import {
   handleEventHistory,
   handleEventsOverview,
   handleFinalizeWeek,
+  handleOpenCrate,
+  handleUseEventItem,
   handleVerifyMission,
   handleVerifyQuestStep,
   handleWeeklyLeaderboard,
@@ -25,9 +28,12 @@ const EVENT_ACTION_HANDLERS: Record<
   (req: ApiRequest, res: ApiResponse) => Promise<void>
 > = {
   overview: handleEventsOverview,
+  'accept-mission': handleAcceptMission,
   'verify-mission': handleVerifyMission,
   'verify-quest-step': handleVerifyQuestStep,
   'claim-milestone': handleClaimMilestone,
+  'open-crate': handleOpenCrate,
+  'use-item': handleUseEventItem,
   leaderboard: handleWeeklyLeaderboard,
   'finalize-week': handleFinalizeWeek,
   'claim-weekly-winner': handleClaimWeeklyWinner,

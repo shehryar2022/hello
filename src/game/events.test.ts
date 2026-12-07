@@ -154,3 +154,178 @@ test('evaluateEventMetric computes real economic/building metrics accurately', (
   const hapRes = evaluateEventMetric(s, 'happiness_pct');
   assert.equal(hapRes.current, 78);
 });
+
+import {
+  EVENT_CONSUMABLE_ITEMS,
+  EVENT_CRATES,
+  applyUseEventInventoryItem,
+  getEligibleSevenDaySubscriptionOptions,
+  pickWeightedCrateDrop,
+  validateCratePoolTotalBps,
+} from './eventCrates';
+import {
+  analyzePlayerProgression,
+  buildAdaptiveQuestChains,
+  buildDailyAdaptiveMissions,
+  captureAdaptiveBaseline,
+  evaluateAdaptiveMetric,
+} from './eventAdaptive';
+
+test('Part 1 & 2: Exact 11 milestones (500..40,000 crates + 50,000 sub choice) and 10 distinct crates with 100.00% drop pools', () => {
+  const cfg = createDefaultWinterFestivalConfig(DEFAULT_WINTER_START_MS);
+  assert.equal(cfg.milestones.length, 11);
+  assert.deepEqual(
+    cfg.milestones.map((m) => [m.pointsRequired, m.crateId || 'sub_choice']),
+    [
+      [500, 'crate_normal'],
+      [1_000, 'crate_epic'],
+      [2_000, 'crate_advanced'],
+      [4_000, 'crate_rare'],
+      [7_000, 'crate_premium'],
+      [11_000, 'crate_industrial'],
+      [16_000, 'crate_elite'],
+      [22_000, 'crate_royal'],
+      [30_000, 'crate_legendary'],
+      [40_000, 'crate_grand'],
+      [50_000, 'sub_choice'],
+    ],
+  );
+  assert.equal(cfg.milestones[10].requiresSubscriptionChoice, true);
+
+  assert.equal(EVENT_CRATES.length, 10);
+  const distinctThemes = new Set(EVENT_CRATES.map((c) => c.metalFinish));
+  assert.equal(distinctThemes.size, 10);
+
+  for (const crate of EVENT_CRATES) {
+    assert.equal(
+      validateCratePoolTotalBps(crate),
+      10_000,
+      `${crate.id} drop probabilities must sum to exactly 10000 bps (100.00%)`,
+    );
+    assert.equal(pickWeightedCrateDrop(crate, 0).dropId, crate.pool[0].dropId);
+    const last = pickWeightedCrateDrop(crate, 9_999);
+    assert.equal(last.dropId, crate.pool[crate.pool.length - 1].dropId);
+  }
+});
+
+test('Part 2 & 3: All 11 consumable items execute real gameplay effects and persist across cleanSavePayload/migrateState', () => {
+  const nowMs = Date.UTC(2026, 11, 8, 12, 0, 0);
+  assert.equal(EVENT_CONSUMABLE_ITEMS.length, 11);
+
+  for (const def of EVENT_CONSUMABLE_ITEMS) {
+    let s = freshState();
+    s.eventInventory = { [def.id]: 2 };
+    if (def.effectKind === 'repair_all_infra') {
+      s.gx = { ...s.gx, cond: { ...s.gx.cond, parl: 45, hosp: 50 } };
+    } else if (
+      def.effectKind === 'accel_construction_sec' ||
+      def.effectKind === 'accel_construction_and_upgrade_sec'
+    ) {
+      s.milestones = { ...(s.milestones || {}), cq_farms: nowMs + 900_000 };
+    } else if (def.effectKind === 'accel_upgrade_sec') {
+      s.upgQueue = [
+        {
+          buildingId: 'farms',
+          fromLevel: 0,
+          toLevel: 1,
+          finishAt: nowMs + 600_000,
+          totalSec: 610,
+          costPaid: 1000,
+        },
+      ];
+    } else if (def.effectKind === 'accel_research_sec') {
+      s.resQueue = { techId: 'agriculture_1', finishAt: nowMs + 600_000, totalSec: 610 };
+    }
+
+    const used = applyUseEventInventoryItem(s, def.id, nowMs);
+    assert.equal(used.ok, true, `Expected ${def.id} to execute cleanly: ${used.reason || ''}`);
+    assert.equal(used.state.eventInventory?.[def.id], 1);
+
+    // Verify cleanSavePayload -> migrateState round-trip preserves inventory & crates
+    used.state.eventCrates = { crate_normal: 1, crate_grand: 2 };
+    const cleaned = cleanSavePayload(used.state, nowMs);
+    const restored = migrateState(cleaned, nowMs);
+    assert.equal(restored.eventInventory?.[def.id], 1);
+    assert.deepEqual(restored.eventCrates, { crate_normal: 1, crate_grand: 2 });
+  }
+
+  // Verify 7-day subscription choices match genuine existing catalog plans
+  const subOpts = getEligibleSevenDaySubscriptionOptions();
+  assert.equal(subOpts.length, 2);
+  assert.deepEqual(
+    subOpts.map((o) => [o.tier, o.durMs]),
+    [
+      ['monthly', 7 * 86_400_000],
+      ['q_7d', 7 * 86_400_000],
+    ],
+  );
+});
+
+test('Part 4, 5 & 6: Adaptive difficulty differentiates Beginner vs Trillion-tier, locks delta baselines, and paces to 50,000 pts in ~7 days', () => {
+  const nowMs = DEFAULT_WINTER_START_MS + 3_600_000;
+  const beginner = freshState();
+  const billionaire = freshState();
+  billionaire.cash = 900_000_000_000;
+  billionaire.gems = 5_000;
+  billionaire.rank = 22;
+  billionaire.b = {
+    ...billionaire.b,
+    farms: 40,
+    factories: 40,
+    steel_plants: 30,
+    power_plants: 30,
+    quantum: 25,
+    fusion: 20,
+    semicon: 25,
+    space: 15,
+  };
+  billionaire.gx = {
+    ...billionaire.gx,
+    lvl: { factories: 10, steel_plants: 10, quantum: 8, fusion: 8 },
+  };
+
+  const bAnalysis = analyzePlayerProgression(beginner, { nowMs });
+  const tAnalysis = analyzePlayerProgression(billionaire, { nowMs });
+  assert.equal(bAnalysis.tier, 'Beginner');
+  assert.equal(tAnalysis.tier, 'Trillion-tier');
+  assert.ok(tAnalysis.tierOrder > bAnalysis.tierOrder);
+
+  const bDaily = buildDailyAdaptiveMissions({ state: beginner, nowMs, dayKey: '2026-12-01' });
+  const tDaily = buildDailyAdaptiveMissions({ state: billionaire, nowMs, dayKey: '2026-12-01' });
+  assert.equal(bDaily.missions.length, 6);
+  assert.equal(tDaily.missions.length, 6);
+
+  // Daily pool = 5,200 pts/day + 4 adaptive quest chains = 16,000 pts => 7 days = 52,400 pts >= 50,000 pts
+  const dailyTotalPts = bDaily.missions.reduce((s, m) => s + m.points, 0);
+  assert.equal(dailyTotalPts, 5_200);
+  const chains = buildAdaptiveQuestChains(billionaire, nowMs);
+  const chainsTotalPts = chains.reduce((s, q) => s + q.steps.reduce((ss, st) => ss + st.points, 0), 0);
+  assert.equal(chainsTotalPts, 16_000);
+  assert.ok(dailyTotalPts * 7 + chainsTotalPts >= 50_000);
+
+  // Adaptive targets scale steeply between Beginner & Trillion-tier
+  const bBuildMission = bDaily.missions.find((m) => m.metric === 'buildings_delta')!;
+  const tBuildMission = tDaily.missions.find((m) => m.metric === 'buildings_delta')!;
+  assert.ok(tBuildMission.target > bBuildMission.target);
+
+  // Baseline locking keeps progress delta exact
+  const base = captureAdaptiveBaseline(beginner, nowMs);
+  const evalBefore = evaluateAdaptiveMetric({
+    state: beginner,
+    metric: 'buildings_delta',
+    tierOrder: bAnalysis.tierOrder,
+    baselineValue: base.buildings,
+    nowMs,
+  });
+  assert.equal(evalBefore.current, 0);
+  const grown = { ...beginner, b: { ...beginner.b, farms: (beginner.b.farms || 0) + bBuildMission.target } };
+  const evalAfter = evaluateAdaptiveMetric({
+    state: grown,
+    metric: 'buildings_delta',
+    tierOrder: bAnalysis.tierOrder,
+    baselineValue: base.buildings,
+    nowMs,
+  });
+  assert.equal(evalAfter.current, bBuildMission.target);
+});
+

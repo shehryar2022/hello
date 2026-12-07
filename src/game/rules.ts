@@ -200,6 +200,7 @@ import {
   totalBuildings,
   unlockedAchievementCount,
 } from './economy.js';
+import { EVENT_CRATES_BY_ID, EVENT_ITEMS_BY_ID, type EventCrateId } from './eventCrates.js';
 
 export * from './economy.js';
 export * from './ecosystem16.js';
@@ -334,6 +335,8 @@ export function freshState(): GameState {
     diplomacy: { relations: {}, treaties: [], rep: 52 },
     dynEvent: null,
     techLvls: {},
+    eventInventory: {},
+    eventCrates: {},
     macro: {
       priceIndex: 100,
       inflationPct: 2.0,
@@ -491,6 +494,8 @@ interface PackedV2Extension {
     gg: number;
     ut: number;
   };
+  eInv?: Record<string, number>;
+  eCr?: Record<string, number>;
 }
 
 function unpackV2FromProvBudgetLog(rawLog: unknown): PackedV2Extension | null {
@@ -1156,6 +1161,36 @@ export function migrateState(
     delete s.taxColT;
   }
 
+  const rawEventInv = (raw?.eventInventory && typeof raw.eventInventory === 'object'
+    ? raw.eventInventory
+    : v2Pack?.eInv) as Record<string, unknown> | undefined;
+  const cleanEventInv: Record<string, number> = {};
+  if (rawEventInv && typeof rawEventInv === 'object') {
+    for (const [itemId, qtyRaw] of Object.entries(rawEventInv)) {
+      if (!EVENT_ITEMS_BY_ID.has(itemId)) continue;
+      const qty = Math.floor(Number(qtyRaw));
+      if (Number.isFinite(qty) && qty > 0) {
+        cleanEventInv[itemId] = Math.min(999, qty) + 0;
+      }
+    }
+  }
+  s.eventInventory = cleanEventInv;
+
+  const rawEventCrates = (raw?.eventCrates && typeof raw.eventCrates === 'object'
+    ? raw.eventCrates
+    : v2Pack?.eCr) as Record<string, unknown> | undefined;
+  const cleanEventCrates: Record<string, number> = {};
+  if (rawEventCrates && typeof rawEventCrates === 'object') {
+    for (const [crateId, qtyRaw] of Object.entries(rawEventCrates)) {
+      if (!EVENT_CRATES_BY_ID.has(crateId as EventCrateId)) continue;
+      const qty = Math.floor(Number(qtyRaw));
+      if (Number.isFinite(qty) && qty > 0) {
+        cleanEventCrates[crateId] = Math.min(99, qty) + 0;
+      }
+    }
+  }
+  s.eventCrates = cleanEventCrates;
+
   const rawLastT = Number(s.t);
   s.t = Number.isFinite(rawLastT) && rawLastT >= 0 ? Math.min(1e13, Math.floor(rawLastT)) : 0;
 
@@ -1417,6 +1452,12 @@ export function cleanSavePayload(s: GameState, nowMs = Date.now()): Record<strin
       gg: Math.round(normalized.macro.gdpGrowthPct * 100) / 100,
       ut: Math.floor(normalized.macro.updatedAtMs || nowMs),
     };
+  }
+  if (normalized.eventInventory && Object.keys(normalized.eventInventory).length > 0) {
+    pack.eInv = normalized.eventInventory;
+  }
+  if (normalized.eventCrates && Object.keys(normalized.eventCrates).length > 0) {
+    pack.eCr = normalized.eventCrates;
   }
 
   normalized.b = primaryB;

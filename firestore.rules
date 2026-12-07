@@ -673,18 +673,26 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'uid', 'eventId', 'overallPoints', 'weeklyPointsByWeek', 'weeklyReachedAtByWeek',
           'overallReachedAtMs', 'claimedMissions', 'claimedQuestSteps', 'claimedMilestones',
-          'claimedWeeklyWins', 'lastActiveAtMs', 'updatedAtMs'
+          'claimedWeeklyWins', 'crates', 'inventory', 'crateHistory',
+          'acceptedMissions', 'adaptiveTier', 'subscriptionRewardClaim',
+          'lastActiveAtMs', 'updatedAtMs'
         ])
         && isValidId(data.uid)
         && isValidId(data.eventId)
-        && data.overallPoints is number && data.overallPoints >= 0 && data.overallPoints <= 20000
+        && data.overallPoints is number && data.overallPoints >= 0 && data.overallPoints <= 200000
         && data.weeklyPointsByWeek is map && data.weeklyPointsByWeek.size() <= 8
         && data.weeklyReachedAtByWeek is map && data.weeklyReachedAtByWeek.size() <= 8
         && data.overallReachedAtMs is number && data.overallReachedAtMs >= 0 && data.overallReachedAtMs <= 10000000000000
-        && data.claimedMissions is map && data.claimedMissions.size() <= 60
-        && data.claimedQuestSteps is map && data.claimedQuestSteps.size() <= 80
-        && data.claimedMilestones is map && data.claimedMilestones.size() <= 20
+        && data.claimedMissions is map && data.claimedMissions.size() <= 250
+        && data.claimedQuestSteps is map && data.claimedQuestSteps.size() <= 120
+        && data.claimedMilestones is map && data.claimedMilestones.size() <= 40
         && data.claimedWeeklyWins is map && data.claimedWeeklyWins.size() <= 8
+        && (!('crates' in data) || (data.crates is map && data.crates.size() <= 16))
+        && (!('inventory' in data) || (data.inventory is map && data.inventory.size() <= 32))
+        && (!('crateHistory' in data) || (data.crateHistory is list && data.crateHistory.size() <= 40))
+        && (!('acceptedMissions' in data) || (data.acceptedMissions is map && data.acceptedMissions.size() <= 64))
+        && (!('adaptiveTier' in data) || data.adaptiveTier in ['Beginner', 'Intermediate', 'Advanced', 'Expert', 'Elite', 'Trillion-tier'])
+        && (!('subscriptionRewardClaim' in data) || (data.subscriptionRewardClaim is map && data.subscriptionRewardClaim.size() <= 8))
         && data.lastActiveAtMs is number && data.lastActiveAtMs >= 0 && data.lastActiveAtMs <= 10000000000000
         && data.updatedAtMs is number && data.updatedAtMs >= 0 && data.updatedAtMs <= 10000000000000;
     }
@@ -711,8 +719,8 @@ service cloud.firestore {
         && (!('cosNameFx' in data) || (data.cosNameFx is string && data.cosNameFx.matches('^[a-z0-9_]{0,36}$')))
         && (!('cosBadge' in data) || (data.cosBadge is string && data.cosBadge.matches('^[a-z0-9_]{0,36}$')))
         && (!('cosLbAnim' in data) || (data.cosLbAnim is string && data.cosLbAnim.matches('^[a-z0-9_]{0,36}$')))
-        && data.overallPoints is number && data.overallPoints >= 0 && data.overallPoints <= 20000
-        && data.weeklyPoints is number && data.weeklyPoints >= 0 && data.weeklyPoints <= 20000
+        && data.overallPoints is number && data.overallPoints >= 0 && data.overallPoints <= 200000
+        && data.weeklyPoints is number && data.weeklyPoints >= 0 && data.weeklyPoints <= 200000
         && data.reachedWeeklyAtMs is number && data.reachedWeeklyAtMs >= 0 && data.reachedWeeklyAtMs <= 10000000000000
         && data.reachedOverallAtMs is number && data.reachedOverallAtMs >= 0 && data.reachedOverallAtMs <= 10000000000000
         && data.weekIndex is number && data.weekIndex >= 1 && data.weekIndex <= 4
@@ -739,7 +747,7 @@ service cloud.firestore {
         && data.winnerUsername is string && data.winnerUsername.size() >= 1 && data.winnerUsername.size() <= 24
         && data.winnerCountryCode is string && data.winnerCountryCode.size() >= 2 && data.winnerCountryCode.size() <= 3
         && data.winnerCountryName is string && data.winnerCountryName.size() >= 1 && data.winnerCountryName.size() <= 64
-        && data.winningPoints is number && data.winningPoints >= 0 && data.winningPoints <= 20000
+        && data.winningPoints is number && data.winningPoints >= 0 && data.winningPoints <= 200000
         && data.reachedAtMs is number && data.reachedAtMs >= 0 && data.reachedAtMs <= 10000000000000
         && data.prizeBuddyCoins == 10
         && data.finalizedAtMs is number && data.finalizedAtMs >= 0 && data.finalizedAtMs <= 10000000000000
@@ -763,14 +771,14 @@ service cloud.firestore {
         && isValidId(data.txId)
         && isValidId(data.eventId)
         && isValidId(data.uid)
-        && data.sourceType in ['mission', 'quest_step', 'milestone', 'weekly_winner', 'admin_adjustment']
+        && data.sourceType in ['mission', 'quest_step', 'milestone', 'weekly_winner', 'admin_adjustment', 'crate_open', 'sub_choice']
         && data.sourceId is string && data.sourceId.size() >= 1 && data.sourceId.size() <= 128
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
-        && data.overallPointsDelta is number && data.overallPointsDelta >= 0 && data.overallPointsDelta <= 2000
-        && data.weeklyPointsDelta is number && data.weeklyPointsDelta >= 0 && data.weeklyPointsDelta <= 2000
+        && data.overallPointsDelta is number && data.overallPointsDelta >= 0 && data.overallPointsDelta <= 25000
+        && data.weeklyPointsDelta is number && data.weeklyPointsDelta >= 0 && data.weeklyPointsDelta <= 25000
         && data.weekIndex is number && data.weekIndex >= 0 && data.weekIndex <= 4
         && data.cashGranted is number && data.cashGranted >= 0 && data.cashGranted <= 5000000
-        && data.diamondsGranted is number && data.diamondsGranted >= 0 && data.diamondsGranted <= 200
+        && data.diamondsGranted is number && data.diamondsGranted >= 0 && data.diamondsGranted <= 1000
         && data.buddyCoinsGranted is number && data.buddyCoinsGranted >= 0 && data.buddyCoinsGranted <= 10
         && data.createdAtMs is number && data.createdAtMs >= 0 && data.createdAtMs <= 10000000000000;
     }
@@ -1668,7 +1676,7 @@ service cloud.firestore {
             isEventAdmin()
             || (
               incoming().overallPoints >= existing().overallPoints
-              && incoming().overallPoints <= existing().overallPoints + 1000
+              && incoming().overallPoints <= existing().overallPoints + 5000
             )
           );
         allow delete: if false;

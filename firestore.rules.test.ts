@@ -2005,3 +2005,30 @@ test('Version 2.9 economy anti-cheat collections & receipt kinds enforce server-
   );
 });
 
+test('Seasonal Event 50k milestone & 10-crate rules allow crate/inventory fields, 200k caps, crate_open/sub_choice ledger types, and packed save persistence', () => {
+  assert.match(rules, /data\.overallPoints is number && data\.overallPoints >= 0 && data\.overallPoints <= 200000/);
+  assert.match(rules, /'crates', 'inventory', 'crateHistory'/);
+  assert.match(rules, /'acceptedMissions', 'adaptiveTier', 'subscriptionRewardClaim'/);
+  assert.match(rules, /data\.claimedMissions is map && data\.claimedMissions\.size\(\) <= 250/);
+  assert.match(rules, /data\.claimedQuestSteps is map && data\.claimedQuestSteps\.size\(\) <= 120/);
+  assert.match(rules, /data\.claimedMilestones is map && data\.claimedMilestones\.size\(\) <= 40/);
+  assert.match(rules, /data\.adaptiveTier in \['Beginner', 'Intermediate', 'Advanced', 'Expert', 'Elite', 'Trillion-tier'\]/);
+  assert.match(rules, /'crate_open', 'sub_choice'/);
+  assert.match(rules, /data\.overallPointsDelta is number && data\.overallPointsDelta >= 0 && data\.overallPointsDelta <= 25000/);
+  assert.match(rules, /data\.diamondsGranted is number && data\.diamondsGranted >= 0 && data\.diamondsGranted <= 1000/);
+
+  // Save payload with populated eventInventory & eventCrates passes cleanSavePayload & Firestore save rules
+  const uid = 'eventTesterUid1';
+  const reqOwner: ReqContext = { auth: { uid, emailVerified: true }, time: 1_796_500_000_000 };
+  const s = freshState();
+  s.eventCrates = { crate_normal: 1, crate_grand: 1 };
+  s.eventInventory = { item_repair_kit: 3, item_sovereign_stimulus: 2 };
+  const cleaned = cleanSavePayload(s);
+  assert.equal(evalSavesAccess('create', reqOwner, uid, { save: cleaned }), true);
+  assert.equal(evalSavesAccess('update', reqOwner, uid, { save: cleaned }), true);
+  const restored = migrateState(cleaned as never);
+  assert.deepEqual(restored.eventCrates, { crate_normal: 1, crate_grand: 1 });
+  assert.deepEqual(restored.eventInventory, { item_repair_kit: 3, item_sovereign_stimulus: 2 });
+});
+
+

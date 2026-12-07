@@ -558,9 +558,12 @@ test('Vercel /api and /server modules avoid import.meta, top-level firebase-admi
 test('/api/events/* enforces CORS preflight, 401 authentication, method guards, and 404 for unknown routes', async () => {
   const routes: Array<{ action: string; method: 'GET' | 'POST'; wrongMethod: 'GET' | 'POST' }> = [
     { action: 'overview', method: 'GET', wrongMethod: 'GET' },
+    { action: 'accept-mission', method: 'POST', wrongMethod: 'GET' },
     { action: 'verify-mission', method: 'POST', wrongMethod: 'GET' },
     { action: 'verify-quest-step', method: 'POST', wrongMethod: 'GET' },
     { action: 'claim-milestone', method: 'POST', wrongMethod: 'GET' },
+    { action: 'open-crate', method: 'POST', wrongMethod: 'GET' },
+    { action: 'use-item', method: 'POST', wrongMethod: 'GET' },
     { action: 'leaderboard', method: 'GET', wrongMethod: 'GET' },
     { action: 'claim-weekly-winner', method: 'POST', wrongMethod: 'GET' },
     { action: 'history', method: 'GET', wrongMethod: 'GET' },

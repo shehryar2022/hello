@@ -6,22 +6,41 @@ import {
 } from '../src/game/constants.js';
 import { COSMETIC_BY_ID } from '../src/game/cosmetics.js';
 import {
+  analyzePlayerProgression,
+  applyCrateDropToState,
   applyEventRewardGrantToState,
+  applyUseEventInventoryItem,
+  buildAdaptiveQuestChains,
+  buildDailyAdaptiveMissions,
+  captureAdaptiveBaseline,
   compareEventLeaderboardRows,
   computeRewardGrantTotals,
   createDefaultWinterFestivalConfig,
   DEFAULT_WINTER_START_MS,
+  evaluateAdaptiveMetric,
   evaluateEventMetric,
+  EVENT_CRATE_IDS,
+  EVENT_CRATES,
+  EVENT_CRATES_BY_ID,
+  EVENT_CONSUMABLE_ITEMS,
+  EVENT_ITEMS_BY_ID,
   getActiveEventWeekIndex,
+  getEligibleSevenDaySubscriptionOptions,
   getEventWeekBounds,
+  getKarachiEventDayKey,
+  MAX_EVENT_MILESTONE_POINTS,
+  pickWeightedCrateDrop,
   resolveEffectiveEventStatus,
   simulateEventEconomyImpact,
   WEEKLY_WINNER_BUDDY_COINS,
   WINTER_FESTIVAL_DURATION_DAYS,
   WINTER_FESTIVAL_DURATION_MS,
   WINTER_FESTIVAL_ID,
+  type AdaptiveDifficultyTier,
   type EventAuditLogEntry,
   type EventConfig,
+  type EventCrateId,
+  type EventCrateOpenHistoryEntry,
   type EventEconomySimulationResult,
   type EventLeaderboardRow,
   type EventLifecycleStatus,
@@ -31,8 +50,10 @@ import {
   type EventPointLedgerEntry,
   type EventQuestDef,
   type EventRewardGrant,
+  type EventSubscriptionRewardClaim,
   type EventSuspiciousEntry,
   type EventWeeklyWinnerRecord,
+  type LockedMissionRecord,
 } from '../src/game/events.js';
 import { MAX_PLAYER_LEVEL } from '../src/game/economy.js';
 import {
@@ -513,9 +534,85 @@ function emptyParticipantState(uid: string, eventId: string, nowMs: number): Eve
     claimedQuestSteps: {},
     claimedMilestones: {},
     claimedWeeklyWins: {},
+    crates: {},
+    inventory: {},
+    crateHistory: [],
+    acceptedMissions: {},
     lastActiveAtMs: Math.floor(nowMs),
     updatedAtMs: Math.floor(nowMs),
   };
+}
+
+const VALID_ADAPTIVE_TIERS = new Set<AdaptiveDifficultyTier>([
+  'Beginner',
+  'Intermediate',
+  'Advanced',
+  'Expert',
+  'Elite',
+  'Trillion-tier',
+]);
+
+function sanitizeAcceptedMissionsMap(raw: unknown): Record<string, LockedMissionRecord> {
+  const out: Record<string, LockedMissionRecord> = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>).slice(0, 64)) {
+    const cleanKey = sanitizeDocId(k, 80);
+    if (!cleanKey || !v || typeof v !== 'object') continue;
+    const rec = v as Record<string, unknown>;
+    const tier = VALID_ADAPTIVE_TIERS.has(rec.tier as AdaptiveDifficultyTier)
+      ? (rec.tier as AdaptiveDifficultyTier)
+      : 'Beginner';
+    out[cleanKey] = {
+      missionId: sanitizeDocId(rec.missionId, 80) || cleanKey,
+      dayKey: sanitizeText(rec.dayKey, 16) || '',
+      tier,
+      metric: sanitizeDocId(rec.metric, 48) as LockedMissionRecord['metric'],
+      target: Math.max(1, Number(rec.target) || 1),
+      baselineValue: Math.max(0, Math.floor(Number(rec.baselineValue) || 0)),
+      points: Math.max(1, Math.min(2000, capNum(rec.points, 2000))),
+      title: sanitizeText(rec.title, 90) || 'Mission',
+      objectiveLabel: sanitizeText(rec.objectiveLabel, 110) || 'Objective',
+      lockedAtMs: capNum(rec.lockedAtMs, 1e14),
+    };
+  }
+  return out;
+}
+
+function sanitizeCrateHistory(raw: unknown): EventCrateOpenHistoryEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const out: EventCrateOpenHistoryEntry[] = [];
+  for (const item of raw.slice(0, 40)) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const crateId = rec.crateId as EventCrateId;
+    if (!EVENT_CRATES_BY_ID.has(crateId)) continue;
+    const itemsGranted: Record<string, number> = {};
+    if (rec.itemsGranted && typeof rec.itemsGranted === 'object') {
+      for (const [ik, iv] of Object.entries(rec.itemsGranted as Record<string, unknown>)) {
+        if (EVENT_ITEMS_BY_ID.has(ik) && Number(iv) > 0) {
+          itemsGranted[ik] = capNum(iv, 999);
+        }
+      }
+    }
+    out.push({
+      txId: sanitizeDocId(rec.txId, 96) || 'crate',
+      crateId,
+      crateName: sanitizeText(rec.crateName, 64) || 'Crate',
+      dropId: sanitizeDocId(rec.dropId, 64) || 'drop',
+      dropLabel: sanitizeText(rec.dropLabel, 140) || 'Reward',
+      cashGranted: capNum(rec.cashGranted, 1e12),
+      diamondsGranted: capNum(rec.diamondsGranted, 10_000),
+      itemsGranted,
+      stickersGranted: Array.isArray(rec.stickersGranted)
+        ? rec.stickersGranted.map((s) => sanitizeDocId(s, 32)).filter(Boolean).slice(0, 12)
+        : [],
+      cosmeticsGranted: Array.isArray(rec.cosmeticsGranted)
+        ? rec.cosmeticsGranted.map((c) => sanitizeCosmeticIdField(String(c || ''))).filter(Boolean).slice(0, 12)
+        : [],
+      openedAtMs: capNum(rec.openedAtMs, 1e14),
+    });
+  }
+  return out;
 }
 
 function normalizeParticipantState(
@@ -525,27 +622,69 @@ function normalizeParticipantState(
   nowMs: number,
 ): EventParticipantState {
   if (!raw) return emptyParticipantState(uid, eventId, nowMs);
-  const mapNums = (m: unknown): Record<string, number> => {
+  const mapNums = (m: unknown, cap = 1e14): Record<string, number> => {
     const out: Record<string, number> = {};
     if (!m || typeof m !== 'object' || Array.isArray(m)) return out;
     for (const [k, v] of Object.entries(m as Record<string, unknown>)) {
       const cleanK = sanitizeDocId(k, 80);
       if (!cleanK) continue;
-      out[cleanK] = capNum(v, 1e14);
+      out[cleanK] = capNum(v, cap);
     }
     return out;
   };
+  const cleanCrates: Record<string, number> = {};
+  if (raw.crates && typeof raw.crates === 'object' && !Array.isArray(raw.crates)) {
+    for (const [k, v] of Object.entries(raw.crates as Record<string, unknown>)) {
+      if (EVENT_CRATES_BY_ID.has(k as EventCrateId)) {
+        const qty = capNum(v, 99);
+        if (qty > 0) cleanCrates[k] = qty;
+      }
+    }
+  }
+  const cleanInventory: Record<string, number> = {};
+  if (raw.inventory && typeof raw.inventory === 'object' && !Array.isArray(raw.inventory)) {
+    for (const [k, v] of Object.entries(raw.inventory as Record<string, unknown>)) {
+      if (EVENT_ITEMS_BY_ID.has(k)) {
+        const qty = capNum(v, 999);
+        if (qty > 0) cleanInventory[k] = qty;
+      }
+    }
+  }
+  let subscriptionRewardClaim: EventSubscriptionRewardClaim | undefined;
+  if (raw.subscriptionRewardClaim && typeof raw.subscriptionRewardClaim === 'object') {
+    const sc = raw.subscriptionRewardClaim as Record<string, unknown>;
+    const tier = String(sc.tier || '');
+    const subKind = sc.subKind === 'queue' ? 'queue' : 'account';
+    if (tier === 'monthly' || tier === 'q_7d') {
+      subscriptionRewardClaim = {
+        tier,
+        subKind,
+        title: sanitizeText(sc.title, 64) || (tier === 'monthly' ? 'Ultimate Plan' : 'Weekly Mega Queue'),
+        activatedAtMs: capNum(sc.activatedAtMs, 1e14),
+        expiresAtMs: capNum(sc.expiresAtMs, 1e14),
+      };
+    }
+  }
+
   return {
     uid,
     eventId,
-    overallPoints: capNum(raw.overallPoints, 20_000),
-    weeklyPointsByWeek: mapNums(raw.weeklyPointsByWeek),
+    overallPoints: capNum(raw.overallPoints, 200_000),
+    weeklyPointsByWeek: mapNums(raw.weeklyPointsByWeek, 200_000),
     weeklyReachedAtByWeek: mapNums(raw.weeklyReachedAtByWeek),
     overallReachedAtMs: capNum(raw.overallReachedAtMs, 1e14),
     claimedMissions: mapNums(raw.claimedMissions),
     claimedQuestSteps: mapNums(raw.claimedQuestSteps),
     claimedMilestones: mapNums(raw.claimedMilestones),
     claimedWeeklyWins: mapNums(raw.claimedWeeklyWins),
+    crates: cleanCrates,
+    inventory: cleanInventory,
+    crateHistory: sanitizeCrateHistory(raw.crateHistory),
+    acceptedMissions: sanitizeAcceptedMissionsMap(raw.acceptedMissions),
+    ...(VALID_ADAPTIVE_TIERS.has(raw.adaptiveTier as AdaptiveDifficultyTier)
+      ? { adaptiveTier: raw.adaptiveTier as AdaptiveDifficultyTier }
+      : {}),
+    ...(subscriptionRewardClaim ? { subscriptionRewardClaim } : {}),
     lastActiveAtMs: capNum(raw.lastActiveAtMs, 1e14) || Math.floor(nowMs),
     updatedAtMs: capNum(raw.updatedAtMs, 1e14) || Math.floor(nowMs),
   };
@@ -575,9 +714,15 @@ function normalizeEventConfig(
     const rec = g as Record<string, unknown>;
     const out: EventRewardGrant = {};
     if (rec.cash !== undefined && Number(rec.cash) > 0) out.cash = capNum(rec.cash, 5_000_000);
-    if (rec.diamonds !== undefined && Number(rec.diamonds) > 0) out.diamonds = capNum(rec.diamonds, 200);
+    if (rec.diamonds !== undefined && Number(rec.diamonds) > 0) out.diamonds = capNum(rec.diamonds, 500);
     if (rec.buddyCoins !== undefined && Number(rec.buddyCoins) > 0) {
       out.buddyCoins = capBuddyCoins(rec.buddyCoins);
+    }
+    if (typeof rec.crateId === 'string' && EVENT_CRATES_BY_ID.has(rec.crateId as EventCrateId)) {
+      out.crateId = rec.crateId as EventCrateId;
+    }
+    if (rec.requiresSubscriptionChoice) {
+      out.requiresSubscriptionChoice = true;
     }
     if (typeof rec.subscriptionTier === 'string' && SUBSCRIPTIONS.some((s) => s.id === rec.subscriptionTier)) {
       out.subscriptionTier = rec.subscriptionTier as EventRewardGrant['subscriptionTier'];
@@ -619,7 +764,7 @@ function normalizeEventConfig(
           objectiveLabel: sanitizeText(m.objectiveLabel, 90) || 'Target',
           metric: String(m.metric || 'net_income_per_sec') as EventMissionDef['metric'],
           target: Math.max(1, Number(m.target) || 1),
-          points: Math.max(1, Math.min(1000, capNum(m.points, 1000))),
+          points: Math.max(1, Math.min(2000, capNum(m.points, 2000))),
           ...(sanitizeGrant(m.reward) ? { reward: sanitizeGrant(m.reward) } : {}),
         }))
         .filter((m) => Boolean(m.id))
@@ -653,7 +798,7 @@ function normalizeEventConfig(
                   objectiveLabel: sanitizeText(s.objectiveLabel, 90) || 'Target',
                   metric: String(s.metric || 'total_buildings') as EventMissionDef['metric'],
                   target: Math.max(1, Number(s.target) || 1),
-                  points: Math.max(1, Math.min(1000, capNum(s.points, 1000))),
+                  points: Math.max(1, Math.min(2000, capNum(s.points, 2000))),
                   ...(sanitizeGrant(s.reward) ? { reward: sanitizeGrant(s.reward) } : {}),
                 }))
             : [],
@@ -661,21 +806,43 @@ function normalizeEventConfig(
         .filter((q) => Boolean(q.id) && q.steps.length > 0)
     : base.quests;
 
-  const milestones: EventMilestoneDef[] = Array.isArray(raw.milestones)
+  const rawMilestones: EventMilestoneDef[] = Array.isArray(raw.milestones)
     ? raw.milestones
         .filter((ms): ms is Record<string, unknown> => Boolean(ms && typeof ms === 'object'))
-        .slice(0, 12)
-        .map((ms, idx) => ({
-          id: sanitizeDocId(ms.id, 64) || `ms_${idx + 1}`,
-          order: Math.max(1, capNum(ms.order, 20) || idx + 1),
-          title: sanitizeText(ms.title, 80) || `Milestone ${idx + 1}`,
-          description: sanitizeText(ms.description, 240) || 'Claim seasonal milestone.',
-          pointsRequired: Math.max(1, capNum(ms.pointsRequired, 20_000)),
-          ...(ms.isGrandReward ? { isGrandReward: true } : {}),
-          visualAsset: ms.visualAsset === 'frozen_castle' ? 'frozen_castle' : 'chest',
-          reward: sanitizeGrant(ms.reward) || { cash: 10_000 },
-        }))
+        .slice(0, 16)
+        .map((ms, idx) => {
+          const crateId =
+            typeof ms.crateId === 'string' && EVENT_CRATES_BY_ID.has(ms.crateId as EventCrateId)
+              ? (ms.crateId as EventCrateId)
+              : undefined;
+          const visualAsset: EventMilestoneDef['visualAsset'] =
+            ms.visualAsset === 'frozen_castle'
+              ? 'frozen_castle'
+              : ms.visualAsset === 'crate_3d'
+                ? 'crate_3d'
+                : ms.visualAsset === 'subscription_crown'
+                  ? 'subscription_crown'
+                  : 'chest';
+          return {
+            id: sanitizeDocId(ms.id, 64) || `ms_${idx + 1}`,
+            order: Math.max(1, capNum(ms.order, 20) || idx + 1),
+            title: sanitizeText(ms.title, 80) || `Milestone ${idx + 1}`,
+            description: sanitizeText(ms.description, 240) || 'Claim seasonal milestone.',
+            pointsRequired: Math.max(1, capNum(ms.pointsRequired, 200_000)),
+            ...(ms.isGrandReward ? { isGrandReward: true } : {}),
+            ...(ms.requiresSubscriptionChoice ? { requiresSubscriptionChoice: true } : {}),
+            ...(crateId ? { crateId } : {}),
+            visualAsset,
+            reward: sanitizeGrant(ms.reward) || { cash: 10_000 },
+          };
+        })
     : base.milestones;
+
+  // Seamless upgrade of legacy 3,000-pt Winter Festival Firestore doc to the 10-crate + 50,000-pt milestone system
+  const isLegacyWinterDoc =
+    id === WINTER_FESTIVAL_ID &&
+    !rawMilestones.some((m) => m.pointsRequired === MAX_EVENT_MILESTONE_POINTS);
+  const milestones = isLegacyWinterDoc ? base.milestones : rawMilestones;
 
   const rawBudget = (raw.economyBudget && typeof raw.economyBudget === 'object'
     ? raw.economyBudget
@@ -684,7 +851,7 @@ function normalizeEventConfig(
   return {
     id,
     title: sanitizeText(raw.title, 100) || base.title,
-    subtitle: sanitizeText(raw.subtitle, 160) || base.subtitle,
+    subtitle: isLegacyWinterDoc ? base.subtitle : sanitizeText(raw.subtitle, 160) || base.subtitle,
     theme: raw.theme === 'seasonal_classic' ? 'seasonal_classic' : 'winter_festival',
     bannerIcon: sanitizeText(raw.bannerIcon, 16) || 'snowman',
     status: validStatus,
@@ -696,23 +863,26 @@ function normalizeEventConfig(
     endAtMs,
     weeklyResetDays: [7, 7, 7, 9],
     weeklyPrizeBuddyCoins: WEEKLY_WINNER_BUDDY_COINS,
-    rulesSummary: Array.isArray(raw.rulesSummary)
-      ? raw.rulesSummary.map((r) => sanitizeText(r, 200)).filter(Boolean).slice(0, 12)
-      : base.rulesSummary,
+    rulesSummary:
+      isLegacyWinterDoc || !Array.isArray(raw.rulesSummary)
+        ? base.rulesSummary
+        : raw.rulesSummary.map((r) => sanitizeText(r, 200)).filter(Boolean).slice(0, 12),
     missions: missions.length > 0 ? missions : base.missions,
     quests: quests.length > 0 ? quests : base.quests,
     milestones: milestones.length > 0 ? milestones : base.milestones,
-    economyBudget: {
-      maxCoinsPerPlayer: capNum(rawBudget.maxCoinsPerPlayer, 10_000_000) || base.economyBudget.maxCoinsPerPlayer,
-      maxDiamondsPerPlayer:
-        capNum(rawBudget.maxDiamondsPerPlayer, 500) || base.economyBudget.maxDiamondsPerPlayer,
-      maxBuddyCoinsFromMilestonesPerPlayer: capBuddyCoins(
-        rawBudget.maxBuddyCoinsFromMilestonesPerPlayer ?? 0,
-      ),
-      maxWeeklyWinnerBuddyCoins: WEEKLY_WINNER_BUDDY_COINS,
-      maxSubscriptionDaysPerPlayer:
-        capNum(rawBudget.maxSubscriptionDaysPerPlayer, 30) || base.economyBudget.maxSubscriptionDaysPerPlayer,
-    },
+    economyBudget: isLegacyWinterDoc
+      ? base.economyBudget
+      : {
+          maxCoinsPerPlayer: capNum(rawBudget.maxCoinsPerPlayer, 20_000_000) || base.economyBudget.maxCoinsPerPlayer,
+          maxDiamondsPerPlayer:
+            capNum(rawBudget.maxDiamondsPerPlayer, 2_000) || base.economyBudget.maxDiamondsPerPlayer,
+          maxBuddyCoinsFromMilestonesPerPlayer: capBuddyCoins(
+            rawBudget.maxBuddyCoinsFromMilestonesPerPlayer ?? 0,
+          ),
+          maxWeeklyWinnerBuddyCoins: WEEKLY_WINNER_BUDDY_COINS,
+          maxSubscriptionDaysPerPlayer:
+            capNum(rawBudget.maxSubscriptionDaysPerPlayer, 30) || base.economyBudget.maxSubscriptionDaysPerPlayer,
+        },
     updatedAtMs: capNum(raw.updatedAtMs, 1e13) || base.updatedAtMs,
     ...(typeof raw.updatedByUid === 'string' && raw.updatedByUid
       ? { updatedByUid: sanitizeDocId(raw.updatedByUid, 128) }
@@ -865,7 +1035,7 @@ async function loadLeaderboardRowsForWeek(
         const prof = profileByUid.get(uid) || {};
         const restrictedUntilMs = capNum(prof.restrictedUntilMs, 1e14);
         if (restrictedUntilMs > nowMs) continue;
-        const weeklyPoints = capNum(p.weeklyPointsByWeek[String(weekIndex)], 20_000);
+        const weeklyPoints = capNum(p.weeklyPointsByWeek[String(weekIndex)], 200_000);
         const reachedWeeklyAtMs = capNum(p.weeklyReachedAtByWeek[String(weekIndex)], 1e14);
         rows.push({
           uid,
@@ -897,7 +1067,7 @@ async function loadLeaderboardRowsForWeek(
     const restrictedUntilMs = capNum(d.restrictedUntilMs, 1e14);
     if (restrictedUntilMs > nowMs) continue;
     const docWeek = capNum(d.weekIndex, 4) || 1;
-    const weeklyPoints = docWeek === weekIndex ? capNum(d.weeklyPoints, 20_000) : 0;
+    const weeklyPoints = docWeek === weekIndex ? capNum(d.weeklyPoints, 200_000) : 0;
     const reachedWeeklyAtMs = docWeek === weekIndex ? capNum(d.reachedWeeklyAtMs, 1e14) : 0;
     rows.push({
       uid: doc.id,
@@ -910,7 +1080,7 @@ async function loadLeaderboardRowsForWeek(
       ...(typeof d.cosNameFx === 'string' && d.cosNameFx ? { cosNameFx: d.cosNameFx } : {}),
       ...(typeof d.cosBadge === 'string' && d.cosBadge ? { cosBadge: d.cosBadge } : {}),
       ...(typeof d.cosLbAnim === 'string' && d.cosLbAnim ? { cosLbAnim: d.cosLbAnim } : {}),
-      overallPoints: capNum(d.overallPoints, 20_000),
+      overallPoints: capNum(d.overallPoints, 200_000),
       weeklyPoints,
       reachedWeeklyAtMs,
       reachedOverallAtMs: capNum(d.reachedOverallAtMs, 1e14),
@@ -994,7 +1164,7 @@ function buildLeaderboardRow(params: {
   const gdp = Math.max(1, capNum(calculateGdp(state), 1e13));
   const rank = Math.max(0, Math.min(CLOUD_MAX_RANK, Math.floor(Number(state.rank) || 0)));
   const weekKey = String(weekIndex);
-  const weeklyPoints = capNum(participant.weeklyPointsByWeek[weekKey], 20_000);
+  const weeklyPoints = capNum(participant.weeklyPointsByWeek[weekKey], 200_000);
   const reachedWeeklyAtMs = capNum(participant.weeklyReachedAtByWeek[weekKey], 1e14);
 
   const row: EventLeaderboardRow = {
@@ -1210,6 +1380,18 @@ async function guardClockAndRestriction(params: {
 
 // ==================== 1. OVERVIEW ====================
 
+function pruneOldAcceptedMissions(
+  accepted: Record<string, LockedMissionRecord>,
+  currentDayKey: string,
+): Record<string, LockedMissionRecord> {
+  const entries = Object.entries(accepted || {});
+  if (entries.length <= 44) return accepted;
+  const kept = entries
+    .filter(([, rec]) => !rec.dayKey || rec.dayKey >= currentDayKey || rec.missionId.startsWith('aq_'))
+    .slice(-44);
+  return Object.fromEntries(kept);
+}
+
 export async function handleEventsOverview(
   req: ApiRequest,
   res: ApiResponse,
@@ -1236,7 +1418,7 @@ export async function handleEventsOverview(
       completedEvents[0] ||
       allEvents[0];
 
-    const [pSnap, rSnap, weeklyWinners] = await Promise.all([
+    const [pSnap, rSnap, weeklyWinners, saveSnap, walletSnap] = await Promise.all([
       selectedEvent
         ? db.getDoc(`events/${selectedEvent.id}/participants/${auth.uid}`).catch((err) => {
             if (isFirestorePermissionDenied(err)) return { exists: false } as DbDocSnapshot;
@@ -1250,6 +1432,8 @@ export async function handleEventsOverview(
       selectedEvent
         ? autoFinalizeCompletedWeeks(db, selectedEvent, nowMs, canWriteServerDocs || isAdmin)
         : Promise.resolve([]),
+      db.getDoc(`saves/${auth.uid}`).catch(() => ({ exists: false } as DbDocSnapshot)),
+      db.getDoc(`players/${auth.uid}/private/wallet`).catch(() => ({ exists: false } as DbDocSnapshot)),
     ]);
 
     const participant = selectedEvent
@@ -1260,6 +1444,22 @@ export async function handleEventsOverview(
       : 1;
     const weekBounds = selectedEvent ? getEventWeekBounds(selectedEvent) : [];
     const restriction = parseRestrictionSnap(rSnap, undefined, nowMs);
+
+    const hydrated = hydrateState(saveSnap.data, walletSnap.data, nowMs);
+    const dayKey = getKarachiEventDayKey(nowMs);
+    const dailyAdaptive = buildDailyAdaptiveMissions({
+      state: hydrated.state,
+      nowMs,
+      dayKey,
+      lockedMissions: participant?.acceptedMissions || {},
+      claimedMissionsCount: Object.keys(participant?.claimedMissions || {}).length,
+      claimedQuestStepsCount: Object.keys(participant?.claimedQuestSteps || {}).length,
+    });
+    const adaptiveQuests = buildAdaptiveQuestChains(
+      hydrated.state,
+      nowMs,
+      participant?.acceptedMissions || {},
+    );
 
     sendJson(res, 200, {
       ok: true,
@@ -1275,9 +1475,160 @@ export async function handleEventsOverview(
       weekBounds,
       weeklyWinners,
       restriction,
+      adaptive: {
+        analysis: dailyAdaptive.analysis,
+        dayKey: dailyAdaptive.dayKey,
+        missions: dailyAdaptive.missions,
+        quests: adaptiveQuests,
+      },
+      crateCatalog: EVENT_CRATES,
+      itemCatalog: EVENT_CONSUMABLE_ITEMS,
+      eligibleSubscriptions: getEligibleSevenDaySubscriptionOptions(),
     });
   } catch (err) {
     handleFailure(res, err, 'EVENTS_OVERVIEW_ERROR');
+  }
+}
+
+// ==================== 1B. ACCEPT & LOCK ADAPTIVE MISSION/QUEST BASELINE ====================
+
+export async function handleAcceptMission(
+  req: ApiRequest,
+  res: ApiResponse,
+  deps?: EventHandlerDeps,
+): Promise<void> {
+  const prep = await prepareRequest(req, res, deps, ['POST']);
+  if (!prep) return;
+  const { auth, body, db, nowMs, canWriteServerDocs, env } = prep;
+
+  try {
+    const eventId = sanitizeDocId(body.eventId, 64) || WINTER_FESTIVAL_ID;
+    const missionId = sanitizeDocId(body.missionId, 80);
+    const questId = sanitizeDocId(body.questId, 64);
+    const stepId = sanitizeDocId(body.stepId, 64);
+    if (!missionId && !(questId && stepId)) {
+      throw new EventServiceError('INVALID_MISSION_ID', 'Mission ID or Quest Step ID is required.', 400);
+    }
+
+    await guardClockAndRestriction({ db, uid: auth.uid, eventId, body, nowMs, canWriteServerDocs });
+
+    const isAdmin = await isEventAdminUser(auth, db, env, canWriteServerDocs);
+    const allEvents = await loadAllEvents(db, nowMs, isAdmin, canWriteServerDocs);
+    const event = allEvents.find((e) => e.id === eventId);
+    if (!event) throw new EventServiceError('EVENT_NOT_FOUND', 'Event not found.', 404);
+    const effective = resolveEffectiveEventStatus(event, nowMs);
+    if (effective !== 'active') {
+      throw new EventServiceError('EVENT_NOT_ACTIVE', 'Missions can only be locked while the event is active.', 409);
+    }
+
+    const dayKey = getKarachiEventDayKey(nowMs);
+    const lockKey = questId && stepId ? `${questId}__${stepId}` : missionId;
+
+    const result = await db.runTransaction(async (tx) => {
+      const [saveSnap, walletSnap, pSnap] = await Promise.all([
+        tx.get(`saves/${auth.uid}`),
+        tx.get(`players/${auth.uid}/private/wallet`),
+        tx.get(`events/${event.id}/participants/${auth.uid}`),
+      ]);
+      if (!saveSnap.exists || !walletSnap.exists) {
+        throw new EventServiceError('PLAYER_NOT_READY', 'Player save or wallet not initialized.', 409);
+      }
+      const hydrated = hydrateState(saveSnap.data, walletSnap.data, nowMs);
+      const participant = normalizeParticipantState(pSnap.data, auth.uid, event.id, nowMs);
+      const existing = participant.acceptedMissions?.[lockKey];
+      if (existing) {
+        return {
+          ok: true,
+          alreadyLocked: true,
+          serverNowMs: Math.floor(nowMs),
+          lockedMission: existing,
+          participant,
+        };
+      }
+
+      const base = captureAdaptiveBaseline(hydrated.state, nowMs);
+      let locked: LockedMissionRecord | null = null;
+
+      if (questId && stepId) {
+        const quests = buildAdaptiveQuestChains(hydrated.state, nowMs, participant.acceptedMissions);
+        const q = quests.find((item) => item.id === questId);
+        const st = q?.steps.find((item) => item.stepId === stepId);
+        if (!q || !st) {
+          throw new EventServiceError('QUEST_STEP_NOT_FOUND', 'Adaptive quest step not found.', 404);
+        }
+        const baselineVal =
+          st.metric === 'buildings_delta'
+            ? base.buildings
+            : st.metric === 'upgrades_delta'
+              ? base.upgrades
+              : st.metric === 'resource_stock_delta'
+                ? base.resourceStock
+                : 0;
+        locked = {
+          missionId: lockKey,
+          dayKey,
+          tier: q.difficulty,
+          metric: st.metric,
+          target: st.target,
+          baselineValue: baselineVal,
+          points: st.points,
+          title: `${q.title}: ${st.title}`.slice(0, 90),
+          objectiveLabel: st.objectiveLabel.slice(0, 110),
+          lockedAtMs: Math.floor(nowMs),
+        };
+      } else {
+        const daily = buildDailyAdaptiveMissions({
+          state: hydrated.state,
+          nowMs,
+          dayKey,
+          lockedMissions: participant.acceptedMissions,
+          claimedMissionsCount: Object.keys(participant.claimedMissions).length,
+          claimedQuestStepsCount: Object.keys(participant.claimedQuestSteps).length,
+        });
+        const adp = daily.missions.find((m) => m.id === missionId);
+        if (!adp) {
+          throw new EventServiceError('MISSION_NOT_FOUND', 'Adaptive mission not found for today.', 404);
+        }
+        locked = {
+          missionId: adp.id,
+          dayKey: adp.dayKey,
+          tier: adp.tier,
+          metric: adp.metric,
+          target: adp.target,
+          baselineValue: adp.baselineSnapshot ?? 0,
+          points: adp.points,
+          title: adp.title.slice(0, 90),
+          objectiveLabel: adp.objectiveLabel.slice(0, 110),
+          lockedAtMs: Math.floor(nowMs),
+        };
+      }
+
+      const analysis = analyzePlayerProgression(hydrated.state, { nowMs });
+      const nextAccepted = pruneOldAcceptedMissions(
+        { ...(participant.acceptedMissions || {}), [lockKey]: locked },
+        dayKey,
+      );
+      const nextParticipant: EventParticipantState = {
+        ...participant,
+        acceptedMissions: nextAccepted,
+        adaptiveTier: analysis.tier,
+        lastActiveAtMs: Math.floor(nowMs),
+        updatedAtMs: Math.floor(nowMs),
+      };
+
+      tx.set(`events/${event.id}/participants/${auth.uid}`, nextParticipant as unknown as Record<string, unknown>);
+      return {
+        ok: true,
+        alreadyLocked: false,
+        serverNowMs: Math.floor(nowMs),
+        lockedMission: locked,
+        participant: nextParticipant,
+      };
+    });
+
+    sendJson(res, 200, result);
+  } catch (err) {
+    handleFailure(res, err, 'ACCEPT_MISSION_ERROR');
   }
 }
 
@@ -1294,7 +1645,7 @@ export async function handleVerifyMission(
 
   try {
     const eventId = sanitizeDocId(body.eventId, 64) || WINTER_FESTIVAL_ID;
-    const missionId = sanitizeDocId(body.missionId, 64);
+    const missionId = sanitizeDocId(body.missionId, 80);
     if (!missionId) {
       throw new EventServiceError('INVALID_MISSION_ID', 'Mission ID is required.', 400);
     }
@@ -1321,14 +1672,16 @@ export async function handleVerifyMission(
       );
     }
 
-    const mission = event.missions.find((m) => m.id === missionId);
-    if (!mission) {
+    const staticMission = event.missions.find((m) => m.id === missionId);
+    const isAdaptiveMission = missionId.startsWith('adp_');
+    if (!staticMission && !isAdaptiveMission) {
       throw new EventServiceError('MISSION_NOT_FOUND', 'Mission does not belong to this event.', 404);
     }
 
     const weekIndex = getActiveEventWeekIndex(event, nowMs);
     const weekKey = String(weekIndex);
-    const targetKey = `mission:${event.id}:${mission.id}`;
+    const targetKey = `mission:${event.id}:${missionId}`;
+    const currentDayKey = getKarachiEventDayKey(nowMs);
 
     const result = await db.runTransaction(async (tx) => {
       const replay = await checkIdempotentReplay(tx, auth.uid, event.id, txId, targetKey);
@@ -1346,21 +1699,92 @@ export async function handleVerifyMission(
 
       const hydrated = hydrateState(saveSnap.data, walletSnap.data, nowMs);
       const participant = normalizeParticipantState(pSnap.data, auth.uid, event.id, nowMs);
-      if (participant.claimedMissions[mission.id]) {
+      if (participant.claimedMissions[missionId]) {
         throw new EventServiceError('ALREADY_CLAIMED', 'Mission already verified and claimed.', 409);
       }
 
-      const evalRes = evaluateEventMetric(hydrated.state, mission.metric, nowMs);
-      if (evalRes.current < mission.target) {
-        throw new EventServiceError(
-          'OBJECTIVE_INCOMPLETE',
-          `Objective not yet met (${evalRes.displayValue} vs target ${mission.target}).`,
-          409,
-          { current: evalRes.current, target: mission.target },
-        );
+      let missionPoints = 0;
+      let missionTitle = '';
+      let grant: EventRewardGrant = {};
+      let detectedTier: AdaptiveDifficultyTier | undefined;
+
+      if (staticMission) {
+        const evalRes = evaluateEventMetric(hydrated.state, staticMission.metric, nowMs);
+        if (evalRes.current < staticMission.target) {
+          throw new EventServiceError(
+            'OBJECTIVE_INCOMPLETE',
+            `Objective not yet met (${evalRes.displayValue} vs target ${staticMission.target}).`,
+            409,
+            { current: evalRes.current, target: staticMission.target },
+          );
+        }
+        missionPoints = staticMission.points;
+        missionTitle = staticMission.title;
+        grant = staticMission.reward || {};
+      } else {
+        const locked = participant.acceptedMissions?.[missionId];
+        const adpDaily = buildDailyAdaptiveMissions({
+          state: hydrated.state,
+          nowMs,
+          dayKey: locked?.dayKey || currentDayKey,
+          lockedMissions: participant.acceptedMissions,
+          claimedMissionsCount: Object.keys(participant.claimedMissions).length,
+          claimedQuestStepsCount: Object.keys(participant.claimedQuestSteps).length,
+        });
+        const adpMission = adpDaily.missions.find((m) => m.id === missionId);
+        if (!adpMission && !locked) {
+          throw new EventServiceError('MISSION_NOT_FOUND', 'Adaptive mission does not match the active day.', 404);
+        }
+        const metric = locked?.metric || adpMission!.metric;
+        const target = locked?.target || adpMission!.target;
+        const points = locked?.points || adpMission!.points;
+        const title = locked?.title || adpMission!.title;
+        const tier = locked?.tier || adpDaily.analysis.tier;
+        detectedTier = tier;
+        const isDeltaMetric =
+          metric === 'buildings_delta' || metric === 'upgrades_delta' || metric === 'resource_stock_delta';
+
+        if (isDeltaMetric && !locked) {
+          throw new EventServiceError(
+            'MISSION_NOT_ACCEPTED',
+            'Accept and lock this adaptive mission first to record your starting baseline.',
+            409,
+          );
+        }
+
+        const tierOrderMap: Record<AdaptiveDifficultyTier, 1 | 2 | 3 | 4 | 5 | 6> = {
+          Beginner: 1,
+          Intermediate: 2,
+          Advanced: 3,
+          Expert: 4,
+          Elite: 5,
+          'Trillion-tier': 6,
+        };
+        const evalRes = evaluateAdaptiveMetric({
+          state: hydrated.state,
+          metric,
+          tierOrder: tierOrderMap[tier] || adpDaily.analysis.tierOrder,
+          baselineValue: locked?.baselineValue ?? 0,
+          nowMs,
+        });
+        if (evalRes.current < target) {
+          throw new EventServiceError(
+            'OBJECTIVE_INCOMPLETE',
+            `Objective not yet met (${evalRes.displayValue} vs target ${target}).`,
+            409,
+            { current: evalRes.current, target },
+          );
+        }
+        missionPoints = points;
+        missionTitle = title;
+        if (adpMission) {
+          grant = {
+            ...(adpMission.rewardCash > 0 ? { cash: adpMission.rewardCash } : {}),
+            ...(adpMission.rewardDiamonds > 0 ? { diamonds: adpMission.rewardDiamonds } : {}),
+          };
+        }
       }
 
-      const grant: EventRewardGrant = mission.reward || {};
       const grantTotals = computeRewardGrantTotals(grant);
       if (grantTotals.buddyCoins > 0) {
         throw new EventServiceError('INVALID_MISSION_BUDDY_REWARD', 'Missions cannot mint weekly Buddy Coins.', 400);
@@ -1370,19 +1794,20 @@ export async function handleVerifyMission(
         hydrated.state,
         grant,
         nowMs,
-        `${mission.title} (+${mission.points} pts)`,
+        `${missionTitle} (+${missionPoints} pts)`,
       );
 
-      const nextOverall = participant.overallPoints + mission.points;
+      const nextOverall = participant.overallPoints + missionPoints;
       const prevWeekPts = participant.weeklyPointsByWeek[weekKey] || 0;
-      const nextWeekPts = prevWeekPts + mission.points;
+      const nextWeekPts = prevWeekPts + missionPoints;
       const nextParticipant: EventParticipantState = {
         ...participant,
         overallPoints: nextOverall,
         weeklyPointsByWeek: { ...participant.weeklyPointsByWeek, [weekKey]: nextWeekPts },
         weeklyReachedAtByWeek: { ...participant.weeklyReachedAtByWeek, [weekKey]: Math.floor(nowMs) },
         overallReachedAtMs: Math.floor(nowMs),
-        claimedMissions: { ...participant.claimedMissions, [mission.id]: Math.floor(nowMs) },
+        claimedMissions: { ...participant.claimedMissions, [missionId]: Math.floor(nowMs) },
+        ...(detectedTier ? { adaptiveTier: detectedTier } : {}),
         lastActiveAtMs: Math.floor(nowMs),
         updatedAtMs: Math.floor(nowMs),
       };
@@ -1401,10 +1826,10 @@ export async function handleVerifyMission(
         eventId: event.id,
         uid: auth.uid,
         sourceType: 'mission',
-        sourceId: mission.id,
-        title: mission.title.slice(0, 120),
-        overallPointsDelta: mission.points,
-        weeklyPointsDelta: mission.points,
+        sourceId: missionId,
+        title: missionTitle.slice(0, 120),
+        overallPointsDelta: missionPoints,
+        weeklyPointsDelta: missionPoints,
         weekIndex,
         cashGranted: applied.cashGranted,
         diamondsGranted: applied.diamondsGranted,
@@ -1426,8 +1851,8 @@ export async function handleVerifyMission(
         targetId: targetKey,
         meta: {
           sourceType: 'mission',
-          missionId: mission.id,
-          points: mission.points,
+          missionId,
+          points: missionPoints,
           overallPoints: nextOverall,
           weeklyPoints: nextWeekPts,
           weekIndex,
@@ -1497,16 +1922,15 @@ export async function handleVerifyQuestStep(
       );
     }
 
-    const quest = event.quests.find((q) => q.id === questId);
-    if (!quest) throw new EventServiceError('QUEST_NOT_FOUND', 'Quest not found.', 404);
-    const sortedSteps = [...quest.steps].sort((a, b) => a.order - b.order);
-    const stepIdx = sortedSteps.findIndex((s) => s.stepId === stepId);
-    if (stepIdx === -1) throw new EventServiceError('QUEST_STEP_NOT_FOUND', 'Quest step not found.', 404);
-    const step = sortedSteps[stepIdx];
+    const staticQuest = event.quests.find((q) => q.id === questId);
+    const isAdaptiveQuest = questId.startsWith('aq_');
+    if (!staticQuest && !isAdaptiveQuest) {
+      throw new EventServiceError('QUEST_NOT_FOUND', 'Quest not found.', 404);
+    }
 
     const weekIndex = getActiveEventWeekIndex(event, nowMs);
     const weekKey = String(weekIndex);
-    const claimKey = `${quest.id}__${step.stepId}`;
+    const claimKey = `${questId}__${stepId}`;
     const targetKey = `quest:${event.id}:${claimKey}`;
 
     const result = await db.runTransaction(async (tx) => {
@@ -1529,38 +1953,111 @@ export async function handleVerifyQuestStep(
         throw new EventServiceError('ALREADY_CLAIMED', 'Quest step already completed and claimed.', 409);
       }
 
-      if (stepIdx > 0) {
-        const prevStep = sortedSteps[stepIdx - 1];
-        const prevKey = `${quest.id}__${prevStep.stepId}`;
-        if (!participant.claimedQuestSteps[prevKey]) {
+      let stepPoints = 0;
+      let ledgerTitle = '';
+      let grant: EventRewardGrant = {};
+
+      if (staticQuest) {
+        const sortedSteps = [...staticQuest.steps].sort((a, b) => a.order - b.order);
+        const stepIdx = sortedSteps.findIndex((s) => s.stepId === stepId);
+        if (stepIdx === -1) throw new EventServiceError('QUEST_STEP_NOT_FOUND', 'Quest step not found.', 404);
+        const step = sortedSteps[stepIdx];
+        if (stepIdx > 0) {
+          const prevStep = sortedSteps[stepIdx - 1];
+          const prevKey = `${staticQuest.id}__${prevStep.stepId}`;
+          if (!participant.claimedQuestSteps[prevKey]) {
+            throw new EventServiceError(
+              'PREVIOUS_STEP_REQUIRED',
+              `Complete "${prevStep.title}" first before advancing to this step.`,
+              409,
+            );
+          }
+        }
+        const evalRes = evaluateEventMetric(hydrated.state, step.metric, nowMs);
+        if (evalRes.current < step.target) {
           throw new EventServiceError(
-            'PREVIOUS_STEP_REQUIRED',
-            `Complete "${prevStep.title}" first before advancing to this step.`,
+            'OBJECTIVE_INCOMPLETE',
+            `Quest step objective not met (${evalRes.displayValue} vs target ${step.target}).`,
+            409,
+            { current: evalRes.current, target: step.target },
+          );
+        }
+        stepPoints = step.points;
+        ledgerTitle = `${staticQuest.title} — ${step.title}`;
+        grant = step.reward || {};
+      } else {
+        const adpQuests = buildAdaptiveQuestChains(hydrated.state, nowMs, participant.acceptedMissions);
+        const adpQuest = adpQuests.find((q) => q.id === questId);
+        if (!adpQuest) throw new EventServiceError('QUEST_NOT_FOUND', 'Adaptive quest not found.', 404);
+        const sortedSteps = [...adpQuest.steps].sort((a, b) => a.order - b.order);
+        const stepIdx = sortedSteps.findIndex((s) => s.stepId === stepId);
+        if (stepIdx === -1) throw new EventServiceError('QUEST_STEP_NOT_FOUND', 'Adaptive quest step not found.', 404);
+        const step = sortedSteps[stepIdx];
+        if (stepIdx > 0) {
+          const prevStep = sortedSteps[stepIdx - 1];
+          const prevKey = `${adpQuest.id}__${prevStep.stepId}`;
+          if (!participant.claimedQuestSteps[prevKey]) {
+            throw new EventServiceError(
+              'PREVIOUS_STEP_REQUIRED',
+              `Complete "${prevStep.title}" first before advancing to this step.`,
+              409,
+            );
+          }
+        }
+        const locked = participant.acceptedMissions?.[claimKey];
+        const metric = locked?.metric || step.metric;
+        const target = locked?.target || step.target;
+        const isDeltaMetric =
+          metric === 'buildings_delta' || metric === 'upgrades_delta' || metric === 'resource_stock_delta';
+        if (isDeltaMetric && !locked) {
+          throw new EventServiceError(
+            'MISSION_NOT_ACCEPTED',
+            'Start & lock this quest step first so your starting baseline is recorded.',
             409,
           );
         }
+        const analysis = analyzePlayerProgression(hydrated.state, { nowMs });
+        const tierOrderMap: Record<AdaptiveDifficultyTier, 1 | 2 | 3 | 4 | 5 | 6> = {
+          Beginner: 1,
+          Intermediate: 2,
+          Advanced: 3,
+          Expert: 4,
+          Elite: 5,
+          'Trillion-tier': 6,
+        };
+        const effectiveTier = locked?.tier || adpQuest.difficulty;
+        const evalRes = evaluateAdaptiveMetric({
+          state: hydrated.state,
+          metric,
+          tierOrder: tierOrderMap[effectiveTier] || analysis.tierOrder,
+          baselineValue: locked?.baselineValue ?? 0,
+          nowMs,
+        });
+        if (evalRes.current < target) {
+          throw new EventServiceError(
+            'OBJECTIVE_INCOMPLETE',
+            `Quest step objective not met (${evalRes.displayValue} vs target ${target}).`,
+            409,
+            { current: evalRes.current, target },
+          );
+        }
+        stepPoints = locked?.points || step.points;
+        ledgerTitle = `${adpQuest.title} — ${step.title}`;
+        grant = {
+          ...(step.rewardCash ? { cash: step.rewardCash } : {}),
+          ...(step.rewardDiamonds ? { diamonds: step.rewardDiamonds } : {}),
+        };
       }
 
-      const evalRes = evaluateEventMetric(hydrated.state, step.metric, nowMs);
-      if (evalRes.current < step.target) {
-        throw new EventServiceError(
-          'OBJECTIVE_INCOMPLETE',
-          `Quest step objective not met (${evalRes.displayValue} vs target ${step.target}).`,
-          409,
-          { current: evalRes.current, target: step.target },
-        );
-      }
-
-      const grant: EventRewardGrant = step.reward || {};
       const applied = applyEventRewardGrantToState(
         hydrated.state,
         grant,
         nowMs,
-        `${quest.title}: ${step.title}`,
+        ledgerTitle,
       );
 
-      const nextOverall = participant.overallPoints + step.points;
-      const nextWeekPts = (participant.weeklyPointsByWeek[weekKey] || 0) + step.points;
+      const nextOverall = participant.overallPoints + stepPoints;
+      const nextWeekPts = (participant.weeklyPointsByWeek[weekKey] || 0) + stepPoints;
       const nextParticipant: EventParticipantState = {
         ...participant,
         overallPoints: nextOverall,
@@ -1587,9 +2084,9 @@ export async function handleVerifyQuestStep(
         uid: auth.uid,
         sourceType: 'quest_step',
         sourceId: claimKey,
-        title: `${quest.title} — ${step.title}`.slice(0, 120),
-        overallPointsDelta: step.points,
-        weeklyPointsDelta: step.points,
+        title: ledgerTitle.slice(0, 120),
+        overallPointsDelta: stepPoints,
+        weeklyPointsDelta: stepPoints,
         weekIndex,
         cashGranted: applied.cashGranted,
         diamondsGranted: applied.diamondsGranted,
@@ -1611,9 +2108,9 @@ export async function handleVerifyQuestStep(
         targetId: targetKey,
         meta: {
           sourceType: 'quest_step',
-          questId: quest.id,
-          stepId: step.stepId,
-          points: step.points,
+          questId,
+          stepId,
+          points: stepPoints,
           overallPoints: nextOverall,
           weeklyPoints: nextWeekPts,
           weekIndex,
@@ -1646,7 +2143,7 @@ export async function handleVerifyQuestStep(
   }
 }
 
-// ==================== 4. CLAIM PROGRESSION MILESTONE ====================
+// ==================== 4. CLAIM PROGRESSION MILESTONE (CRATES + 50K 7-DAY SUB CHOICE) ====================
 
 export async function handleClaimMilestone(
   req: ApiRequest,
@@ -1660,6 +2157,7 @@ export async function handleClaimMilestone(
   try {
     const eventId = sanitizeDocId(body.eventId, 64) || WINTER_FESTIVAL_ID;
     const milestoneId = sanitizeDocId(body.milestoneId, 64);
+    const subscriptionChoice = sanitizeDocId(body.subscriptionChoice, 32);
     if (!milestoneId) {
       throw new EventServiceError('INVALID_MILESTONE_ID', 'Milestone ID is required.', 400);
     }
@@ -1687,6 +2185,21 @@ export async function handleClaimMilestone(
       throw new EventServiceError('MILESTONE_NOT_FOUND', 'Milestone not found.', 404);
     }
 
+    const isSubChoiceMilestone = Boolean(
+      milestone.requiresSubscriptionChoice || milestone.reward?.requiresSubscriptionChoice,
+    );
+    const eligibleSubs = getEligibleSevenDaySubscriptionOptions();
+    const chosenSubOpt = isSubChoiceMilestone
+      ? eligibleSubs.find((opt) => opt.tier === subscriptionChoice)
+      : undefined;
+    if (isSubChoiceMilestone && !chosenSubOpt) {
+      throw new EventServiceError(
+        'INVALID_SUBSCRIPTION_CHOICE',
+        'Select one eligible 7-day subscription: Ultimate Plan (monthly) or Weekly Mega Queue (q_7d).',
+        400,
+      );
+    }
+
     const weekIndex = getActiveEventWeekIndex(event, nowMs);
     const targetKey = `milestone:${event.id}:${milestone.id}`;
 
@@ -1709,24 +2222,55 @@ export async function handleClaimMilestone(
       if (participant.claimedMilestones[milestone.id]) {
         throw new EventServiceError('ALREADY_CLAIMED', 'Milestone already claimed.', 409);
       }
+      if (isSubChoiceMilestone && participant.subscriptionRewardClaim) {
+        throw new EventServiceError('ALREADY_CLAIMED', 'The 50,000-point 7-day subscription reward has already been claimed.', 409);
+      }
       if (participant.overallPoints < milestone.pointsRequired) {
         throw new EventServiceError(
           'INSUFFICIENT_EVENT_POINTS',
-          `Requires ${milestone.pointsRequired} Event Points (current: ${participant.overallPoints}).`,
+          `Requires ${milestone.pointsRequired.toLocaleString('en-US')} Event Points (current: ${participant.overallPoints.toLocaleString('en-US')}).`,
           409,
         );
       }
 
+      let effectiveGrant: EventRewardGrant = milestone.reward || {};
+      let subscriptionClaimRecord: EventSubscriptionRewardClaim | undefined = participant.subscriptionRewardClaim;
+
+      if (isSubChoiceMilestone && chosenSubOpt) {
+        effectiveGrant = {
+          ...(chosenSubOpt.subKind === 'account'
+            ? { subscriptionTier: chosenSubOpt.tier as EventRewardGrant['subscriptionTier'] }
+            : { queueSubscriptionTier: chosenSubOpt.tier as EventRewardGrant['queueSubscriptionTier'] }),
+          ...(milestone.reward.achievementId ? { achievementId: milestone.reward.achievementId } : {}),
+        };
+        const activatedAtMs = Math.floor(nowMs);
+        subscriptionClaimRecord = {
+          tier: chosenSubOpt.tier,
+          subKind: chosenSubOpt.subKind,
+          title: chosenSubOpt.title,
+          activatedAtMs,
+          expiresAtMs: activatedAtMs + chosenSubOpt.durMs,
+        };
+      }
+
       const applied = applyEventRewardGrantToState(
         hydrated.state,
-        milestone.reward,
+        effectiveGrant,
         nowMs,
-        milestone.title,
+        chosenSubOpt ? `${milestone.title}: ${chosenSubOpt.title} (7 Days)` : milestone.title,
       );
+
+      const grantedCrateId = milestone.crateId || milestone.reward?.crateId;
+      const nextCrates = { ...(participant.crates || {}) };
+      if (grantedCrateId && EVENT_CRATES_BY_ID.has(grantedCrateId)) {
+        nextCrates[grantedCrateId] = Math.min(99, (nextCrates[grantedCrateId] || 0) + 1);
+      }
 
       const nextParticipant: EventParticipantState = {
         ...participant,
         claimedMilestones: { ...participant.claimedMilestones, [milestone.id]: Math.floor(nowMs) },
+        crates: nextCrates,
+        ...(subscriptionClaimRecord ? { subscriptionRewardClaim: subscriptionClaimRecord } : {}),
         lastActiveAtMs: Math.floor(nowMs),
         updatedAtMs: Math.floor(nowMs),
       };
@@ -1744,9 +2288,9 @@ export async function handleClaimMilestone(
         txId,
         eventId: event.id,
         uid: auth.uid,
-        sourceType: 'milestone',
+        sourceType: isSubChoiceMilestone ? 'sub_choice' : 'milestone',
         sourceId: milestone.id,
-        title: milestone.title.slice(0, 120),
+        title: (chosenSubOpt ? `${milestone.title}: ${chosenSubOpt.title}` : milestone.title).slice(0, 120),
         overallPointsDelta: 0,
         weeklyPointsDelta: 0,
         weekIndex,
@@ -1769,12 +2313,13 @@ export async function handleClaimMilestone(
         txId,
         targetId: targetKey,
         meta: {
-          sourceType: 'milestone',
+          sourceType: isSubChoiceMilestone ? 'sub_choice' : 'milestone',
           milestoneId: milestone.id,
+          ...(grantedCrateId ? { crateGranted: grantedCrateId } : {}),
+          ...(chosenSubOpt ? { subscriptionChoice: chosenSubOpt.tier } : {}),
           overallPoints: participant.overallPoints,
           cosmeticsGranted: applied.cosmeticsGranted,
           subscriptionGranted: applied.subscriptionGranted,
-          achievementGranted: applied.achievementGranted,
         },
       });
 
@@ -1787,6 +2332,8 @@ export async function handleClaimMilestone(
       return {
         ok: true,
         serverNowMs: Math.floor(nowMs),
+        grantedCrateId: grantedCrateId || null,
+        subscriptionClaim: subscriptionClaimRecord || null,
         participant: nextParticipant,
         leaderboardRow: lbRow,
         ledgerEntry,
@@ -1801,6 +2348,316 @@ export async function handleClaimMilestone(
     sendJson(res, 200, result);
   } catch (err) {
     handleFailure(res, err, 'CLAIM_MILESTONE_ERROR');
+  }
+}
+
+// ==================== 4B. SERVER-AUTHORITATIVE 3D CRATE OPENING ====================
+
+export async function handleOpenCrate(
+  req: ApiRequest,
+  res: ApiResponse,
+  deps?: EventHandlerDeps,
+): Promise<void> {
+  const prep = await prepareRequest(req, res, deps, ['POST']);
+  if (!prep) return;
+  const { auth, body, db, nowMs, canWriteServerDocs, env } = prep;
+
+  try {
+    const eventId = sanitizeDocId(body.eventId, 64) || WINTER_FESTIVAL_ID;
+    const crateId = sanitizeDocId(body.crateId, 48) as EventCrateId;
+    if (!EVENT_CRATE_IDS.includes(crateId)) {
+      throw new EventServiceError('INVALID_CRATE_ID', 'Unknown event crate tier.', 400);
+    }
+    const crateDef = EVENT_CRATES_BY_ID.get(crateId)!;
+    const txId = sanitizeOptionalTxId(body.txId);
+    const sid = sanitizeDocId(body.sid, 128) || 'srv';
+
+    await guardClockAndRestriction({ db, uid: auth.uid, eventId, body, nowMs, canWriteServerDocs });
+
+    const isAdmin = await isEventAdminUser(auth, db, env, canWriteServerDocs);
+    const allEvents = await loadAllEvents(db, nowMs, isAdmin, canWriteServerDocs);
+    const event = allEvents.find((e) => e.id === eventId);
+    if (!event) throw new EventServiceError('EVENT_NOT_FOUND', 'Event not found.', 404);
+
+    const weekIndex = getActiveEventWeekIndex(event, nowMs);
+    const targetKey = `crate_open:${event.id}:${crateId}`;
+
+    const result = await db.runTransaction(async (tx) => {
+      const replay = await checkIdempotentReplay(tx, auth.uid, event.id, txId, targetKey);
+      if (replay) return replay;
+
+      const [saveSnap, walletSnap, playerSnap, pSnap] = await Promise.all([
+        tx.get(`saves/${auth.uid}`),
+        tx.get(`players/${auth.uid}/private/wallet`),
+        tx.get(`players/${auth.uid}`),
+        tx.get(`events/${event.id}/participants/${auth.uid}`),
+      ]);
+      if (!saveSnap.exists || !walletSnap.exists || !playerSnap.exists) {
+        throw new EventServiceError('PLAYER_NOT_READY', 'Player save or wallet not initialized.', 409);
+      }
+
+      const hydrated = hydrateState(saveSnap.data, walletSnap.data, nowMs);
+      const participant = normalizeParticipantState(pSnap.data, auth.uid, event.id, nowMs);
+      const ownedCrates = Math.max(0, Math.floor(Number(participant.crates?.[crateId]) || 0));
+      if (ownedCrates <= 0) {
+        throw new EventServiceError('CRATE_NOT_OWNED', `You do not have an unopened ${crateDef.name}.`, 409);
+      }
+
+      const rollBps = crypto.randomInt(0, 10_000);
+      const seedUnit = crypto.randomInt(0, 10_000);
+      const drop = pickWeightedCrateDrop(crateDef, rollBps);
+
+      // Sync inventory & crates cleanly from participant before applying drop
+      const syncedState: GameState = {
+        ...hydrated.state,
+        eventInventory: { ...(hydrated.state.eventInventory || {}), ...(participant.inventory || {}) },
+        eventCrates: { ...(hydrated.state.eventCrates || {}), ...(participant.crates || {}) },
+      };
+
+      const applied = applyCrateDropToState(syncedState, crateDef, drop, nowMs, seedUnit);
+      const nextParticipantCrates = { ...(participant.crates || {}) };
+      if (ownedCrates <= 1) {
+        delete nextParticipantCrates[crateId];
+      } else {
+        nextParticipantCrates[crateId] = ownedCrates - 1;
+      }
+      const nextSaveCrates = { ...(applied.state.eventCrates || {}) };
+      if (ownedCrates <= 1) {
+        delete nextSaveCrates[crateId];
+      } else {
+        nextSaveCrates[crateId] = ownedCrates - 1;
+      }
+      const finalState: GameState = {
+        ...applied.state,
+        eventCrates: nextSaveCrates,
+      };
+
+      const historyEntry: EventCrateOpenHistoryEntry = {
+        txId,
+        crateId,
+        crateName: crateDef.name,
+        dropId: drop.dropId,
+        dropLabel: drop.label.slice(0, 140),
+        cashGranted: applied.cashGranted,
+        diamondsGranted: applied.diamondsGranted,
+        itemsGranted: applied.itemsGranted,
+        stickersGranted: applied.stickersGranted,
+        cosmeticsGranted: applied.cosmeticsGranted,
+        openedAtMs: Math.floor(nowMs),
+      };
+
+      const nextParticipant: EventParticipantState = {
+        ...participant,
+        crates: nextParticipantCrates,
+        inventory: { ...(finalState.eventInventory || {}) },
+        crateHistory: [historyEntry, ...(participant.crateHistory || [])].slice(0, 40),
+        lastActiveAtMs: Math.floor(nowMs),
+        updatedAtMs: Math.floor(nowMs),
+      };
+
+      const lbRow = buildLeaderboardRow({
+        uid: auth.uid,
+        playerData: playerSnap.data,
+        state: finalState,
+        participant: nextParticipant,
+        weekIndex,
+        nowMs,
+      });
+
+      const ledgerEntry: EventPointLedgerEntry = {
+        txId,
+        eventId: event.id,
+        uid: auth.uid,
+        sourceType: 'crate_open',
+        sourceId: `${crateId}:${drop.dropId}`,
+        title: `${crateDef.name} → ${drop.label}`.slice(0, 120),
+        overallPointsDelta: 0,
+        weeklyPointsDelta: 0,
+        weekIndex,
+        cashGranted: applied.cashGranted,
+        diamondsGranted: applied.diamondsGranted,
+        buddyCoinsGranted: 0,
+        ...(applied.cosmeticsGranted.length > 0 ? { cosmeticsGranted: applied.cosmeticsGranted } : {}),
+        createdAtMs: Math.floor(nowMs),
+      };
+
+      const committed = commitWalletAndSaveInTx({
+        tx,
+        uid: auth.uid,
+        hydrated,
+        nextState: finalState,
+        nowMs,
+        sid,
+        txId,
+        targetId: targetKey,
+        meta: {
+          sourceType: 'crate_open',
+          crateId,
+          dropId: drop.dropId,
+          rollBps,
+          cashGranted: applied.cashGranted,
+          diamondsGranted: applied.diamondsGranted,
+        },
+      });
+
+      tx.set(`events/${event.id}/participants/${auth.uid}`, nextParticipant as unknown as Record<string, unknown>);
+      tx.set(`events/${event.id}/leaderboard/${auth.uid}`, lbRow as unknown as Record<string, unknown>);
+      tx.set(`events/${event.id}/pointLedger/${txId}`, ledgerEntry as unknown as Record<string, unknown>, {
+        requireMissing: true,
+      });
+
+      return {
+        ok: true,
+        serverNowMs: Math.floor(nowMs),
+        crate: crateDef,
+        drop,
+        rollBps,
+        applied: {
+          cashGranted: applied.cashGranted,
+          diamondsGranted: applied.diamondsGranted,
+          itemsGranted: applied.itemsGranted,
+          stickersGranted: applied.stickersGranted,
+          cosmeticsGranted: applied.cosmeticsGranted,
+        },
+        historyEntry,
+        participant: nextParticipant,
+        leaderboardRow: lbRow,
+        ledgerEntry,
+        save: committed.cleanedSave,
+        nextCash: committed.nextCash,
+        nextGems: committed.nextGems,
+        nextBuddyCoins: committed.nextBuddyCoins,
+        walletRev: committed.walletRev,
+      };
+    });
+
+    sendJson(res, 200, result);
+  } catch (err) {
+    handleFailure(res, err, 'OPEN_CRATE_ERROR');
+  }
+}
+
+// ==================== 4C. USE PERSISTENT EVENT INVENTORY ITEM ====================
+
+export async function handleUseEventItem(
+  req: ApiRequest,
+  res: ApiResponse,
+  deps?: EventHandlerDeps,
+): Promise<void> {
+  const prep = await prepareRequest(req, res, deps, ['POST']);
+  if (!prep) return;
+  const { auth, body, db, nowMs, canWriteServerDocs, env } = prep;
+
+  try {
+    const eventId = sanitizeDocId(body.eventId, 64) || WINTER_FESTIVAL_ID;
+    const itemId = sanitizeDocId(body.itemId, 64);
+    if (!itemId || !EVENT_ITEMS_BY_ID.has(itemId)) {
+      throw new EventServiceError('INVALID_ITEM_ID', 'Unknown inventory item.', 400);
+    }
+    const txId = sanitizeOptionalTxId(body.txId);
+    const sid = sanitizeDocId(body.sid, 128) || 'srv';
+
+    await guardClockAndRestriction({ db, uid: auth.uid, eventId, body, nowMs, canWriteServerDocs });
+
+    const isAdmin = await isEventAdminUser(auth, db, env, canWriteServerDocs);
+    const allEvents = await loadAllEvents(db, nowMs, isAdmin, canWriteServerDocs);
+    const event = allEvents.find((e) => e.id === eventId);
+    if (!event) throw new EventServiceError('EVENT_NOT_FOUND', 'Event not found.', 404);
+
+    const weekIndex = getActiveEventWeekIndex(event, nowMs);
+    const targetKey = `use_item:${event.id}:${itemId}`;
+
+    const result = await db.runTransaction(async (tx) => {
+      const replay = await checkIdempotentReplay(tx, auth.uid, event.id, txId, targetKey);
+      if (replay) return replay;
+
+      const [saveSnap, walletSnap, playerSnap, pSnap] = await Promise.all([
+        tx.get(`saves/${auth.uid}`),
+        tx.get(`players/${auth.uid}/private/wallet`),
+        tx.get(`players/${auth.uid}`),
+        tx.get(`events/${event.id}/participants/${auth.uid}`),
+      ]);
+      if (!saveSnap.exists || !walletSnap.exists || !playerSnap.exists) {
+        throw new EventServiceError('PLAYER_NOT_READY', 'Player save or wallet not initialized.', 409);
+      }
+
+      const hydrated = hydrateState(saveSnap.data, walletSnap.data, nowMs);
+      const participant = normalizeParticipantState(pSnap.data, auth.uid, event.id, nowMs);
+      const authQty = Math.max(
+        0,
+        Math.floor(Number(participant.inventory?.[itemId] ?? hydrated.state.eventInventory?.[itemId] ?? 0)),
+      );
+      if (authQty <= 0) {
+        throw new EventServiceError('ITEM_NOT_OWNED', 'You do not own any units of this item.', 409);
+      }
+
+      const syncedState: GameState = {
+        ...hydrated.state,
+        eventInventory: {
+          ...(hydrated.state.eventInventory || {}),
+          ...(participant.inventory || {}),
+          [itemId]: authQty,
+        },
+      };
+
+      const used = applyUseEventInventoryItem(syncedState, itemId, nowMs);
+      if (!used.ok) {
+        throw new EventServiceError('ITEM_USAGE_CONDITION_NOT_MET', used.reason || 'Cannot use this item right now.', 409);
+      }
+
+      const nextParticipant: EventParticipantState = {
+        ...participant,
+        inventory: { ...(used.state.eventInventory || {}) },
+        lastActiveAtMs: Math.floor(nowMs),
+        updatedAtMs: Math.floor(nowMs),
+      };
+
+      const lbRow = buildLeaderboardRow({
+        uid: auth.uid,
+        playerData: playerSnap.data,
+        state: used.state,
+        participant: nextParticipant,
+        weekIndex,
+        nowMs,
+      });
+
+      const committed = commitWalletAndSaveInTx({
+        tx,
+        uid: auth.uid,
+        hydrated,
+        nextState: used.state,
+        nowMs,
+        sid,
+        txId,
+        targetId: targetKey,
+        meta: {
+          sourceType: 'use_item',
+          itemId,
+          effectSummary: String(used.effectSummary || '').slice(0, 120),
+        },
+      });
+
+      tx.set(`events/${event.id}/participants/${auth.uid}`, nextParticipant as unknown as Record<string, unknown>);
+      tx.set(`events/${event.id}/leaderboard/${auth.uid}`, lbRow as unknown as Record<string, unknown>);
+
+      return {
+        ok: true,
+        serverNowMs: Math.floor(nowMs),
+        itemId,
+        effectSummary: used.effectSummary,
+        participant: nextParticipant,
+        leaderboardRow: lbRow,
+        save: committed.cleanedSave,
+        nextCash: committed.nextCash,
+        nextGems: committed.nextGems,
+        nextBuddyCoins: committed.nextBuddyCoins,
+        walletRev: committed.walletRev,
+      };
+    });
+
+    sendJson(res, 200, result);
+  } catch (err) {
+    handleFailure(res, err, 'USE_EVENT_ITEM_ERROR');
   }
 }
 

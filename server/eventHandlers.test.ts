@@ -9,10 +9,12 @@ import {
 import {
   DEFAULT_WINTER_END_MS,
   DEFAULT_WINTER_START_MS,
+  getKarachiEventDayKey,
   WEEKLY_WINNER_BUDDY_COINS,
   WINTER_FESTIVAL_ID,
 } from '../src/game/events';
 import {
+  handleAcceptMission,
   handleAdminAuditView,
   handleAdminEventAction,
   handleAdminSaveEvent,
@@ -21,6 +23,8 @@ import {
   handleEventHistory,
   handleEventsOverview,
   handleFinalizeWeek,
+  handleOpenCrate,
+  handleUseEventItem,
   handleVerifyMission,
   handleVerifyQuestStep,
   handleWeeklyLeaderboard,
@@ -352,26 +356,27 @@ test('Authoritative Events backend covers full 30-day Winter Festival lifecycle,
     assert.equal(alicePart.overallPoints, 180 + 90 + 110 + 130 + 170); // 680 pts
   }
 
-  // 6. Claim 400-pt milestone (Glacier Supply Chest -> grants Frost Crown cosmetic + cash + gems)
+  // 6. Claim 500-pt milestone (Normal Crate -> granted to vault & persisted in save)
   {
     const deps = makeDeps(store, { uid: 'u_alice', nowMs: clock });
     const msClaim = makeReqRes('POST', '/api/events/claim-milestone', {
       eventId: WINTER_FESTIVAL_ID,
-      milestoneId: 'ms_wf_400',
-      txId: 'tx_alice_ms_400',
+      milestoneId: 'ms_wf_500',
+      txId: 'tx_alice_ms_500',
       sid: 's1',
       clientNowMs: clock,
     });
     await handleClaimMilestone(msClaim.req, msClaim.res, deps);
     assert.equal(msClaim.out.status, 200);
+    assert.equal(msClaim.out.json.grantedCrateId, 'crate_normal');
     const restoredSave = migrateState(msClaim.out.json.save as never, clock);
-    assert.equal((restoredSave.cos || []).includes('frame_frost_crown'), true);
+    assert.equal(restoredSave.eventCrates?.crate_normal, 1);
 
-    // 900-pt milestone requires 900 points -> blocked cleanly
+    // 1,000-pt Epic Crate milestone requires 1,000 points -> blocked cleanly at 680 pts
     const msEarly = makeReqRes('POST', '/api/events/claim-milestone', {
       eventId: WINTER_FESTIVAL_ID,
-      milestoneId: 'ms_wf_900',
-      txId: 'tx_alice_ms_900',
+      milestoneId: 'ms_wf_1000',
+      txId: 'tx_alice_ms_1000',
       sid: 's1',
       clientNowMs: clock,
     });
@@ -561,4 +566,247 @@ test('Authoritative Events backend covers full 30-day Winter Festival lifecycle,
     assert.equal(lateClaim.out.status, 409);
     assert.equal(lateClaim.out.json.code, 'EVENT_ENDED');
   }
+});
+
+test('Adaptive mission baseline locking, server-authoritative 3D crate opening, real consumable usage, and 50,000-pt 7-day sub choice', async () => {
+  const store: MemStore = { docs: new Map() };
+  seedHighAchievementPlayer(store, 'u_expert', 'ExpertGov');
+  const expDoc = store.docs.get('saves/u_expert') as { save: Record<string, unknown> };
+  const expFull = migrateState(expDoc.save as never, DEFAULT_WINTER_START_MS);
+  expFull.b.quantum = 20;
+  expFull.b.factories = 35;
+  expFull.b.steel_plants = 25;
+  expFull.cash = 5_000_000_000;
+  store.docs.set('saves/u_expert', { save: cleanSavePayload(expFull, DEFAULT_WINTER_START_MS) });
+  store.docs.set('players/u_expert/private/wallet', {
+    cash: expFull.cash,
+    gems: expFull.gems,
+    buddyCoins: expFull.buddyCoins,
+    stk: expFull.stk,
+    rev: 1,
+    sid: 'exp_sid',
+    t: new Date().toISOString(),
+  });
+
+  // Also seed a true Beginner player to verify adaptive target scaling difference
+  const begState = freshState();
+  begState.cash = 1_200;
+  begState.gems = 15;
+  begState.rank = 1;
+  const begCleaned = cleanSavePayload(begState, DEFAULT_WINTER_START_MS);
+  store.docs.set('saves/u_beginner', { save: begCleaned });
+  store.docs.set('players/u_beginner/private/wallet', {
+    cash: begState.cash,
+    gems: begState.gems,
+    buddyCoins: 0,
+    stk: {},
+    rev: 1,
+    sid: 'beg_sid',
+    t: new Date().toISOString(),
+  });
+  store.docs.set('players/u_beginner', {
+    username: 'BeginnerGov',
+    countryCode: 'PK',
+    countryName: 'Pakistan',
+    rank: 1,
+    gdp: 1_000,
+    cash: begState.cash,
+    gems: begState.gems,
+    level: 1,
+    lastSeen: new Date().toISOString(),
+  });
+
+  const clock = DEFAULT_WINTER_START_MS + 7_200_000;
+  const dayKey = getKarachiEventDayKey(clock);
+  const expertDeps = makeDeps(store, { uid: 'u_expert', nowMs: clock });
+  const begDeps = makeDeps(store, { uid: 'u_beginner', nowMs: clock });
+
+  // 1. Overview generates distinct adaptive mission targets for Beginner vs Expert
+  const expOv = makeReqRes('GET', '/api/events/overview');
+  await handleEventsOverview(expOv.req, expOv.res, expertDeps);
+  assert.equal(expOv.out.status, 200);
+  const expDaily = expOv.out.json.adaptive as {
+    analysis: { tier: string };
+    missions: Array<{ id: string; target: number }>;
+  };
+
+  const begOv = makeReqRes('GET', '/api/events/overview');
+  await handleEventsOverview(begOv.req, begOv.res, begDeps);
+  assert.equal(begOv.out.status, 200);
+  const begDaily = begOv.out.json.adaptive as {
+    analysis: { tier: string };
+    missions: Array<{ id: string; target: number }>;
+  };
+
+  assert.equal(begDaily.analysis.tier, 'Beginner');
+  assert.notEqual(expDaily.analysis.tier, 'Beginner');
+  const missionId = `adp_${dayKey}_con_expand`;
+  const begTarget = begDaily.missions.find((m) => m.id === missionId)!.target;
+  const expTarget = expDaily.missions.find((m) => m.id === missionId)!.target;
+  assert.ok(expTarget > begTarget, `Expected Expert build target (${expTarget}) > Beginner (${begTarget})`);
+
+  // 2. Delta adaptive mission requires Accept & Lock first (409 MISSION_NOT_ACCEPTED)
+  const unacceptedVerify = makeReqRes('POST', '/api/events/verify-mission', {
+    eventId: WINTER_FESTIVAL_ID,
+    missionId,
+    txId: 'tx_beg_unaccepted_1',
+    sid: 'beg_sid',
+    clientNowMs: clock,
+  });
+  await handleVerifyMission(unacceptedVerify.req, unacceptedVerify.res, begDeps);
+  assert.equal(unacceptedVerify.out.status, 409);
+  assert.equal(unacceptedVerify.out.json.code, 'MISSION_NOT_ACCEPTED');
+
+  // Accept & Lock locks Beginner's current building baseline and target
+  const acceptCall = makeReqRes('POST', '/api/events/accept-mission', {
+    eventId: WINTER_FESTIVAL_ID,
+    missionId,
+    clientNowMs: clock,
+  });
+  await handleAcceptMission(acceptCall.req, acceptCall.res, begDeps);
+  assert.equal(acceptCall.out.status, 200);
+  const locked = acceptCall.out.json.lockedMission as { baselineValue: number; target: number };
+  assert.equal(locked.target, begTarget);
+
+  // Even if player grows dramatically mid-mission, locked target remains fixed and completes cleanly once +target built!
+  const begSaveDoc = store.docs.get('saves/u_beginner') as { save: Record<string, unknown> };
+  const grownBeg = migrateState(begSaveDoc.save as never, clock);
+  grownBeg.b.farms += begTarget;
+  grownBeg.b.markets += 20;
+  grownBeg.cash += 50_000_000;
+  store.docs.set('saves/u_beginner', { save: cleanSavePayload(grownBeg, clock) });
+
+  const acceptedVerify = makeReqRes('POST', '/api/events/verify-mission', {
+    eventId: WINTER_FESTIVAL_ID,
+    missionId,
+    txId: 'tx_beg_locked_verify_1',
+    sid: 'beg_sid',
+    clientNowMs: clock,
+  });
+  await handleVerifyMission(acceptedVerify.req, acceptedVerify.res, begDeps);
+  assert.equal(acceptedVerify.out.status, 200);
+  assert.equal((acceptedVerify.out.json.participant as { overallPoints: number }).overallPoints, 850);
+
+  // 3. Claim 500-pt Normal Crate -> Open Crate via server RNG -> Verify drop + history + zero-crate guard
+  const claim500 = makeReqRes('POST', '/api/events/claim-milestone', {
+    eventId: WINTER_FESTIVAL_ID,
+    milestoneId: 'ms_wf_500',
+    txId: 'tx_beg_claim_500',
+    sid: 'beg_sid',
+    clientNowMs: clock,
+  });
+  await handleClaimMilestone(claim500.req, claim500.res, begDeps);
+  assert.equal(claim500.out.status, 200);
+  assert.equal(claim500.out.json.grantedCrateId, 'crate_normal');
+
+  const openCrate = makeReqRes('POST', '/api/events/open-crate', {
+    eventId: WINTER_FESTIVAL_ID,
+    crateId: 'crate_normal',
+    txId: 'tx_beg_open_normal_1',
+    sid: 'beg_sid',
+    clientNowMs: clock,
+  });
+  await handleOpenCrate(openCrate.req, openCrate.res, begDeps);
+  assert.equal(openCrate.out.status, 200);
+  assert.ok(openCrate.out.json.drop);
+  const partAfterOpen = openCrate.out.json.participant as {
+    crates: Record<string, number>;
+    crateHistory: Array<{ txId: string; crateId: string }>;
+  };
+  assert.equal(partAfterOpen.crates.crate_normal || 0, 0);
+  assert.equal(partAfterOpen.crateHistory[0].txId, 'tx_beg_open_normal_1');
+
+  // Trying to open another Normal Crate fails cleanly (409 CRATE_NOT_OWNED)
+  const openEmpty = makeReqRes('POST', '/api/events/open-crate', {
+    eventId: WINTER_FESTIVAL_ID,
+    crateId: 'crate_normal',
+    txId: 'tx_beg_open_normal_dup',
+    sid: 'beg_sid',
+    clientNowMs: clock,
+  });
+  await handleOpenCrate(openEmpty.req, openEmpty.res, begDeps);
+  assert.equal(openEmpty.out.status, 409);
+  assert.equal(openEmpty.out.json.code, 'CRATE_NOT_OWNED');
+
+  // 4. Use functional consumable item from inventory (item_supply_drop) -> real resource & save update
+  const partKey = `events/${WINTER_FESTIVAL_ID}/participants/u_beginner`;
+  const curPart = store.docs.get(partKey) as Record<string, unknown>;
+  store.docs.set(partKey, {
+    ...curPart,
+    inventory: { ...((curPart.inventory as Record<string, number>) || {}), item_supply_drop: 1 },
+  });
+  const useItemCall = makeReqRes('POST', '/api/events/use-item', {
+    eventId: WINTER_FESTIVAL_ID,
+    itemId: 'item_supply_drop',
+    txId: 'tx_beg_use_supply_1',
+    sid: 'beg_sid',
+    clientNowMs: clock,
+  });
+  await handleUseEventItem(useItemCall.req, useItemCall.res, begDeps);
+  assert.equal(useItemCall.out.status, 200);
+  const saveAfterUse = migrateState(useItemCall.out.json.save as never, clock);
+  assert.equal(saveAfterUse.eventInventory?.item_supply_drop || 0, 0);
+  assert.ok((saveAfterUse.resources?.stock?.iron_ore || 0) >= 20);
+
+  // Using again with 0 quantity fails (409 ITEM_NOT_OWNED)
+  const useEmpty = makeReqRes('POST', '/api/events/use-item', {
+    eventId: WINTER_FESTIVAL_ID,
+    itemId: 'item_supply_drop',
+    txId: 'tx_beg_use_supply_empty',
+    sid: 'beg_sid',
+    clientNowMs: clock,
+  });
+  await handleUseEventItem(useEmpty.req, useEmpty.res, begDeps);
+  assert.equal(useEmpty.out.status, 409);
+  assert.equal(useEmpty.out.json.code, 'ITEM_NOT_OWNED');
+
+  // 5. 50,000-pt Final Milestone Subscription Choice (requires 50,000 pts, validates choice, exact 7-day expiry, single claim)
+  const begPartNow = store.docs.get(partKey) as Record<string, unknown>;
+  store.docs.set(partKey, { ...begPartNow, overallPoints: 50_000 });
+
+  const invalidChoice = makeReqRes('POST', '/api/events/claim-milestone', {
+    eventId: WINTER_FESTIVAL_ID,
+    milestoneId: 'ms_wf_50000',
+    subscriptionChoice: 'fake_forever_plan',
+    txId: 'tx_beg_50k_bad_choice',
+    sid: 'beg_sid',
+    clientNowMs: clock,
+  });
+  await handleClaimMilestone(invalidChoice.req, invalidChoice.res, begDeps);
+  assert.equal(invalidChoice.out.status, 400);
+  assert.equal(invalidChoice.out.json.code, 'INVALID_SUBSCRIPTION_CHOICE');
+
+  const validSubClaim = makeReqRes('POST', '/api/events/claim-milestone', {
+    eventId: WINTER_FESTIVAL_ID,
+    milestoneId: 'ms_wf_50000',
+    subscriptionChoice: 'monthly',
+    txId: 'tx_beg_50k_valid',
+    sid: 'beg_sid',
+    clientNowMs: clock,
+  });
+  await handleClaimMilestone(validSubClaim.req, validSubClaim.res, begDeps);
+  assert.equal(validSubClaim.out.status, 200);
+  const subClaim = validSubClaim.out.json.subscriptionClaim as {
+    tier: string;
+    activatedAtMs: number;
+    expiresAtMs: number;
+  };
+  assert.equal(subClaim.tier, 'monthly');
+  assert.equal(subClaim.expiresAtMs - subClaim.activatedAtMs, 7 * 86_400_000);
+  const saveWithSub = migrateState(validSubClaim.out.json.save as never, clock);
+  assert.equal(saveWithSub.sub?.tier, 'monthly');
+  assert.equal(saveWithSub.sub?.exp, clock + 7 * 86_400_000);
+
+  // Duplicate 50,000-pt claim blocked (409 ALREADY_CLAIMED)
+  const dupSubClaim = makeReqRes('POST', '/api/events/claim-milestone', {
+    eventId: WINTER_FESTIVAL_ID,
+    milestoneId: 'ms_wf_50000',
+    subscriptionChoice: 'q_7d',
+    txId: 'tx_beg_50k_dup',
+    sid: 'beg_sid',
+    clientNowMs: clock,
+  });
+  await handleClaimMilestone(dupSubClaim.req, dupSubClaim.res, begDeps);
+  assert.equal(dupSubClaim.out.status, 409);
+  assert.equal(dupSubClaim.out.json.code, 'ALREADY_CLAIMED');
 });

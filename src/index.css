@@ -11364,6 +11364,356 @@ body.ui-fx-off .winter-ev-flake,
   }
 }
 
+/* ==================== 3D EVENT CRATE SYSTEM & MODALS ==================== */
+.crate3d-stage {
+  --c3d-main: #94a3b8;
+  --c3d-dark: #334155;
+  --c3d-rim: rgba(226, 232, 240, 0.7);
+  --c3d-glow: rgba(148, 163, 184, 0.42);
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 92px;
+  height: 92px;
+  perspective: 520px;
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.crate3d-stage--sm {
+  width: 68px;
+  height: 68px;
+  perspective: 380px;
+}
+
+.crate3d-stage--lg {
+  width: 148px;
+  height: 148px;
+  perspective: 720px;
+}
+
+.crate3d-stage--slate {
+  --c3d-main: #94a3b8;
+  --c3d-dark: #334155;
+  --c3d-rim: rgba(226, 232, 240, 0.72);
+  --c3d-glow: rgba(148, 163, 184, 0.4);
+}
+.crate3d-stage--violet {
+  --c3d-main: #a855f7;
+  --c3d-dark: #4c1d95;
+  --c3d-rim: rgba(233, 213, 255, 0.8);
+  --c3d-glow: rgba(168, 85, 247, 0.5);
+}
+.crate3d-stage--cyan {
+  --c3d-main: #22d3ee;
+  --c3d-dark: #155e75;
+  --c3d-rim: rgba(207, 250, 254, 0.82);
+  --c3d-glow: rgba(34, 211, 238, 0.5);
+}
+.crate3d-stage--sapphire {
+  --c3d-main: #3b82f6;
+  --c3d-dark: #1e3a8a;
+  --c3d-rim: rgba(191, 219, 254, 0.85);
+  --c3d-glow: rgba(59, 130, 246, 0.55);
+}
+.crate3d-stage--rose {
+  --c3d-main: #f43f5e;
+  --c3d-dark: #881337;
+  --c3d-rim: rgba(254, 205, 211, 0.85);
+  --c3d-glow: rgba(244, 63, 94, 0.52);
+}
+.crate3d-stage--amber {
+  --c3d-main: #f59e0b;
+  --c3d-dark: #78350f;
+  --c3d-rim: rgba(254, 243, 199, 0.86);
+  --c3d-glow: rgba(245, 158, 11, 0.54);
+}
+.crate3d-stage--emerald {
+  --c3d-main: #10b981;
+  --c3d-dark: #064e3b;
+  --c3d-rim: rgba(167, 243, 208, 0.86);
+  --c3d-glow: rgba(16, 185, 129, 0.55);
+}
+.crate3d-stage--crimson {
+  --c3d-main: #e11d48;
+  --c3d-dark: #4c0519;
+  --c3d-rim: rgba(253, 224, 71, 0.85);
+  --c3d-glow: rgba(225, 29, 72, 0.56);
+}
+.crate3d-stage--gold {
+  --c3d-main: #fbbf24;
+  --c3d-dark: #713f12;
+  --c3d-rim: rgba(254, 249, 195, 0.94);
+  --c3d-glow: rgba(251, 191, 36, 0.65);
+}
+.crate3d-stage--aurora {
+  --c3d-main: #38bdf8;
+  --c3d-dark: #312e81;
+  --c3d-rim: rgba(224, 242, 254, 0.96);
+  --c3d-glow: rgba(168, 85, 247, 0.65);
+}
+
+.crate3d-glow-aura {
+  position: absolute;
+  inset: 8%;
+  border-radius: 999px;
+  background: radial-gradient(circle, var(--c3d-glow) 0%, transparent 72%);
+  filter: blur(8px);
+  pointer-events: none;
+  transition: transform 0.3s ease, opacity 0.3s ease;
+}
+
+.crate3d-stage--burst .crate3d-glow-aura,
+.crate3d-stage--opened .crate3d-glow-aura {
+  transform: scale(1.45);
+  opacity: 0.95;
+}
+
+.crate3d-beams {
+  position: absolute;
+  inset: -14%;
+  border-radius: 999px;
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg 22deg,
+    var(--c3d-rim) 26deg 34deg,
+    transparent 38deg 82deg,
+    var(--c3d-main) 86deg 96deg,
+    transparent 100deg 148deg,
+    var(--c3d-rim) 154deg 164deg,
+    transparent 168deg 218deg,
+    var(--c3d-main) 224deg 234deg,
+    transparent 238deg 290deg,
+    var(--c3d-rim) 295deg 306deg,
+    transparent 310deg 360deg
+  );
+  opacity: 0;
+  pointer-events: none;
+  filter: blur(2px);
+}
+
+.crate3d-stage--burst .crate3d-beams {
+  opacity: 0.82;
+  animation: crate3dSpinBeams 1.8s linear infinite;
+}
+
+.crate3d-stage--opened .crate3d-beams {
+  opacity: 0.45;
+  animation: crate3dSpinBeams 5s linear infinite;
+}
+
+.crate3d-cube {
+  position: relative;
+  width: 62%;
+  height: 58%;
+  transform-style: preserve-3d;
+  transform: rotateX(-16deg) rotateY(-24deg);
+  transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: crate3dFloat 4.2s ease-in-out infinite;
+}
+
+.crate3d-stage--shaking .crate3d-cube {
+  animation: crate3dShake 0.45s ease-in-out infinite;
+}
+
+.crate3d-stage--burst .crate3d-cube {
+  transform: rotateX(-22deg) rotateY(-14deg) scale(1.09);
+  animation: none;
+}
+
+.crate3d-stage--opened .crate3d-cube {
+  transform: rotateX(-24deg) rotateY(-18deg) translateY(5px);
+  animation: none;
+}
+
+.crate3d-face {
+  position: absolute;
+  inset: 0;
+  border-radius: 9px;
+  border: 1.5px solid var(--c3d-rim);
+  box-shadow: inset 0 2px 8px rgba(255, 255, 255, 0.28), inset 0 -6px 12px rgba(0, 0, 0, 0.42);
+  backface-visibility: hidden;
+}
+
+.crate3d-face--front {
+  background: linear-gradient(155deg, var(--c3d-main) 0%, var(--c3d-dark) 100%);
+  transform: translateZ(18px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.crate3d-stage--lg .crate3d-face--front {
+  transform: translateZ(28px);
+}
+
+.crate3d-stage--sm .crate3d-face--front {
+  transform: translateZ(13px);
+}
+
+.crate3d-stage--aurora .crate3d-face--front,
+.crate3d-stage--aurora .crate3d-lid {
+  background: linear-gradient(135deg, #38bdf8 0%, #a855f7 52%, #ec4899 100%);
+}
+
+.crate3d-face--side {
+  width: 58%;
+  left: 21%;
+  background: linear-gradient(180deg, var(--c3d-dark) 0%, #091326 100%);
+  transform: rotateY(90deg) translateZ(27px);
+}
+
+.crate3d-stage--lg .crate3d-face--side {
+  transform: rotateY(90deg) translateZ(44px);
+}
+
+.crate3d-stage--sm .crate3d-face--side {
+  transform: rotateY(90deg) translateZ(20px);
+}
+
+.crate3d-lid {
+  position: absolute;
+  left: -3%;
+  right: -3%;
+  top: -12%;
+  height: 36%;
+  border-radius: 8px 8px 5px 5px;
+  background: linear-gradient(150deg, var(--c3d-rim) 0%, var(--c3d-main) 45%, var(--c3d-dark) 100%);
+  border: 1.5px solid var(--c3d-rim);
+  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.45), inset 0 2px 5px rgba(255, 255, 255, 0.55);
+  transform-origin: top center;
+  transform: translateZ(20px) rotateX(12deg);
+  transition: transform 0.52s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.crate3d-stage--lg .crate3d-lid {
+  transform: translateZ(30px) rotateX(12deg);
+}
+
+.crate3d-stage--sm .crate3d-lid {
+  transform: translateZ(15px) rotateX(12deg);
+}
+
+.crate3d-stage--opened .crate3d-lid {
+  transform: translateZ(16px) translateY(-12px) rotateX(112deg);
+}
+
+.crate3d-lock-core {
+  width: 44%;
+  height: 44%;
+  border-radius: 999px;
+  background: radial-gradient(circle at 35% 30%, #ffffff, var(--c3d-main) 55%, var(--c3d-dark) 100%);
+  border: 1.5px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 0 12px var(--c3d-glow);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  font: 900 11px/1 var(--d);
+}
+
+.crate3d-stage--lg .crate3d-lock-core {
+  font-size: 16px;
+}
+
+@keyframes crate3dFloat {
+  0%, 100% {
+    transform: rotateX(-16deg) rotateY(-24deg) translateY(0);
+  }
+  50% {
+    transform: rotateX(-13deg) rotateY(-18deg) translateY(-4px);
+  }
+}
+
+@keyframes crate3dShake {
+  0%, 100% {
+    transform: rotateX(-16deg) rotateY(-24deg) rotateZ(0deg) scale(1.03);
+  }
+  20% {
+    transform: rotateX(-16deg) rotateY(-20deg) rotateZ(-6deg) scale(1.06);
+  }
+  45% {
+    transform: rotateX(-14deg) rotateY(-28deg) rotateZ(6deg) scale(1.08);
+  }
+  70% {
+    transform: rotateX(-18deg) rotateY(-21deg) rotateZ(-5deg) scale(1.06);
+  }
+}
+
+@keyframes crate3dSpinBeams {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.crate3d-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  background: rgba(4, 12, 26, 0.78);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+}
+
+.crate3d-modal {
+  width: min(640px, 100%);
+  max-height: min(90vh, 840px);
+  overflow-y: auto;
+  border-radius: 22px;
+  padding: 18px;
+  background: linear-gradient(165deg, rgba(14, 41, 76, 0.96), rgba(6, 18, 36, 0.98));
+  border: 1px solid rgba(186, 230, 253, 0.36);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  color: #f0f9ff;
+}
+
+.crate3d-tier-card {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  border-radius: 18px;
+  padding: 12px 14px;
+  background: linear-gradient(155deg, rgba(224, 242, 254, 0.12) 0%, rgba(12, 36, 68, 0.82) 55%, rgba(7, 22, 44, 0.92) 100%);
+  border: 1px solid rgba(186, 230, 253, 0.28);
+  box-shadow: var(--we-shadow-clay);
+}
+
+.crate3d-odds-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 11px;
+  border-radius: 12px;
+  background: rgba(9, 28, 54, 0.72);
+  border: 1px solid rgba(186, 230, 253, 0.2);
+  font-size: 12px;
+}
+
+body.reduced-motion .crate3d-cube,
+body.reduced-motion .crate3d-beams,
+body.ui-fx-off .crate3d-cube,
+body.ui-fx-off .crate3d-beams,
+.winter-ev-no-anim .crate3d-cube,
+.winter-ev-no-anim .crate3d-beams {
+  animation: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .crate3d-cube,
+  .crate3d-beams {
+    animation: none !important;
+  }
+}
+
+
 
 
 
