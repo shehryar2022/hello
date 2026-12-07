@@ -12122,6 +12122,28 @@ body.ui-fx-off .crate3d-beams,
   min-width: 0;
 }
 
+.bcw-my-standing-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  border-radius: 16px;
+  background: linear-gradient(135deg, rgba(14, 46, 86, 0.88), rgba(7, 23, 46, 0.94));
+  border: 1px solid rgba(125, 211, 252, 0.42);
+  box-shadow: 0 10px 24px rgba(2, 10, 24, 0.35);
+}
+
+.bcw-my-standing-stats {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
 @media (max-width: 680px) {
   .bcw-podium-stage {
     grid-template-columns: 1fr;
@@ -12139,6 +12161,9 @@ body.ui-fx-off .crate3d-beams,
   }
   .bcw-history-grid {
     grid-template-columns: 1fr;
+  }
+  .bcw-my-standing-card {
+    padding: 10px 12px;
   }
 }
 

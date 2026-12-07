@@ -1692,7 +1692,49 @@ service cloud.firestore {
         allow create, update: if (isOwner(uid) || isEventAdmin())
           && isValidId(uid)
           && isValidEventLeaderboardEntry(incoming())
-          && incoming().uid == uid;
+          && incoming().uid == uid
+          && (isEventAdmin() || incoming().overallPoints > 0);
+        allow delete: if false;
+      }
+
+      match /weeks/{weekId}/leaderboard/{uid} {
+        allow get: if isSignedIn()
+          && isValidId(uid)
+          && weekId in ['week_1', 'week_2', 'week_3', 'week_4'];
+        allow list: if isSignedIn()
+          && weekId in ['week_1', 'week_2', 'week_3', 'week_4']
+          && request.query.limit <= 100;
+        allow create: if (isOwner(uid) || isEventAdmin())
+          && isValidId(uid)
+          && weekId in ['week_1', 'week_2', 'week_3', 'week_4']
+          && isValidEventLeaderboardEntry(incoming())
+          && incoming().uid == uid
+          && incoming().weeklyPoints > 0
+          && weekId == ('week_' + string(incoming().weekIndex))
+          && (
+            isEventAdmin()
+            || (
+              existsAfter(/databases/$(database)/documents/events/$(eventId)/participants/$(uid))
+              && getAfter(/databases/$(database)/documents/events/$(eventId)/participants/$(uid)).data.weeklyPointsByWeek[string(incoming().weekIndex)] == incoming().weeklyPoints
+            )
+          );
+        allow update: if (isOwner(uid) || isEventAdmin())
+          && isValidId(uid)
+          && weekId in ['week_1', 'week_2', 'week_3', 'week_4']
+          && isValidEventLeaderboardEntry(incoming())
+          && incoming().uid == uid
+          && incoming().weeklyPoints > 0
+          && incoming().weekIndex == existing().weekIndex
+          && incoming().weeklyPoints >= existing().weeklyPoints
+          && weekId == ('week_' + string(incoming().weekIndex))
+          && (
+            isEventAdmin()
+            || (
+              incoming().weeklyPoints <= existing().weeklyPoints + 2000
+              && existsAfter(/databases/$(database)/documents/events/$(eventId)/participants/$(uid))
+              && getAfter(/databases/$(database)/documents/events/$(eventId)/participants/$(uid)).data.weeklyPointsByWeek[string(incoming().weekIndex)] == incoming().weeklyPoints
+            )
+          );
         allow delete: if false;
       }
 

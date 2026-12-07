@@ -2680,6 +2680,10 @@ export interface EventsOverviewResponse {
   activeWeekIndex?: 1 | 2 | 3 | 4;
   weekBounds?: EventWeekBounds[];
   weeklyWinners?: EventWeeklyWinnerRecord[];
+  leaderboardRows?: EventLeaderboardRow[];
+  totalParticipants?: number;
+  myStandingRank?: number | null;
+  myStanding?: EventLeaderboardRow | null;
   restriction?: EconomyRestrictionInfo;
   adaptive?: {
     analysis: PlayerProgressionAnalysis;
@@ -2698,8 +2702,14 @@ export interface EventMutationResponse {
   code?: string;
   error?: string;
   serverNowMs?: number;
+  activeWeekIndex?: 1 | 2 | 3 | 4;
+  weekIndex?: 1 | 2 | 3 | 4;
   participant?: EventParticipantState;
   leaderboardRow?: EventLeaderboardRow;
+  leaderboardRows?: EventLeaderboardRow[];
+  totalParticipants?: number;
+  myStandingRank?: number | null;
+  myStanding?: EventLeaderboardRow | null;
   ledgerEntry?: EventPointLedgerEntry;
   winner?: EventWeeklyWinnerRecord;
   awardedRank?: 1 | 2 | 3;
@@ -2834,6 +2844,7 @@ export function acceptEventMissionOnline(payload: {
 export function verifyEventMissionOnline(payload: {
   eventId: string;
   missionId: string;
+  weekIndex?: 1 | 2 | 3 | 4;
   txId: string;
   sid: string;
   clientNowMs?: number;
@@ -2845,6 +2856,7 @@ export function verifyEventQuestStepOnline(payload: {
   eventId: string;
   questId: string;
   stepId: string;
+  weekIndex?: 1 | 2 | 3 | 4;
   txId: string;
   sid: string;
   clientNowMs?: number;

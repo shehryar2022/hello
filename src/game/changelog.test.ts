@@ -31,6 +31,8 @@ test('changelog defines current version and truthful non-empty sections', () => 
   assert.match(latestCopy, /150 diamonds/);
   assert.match(latestCopy, /500,000 sovereign coins/);
   assert.match(latestCopy, /firebase admin/);
+  assert.match(latestCopy, /automatically registers/);
+  assert.match(latestCopy, /automatic buddy coin week leaderboard entry/);
 
   const v2130 = CHANGELOG_ENTRIES.find((e) => e.version === '2.13.0');
   assert.ok(v2130);

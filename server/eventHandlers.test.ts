@@ -993,3 +993,262 @@ test('Buddy Coin Week Top 3 handles partial failure recovery, retry claim for #2
   assert.equal(r4Claim.out.json.code, 'NOT_TOP3_WINNER');
 });
 
+test('Automatic Buddy Coin Week Leaderboard Entry: auto-registration, zero-point isolation, duplicate/tamper/expired-week rejection, cross-device sync, and weekly reset history', async () => {
+  const store: MemStore = { docs: new Map() };
+  seedHighAchievementPlayer(store, 'u_p1', 'AutoAlpha');
+  seedHighAchievementPlayer(store, 'u_p2', 'AutoBeta');
+  seedHighAchievementPlayer(store, 'u_p3', 'AutoGamma');
+  seedHighAchievementPlayer(store, 'u_p4', 'AutoDelta');
+  seedHighAchievementPlayer(store, 'u_idle', 'IdleWatcher');
+
+  let clock = DEFAULT_WINTER_START_MS + 3_600_000; // Week 1 Day 1
+
+  // 1. Overview & Accept Mission do NOT create fake zero-point leaderboard entries
+  {
+    const ovIdle = makeReqRes('GET', '/api/events/overview', undefined, { eventId: WINTER_FESTIVAL_ID });
+    await handleEventsOverview(ovIdle.req, ovIdle.res, makeDeps(store, { uid: 'u_idle', nowMs: clock }));
+    assert.equal(ovIdle.out.status, 200);
+    assert.deepEqual(ovIdle.out.json.leaderboardRows, []);
+    assert.equal(ovIdle.out.json.myStandingRank, null);
+    assert.equal(store.docs.has(`events/${WINTER_FESTIVAL_ID}/weeks/week_1/leaderboard/u_idle`), false);
+    assert.equal(store.docs.has(`events/${WINTER_FESTIVAL_ID}/leaderboard/u_idle`), false);
+
+    // Accept daily delta adaptive mission for u_idle in Week 1 (still 0 pts -> no leaderboard entry)
+    const dayKey = getKarachiEventDayKey(clock);
+    const acceptIdle = makeReqRes('POST', '/api/events/accept-mission', {
+      eventId: WINTER_FESTIVAL_ID,
+      missionId: `adp_${dayKey}_con_expand`,
+      clientNowMs: clock,
+    });
+    await handleAcceptMission(acceptIdle.req, acceptIdle.res, makeDeps(store, { uid: 'u_idle', nowMs: clock }));
+    assert.equal(acceptIdle.out.status, 200);
+    assert.equal(store.docs.has(`events/${WINTER_FESTIVAL_ID}/weeks/week_1/leaderboard/u_idle`), false);
+  }
+
+  // 2. Unauthorized claim rejected cleanly (401)
+  {
+    const unauthReq = makeReqRes('POST', '/api/events/verify-mission', {
+      eventId: WINTER_FESTIVAL_ID,
+      missionId: 'wf_eco_revenue',
+      txId: 'tx_unauth_1',
+      sid: 's_unauth',
+      clientNowMs: clock,
+    });
+    unauthReq.req.headers = { host: 'countryeconomysimulator.vercel.app' };
+    await handleVerifyMission(unauthReq.req, unauthReq.res, {
+      verifyAuth: async () => null,
+      createDb: () => makeMemDb(store),
+      isAdminConfigured: () => true,
+      nowFn: () => clock,
+    });
+    assert.equal(unauthReq.out.status, 401);
+  }
+
+  // 3. First-time automatic entry on eligible claim + ignores client-submitted fabricated scores/ranks
+  {
+    const p1Deps = makeDeps(store, { uid: 'u_p1', nowMs: clock });
+    const claimP1 = makeReqRes('POST', '/api/events/verify-mission', {
+      eventId: WINTER_FESTIVAL_ID,
+      missionId: 'wf_eco_revenue', // 180 pts
+      points: 999999,
+      weeklyPoints: 999999,
+      overallPoints: 999999,
+      rank: 1,
+      weekIndex: 1,
+      txId: 'tx_p1_first_claim',
+      sid: 'dev_mobile',
+      clientNowMs: clock,
+    });
+    await handleVerifyMission(claimP1.req, claimP1.res, p1Deps);
+    assert.equal(claimP1.out.status, 200);
+    assert.equal(claimP1.out.json.myStandingRank, 1);
+    assert.equal((claimP1.out.json.myStanding as { weeklyPoints: number }).weeklyPoints, 180);
+    assert.equal((claimP1.out.json.leaderboardRows as unknown[]).length, 1);
+    assert.equal(store.docs.has(`events/${WINTER_FESTIVAL_ID}/weeks/week_1/leaderboard/u_p1`), true);
+
+    // Replayed txId by another user (cross-user replay) is rejected with 409 TX_ID_MISMATCH
+    const crossReplay = makeReqRes('POST', '/api/events/verify-mission', {
+      eventId: WINTER_FESTIVAL_ID,
+      missionId: 'wf_eco_revenue',
+      weekIndex: 1,
+      txId: 'tx_p1_first_claim',
+      sid: 'dev_attacker',
+      clientNowMs: clock + 500,
+    });
+    await handleVerifyMission(crossReplay.req, crossReplay.res, makeDeps(store, { uid: 'u_p2', nowMs: clock + 500 }));
+    assert.equal(crossReplay.out.status, 409);
+    assert.equal(crossReplay.out.json.code, 'TX_ID_MISMATCH');
+
+    // Replayed txId for a different mission by same user also rejected with 409 TX_ID_MISMATCH
+    const wrongTargetReplay = makeReqRes('POST', '/api/events/verify-mission', {
+      eventId: WINTER_FESTIVAL_ID,
+      missionId: 'wf_con_urban',
+      weekIndex: 1,
+      txId: 'tx_p1_first_claim',
+      sid: 'dev_mobile',
+      clientNowMs: clock + 600,
+    });
+    await handleVerifyMission(wrongTargetReplay.req, wrongTargetReplay.res, p1Deps);
+    assert.equal(wrongTargetReplay.out.status, 409);
+    assert.equal(wrongTargetReplay.out.json.code, 'TX_ID_MISMATCH');
+  }
+
+  // 4. Multiple claims across 4 players update scores & dynamic ranks immediately
+  {
+    // p2 claims wf_con_urban (+160 pts -> Rank #2 behind p1's 180), then step_1_supply (+90 = 250 pts -> overtakes p1 to #1!)
+    const t2 = clock + 10_000;
+    const p2Deps = makeDeps(store, { uid: 'u_p2', nowMs: t2 });
+    const p2m = makeReqRes('POST', '/api/events/verify-mission', {
+      eventId: WINTER_FESTIVAL_ID,
+      missionId: 'wf_con_urban',
+      weekIndex: 1,
+      txId: 'tx_p2_m1',
+      sid: 's_p2',
+      clientNowMs: t2,
+    });
+    await handleVerifyMission(p2m.req, p2m.res, p2Deps);
+    assert.equal(p2m.out.status, 200);
+    assert.equal(p2m.out.json.myStandingRank, 2);
+
+    const p2q = makeReqRes('POST', '/api/events/verify-quest-step', {
+      eventId: WINTER_FESTIVAL_ID,
+      questId: 'q_winter_industrial',
+      stepId: 'step_1_supply',
+      weekIndex: 1,
+      txId: 'tx_p2_q1',
+      sid: 's_p2',
+      clientNowMs: t2 + 1000,
+    });
+    await handleVerifyQuestStep(p2q.req, p2q.res, makeDeps(store, { uid: 'u_p2', nowMs: t2 + 1000 }));
+    assert.equal(p2q.out.status, 200);
+    assert.equal(p2q.out.json.myStandingRank, 1);
+    assert.equal((p2q.out.json.myStanding as { weeklyPoints: number }).weeklyPoints, 250);
+
+    // p3 claims wf_con_upgrades (+240 pts), p4 claims step_1_supply (+90 pts) -> standings: p2(250) #1, p3(240) #2, p1(180) #3, p4(90) #4
+    const t3 = clock + 20_000;
+    const p3m = makeReqRes('POST', '/api/events/verify-mission', {
+      eventId: WINTER_FESTIVAL_ID,
+      missionId: 'wf_con_upgrades',
+      weekIndex: 1,
+      txId: 'tx_p3_m1',
+      sid: 's_p3',
+      clientNowMs: t3,
+    });
+    await handleVerifyMission(p3m.req, p3m.res, makeDeps(store, { uid: 'u_p3', nowMs: t3 }));
+    assert.equal(p3m.out.status, 200);
+    assert.equal(p3m.out.json.myStandingRank, 2);
+
+    const t4 = clock + 30_000;
+    const p4q = makeReqRes('POST', '/api/events/verify-quest-step', {
+      eventId: WINTER_FESTIVAL_ID,
+      questId: 'q_winter_industrial',
+      stepId: 'step_1_supply',
+      weekIndex: 1,
+      txId: 'tx_p4_q1',
+      sid: 's_p4',
+      clientNowMs: t4,
+    });
+    await handleVerifyQuestStep(p4q.req, p4q.res, makeDeps(store, { uid: 'u_p4', nowMs: t4 }));
+    assert.equal(p4q.out.status, 200);
+    assert.equal(p4q.out.json.myStandingRank, 4);
+    assert.equal(p4q.out.json.totalParticipants, 4);
+
+    // 5. Cross-device synchronization: u_p1 opens Overview from a brand-new device and immediately sees Rank #3 / 180 pts
+    const dev2Ov = makeReqRes('GET', '/api/events/overview', undefined, { eventId: WINTER_FESTIVAL_ID });
+    await handleEventsOverview(dev2Ov.req, dev2Ov.res, makeDeps(store, { uid: 'u_p1', nowMs: t4 + 2000 }));
+    assert.equal(dev2Ov.out.status, 200);
+    assert.equal(dev2Ov.out.json.myStandingRank, 3);
+    assert.equal((dev2Ov.out.json.myStanding as { weeklyPoints: number }).weeklyPoints, 180);
+    assert.equal(dev2Ov.out.json.totalParticipants, 4);
+  }
+
+  // 6. Weekly reset (Week 1 -> Week 2): preserves Week 1 history, starts Week 2 fresh, blocks expired Week 1 claims
+  {
+    clock = DEFAULT_WINTER_START_MS + 7 * 86_400_000 + 120_000; // Week 2 starts
+
+    // Check Week 2 overview -> activeWeekIndex is 2, Week 2 standings are empty (no fake entries), Week 1 winner finalized
+    const w2Ov = makeReqRes('GET', '/api/events/overview', undefined, { eventId: WINTER_FESTIVAL_ID });
+    await handleEventsOverview(w2Ov.req, w2Ov.res, makeDeps(store, { uid: 'u_p4', nowMs: clock }));
+    assert.equal(w2Ov.out.status, 200);
+    assert.equal(w2Ov.out.json.activeWeekIndex, 2);
+    assert.deepEqual(w2Ov.out.json.leaderboardRows, []);
+    assert.equal(w2Ov.out.json.myStandingRank, null);
+
+    // Verify Top 3 rewards from Week 1 (Rank #1 p2: +10 BC, Rank #2 p3: +150 Diamonds, Rank #3 p1: +500k Cash, Rank #4 p4: unchanged)
+    assert.equal((store.docs.get('players/u_p2/private/wallet') as { buddyCoins: number }).buddyCoins, 5 + WEEKLY_WINNER_BUDDY_COINS);
+    assert.equal((store.docs.get('players/u_p3/private/wallet') as { gems: number }).gems, 100 + 4 + WEEKLY_RANK2_DIAMONDS);
+    assert.equal((store.docs.get('players/u_p1/private/wallet') as { cash: number }).cash, 10_000_000 + 25_000 + WEEKLY_RANK3_SOVEREIGN_COINS);
+    assert.equal((store.docs.get('players/u_p4/private/wallet') as { buddyCoins: number }).buddyCoins, 5);
+
+    // Expired week claim (`weekIndex: 1` during Week 2) is rejected cleanly (409 EXPIRED_WEEK_CLAIM)
+    const staleWeekClaim = makeReqRes('POST', '/api/events/verify-mission', {
+      eventId: WINTER_FESTIVAL_ID,
+      missionId: 'wf_eco_revenue',
+      weekIndex: 1,
+      txId: 'tx_stale_w1',
+      sid: 's_p4',
+      clientNowMs: clock,
+    });
+    await handleVerifyMission(staleWeekClaim.req, staleWeekClaim.res, makeDeps(store, { uid: 'u_p4', nowMs: clock }));
+    assert.equal(staleWeekClaim.out.status, 409);
+    assert.equal(staleWeekClaim.out.json.code, 'EXPIRED_WEEK_CLAIM');
+
+    // Expired Week 1 locked daily adaptive mission (`u_idle` locked Day 1 Week 1) is rejected in Week 2 (409 EXPIRED_WEEK_MISSION)
+    const idlePart = store.docs.get(`events/${WINTER_FESTIVAL_ID}/participants/u_idle`) as {
+      acceptedMissions: Record<string, { missionId: string }>;
+    };
+    const lockedDailyId = Object.keys(idlePart.acceptedMissions)[0];
+    assert.ok(lockedDailyId);
+    const expiredAdaptiveClaim = makeReqRes('POST', '/api/events/verify-mission', {
+      eventId: WINTER_FESTIVAL_ID,
+      missionId: lockedDailyId,
+      weekIndex: 2,
+      txId: 'tx_expired_adp_w1',
+      sid: 's_idle',
+      clientNowMs: clock,
+    });
+    await handleVerifyMission(
+      expiredAdaptiveClaim.req,
+      expiredAdaptiveClaim.res,
+      makeDeps(store, { uid: 'u_idle', nowMs: clock }),
+    );
+    assert.equal(expiredAdaptiveClaim.out.status, 409);
+    assert.equal(expiredAdaptiveClaim.out.json.code, 'EXPIRED_WEEK_MISSION');
+    assert.equal(store.docs.has(`events/${WINTER_FESTIVAL_ID}/weeks/week_2/leaderboard/u_idle`), false);
+
+    // u_p4 claims a legitimate Week 2 mission -> automatically enters Week 2 at #1 while Week 1 standings & history stay intact!
+    const w2Legit = makeReqRes('POST', '/api/events/verify-mission', {
+      eventId: WINTER_FESTIVAL_ID,
+      missionId: 'wf_eco_revenue',
+      weekIndex: 2,
+      txId: 'tx_p4_w2_m1',
+      sid: 's_p4',
+      clientNowMs: clock + 5000,
+    });
+    await handleVerifyMission(w2Legit.req, w2Legit.res, makeDeps(store, { uid: 'u_p4', nowMs: clock + 5000 }));
+    assert.equal(w2Legit.out.status, 200);
+    assert.equal(w2Legit.out.json.activeWeekIndex, 2);
+    assert.equal(w2Legit.out.json.myStandingRank, 1);
+    assert.equal((w2Legit.out.json.myStanding as { weeklyPoints: number }).weeklyPoints, 180);
+
+    // Fetch Week 1 historical leaderboard -> all 4 Week 1 participants & exact Week 1 scores are completely preserved!
+    const w1Hist = makeReqRes('GET', '/api/events/leaderboard', undefined, {
+      eventId: WINTER_FESTIVAL_ID,
+      weekIndex: '1',
+    });
+    await handleWeeklyLeaderboard(w1Hist.req, w1Hist.res, makeDeps(store, { uid: 'u_p4', nowMs: clock + 6000 }));
+    assert.equal(w1Hist.out.status, 200);
+    const w1Rows = w1Hist.out.json.rows as Array<{ uid: string; weeklyPoints: number }>;
+    assert.deepEqual(
+      w1Rows.map((r) => [r.uid, r.weeklyPoints]),
+      [
+        ['u_p2', 250],
+        ['u_p3', 240],
+        ['u_p1', 180],
+        ['u_p4', 90],
+      ],
+    );
+    assert.equal(w1Hist.out.json.myStandingRank, 4);
+  }
+});
+

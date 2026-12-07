@@ -918,6 +918,10 @@
       "schema": { "$ref": "#/entities/EventLeaderboardEntry" },
       "description": "Public seasonal event weekly and overall rankings."
     },
+    "/events/{eventId}/weeks/{weekId}/leaderboard/{uid}": {
+      "schema": { "$ref": "#/entities/EventLeaderboardEntry" },
+      "description": "Isolated per-week Buddy Coin Week leaderboard entries (Weeks 1-4) created automatically on first verified weekly point claim."
+    },
     "/events/{eventId}/weeklyWinners/{weekId}": {
       "schema": { "$ref": "#/entities/EventWeeklyWinner" },
       "description": "Finalized weekly competition winners (Weeks 1-4, fixed 10 Buddy Coins)."

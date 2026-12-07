@@ -62,6 +62,7 @@ test('firestore.rules covers every collection declared in firebase-blueprint.jso
     'match /events/{eventId}',
     'match /participants/{uid}',
     'match /leaderboard/{uid}',
+    'match /weeks/{weekId}/leaderboard/{uid}',
     'match /weeklyWinners/{weekId}',
     'match /pointLedger/{txId}',
     'match /auditLog/{logId}',
@@ -2040,6 +2041,13 @@ test('Buddy Coin Week Top 3 weeklyWinners rules validate Top 3 placements schema
   assert.match(
     rules,
     /match \/weeklyWinners\/\{weekId\}[\s\S]*incoming\(\)\.winnerUid == existing\(\)\.winnerUid[\s\S]*incoming\(\)\.prizeBuddyCoins == existing\(\)\.prizeBuddyCoins[\s\S]*affectedOnly\(\['claimedAtMs', 'claimTxId', 'placements', 'distributionStatus', 'lastDistributionAtMs'\]\)/,
+  );
+});
+
+test('Per-week Buddy Coin Week leaderboard rules block zero-point fake entries, score decreases, and cross-week contamination', () => {
+  assert.match(
+    rules,
+    /match \/weeks\/\{weekId\}\/leaderboard\/\{uid\}[\s\S]*weekId in \['week_1', 'week_2', 'week_3', 'week_4'\][\s\S]*incoming\(\)\.weeklyPoints > 0[\s\S]*weekId == \('week_' \+ string\(incoming\(\)\.weekIndex\)\)[\s\S]*incoming\(\)\.weekIndex == existing\(\)\.weekIndex[\s\S]*incoming\(\)\.weeklyPoints >= existing\(\)\.weeklyPoints/,
   );
 });
 

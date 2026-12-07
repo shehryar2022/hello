@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import frozenCastleImg from '../../assets/images/winter_frozen_castle_1796664671969.jpg';
 import {
   acceptEventMissionOnline,
@@ -236,8 +236,12 @@ export const EventsTab: React.FC<EventsTabProps> = ({
   const [leaderboardRows, setLeaderboardRows] = useState<EventLeaderboardRow[]>([]);
   const [totalLeaderboardParticipants, setTotalLeaderboardParticipants] = useState<number>(0);
   const [myStandingRank, setMyStandingRank] = useState<number | null>(null);
+  const [myStandingRow, setMyStandingRow] = useState<EventLeaderboardRow | null>(null);
+  const [activeWeekStandingRank, setActiveWeekStandingRank] = useState<number | null>(null);
+  const [activeWeekTotalParticipants, setActiveWeekTotalParticipants] = useState<number>(0);
   const [ledgerHistory, setLedgerHistory] = useState<EventPointLedgerEntry[]>([]);
   const [restrictionReason, setRestrictionReason] = useState<string>('');
+  const lastAutoSyncAtRef = useRef<number>(0);
 
   const [serverAdaptive, setServerAdaptive] = useState<{
     analysis: PlayerProgressionAnalysis;
@@ -346,6 +350,7 @@ export const EventsTab: React.FC<EventsTabProps> = ({
         if (res.error) onToast(res.error);
         return;
       }
+      lastAutoSyncAtRef.current = Date.now();
       if (typeof res.serverNowMs === 'number' && res.serverNowMs > 0) {
         setServerAnchor({ serverMs: res.serverNowMs, perfMs: Date.now() });
         setTickNowMs(res.serverNowMs);
@@ -359,6 +364,16 @@ export const EventsTab: React.FC<EventsTabProps> = ({
       if (res.participant !== undefined) setParticipant(res.participant || null);
       if (res.weeklyWinners) setWeeklyWinners(res.weeklyWinners);
       if (res.activeWeekIndex) setSelectedWeek(res.activeWeekIndex);
+      if (res.leaderboardRows) setLeaderboardRows(res.leaderboardRows);
+      if (res.totalParticipants !== undefined) {
+        setTotalLeaderboardParticipants(res.totalParticipants);
+        setActiveWeekTotalParticipants(res.totalParticipants);
+      }
+      if (res.myStandingRank !== undefined) {
+        setMyStandingRank(res.myStandingRank ?? null);
+        setActiveWeekStandingRank(res.myStandingRank ?? null);
+      }
+      if (res.myStanding !== undefined) setMyStandingRow(res.myStanding ?? null);
       if (res.adaptive) setServerAdaptive(res.adaptive);
       if (res.eligibleSubscriptions?.length) setEligibleSubs(res.eligibleSubscriptions);
       setRestrictionReason(res.restriction?.restricted ? res.restriction.reason : '');
@@ -371,12 +386,19 @@ export const EventsTab: React.FC<EventsTabProps> = ({
       if (!uid || !isOnline) return;
       const res = await fetchEventLeaderboardOnline(eventId, wk);
       if (!res.ok) return;
+      lastAutoSyncAtRef.current = Date.now();
       if (res.rows) setLeaderboardRows(res.rows);
-      setTotalLeaderboardParticipants(res.totalParticipants ?? res.rows?.length ?? 0);
+      const total = res.totalParticipants ?? res.rows?.length ?? 0;
+      setTotalLeaderboardParticipants(total);
       if (res.weeklyWinners) setWeeklyWinners(res.weeklyWinners);
       setMyStandingRank(res.myStandingRank ?? null);
+      setMyStandingRow(res.myStanding ?? null);
+      if (wk === (res.activeWeekIndex ?? activeWeekIndex)) {
+        setActiveWeekStandingRank(res.myStandingRank ?? null);
+        setActiveWeekTotalParticipants(total);
+      }
     },
-    [uid, isOnline],
+    [uid, isOnline, activeWeekIndex],
   );
 
   const loadHistory = useCallback(
@@ -394,6 +416,24 @@ export const EventsTab: React.FC<EventsTabProps> = ({
     void loadOverview();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [uid, isOnline]);
+
+  useEffect(() => {
+    if (!uid || !isOnline) return;
+    const handleForegroundSync = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      const now = Date.now();
+      if (now - lastAutoSyncAtRef.current < 15_000) return;
+      lastAutoSyncAtRef.current = now;
+      void loadOverview(selectedEvent.id);
+      void loadLeaderboard(selectedEvent.id, selectedWeek);
+    };
+    window.addEventListener('focus', handleForegroundSync);
+    document.addEventListener('visibilitychange', handleForegroundSync);
+    return () => {
+      window.removeEventListener('focus', handleForegroundSync);
+      document.removeEventListener('visibilitychange', handleForegroundSync);
+    };
+  }, [uid, isOnline, selectedEvent.id, selectedWeek, loadOverview, loadLeaderboard]);
 
   useEffect(() => {
     if (subTab === 'arena' || subTab === 'overview') {
@@ -472,6 +512,22 @@ export const EventsTab: React.FC<EventsTabProps> = ({
     onToast(`Accepted & locked: ${params.title}. Progress tracked from your locked baseline!`);
   };
 
+  const applyStandingsFromMutation = (res: EventMutationResponse) => {
+    const mutatedWeek = res.weekIndex ?? res.activeWeekIndex ?? activeWeekIndex;
+    if (res.myStandingRank !== undefined) {
+      setActiveWeekStandingRank(res.myStandingRank ?? null);
+    }
+    if (res.totalParticipants !== undefined) {
+      setActiveWeekTotalParticipants(res.totalParticipants);
+    }
+    if (selectedWeek === mutatedWeek) {
+      if (res.leaderboardRows) setLeaderboardRows(res.leaderboardRows);
+      if (res.totalParticipants !== undefined) setTotalLeaderboardParticipants(res.totalParticipants);
+      if (res.myStandingRank !== undefined) setMyStandingRank(res.myStandingRank ?? null);
+      if (res.myStanding !== undefined) setMyStandingRow(res.myStanding ?? null);
+    }
+  };
+
   const handleVerifyMission = async (missionId: string, title: string, points: number) => {
     if (!uid) {
       onOpenLogin();
@@ -486,6 +542,7 @@ export const EventsTab: React.FC<EventsTabProps> = ({
     const res = await verifyEventMissionOnline({
       eventId: selectedEvent.id,
       missionId,
+      weekIndex: activeWeekIndex,
       txId: makeClientTxId('ev_mis'),
       sid,
       clientNowMs: Date.now() + serverOffsetMs,
@@ -493,12 +550,20 @@ export const EventsTab: React.FC<EventsTabProps> = ({
     setActionBusyId(null);
     if (!res.ok) {
       if (res.restriction?.restricted) setRestrictionReason(res.restriction.reason);
+      if (res.code === 'EXPIRED_WEEK_CLAIM' || res.code === 'EXPIRED_WEEK_MISSION') {
+        void loadOverview(selectedEvent.id);
+      }
       onToast(res.error || 'Could not verify mission.');
       return;
     }
     if (res.participant) setParticipant(res.participant);
     if (res.ledgerEntry) setLedgerHistory((prev) => [res.ledgerEntry!, ...prev]);
-    onServerStateSynced(res, `Mission verified: ${title} (+${points.toLocaleString('en-US')} pts)!`);
+    applyStandingsFromMutation(res);
+    const rankSuffix = res.myStandingRank ? ` · Week ${activeWeekIndex} Rank #${res.myStandingRank}` : '';
+    onServerStateSynced(
+      res,
+      `Mission verified: ${title} (+${points.toLocaleString('en-US')} pts${rankSuffix})!`,
+    );
     void loadLeaderboard(selectedEvent.id, selectedWeek);
   };
 
@@ -522,6 +587,7 @@ export const EventsTab: React.FC<EventsTabProps> = ({
       eventId: selectedEvent.id,
       questId,
       stepId,
+      weekIndex: activeWeekIndex,
       txId: makeClientTxId('ev_qst'),
       sid,
       clientNowMs: Date.now() + serverOffsetMs,
@@ -529,12 +595,20 @@ export const EventsTab: React.FC<EventsTabProps> = ({
     setActionBusyId(null);
     if (!res.ok) {
       if (res.restriction?.restricted) setRestrictionReason(res.restriction.reason);
+      if (res.code === 'EXPIRED_WEEK_CLAIM' || res.code === 'EXPIRED_WEEK_MISSION') {
+        void loadOverview(selectedEvent.id);
+      }
       onToast(res.error || 'Quest step objective not yet met.');
       return;
     }
     if (res.participant) setParticipant(res.participant);
     if (res.ledgerEntry) setLedgerHistory((prev) => [res.ledgerEntry!, ...prev]);
-    onServerStateSynced(res, `Quest step verified: ${stepTitle} (+${points.toLocaleString('en-US')} pts)!`);
+    applyStandingsFromMutation(res);
+    const rankSuffix = res.myStandingRank ? ` · Week ${activeWeekIndex} Rank #${res.myStandingRank}` : '';
+    onServerStateSynced(
+      res,
+      `Quest step verified: ${stepTitle} (+${points.toLocaleString('en-US')} pts${rankSuffix})!`,
+    );
     void loadLeaderboard(selectedEvent.id, selectedWeek);
   };
 
@@ -890,8 +964,10 @@ export const EventsTab: React.FC<EventsTabProps> = ({
             <div className="winter-ev-kpi-val" data-testid="winter-weekly-points">
               {currentWeekPoints.toLocaleString('en-US')} pts
             </div>
-            <div className="winter-ev-kpi-hint">
-              {myStandingRank ? `Current Rank: #${myStandingRank}` : 'Separate weekly race (Resets every 7d)'}
+            <div className="winter-ev-kpi-hint" data-testid="winter-weekly-rank-hint">
+              {activeWeekStandingRank
+                ? `Verified Rank: #${activeWeekStandingRank}${activeWeekTotalParticipants > 0 ? ` of ${Math.max(activeWeekTotalParticipants, activeWeekStandingRank)}` : ''}`
+                : 'Auto-enters leaderboard on 1st claim'}
             </div>
           </div>
 
@@ -1885,18 +1961,109 @@ export const EventsTab: React.FC<EventsTabProps> = ({
                   </div>
                 )}
 
-                {myStandingRank && myStandingRank > 3 && (
-                  <div
-                    className="winter-ev-table-row"
-                    style={{ marginBottom: 12, borderStyle: 'dashed' }}
-                  >
-                    <div style={{ fontSize: 12, color: '#cfe9ff' }}>
-                      <b>Your Current Standing: #{myStandingRank}</b> — Weekly prizes go strictly to Top 3
-                      (#1: {WEEKLY_WINNER_BUDDY_COINS} BC, #2: {WEEKLY_RANK2_DIAMONDS} Diamonds, #3: 500k Sovereign Coins).
-                      Your missions still build cumulative Event Points toward all 10 Crate Tiers &amp; 50,000 pts!
+                {/* Personal Verified Weekly Standing Card (Both Inside Top 3 and Rank #4+, Active & Post-Close) */}
+                {uid && (() => {
+                  const selectedParticipantPts =
+                    myFinalPlacement?.weeklyPoints ??
+                    myStandingRow?.weeklyPoints ??
+                    participant?.weeklyPointsByWeek?.[String(selectedWeek)] ??
+                    0;
+                  const resolvedRank = myFinalPlacement?.rank ?? myStandingRank ?? null;
+                  const resolvedTotal = Math.max(totalLeaderboardParticipants, leaderboardRows.length, resolvedRank ?? 0);
+                  const liveRankReward = resolvedRank ? getWeeklyTop3RewardForRank(resolvedRank) : null;
+
+                  return (
+                    <div className="bcw-my-standing-card" data-testid="weekly-my-standing-card">
+                      <div style={{ minWidth: 0, flex: '1 1 240px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          <span className="winter-ev-badge">
+                            {isFinalized ? `Final Verified Standing · Week ${selectedWeek}` : `Your Week ${selectedWeek} Standing`}
+                          </span>
+                          {resolvedRank ? (
+                            <span
+                              className={`bcw-status-pill ${
+                                myFinalPlacement
+                                  ? `bcw-status-pill--${myFinalPlacement.deliveryStatus}`
+                                  : 'bcw-status-pill--live'
+                              }`}
+                            >
+                              {myFinalPlacement
+                                ? myFinalPlacement.deliveryStatus === 'delivered'
+                                  ? 'Reward Delivered'
+                                  : myFinalPlacement.deliveryStatus === 'failed'
+                                    ? 'Reward Retry Needed'
+                                    : 'Reward Pending'
+                                : isFinalized
+                                  ? 'Competition Ended · Outside Top 3'
+                                  : resolvedRank <= 3
+                                    ? `Prize Zone (#${resolvedRank})`
+                                    : `Rank #${resolvedRank} · Active`}
+                            </span>
+                          ) : (
+                            <span className="bcw-status-pill bcw-status-pill--pending">
+                              {isFinalized || hasEnded ? 'Did Not Compete' : 'Not Entered Yet'}
+                            </span>
+                          )}
+                        </div>
+                        <div style={{ fontSize: 12.5, color: '#e0f2fe', marginTop: 6, lineHeight: 1.4 }}>
+                          {isFinalized ? (
+                            myFinalPlacement ? (
+                              <>
+                                Final Verified Rank <b>#{myFinalPlacement.rank}</b> with{' '}
+                                <b>{myFinalPlacement.weeklyPoints.toLocaleString('en-US')} pts</b> ·{' '}
+                                {myFinalPlacement.deliveryStatus === 'delivered'
+                                  ? `Reward (${myFinalPlacement.rewardLabel}) delivered automatically.`
+                                  : `Reward (${myFinalPlacement.rewardLabel}) awaiting sync.`}
+                              </>
+                            ) : resolvedRank ? (
+                              <>
+                                Competition ended — you finished at verified position <b>#{resolvedRank}</b>
+                                {resolvedTotal > 0 ? ` of ${resolvedTotal}` : ''} with{' '}
+                                <b>{selectedParticipantPts.toLocaleString('en-US')} pts</b>. Top 3 rewards go strictly to #1–#3.
+                              </>
+                            ) : (
+                              <>No verified points were claimed in Week {selectedWeek}.</>
+                            )
+                          ) : resolvedRank ? (
+                            <>
+                              Automatically entered via verified claims ·{' '}
+                              {liveRankReward
+                                ? `Currently in line for ${liveRankReward.label}!`
+                                : 'Score more points to climb into the Top 3 rewards!'}
+                            </>
+                          ) : selectedWeek === activeWeekIndex ? (
+                            <>
+                              Claim any eligible Adaptive Mission or Quest Step to enter Week {selectedWeek} automatically — no manual Join button needed.
+                            </>
+                          ) : (
+                            <>No verified score recorded for Week {selectedWeek}.</>
+                          )}
+                        </div>
+                      </div>
+                      <div className="bcw-my-standing-stats">
+                        <div style={{ textAlign: 'right' }}>
+                          <div style={{ fontSize: 10.5, color: '#93c5fd', textTransform: 'uppercase', fontWeight: 700 }}>
+                            {isFinalized ? 'Final Rank' : 'Current Rank'}
+                          </div>
+                          <div style={{ fontSize: 18, fontWeight: 900, color: '#f8fafc' }} data-testid="weekly-my-rank">
+                            {resolvedRank ? `#${resolvedRank}` : '—'}
+                            {resolvedRank && resolvedTotal > 0 ? (
+                              <span style={{ fontSize: 11.5, fontWeight: 700, color: '#93c5fd' }}> / {resolvedTotal}</span>
+                            ) : null}
+                          </div>
+                        </div>
+                        <div style={{ textAlign: 'right', paddingLeft: 10, borderLeft: '1px solid rgba(186,230,253,0.22)' }}>
+                          <div style={{ fontSize: 10.5, color: '#93c5fd', textTransform: 'uppercase', fontWeight: 700 }}>
+                            Weekly Score
+                          </div>
+                          <div style={{ fontSize: 18, fontWeight: 900, color: '#7dd3fc' }} data-testid="weekly-my-score">
+                            {selectedParticipantPts.toLocaleString('en-US')} pts
+                          </div>
+                        </div>
+                      </div>
                     </div>
-                  </div>
-                )}
+                  );
+                })()}
 
                 {/* Full Verified Weekly Standings */}
                 <h4 style={{ margin: '6px 0 8px', font: '800 14px/1.2 var(--d)' }}>
@@ -1955,6 +2122,43 @@ export const EventsTab: React.FC<EventsTabProps> = ({
                       </div>
                     );
                   })}
+                  {myStandingRow && myStandingRank && myStandingRank > leaderboardRows.length && (
+                    <div
+                      className="winter-ev-table-row is-me"
+                      data-testid="weekly-outside-top50-row"
+                      style={{ borderStyle: 'dashed' }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: '1 1 210px' }}>
+                        <strong style={{ width: 36, textAlign: 'center', fontVariantNumeric: 'tabular-nums' }}>
+                          #{myStandingRank}
+                        </strong>
+                        <CosmeticAvatar
+                          uid={myStandingRow.uid}
+                          username={myStandingRow.username}
+                          countryCode={myStandingRow.countryCode}
+                          frameId={myStandingRow.cosFrame}
+                          size="sm"
+                        />
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                            <CosmeticName name={myStandingRow.username} nameEffectId={myStandingRow.cosNameFx} />
+                            <span style={{ fontSize: 10.5, color: '#93c5fd' }}>
+                              Your Position · Outside Top {leaderboardRows.length}
+                            </span>
+                          </div>
+                          <div style={{ fontSize: 11, color: '#bae6fd' }}>
+                            <CountryFlag code={myStandingRow.countryCode} /> {myStandingRow.countryName} · Overall:{' '}
+                            {myStandingRow.overallPoints.toLocaleString('en-US')} pts
+                          </div>
+                        </div>
+                      </div>
+                      <div style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+                        <div style={{ fontWeight: 900, fontSize: 14 }}>
+                          {myStandingRow.weeklyPoints.toLocaleString('en-US')} pts
+                        </div>
+                      </div>
+                    </div>
+                  )}
                   {leaderboardRows.length === 0 && (
                     <p style={{ margin: 0, fontSize: 12.5, color: '#bae6fd' }}>
                       No competitors logged in Week {selectedWeek} yet.

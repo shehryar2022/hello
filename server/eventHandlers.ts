@@ -1006,12 +1006,30 @@ async function loadLeaderboardRowsForWeek(
   canReadParticipants: boolean,
 ): Promise<EventLeaderboardRow[]> {
   let lbDocs: Array<{ id: string; data: Record<string, unknown> }> = [];
+  let weekLbDocs: Array<{ id: string; data: Record<string, unknown> }> = [];
   try {
-    lbDocs = await db.queryCollection(`events/${eventId}/leaderboard`, {
-      orderByField: 'overallPoints',
-      direction: 'DESC',
-      limit: 100,
-    });
+    [weekLbDocs, lbDocs] = await Promise.all([
+      db
+        .queryCollection(`events/${eventId}/weeks/week_${weekIndex}/leaderboard`, {
+          orderByField: 'weeklyPoints',
+          direction: 'DESC',
+          limit: 100,
+        })
+        .catch((err) => {
+          if (isFirestorePermissionDenied(err)) return [];
+          throw err;
+        }),
+      db
+        .queryCollection(`events/${eventId}/leaderboard`, {
+          orderByField: 'overallPoints',
+          direction: 'DESC',
+          limit: 100,
+        })
+        .catch((err) => {
+          if (isFirestorePermissionDenied(err)) return [];
+          throw err;
+        }),
+    ]);
   } catch (err) {
     if (!isFirestorePermissionDenied(err)) throw err;
   }
@@ -1021,7 +1039,76 @@ async function loadLeaderboardRowsForWeek(
     profileByUid.set(doc.id, doc.data);
   }
 
-  const rows: EventLeaderboardRow[] = [];
+  const isRestrictedUid = (uid: string, docData?: Record<string, unknown>): boolean => {
+    const docRestrict = docData ? capNum(docData.restrictedUntilMs, 1e14) : 0;
+    const profRestrict = capNum(profileByUid.get(uid)?.restrictedUntilMs, 1e14);
+    return Math.max(docRestrict, profRestrict) > nowMs;
+  };
+
+  const toNormalizedRow = (
+    uid: string,
+    d: Record<string, unknown>,
+    weeklyPointsOverride?: number,
+    reachedWeeklyAtOverride?: number,
+  ): EventLeaderboardRow => {
+    const prof = profileByUid.get(uid) || {};
+    const restrictedUntilMs = Math.max(
+      capNum(d.restrictedUntilMs, 1e14),
+      capNum(prof.restrictedUntilMs, 1e14),
+    );
+    const cf = sanitizeCosmeticIdField(
+      typeof d.cosFrame === 'string' && d.cosFrame ? d.cosFrame : typeof prof.cosFrame === 'string' ? prof.cosFrame : undefined,
+    );
+    const cn = sanitizeCosmeticIdField(
+      typeof d.cosNameFx === 'string' && d.cosNameFx ? d.cosNameFx : typeof prof.cosNameFx === 'string' ? prof.cosNameFx : undefined,
+    );
+    const cb = sanitizeCosmeticIdField(
+      typeof d.cosBadge === 'string' && d.cosBadge ? d.cosBadge : typeof prof.cosBadge === 'string' ? prof.cosBadge : undefined,
+    );
+    const cl = sanitizeCosmeticIdField(
+      typeof d.cosLbAnim === 'string' && d.cosLbAnim ? d.cosLbAnim : typeof prof.cosLbAnim === 'string' ? prof.cosLbAnim : undefined,
+    );
+    return {
+      uid,
+      username: sanitizeText(d.username ?? prof.username, 24) || 'Tycoon',
+      countryCode: sanitizeText(d.countryCode ?? prof.countryCode, 3) || 'US',
+      countryName: sanitizeText(d.countryName ?? prof.countryName, 64) || 'United States',
+      rank: Math.max(0, Math.min(CLOUD_MAX_RANK, capNum(d.rank ?? prof.rank, CLOUD_MAX_RANK))),
+      gdp: capNum(d.gdp ?? prof.gdp, 1e13),
+      ...(cf ? { cosFrame: cf } : {}),
+      ...(cn ? { cosNameFx: cn } : {}),
+      ...(cb ? { cosBadge: cb } : {}),
+      ...(cl ? { cosLbAnim: cl } : {}),
+      overallPoints: capNum(d.overallPoints, 200_000),
+      weeklyPoints: weeklyPointsOverride ?? capNum(d.weeklyPoints, 200_000),
+      reachedWeeklyAtMs: reachedWeeklyAtOverride ?? capNum(d.reachedWeeklyAtMs, 1e14),
+      reachedOverallAtMs: capNum(d.reachedOverallAtMs, 1e14),
+      weekIndex,
+      ...(restrictedUntilMs > 0 ? { restrictedUntilMs } : {}),
+      updatedAtMs: capNum(d.updatedAtMs, 1e14),
+    };
+  };
+
+  const rowMap = new Map<string, EventLeaderboardRow>();
+
+  for (const doc of weekLbDocs) {
+    const d = doc.data;
+    if (isRestrictedUid(doc.id, d)) continue;
+    const weeklyPoints = capNum(d.weeklyPoints, 200_000);
+    if (weeklyPoints <= 0) continue;
+    rowMap.set(doc.id, toNormalizedRow(doc.id, d, weeklyPoints));
+  }
+
+  for (const doc of lbDocs) {
+    if (rowMap.has(doc.id)) continue;
+    const d = doc.data;
+    if (isRestrictedUid(doc.id, d)) continue;
+    const docWeek = capNum(d.weekIndex, 4) || 1;
+    const weeklyPoints = docWeek === weekIndex ? capNum(d.weeklyPoints, 200_000) : 0;
+    if (weeklyPoints <= 0) continue;
+    rowMap.set(doc.id, toNormalizedRow(doc.id, d, weeklyPoints));
+  }
+
   if (canReadParticipants) {
     let pDocs: Array<{ id: string; data: Record<string, unknown> }> = [];
     try {
@@ -1033,69 +1120,111 @@ async function loadLeaderboardRowsForWeek(
     } catch {
       pDocs = [];
     }
-    if (pDocs.length > 0) {
-      for (const pDoc of pDocs) {
-        const uid = pDoc.id;
-        const p = normalizeParticipantState(pDoc.data, uid, eventId, nowMs);
-        const prof = profileByUid.get(uid) || {};
-        const restrictedUntilMs = capNum(prof.restrictedUntilMs, 1e14);
-        if (restrictedUntilMs > nowMs) continue;
-        const weeklyPoints = capNum(p.weeklyPointsByWeek[String(weekIndex)], 200_000);
-        const reachedWeeklyAtMs = capNum(p.weeklyReachedAtByWeek[String(weekIndex)], 1e14);
-        rows.push({
+    for (const pDoc of pDocs) {
+      const uid = pDoc.id;
+      const p = normalizeParticipantState(pDoc.data, uid, eventId, nowMs);
+      if (isRestrictedUid(uid)) continue;
+      const weeklyPoints = capNum(p.weeklyPointsByWeek[String(weekIndex)], 200_000);
+      if (weeklyPoints <= 0) continue;
+      const reachedWeeklyAtMs = capNum(p.weeklyReachedAtByWeek[String(weekIndex)], 1e14);
+      const existing = rowMap.get(uid);
+      if (existing && existing.weeklyPoints >= weeklyPoints) continue;
+      const prof = profileByUid.get(uid) || {};
+      rowMap.set(
+        uid,
+        toNormalizedRow(
           uid,
-          username: sanitizeText(prof.username, 24) || 'Tycoon',
-          countryCode: sanitizeText(prof.countryCode, 3) || 'US',
-          countryName: sanitizeText(prof.countryName, 64) || 'United States',
-          rank: Math.max(0, Math.min(CLOUD_MAX_RANK, capNum(prof.rank, CLOUD_MAX_RANK))),
-          gdp: capNum(prof.gdp, 1e13),
-          ...(typeof prof.cosFrame === 'string' && prof.cosFrame ? { cosFrame: prof.cosFrame } : {}),
-          ...(typeof prof.cosNameFx === 'string' && prof.cosNameFx ? { cosNameFx: prof.cosNameFx } : {}),
-          ...(typeof prof.cosBadge === 'string' && prof.cosBadge ? { cosBadge: prof.cosBadge } : {}),
-          ...(typeof prof.cosLbAnim === 'string' && prof.cosLbAnim ? { cosLbAnim: prof.cosLbAnim } : {}),
-          overallPoints: p.overallPoints,
+          {
+            ...prof,
+            username: prof.username ?? pDoc.data.username,
+            countryCode: prof.countryCode ?? pDoc.data.countryCode,
+            countryName: prof.countryName ?? pDoc.data.countryName,
+            overallPoints: p.overallPoints,
+            reachedOverallAtMs: p.overallReachedAtMs,
+            updatedAtMs: p.updatedAtMs,
+          },
           weeklyPoints,
           reachedWeeklyAtMs,
-          reachedOverallAtMs: p.overallReachedAtMs,
-          weekIndex,
-          ...(restrictedUntilMs > 0 ? { restrictedUntilMs } : {}),
-          updatedAtMs: p.updatedAtMs,
-        });
-      }
-      rows.sort(compareEventLeaderboardRows);
-      return rows;
+        ),
+      );
     }
   }
 
-  for (const doc of lbDocs) {
-    const d = doc.data;
-    const restrictedUntilMs = capNum(d.restrictedUntilMs, 1e14);
-    if (restrictedUntilMs > nowMs) continue;
-    const docWeek = capNum(d.weekIndex, 4) || 1;
-    const weeklyPoints = docWeek === weekIndex ? capNum(d.weeklyPoints, 200_000) : 0;
-    const reachedWeeklyAtMs = docWeek === weekIndex ? capNum(d.reachedWeeklyAtMs, 1e14) : 0;
-    rows.push({
-      uid: doc.id,
-      username: sanitizeText(d.username, 24) || 'Tycoon',
-      countryCode: sanitizeText(d.countryCode, 3) || 'US',
-      countryName: sanitizeText(d.countryName, 64) || 'United States',
-      rank: Math.max(0, Math.min(CLOUD_MAX_RANK, capNum(d.rank, CLOUD_MAX_RANK))),
-      gdp: capNum(d.gdp, 1e13),
-      ...(typeof d.cosFrame === 'string' && d.cosFrame ? { cosFrame: d.cosFrame } : {}),
-      ...(typeof d.cosNameFx === 'string' && d.cosNameFx ? { cosNameFx: d.cosNameFx } : {}),
-      ...(typeof d.cosBadge === 'string' && d.cosBadge ? { cosBadge: d.cosBadge } : {}),
-      ...(typeof d.cosLbAnim === 'string' && d.cosLbAnim ? { cosLbAnim: d.cosLbAnim } : {}),
-      overallPoints: capNum(d.overallPoints, 200_000),
-      weeklyPoints,
-      reachedWeeklyAtMs,
-      reachedOverallAtMs: capNum(d.reachedOverallAtMs, 1e14),
-      weekIndex,
-      ...(restrictedUntilMs > 0 ? { restrictedUntilMs } : {}),
-      updatedAtMs: capNum(d.updatedAtMs, 1e14),
-    });
-  }
+  const rows = Array.from(rowMap.values()).filter(
+    (r) => r.weeklyPoints > 0 && !(r.restrictedUntilMs && r.restrictedUntilMs > nowMs),
+  );
   rows.sort(compareEventLeaderboardRows);
   return rows;
+}
+
+async function summarizeWeekStandings(params: {
+  db: DbAdapter;
+  eventId: string;
+  weekIndex: 1 | 2 | 3 | 4;
+  uid: string;
+  nowMs: number;
+  canReadParticipants: boolean;
+}): Promise<{
+  rows: EventLeaderboardRow[];
+  totalParticipants: number;
+  myStandingRank: number | null;
+  myStanding: EventLeaderboardRow | null;
+}> {
+  const { db, eventId, weekIndex, uid, nowMs, canReadParticipants } = params;
+  const rows = await loadLeaderboardRowsForWeek(db, eventId, weekIndex, nowMs, canReadParticipants);
+  const myIdx = uid ? rows.findIndex((r) => r.uid === uid) : -1;
+  if (myIdx >= 0) {
+    return {
+      rows: rows.slice(0, 50),
+      totalParticipants: rows.length,
+      myStandingRank: myIdx + 1,
+      myStanding: rows[myIdx],
+    };
+  }
+
+  let myStanding: EventLeaderboardRow | null = null;
+  if (uid) {
+    const [weekDoc, lbDoc] = await Promise.all([
+      db
+        .getDoc(`events/${eventId}/weeks/week_${weekIndex}/leaderboard/${uid}`)
+        .catch(() => ({ exists: false } as DbDocSnapshot)),
+      db
+        .getDoc(`events/${eventId}/leaderboard/${uid}`)
+        .catch(() => ({ exists: false } as DbDocSnapshot)),
+    ]);
+    const restricted =
+      Math.max(
+        capNum(weekDoc.data?.restrictedUntilMs, 1e14),
+        capNum(lbDoc.data?.restrictedUntilMs, 1e14),
+      ) > nowMs;
+    if (!restricted && weekDoc.exists && weekDoc.data) {
+      const pts = capNum(weekDoc.data.weeklyPoints, 200_000);
+      if (pts > 0) {
+        myStanding = {
+          uid,
+          username: sanitizeText(weekDoc.data.username, 24) || 'Tycoon',
+          countryCode: sanitizeText(weekDoc.data.countryCode, 3) || 'US',
+          countryName: sanitizeText(weekDoc.data.countryName, 64) || 'United States',
+          rank: Math.max(0, Math.min(CLOUD_MAX_RANK, capNum(weekDoc.data.rank, CLOUD_MAX_RANK))),
+          gdp: capNum(weekDoc.data.gdp, 1e13),
+          overallPoints: capNum(weekDoc.data.overallPoints, 200_000),
+          weeklyPoints: pts,
+          reachedWeeklyAtMs: capNum(weekDoc.data.reachedWeeklyAtMs, 1e14),
+          reachedOverallAtMs: capNum(weekDoc.data.reachedOverallAtMs, 1e14),
+          weekIndex,
+          updatedAtMs: capNum(weekDoc.data.updatedAtMs, 1e14),
+        };
+      }
+    }
+  }
+
+  const myStandingRank = myStanding ? rows.length + 1 : null;
+  return {
+    rows: rows.slice(0, 50),
+    totalParticipants: myStandingRank ? Math.max(rows.length, myStandingRank) : rows.length,
+    myStandingRank,
+    myStanding,
+  };
 }
 
 function computeDistributionStatus(
@@ -1915,6 +2044,25 @@ async function checkIdempotentReplay(
     };
   }
   const ld = ledgerSnap.data || {};
+  const ledgerUid = String(ld.uid || '');
+  const ledgerTargetId =
+    ld.sourceType === 'mission'
+      ? `mission:${eventId}:${String(ld.sourceId || '')}`
+      : ld.sourceType === 'quest_step'
+        ? `quest:${eventId}:${String(ld.sourceId || '')}`
+        : ld.sourceType === 'milestone' || ld.sourceType === 'sub_choice'
+          ? `milestone:${eventId}:${String(ld.sourceId || '')}`
+          : '';
+  if (
+    ledgerUid !== uid ||
+    (ledgerTargetId && ledgerTargetId.slice(0, 96) !== expectedTargetId.slice(0, 96))
+  ) {
+    throw new EventServiceError(
+      'TX_ID_MISMATCH',
+      'Transaction ID was already used for another operation or player.',
+      409,
+    );
+  }
   return {
     ok: true,
     idempotentReplay: true,
@@ -2042,6 +2190,27 @@ export async function handleEventsOverview(
     const weekBounds = selectedEvent ? getEventWeekBounds(selectedEvent) : [];
     const restriction = parseRestrictionSnap(rSnap, undefined, nowMs);
 
+    const standingsSummary = selectedEvent
+      ? await summarizeWeekStandings({
+          db,
+          eventId: selectedEvent.id,
+          weekIndex: activeWeekIndex,
+          uid: auth.uid,
+          nowMs,
+          canReadParticipants: canWriteServerDocs || isAdmin,
+        }).catch(() => ({
+          rows: [] as EventLeaderboardRow[],
+          totalParticipants: 0,
+          myStandingRank: null,
+          myStanding: null,
+        }))
+      : {
+          rows: [] as EventLeaderboardRow[],
+          totalParticipants: 0,
+          myStandingRank: null,
+          myStanding: null,
+        };
+
     const hydrated = hydrateState(saveSnap.data, walletSnap.data, nowMs);
     const dayKey = getKarachiEventDayKey(nowMs);
     const dailyAdaptive = buildDailyAdaptiveMissions({
@@ -2071,6 +2240,10 @@ export async function handleEventsOverview(
       activeWeekIndex,
       weekBounds,
       weeklyWinners,
+      leaderboardRows: standingsSummary.rows,
+      totalParticipants: standingsSummary.totalParticipants,
+      myStandingRank: standingsSummary.myStandingRank,
+      myStanding: standingsSummary.myStanding,
       restriction,
       adaptive: {
         analysis: dailyAdaptive.analysis,
@@ -2276,7 +2449,20 @@ export async function handleVerifyMission(
     }
 
     const weekIndex = getActiveEventWeekIndex(event, nowMs);
+    if (body.weekIndex !== undefined) {
+      const requestedWeek = Number(body.weekIndex);
+      if (!Number.isFinite(requestedWeek) || Math.floor(requestedWeek) !== weekIndex) {
+        throw new EventServiceError(
+          'EXPIRED_WEEK_CLAIM',
+          `Competition week mismatch: active round is Week ${weekIndex}. Syncing latest standings.`,
+          409,
+          { activeWeekIndex: weekIndex, serverNowMs: nowMs },
+        );
+      }
+    }
+
     const weekKey = String(weekIndex);
+    const activeWeekBound = getEventWeekBounds(event).find((w) => w.weekIndex === weekIndex);
     const targetKey = `mission:${event.id}:${missionId}`;
     const currentDayKey = getKarachiEventDayKey(nowMs);
 
@@ -2320,6 +2506,19 @@ export async function handleVerifyMission(
         grant = staticMission.reward || {};
       } else {
         const locked = participant.acceptedMissions?.[missionId];
+        if (
+          locked &&
+          locked.lockedAtMs > 0 &&
+          activeWeekBound &&
+          locked.lockedAtMs < activeWeekBound.startAtMs
+        ) {
+          throw new EventServiceError(
+            'EXPIRED_WEEK_MISSION',
+            `This daily mission was locked in a prior week and cannot count toward Week ${weekIndex}.`,
+            409,
+            { activeWeekIndex: weekIndex, serverNowMs: nowMs },
+          );
+        }
         const adpDaily = buildDailyAdaptiveMissions({
           state: hydrated.state,
           nowMs,
@@ -2380,6 +2579,10 @@ export async function handleVerifyMission(
             ...(adpMission.rewardDiamonds > 0 ? { diamonds: adpMission.rewardDiamonds } : {}),
           };
         }
+      }
+
+      if (!Number.isFinite(missionPoints) || missionPoints <= 0) {
+        throw new EventServiceError('INVALID_POINTS', 'Mission must award positive verified points.', 400);
       }
 
       const grantTotals = computeRewardGrantTotals(grant);
@@ -2458,6 +2661,12 @@ export async function handleVerifyMission(
 
       tx.set(`events/${event.id}/participants/${auth.uid}`, nextParticipant as unknown as Record<string, unknown>);
       tx.set(`events/${event.id}/leaderboard/${auth.uid}`, lbRow as unknown as Record<string, unknown>);
+      if (lbRow.weeklyPoints > 0) {
+        tx.set(
+          `events/${event.id}/weeks/week_${weekIndex}/leaderboard/${auth.uid}`,
+          lbRow as unknown as Record<string, unknown>,
+        );
+      }
       tx.set(`events/${event.id}/pointLedger/${txId}`, ledgerEntry as unknown as Record<string, unknown>, {
         requireMissing: true,
       });
@@ -2465,6 +2674,8 @@ export async function handleVerifyMission(
       return {
         ok: true,
         serverNowMs: Math.floor(nowMs),
+        activeWeekIndex: weekIndex,
+        weekIndex,
         participant: nextParticipant,
         leaderboardRow: lbRow,
         ledgerEntry,
@@ -2476,7 +2687,28 @@ export async function handleVerifyMission(
       };
     });
 
-    sendJson(res, 200, result);
+    const summary = await summarizeWeekStandings({
+      db,
+      eventId: event.id,
+      weekIndex,
+      uid: auth.uid,
+      nowMs,
+      canReadParticipants: canWriteServerDocs || isAdmin,
+    }).catch(() => null);
+
+    sendJson(res, 200, {
+      ...result,
+      activeWeekIndex: weekIndex,
+      weekIndex,
+      ...(summary
+        ? {
+            leaderboardRows: summary.rows,
+            totalParticipants: summary.totalParticipants,
+            myStandingRank: summary.myStandingRank,
+            myStanding: summary.myStanding,
+          }
+        : {}),
+    });
   } catch (err) {
     handleFailure(res, err, 'VERIFY_MISSION_ERROR');
   }
@@ -2526,6 +2758,17 @@ export async function handleVerifyQuestStep(
     }
 
     const weekIndex = getActiveEventWeekIndex(event, nowMs);
+    if (body.weekIndex !== undefined) {
+      const requestedWeek = Number(body.weekIndex);
+      if (!Number.isFinite(requestedWeek) || Math.floor(requestedWeek) !== weekIndex) {
+        throw new EventServiceError(
+          'EXPIRED_WEEK_CLAIM',
+          `Competition week mismatch: active round is Week ${weekIndex}. Syncing latest standings.`,
+          409,
+          { activeWeekIndex: weekIndex, serverNowMs: nowMs },
+        );
+      }
+    }
     const weekKey = String(weekIndex);
     const claimKey = `${questId}__${stepId}`;
     const targetKey = `quest:${event.id}:${claimKey}`;
@@ -2646,6 +2889,10 @@ export async function handleVerifyQuestStep(
         };
       }
 
+      if (!Number.isFinite(stepPoints) || stepPoints <= 0) {
+        throw new EventServiceError('INVALID_POINTS', 'Quest step must award positive verified points.', 400);
+      }
+
       const applied = applyEventRewardGrantToState(
         hydrated.state,
         grant,
@@ -2716,6 +2963,12 @@ export async function handleVerifyQuestStep(
 
       tx.set(`events/${event.id}/participants/${auth.uid}`, nextParticipant as unknown as Record<string, unknown>);
       tx.set(`events/${event.id}/leaderboard/${auth.uid}`, lbRow as unknown as Record<string, unknown>);
+      if (lbRow.weeklyPoints > 0) {
+        tx.set(
+          `events/${event.id}/weeks/week_${weekIndex}/leaderboard/${auth.uid}`,
+          lbRow as unknown as Record<string, unknown>,
+        );
+      }
       tx.set(`events/${event.id}/pointLedger/${txId}`, ledgerEntry as unknown as Record<string, unknown>, {
         requireMissing: true,
       });
@@ -2723,6 +2976,8 @@ export async function handleVerifyQuestStep(
       return {
         ok: true,
         serverNowMs: Math.floor(nowMs),
+        activeWeekIndex: weekIndex,
+        weekIndex,
         participant: nextParticipant,
         leaderboardRow: lbRow,
         ledgerEntry,
@@ -2734,7 +2989,28 @@ export async function handleVerifyQuestStep(
       };
     });
 
-    sendJson(res, 200, result);
+    const summary = await summarizeWeekStandings({
+      db,
+      eventId: event.id,
+      weekIndex,
+      uid: auth.uid,
+      nowMs,
+      canReadParticipants: canWriteServerDocs || isAdmin,
+    }).catch(() => null);
+
+    sendJson(res, 200, {
+      ...result,
+      activeWeekIndex: weekIndex,
+      weekIndex,
+      ...(summary
+        ? {
+            leaderboardRows: summary.rows,
+            totalParticipants: summary.totalParticipants,
+            myStandingRank: summary.myStandingRank,
+            myStanding: summary.myStanding,
+          }
+        : {}),
+    });
   } catch (err) {
     handleFailure(res, err, 'VERIFY_QUEST_STEP_ERROR');
   }
@@ -2921,7 +3197,6 @@ export async function handleClaimMilestone(
       });
 
       tx.set(`events/${event.id}/participants/${auth.uid}`, nextParticipant as unknown as Record<string, unknown>);
-      tx.set(`events/${event.id}/leaderboard/${auth.uid}`, lbRow as unknown as Record<string, unknown>);
       tx.set(`events/${event.id}/pointLedger/${txId}`, ledgerEntry as unknown as Record<string, unknown>, {
         requireMissing: true,
       });
@@ -3098,7 +3373,6 @@ export async function handleOpenCrate(
       });
 
       tx.set(`events/${event.id}/participants/${auth.uid}`, nextParticipant as unknown as Record<string, unknown>);
-      tx.set(`events/${event.id}/leaderboard/${auth.uid}`, lbRow as unknown as Record<string, unknown>);
       tx.set(`events/${event.id}/pointLedger/${txId}`, ledgerEntry as unknown as Record<string, unknown>, {
         requireMissing: true,
       });
@@ -3235,7 +3509,6 @@ export async function handleUseEventItem(
       });
 
       tx.set(`events/${event.id}/participants/${auth.uid}`, nextParticipant as unknown as Record<string, unknown>);
-      tx.set(`events/${event.id}/leaderboard/${auth.uid}`, lbRow as unknown as Record<string, unknown>);
 
       return {
         ok: true,
@@ -3291,15 +3564,15 @@ export async function handleWeeklyLeaderboard(
       nowMs,
       canWriteServerDocs || isAdmin,
     );
-    const rows = await loadLeaderboardRowsForWeek(
+    const summary = await summarizeWeekStandings({
       db,
-      event.id,
+      eventId: event.id,
       weekIndex,
+      uid: auth.uid,
       nowMs,
-      canWriteServerDocs || isAdmin,
-    );
+      canReadParticipants: canWriteServerDocs || isAdmin,
+    });
 
-    const myIndex = rows.findIndex((r) => r.uid === auth.uid);
     const weekBounds = getEventWeekBounds(event);
     const currentWeekBound = weekBounds.find((b) => b.weekIndex === weekIndex) || weekBounds[0];
 
@@ -3311,10 +3584,10 @@ export async function handleWeeklyLeaderboard(
       activeWeekIndex,
       weekBound: currentWeekBound,
       prizeBuddyCoins: WEEKLY_WINNER_BUDDY_COINS,
-      rows: rows.slice(0, 50),
-      totalParticipants: rows.length,
-      myStandingRank: myIndex >= 0 ? myIndex + 1 : null,
-      myStanding: myIndex >= 0 ? rows[myIndex] : null,
+      rows: summary.rows,
+      totalParticipants: summary.totalParticipants,
+      myStandingRank: summary.myStandingRank,
+      myStanding: summary.myStanding,
       weeklyWinners,
     });
   } catch (err) {
@@ -3734,12 +4007,21 @@ export async function handleAdminEventAction(
         detail: `Admin ${auth.uid} restricted ${targetUid}`,
         canWriteServerDocs,
       });
-      await db
-        .updateDoc(`events/${event.id}/leaderboard/${targetUid}`, {
-          restrictedUntilMs: restriction.restrictedUntilMs,
-          updatedAtMs: Math.floor(nowMs),
-        })
-        .catch(() => null);
+      const activeWeek = getActiveEventWeekIndex(event, nowMs);
+      await Promise.all([
+        db
+          .updateDoc(`events/${event.id}/leaderboard/${targetUid}`, {
+            restrictedUntilMs: restriction.restrictedUntilMs,
+            updatedAtMs: Math.floor(nowMs),
+          })
+          .catch(() => null),
+        db
+          .updateDoc(`events/${event.id}/weeks/week_${activeWeek}/leaderboard/${targetUid}`, {
+            restrictedUntilMs: restriction.restrictedUntilMs,
+            updatedAtMs: Math.floor(nowMs),
+          })
+          .catch(() => null),
+      ]);
       await writeAuditLog(db, event.id, auth.uid, auth.email, 'disqualify_player', `Restricted player ${targetUid} (30m).`, nowMs);
       sendJson(res, 200, { ok: true, targetUid, restriction });
       return;

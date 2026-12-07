@@ -35,6 +35,12 @@ export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
         title: 'Buddy Coin Week — Top 3 Leaderboard Rewards & 3D Podium',
         items: [
           {
+            id: 'v2140-auto-weekly-leaderboard-entry',
+            title: 'Automatic Buddy Coin Week Leaderboard Entry & Live Rank Sync',
+            description:
+              'Claiming any eligible Buddy Coin Week mission or quest step now automatically registers you in the active weekly leaderboard with zero manual Join buttons, instant server-verified rank & score updates across devices, unique transaction deduplication, isolated per-week historical records (blocking expired-week claims), and live standing tracking both inside and outside the Top 3.',
+          },
+          {
             id: 'v2140-buddy-coin-week-top3',
             title: 'Top 3 Weekly Payouts & Interactive 3D Podium (Weeks 1–4)',
             description:
