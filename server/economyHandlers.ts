@@ -374,6 +374,7 @@ interface HydratedPlayerContext {
   walletCash: number;
   walletGems: number;
   walletBuddyCoins: number;
+  lastBuddyClaimDay?: string;
   walletRev: number;
   walletSid: string;
 }
@@ -390,6 +391,10 @@ function hydrateAuthoritativeState(
     walletDoc?.gems !== undefined ? capNum(walletDoc.gems, 1e9) : capNum(rawSave.gems, 1e9);
   const walletBuddyCoins =
     walletDoc?.buddyCoins !== undefined ? capBuddyCoins(walletDoc.buddyCoins) : capBuddyCoins(rawSave.buddyCoins);
+  const lastBuddyClaimDay =
+    typeof walletDoc?.lastBuddyClaimDay === 'string' && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(walletDoc.lastBuddyClaimDay)
+      ? walletDoc.lastBuddyClaimDay
+      : undefined;
   const walletStk =
     walletDoc?.stk && typeof walletDoc.stk === 'object'
       ? cleanStickersMap(walletDoc.stk as Record<string, number>)
@@ -415,6 +420,7 @@ function hydrateAuthoritativeState(
     walletCash,
     walletGems,
     walletBuddyCoins,
+    ...(lastBuddyClaimDay ? { lastBuddyClaimDay } : {}),
     walletRev,
     walletSid,
   };
@@ -484,6 +490,7 @@ function commitAuthoritativeMutation(params: {
       cash: nextCash,
       gems: nextGems,
       buddyCoins: nextBuddyCoins,
+      ...(ctx.lastBuddyClaimDay ? { lastBuddyClaimDay: ctx.lastBuddyClaimDay } : {}),
       stk: nextStk,
       rev: nextRev,
       sid,
@@ -519,11 +526,27 @@ async function checkIdempotentReplay(
   tx: DbTx,
   uid: string,
   txId: string | null,
+  expectedKind: EconomyReceiptKind,
+  expectedTargetId?: string,
 ): Promise<Record<string, unknown> | null> {
   if (!txId) return null;
   const snap = await tx.get(`players/${uid}/economyReceipts/${txId}`);
   if (!snap.exists || !snap.data) return null;
   const d = snap.data;
+  if (d.kind !== expectedKind) {
+    throw new EconomyError(
+      'TX_ID_MISMATCH',
+      'Transaction ID was already used for a different economy operation.',
+      409,
+    );
+  }
+  if (expectedTargetId !== undefined && String(d.targetId || '') !== expectedTargetId.slice(0, 96)) {
+    throw new EconomyError(
+      'TX_ID_MISMATCH',
+      'Transaction ID does not match the requested operation target.',
+      409,
+    );
+  }
   const meta = d.meta && typeof d.meta === 'object' ? (d.meta as Record<string, unknown>) : {};
   return {
     ok: true,
@@ -557,7 +580,7 @@ export async function handlePromoteRank(
     const sid = sanitizeSid(body.sid);
 
     const out = await db.runTransaction(async (tx) => {
-      const replay = await checkIdempotentReplay(tx, auth.uid, txId);
+      const replay = await checkIdempotentReplay(tx, auth.uid, txId, 'promote_rank', `rank_${targetRank}`);
       if (replay) return replay;
 
       const [saveSnap, walletSnap, playerSnap, restrictionSnap] = await Promise.all([
@@ -637,7 +660,7 @@ export async function handlePurchaseCosmetic(
     const txId = sanitizeOptionalTxId(body.txId);
 
     const out = await db.runTransaction(async (tx) => {
-      const replay = await checkIdempotentReplay(tx, auth.uid, txId);
+      const replay = await checkIdempotentReplay(tx, auth.uid, txId, 'cosmetic_item', itemId);
       if (replay) return replay;
 
       const [saveSnap, walletSnap, playerSnap, receiptSnap] = await Promise.all([
@@ -725,7 +748,7 @@ export async function handlePurchaseBundle(
     const txId = sanitizeOptionalTxId(body.txId);
 
     const out = await db.runTransaction(async (tx) => {
-      const replay = await checkIdempotentReplay(tx, auth.uid, txId);
+      const replay = await checkIdempotentReplay(tx, auth.uid, txId, 'cosmetic_bundle', bundleId);
       if (replay) return replay;
 
       const bundleDef = COSMETIC_BUNDLES.find((b) => b.id === bundleId);
@@ -852,7 +875,7 @@ export async function handleClaimReward(
         const topPlayers = await db.queryCollection('players', {
           orderByField: 'gdp',
           direction: 'DESC',
-          limit: 200,
+          limit: 100,
         });
         if (topPlayers.length > 0) {
           const idx = topPlayers.findIndex((row) => row.id === auth.uid);
@@ -869,7 +892,7 @@ export async function handleClaimReward(
     }
 
     const out = await db.runTransaction(async (tx) => {
-      const replay = await checkIdempotentReplay(tx, auth.uid, txId);
+      const replay = await checkIdempotentReplay(tx, auth.uid, txId, 'reward_claim', claimId);
       if (replay) return replay;
 
       const [saveSnap, walletSnap, playerSnap, claimSnap, restrictionSnap] = await Promise.all([
@@ -1042,7 +1065,7 @@ export async function handlePurchaseSubscription(
     const txId = sanitizeOptionalTxId(body.txId);
 
     const out = await db.runTransaction(async (tx) => {
-      const replay = await checkIdempotentReplay(tx, auth.uid, txId);
+      const replay = await checkIdempotentReplay(tx, auth.uid, txId, 'subscription', subDef.id);
       if (replay) return replay;
 
       const [saveSnap, walletSnap, playerSnap] = await Promise.all([
@@ -1115,7 +1138,7 @@ export async function handlePurchaseQueueSubscription(
     const txId = sanitizeOptionalTxId(body.txId);
 
     const out = await db.runTransaction(async (tx) => {
-      const replay = await checkIdempotentReplay(tx, auth.uid, txId);
+      const replay = await checkIdempotentReplay(tx, auth.uid, txId, 'queue_subscription', qDef.id);
       if (replay) return replay;
 
       const [saveSnap, walletSnap, playerSnap] = await Promise.all([
@@ -1190,14 +1213,24 @@ export async function handlePurchaseBooster(
     const txId = sanitizeOptionalTxId(body.txId);
 
     const out = await db.runTransaction(async (tx) => {
-      const replay = await checkIdempotentReplay(tx, auth.uid, txId);
+      const replay = await checkIdempotentReplay(tx, auth.uid, txId, 'booster', boosterDef.id);
       if (replay) return replay;
 
-      const [saveSnap, walletSnap, playerSnap] = await Promise.all([
+      const [saveSnap, walletSnap, playerSnap, restrictionSnap] = await Promise.all([
         tx.get(`saves/${auth.uid}`),
         tx.get(`players/${auth.uid}/private/wallet`),
         tx.get(`players/${auth.uid}`),
+        tx.get(`players/${auth.uid}/private/economyRestriction`),
       ]);
+      const restriction = parseEconomyRestrictionSnap(restrictionSnap, undefined, nowMs);
+      if (restriction.restricted) {
+        throw new EconomyError(
+          'ECONOMY_RESTRICTED',
+          restriction.reason,
+          403,
+          { restriction },
+        );
+      }
       if (!saveSnap.exists || !walletSnap.exists || !playerSnap.exists) {
         throw new EconomyError('PLAYER_NOT_READY', 'Player save or wallet not initialized.', 409);
       }
@@ -1260,8 +1293,11 @@ export async function handlePurchaseSticker(
     }
     const txId = sanitizeOptionalTxId(body.txId);
 
+    const expectedKind: EconomyReceiptKind = mode === 'diamond_unlock' ? 'sticker_unlock' : 'sticker_crate';
+    const expectedTarget = mode === 'diamond_unlock' ? stickerId : mode;
+
     const out = await db.runTransaction(async (tx) => {
-      const replay = await checkIdempotentReplay(tx, auth.uid, txId);
+      const replay = await checkIdempotentReplay(tx, auth.uid, txId, expectedKind, expectedTarget);
       if (replay) return replay;
 
       const [saveSnap, walletSnap, playerSnap] = await Promise.all([
@@ -1592,7 +1628,7 @@ export async function handleClaimOfflineEarnings(
       body.forcedAwaySec !== undefined || body.forcedRate !== undefined || body.creditedOverride !== undefined;
 
     const out = await db.runTransaction(async (tx) => {
-      const replay = await checkIdempotentReplay(tx, auth.uid, txId);
+      const replay = await checkIdempotentReplay(tx, auth.uid, txId, 'offline_claim');
       if (replay) return replay;
 
       const [saveSnap, walletSnap, playerSnap, restrictionSnap, sessionSnap, abuseSnap] = await Promise.all([
@@ -1759,7 +1795,13 @@ export async function handleCitizenAction(
     const txId = sanitizeOptionalTxId(body.txId);
 
     const out = await db.runTransaction(async (tx) => {
-      const replay = await checkIdempotentReplay(tx, auth.uid, txId);
+      const replay = await checkIdempotentReplay(
+        tx,
+        auth.uid,
+        txId,
+        'citizen_action',
+        `${kind}_${targetId}`.slice(0, 96),
+      );
       if (replay) return replay;
 
       const [saveSnap, walletSnap, playerSnap, restrictionSnap] = await Promise.all([

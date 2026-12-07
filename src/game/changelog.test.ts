@@ -11,8 +11,8 @@ import {
 test('changelog defines current version and truthful non-empty sections', () => {
   const latest = getLatestChangelogEntry();
   assert.equal(latest.version, CURRENT_APP_VERSION);
-  assert.equal(CURRENT_APP_VERSION, '2.10.0');
-  assert.equal(latest.releaseDate, 'Dec 6, 2026');
+  assert.equal(CURRENT_APP_VERSION, '2.10.1');
+  assert.equal(latest.releaseDate, 'Dec 7, 2026');
   assert.ok(CHANGELOG_ENTRIES.length >= 2);
   assert.ok(latest.sections.length >= 1);
   const validCategories = new Set(['features', 'improvements', 'fixes', 'removed', 'notices']);
@@ -27,9 +27,20 @@ test('changelog defines current version and truthful non-empty sections', () => 
     .map((i) => `${i.title} ${i.description}`)
     .join(' ')
     .toLowerCase();
-  assert.match(latestCopy, /inflation/);
-  assert.match(latestCopy, /deflation/);
-  assert.match(latestCopy, /value-added gdp/);
+  assert.match(latestCopy, /txid/);
+  assert.match(latestCopy, /lastbuddyclaimday/);
+  assert.match(latestCopy, /avatars/);
+
+  const v2100 = CHANGELOG_ENTRIES.find((e) => e.version === '2.10.0');
+  assert.ok(v2100);
+  const v2100Copy = v2100.sections
+    .flatMap((s) => s.items)
+    .map((i) => `${i.title} ${i.description}`)
+    .join(' ')
+    .toLowerCase();
+  assert.match(v2100Copy, /inflation/);
+  assert.match(v2100Copy, /deflation/);
+  assert.match(v2100Copy, /value-added gdp/);
 
   const v291 = CHANGELOG_ENTRIES.find((e) => e.version === '2.9.1');
   assert.ok(v291);

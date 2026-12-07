@@ -510,5 +510,22 @@ test('Version 2.5 anti-abuse: mutual auto-accept preserves streak, DM clientMsgI
   assert.equal(checkNoWallet.json.awardedToday, false);
   assert.equal(checkNoWallet.json.alreadyClaimedToday, false);
   assert.equal(store.docs.has(`players/no_wallet/buddyCoinClaims/${todayKey}`), false);
+
+  // Thread participant check prevents tampering with mismatched users array on handleMarkDmRead
+  const roguePair = pairIdFor('alice', 'bob');
+  store.docs.set(`dmThreads/${roguePair}`, {
+    pairId: roguePair,
+    users: ['bob', 'carol'],
+    unreadBy: { alice: 2, bob: 1 },
+  });
+  const badRead = await invokeSocialHandler(
+    handleMarkDmRead,
+    store,
+    'alice',
+    { targetUid: 'bob' },
+    nowMs + 700,
+  );
+  assert.equal(badRead.status, 403);
+  assert.equal(badRead.json.code, 'FORBIDDEN');
 });
 

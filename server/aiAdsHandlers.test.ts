@@ -872,3 +872,38 @@ test('authenticated ai-state refuses to mask genuine player progress DB errors a
   assert.equal(emptyCatalogCall.out().json?.ok, true);
   assert.deepEqual(emptyCatalogCall.out().json?.videos, []);
 });
+
+test('handleAiAdAppeal rejects duplicate appeal submissions while current restriction is active', async () => {
+  const store: MockStore = { docs: new Map() };
+  const uid = 'player_appeal_dup';
+  seedPlayer(store, uid);
+  const nowMs = Date.UTC(2026, 6, 16, 12, 0, 0);
+  store.docs.set(`players/${uid}/private/aiAdRestriction`, {
+    uid,
+    active: true,
+    restrictedAtMs: nowMs - 10_000,
+    restrictedUntilMs: nowMs + AI_AD_RESTRICTION_DURATION_MS,
+    violationCode: 'SEEK_JUMP',
+    reason: 'Abnormal seek detected.',
+    strikeCount: 3,
+  });
+
+  const deps = authDeps(store, () => nowMs);
+  const firstAppeal = makeReqRes({
+    method: 'POST',
+    authHeader: `Bearer ${uid}`,
+    body: { message: 'Network stalled and caused playback skip, please review.' },
+  });
+  await handleAiAdAppeal(firstAppeal.req, firstAppeal.res, deps);
+  assert.equal(firstAppeal.out().status, 200);
+  assert.equal(firstAppeal.out().json?.ok, true);
+
+  const dupAppeal = makeReqRes({
+    method: 'POST',
+    authHeader: `Bearer ${uid}`,
+    body: { message: 'Trying to submit a second appeal for the exact same restriction.' },
+  });
+  await handleAiAdAppeal(dupAppeal.req, dupAppeal.res, deps);
+  assert.equal(dupAppeal.out().status, 409);
+  assert.equal(dupAppeal.out().json?.code, 'APPEAL_ALREADY_SUBMITTED');
+});

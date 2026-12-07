@@ -2217,6 +2217,18 @@ export async function handleAiAdAppeal(
         };
       }
 
+      const existingAppealAt = Number(restrictionSnap.data?.appealSubmittedAtMs || 0);
+      if (existingAppealAt > 0 && existingAppealAt >= restriction.restrictedAtMs) {
+        return {
+          __rejected: true,
+          status: 409,
+          code: 'APPEAL_ALREADY_SUBMITTED',
+          error:
+            'You have already submitted an appeal for this restriction period. Access restores automatically when the timer expires.',
+          extra: { restriction },
+        } satisfies TxRejection;
+      }
+
       const appealId = `apl_${nowMs}_${crypto.randomBytes(4).toString('hex')}`;
       tx.set(
         `players/${auth.uid}/aiAdAppeals/${appealId}`,
@@ -2251,6 +2263,16 @@ export async function handleAiAdAppeal(
         },
       };
     });
+
+    if (isTxRejection(out)) {
+      sendJson(res, out.status, {
+        ok: false,
+        code: out.code,
+        error: out.error,
+        ...(out.extra || {}),
+      });
+      return;
+    }
 
     sendJson(res, 200, out);
   } catch (err) {

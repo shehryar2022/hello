@@ -255,6 +255,9 @@ export const TopBar = React.memo<TopBarProps>(({
     p.cosEq === n.cosEq &&
     p.cos === n.cos &&
     p.sub?.tier === n.sub?.tier &&
+    p.sub?.exp === n.sub?.exp &&
+    p.queueSub?.tier === n.queueSub?.tier &&
+    p.queueSub?.exp === n.queueSub?.exp &&
     p.set.anim === n.set.anim
   );
 });
@@ -735,7 +738,7 @@ export const NavBar = React.memo<NavBarProps>(({
             }}
           >
             <Coins size={15} />
-            <span>Banking &amp; Debt</span>
+            <span>Ecosystem &amp; Finance</span>
           </button>
           <button
             type="button"

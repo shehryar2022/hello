@@ -84,11 +84,15 @@ export const RewardsDashboard = memo(function RewardsDashboard({
   const [achTierFilter, setAchTierFilter] = useState<'all' | 'Bronze' | 'Silver' | 'Gold' | 'Diamond'>('all');
   const [showAllWeekly, setShowAllWeekly] = useState(false);
 
-  const nowMs = state.t || Date.now() + serverOffsetMs;
-  const activeDayKey = dayKey || rewardsDayKey(nowMs);
+  const rawNowMs = state.t || Date.now() + serverOffsetMs;
+  const activeDayKey = dayKey || rewardsDayKey(rawNowMs);
+  const minuteBucketNowMs = Math.floor(rawNowMs / 60_000) * 60_000;
   const dailyView = useMemo(() => {
-    return getDailyRewardsView(state, nowMs);
-  }, [state, nowMs]);
+    return getDailyRewardsView(
+      { dLastDay: state.dLastDay, dSlot: state.dSlot, dHist: state.dHist } as GameState,
+      minuteBucketNowMs,
+    );
+  }, [state.dLastDay, state.dSlot, state.dHist, minuteBucketNowMs]);
 
   const dailyQuestsView = useMemo(
     () => getDailyQuestsView(state, activeDayKey, rankPosition),

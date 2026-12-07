@@ -376,11 +376,19 @@ async function checkAdClaimIdempotentReplay(
   tx: DbTx,
   uid: string,
   txId: string | null,
+  expectedMilestoneId: string,
 ): Promise<Record<string, unknown> | null> {
   if (!txId) return null;
   const snap = await tx.get(`players/${uid}/economyReceipts/${txId}`);
   if (!snap.exists || !snap.data) return null;
   const d = snap.data;
+  if (d.kind !== 'ad_milestone' || String(d.targetId || '') !== expectedMilestoneId) {
+    throw new AdsError(
+      'TX_ID_MISMATCH',
+      'Transaction ID was already used for a different operation.',
+      409,
+    );
+  }
   const meta = d.meta && typeof d.meta === 'object' ? (d.meta as Record<string, unknown>) : {};
   return {
     ok: true,
@@ -469,7 +477,7 @@ export async function handleClaimAdMilestone(
     const db = createDb(auth.idToken);
 
     const out = await db.runTransaction(async (tx) => {
-      const replay = await checkAdClaimIdempotentReplay(tx, auth.uid, txId);
+      const replay = await checkAdClaimIdempotentReplay(tx, auth.uid, txId, milestoneIdRaw);
       if (replay) return replay;
 
       const [saveSnap, walletSnap, playerSnap, progressSnap, claimSnap, restrictionSnap] = await Promise.all([
@@ -525,6 +533,10 @@ export async function handleClaimAdMilestone(
         walletDoc.stk && typeof walletDoc.stk === 'object'
           ? cleanStickersMap(walletDoc.stk as Record<string, number>)
           : cleanStickersMap(rawSave.stk as Record<string, number> | undefined);
+      const lastBuddyClaimDay =
+        typeof walletDoc.lastBuddyClaimDay === 'string' && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(walletDoc.lastBuddyClaimDay)
+          ? walletDoc.lastBuddyClaimDay
+          : undefined;
       const walletRev = Math.max(1, Math.min(1e9, Math.floor(Number(walletDoc.rev) || 1)));
 
       const state = migrateState(
@@ -620,6 +632,7 @@ export async function handleClaimAdMilestone(
           cash: nextCash,
           gems: nextGems,
           buddyCoins: nextBuddyCoins,
+          ...(lastBuddyClaimDay ? { lastBuddyClaimDay } : {}),
           stk: nextStk,
           rev: nextRev,
           sid: sanitizeSid(body.sid, sanitizeSid(walletDoc.sid, sid)),

@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import {
   emptyBuddyStreak,
   evaluateBuddyStreakOnDm,
@@ -75,6 +76,14 @@ function capBuddyCoins(v: unknown): number {
 function checkDmBurstRateLimit(uid: string, nowMs: number): void {
   const windowMs = 10_000;
   const maxPerWindow = 10;
+  if (dmBurstMap.size > 1_000) {
+    for (const [k, timestamps] of dmBurstMap.entries()) {
+      const recent = timestamps.filter((ts) => nowMs - ts < windowMs);
+      if (recent.length === 0) dmBurstMap.delete(k);
+      else dmBurstMap.set(k, recent);
+    }
+    if (dmBurstMap.size > 2_000) dmBurstMap.clear();
+  }
   const prev = (dmBurstMap.get(uid) || []).filter((ts) => nowMs - ts < windowMs);
   if (prev.length >= maxPerWindow) {
     throw new SocialError('RATE_LIMITED', 'Sending messages too quickly. Please wait a few seconds.', 429);
@@ -560,7 +569,7 @@ export async function handleSendDm(
     }
 
     const clientMsgId = sanitizeDocId(body.clientMsgId, 80);
-    const msgId = clientMsgId || sanitizeDocId(`m_${nowMs}_${Math.random().toString(36).slice(2, 8)}`, 96);
+    const msgId = clientMsgId || sanitizeDocId(`m_${nowMs}_${crypto.randomBytes(4).toString('hex')}`, 96);
     const pairId = pairIdFor(auth.uid, toUid);
     const todayKey = karachiDayKey(nowMs);
     const adminMode = deps?.adminMode ?? isServiceAccountConfigured();
@@ -844,7 +853,11 @@ export async function handleMarkDmRead(
     }
     const pairId = pairIdFor(auth.uid, targetUid);
     const snap = await db.getDoc(`dmThreads/${pairId}`);
-    if (snap.exists) {
+    if (snap.exists && snap.data) {
+      const users = Array.isArray(snap.data.users) ? snap.data.users : [];
+      if (!users.includes(auth.uid)) {
+        throw new SocialError('FORBIDDEN', 'Only thread participants can mark messages as read.', 403);
+      }
       await db.updateDoc(`dmThreads/${pairId}`, { [`unreadBy.${auth.uid}`]: 0 });
     }
     sendJson(res, 200, { ok: true, pairId });

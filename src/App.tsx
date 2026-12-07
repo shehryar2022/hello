@@ -792,7 +792,9 @@ export default function App() {
   const subBuyBusyRef = useRef<boolean>(false);
   const queueSubBuyBusyRef = useRef<boolean>(false);
   const cosmeticBuyBusyRef = useRef<boolean>(false);
+  const rankBuyBusyRef = useRef<boolean>(false);
   const rewardClaimBusyRef = useRef<Set<string>>(new Set());
+  const adClaimBusyRef = useRef<Set<string>>(new Set());
   const lastExpiredSubKeyRef = useRef<string>('');
   const rankPositionRef = useRef<number>(1);
   const modalOpenRef = useRef<boolean>(false);
@@ -1737,7 +1739,9 @@ export default function App() {
       for (const tid of floatTimersRef.current) window.clearTimeout(tid);
       floatTimersRef.current.clear();
       cosmeticBuyBusyRef.current = false;
+      rankBuyBusyRef.current = false;
       rewardClaimBusyRef.current.clear();
+      adClaimBusyRef.current.clear();
       lastStreakCheckKeyRef.current = '';
       streakCheckInFlightKeyRef.current = '';
       subBuyBusyRef.current = false;
@@ -5916,6 +5920,15 @@ export default function App() {
                 saveLocal(patched, currentUid);
                 setState((prev) => ({ ...prev, gems: capValue(srv.nextGems, 1e9) }));
               }
+              const nowAfter = Date.now() + serverOffsetMsRef.current;
+              lastSyncedAtRef.current = Date.now();
+              lastSavedSaveHashRef.current = buildMeaningfulSaveFingerprint(stateRef.current, nowAfter);
+              lastPubMetricsHashRef.current = buildPublicMetricsFingerprint(
+                stateRef.current,
+                pubProfileRef.current?.stats,
+                completedTradesRef.current,
+                nowAfter,
+              );
               pendingDirtyRef.current = false;
               refreshCloudStatus();
               return 'server-ok' as const;
@@ -6029,6 +6042,15 @@ export default function App() {
                 saveLocal(patched, currentUid);
                 setState((prev) => ({ ...prev, gems: capValue(srv.nextGems, 1e9) }));
               }
+              const nowAfter = Date.now() + serverOffsetMsRef.current;
+              lastSyncedAtRef.current = Date.now();
+              lastSavedSaveHashRef.current = buildMeaningfulSaveFingerprint(stateRef.current, nowAfter);
+              lastPubMetricsHashRef.current = buildPublicMetricsFingerprint(
+                stateRef.current,
+                pubProfileRef.current?.stats,
+                completedTradesRef.current,
+                nowAfter,
+              );
               pendingDirtyRef.current = false;
               refreshCloudStatus();
               return 'server-ok' as const;
@@ -6147,6 +6169,15 @@ export default function App() {
                   ...(typeof srv.nextGems === 'number' ? { gems: capValue(srv.nextGems, 1e9) } : {}),
                 }));
               }
+              const nowAfter = Date.now() + serverOffsetMsRef.current;
+              lastSyncedAtRef.current = Date.now();
+              lastSavedSaveHashRef.current = buildMeaningfulSaveFingerprint(stateRef.current, nowAfter);
+              lastPubMetricsHashRef.current = buildPublicMetricsFingerprint(
+                stateRef.current,
+                pubProfileRef.current?.stats,
+                completedTradesRef.current,
+                nowAfter,
+              );
               pendingDirtyRef.current = false;
               refreshCloudStatus();
               return 'server-ok' as const;
@@ -6486,12 +6517,17 @@ export default function App() {
 
   const handleBuyRank = useCallback(
     (rankId: number, e: React.MouseEvent<HTMLButtonElement>) => {
-      if (isGameplayBlocked()) return;
+      if (isGameplayBlocked() || rankBuyBusyRef.current) return;
+      if (isEconomyEarningRestricted()) {
+        addToast(economyRestrictionRef.current?.reason || 'Rank promotions paused during 30m safeguard.');
+        return;
+      }
       const res = applyBuyRank(stateRef.current, rankId);
       if (!res.ok) {
         if (res.reason) addToast(res.reason);
         return;
       }
+      rankBuyBusyRef.current = true;
       const rk = RANKS[rankId];
       const preOptimisticState = stateRef.current;
       stateRef.current = res.state;
@@ -6583,9 +6619,15 @@ export default function App() {
                 extractErrorMessage(err) || 'Rank promotion could not be verified.',
               );
             }
+          })
+          .finally(() => {
+            rankBuyBusyRef.current = false;
           });
       } else {
         scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
+        queueMicrotask(() => {
+          rankBuyBusyRef.current = false;
+        });
       }
     },
     [
@@ -7179,6 +7221,9 @@ export default function App() {
               return 'server-ok' as const;
             }
             if (srv.usedServer && srv.rejected) {
+              if (srv.code === 'ECONOMY_RESTRICTED' && srv.restriction) {
+                applyEconomyRestrictionFromServer(srv.restriction);
+              }
               rollbackOptimisticMutation(
                 preOptimisticState,
                 currentUid,
@@ -7702,65 +7747,89 @@ export default function App() {
         addToast(msg);
         return { ok: false, message: msg };
       }
-      const res = await claimAdMilestoneOnline({
-        milestoneId,
-        choice,
-        sid: sidRef.current,
-      });
-      if (!isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
-        return { ok: false, message: 'Session changed while claiming.' };
+      if (adClaimBusyRef.current.has(milestoneId)) {
+        return { ok: false, message: 'Ad milestone claim already in progress.' };
       }
-      if (!res.ok) {
-        if ('code' in res && res.code === 'ECONOMY_RESTRICTED' && 'restriction' in res && res.restriction) {
-          applyEconomyRestrictionFromServer(res.restriction as EconomyRestrictionInfo);
-        }
-        const msg = res.error || 'Ad milestone claim rejected.';
-        addToast(msg);
-        return { ok: false, message: msg };
-      }
+      adClaimBusyRef.current.add(milestoneId);
+      try {
+        return await getWriteQueue(currentUid, capturedSeq).enqueue(async () => {
+          if (!isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
+            return { ok: false, message: 'Session changed while claiming.' };
+          }
+          const res = await claimAdMilestoneOnline({
+            milestoneId,
+            choice,
+            sid: sidRef.current,
+          });
+          if (!isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
+            return { ok: false, message: 'Session changed while claiming.' };
+          }
+          if (!res.ok) {
+            if ('code' in res && res.code === 'ECONOMY_RESTRICTED' && 'restriction' in res && res.restriction) {
+              applyEconomyRestrictionFromServer(res.restriction as EconomyRestrictionInfo);
+            }
+            const msg = res.error || 'Ad milestone claim rejected.';
+            addToast(msg);
+            return { ok: false, message: msg };
+          }
 
-      if (typeof res.walletRev === 'number') {
-        walletRevRef.current = Math.max(walletRevRef.current, res.walletRev);
-      }
-      const patched: GameState = {
-        ...stateRef.current,
-        ...(typeof res.nextCash === 'number' ? { cash: capValue(res.nextCash, 1e13) } : {}),
-        ...(typeof res.nextGems === 'number' ? { gems: capValue(res.nextGems, 1e9) } : {}),
-        ...(typeof res.nextBuddyCoins === 'number'
-          ? { buddyCoins: capBuddyCoins(res.nextBuddyCoins) }
-          : {}),
-        ...(res.nextSub ? { sub: res.nextSub } : {}),
-        ...(res.nextQueueSub ? { queueSub: res.nextQueueSub } : {}),
-      };
-      stateRef.current = patched;
-      saveLocal(patched, currentUid);
-      setState((prev) => ({
-        ...prev,
-        ...(typeof res.nextCash === 'number' ? { cash: capValue(res.nextCash, 1e13) } : {}),
-        ...(typeof res.nextGems === 'number' ? { gems: capValue(res.nextGems, 1e9) } : {}),
-        ...(typeof res.nextBuddyCoins === 'number'
-          ? { buddyCoins: capBuddyCoins(res.nextBuddyCoins) }
-          : {}),
-        ...(res.nextSub ? { sub: res.nextSub } : {}),
-        ...(res.nextQueueSub ? { queueSub: res.nextQueueSub } : {}),
-      }));
-      playSfx('win', !!patched.set.sfx);
-      triggerBuzz(20, !!patched.set.vib);
+          if (typeof res.walletRev === 'number') {
+            walletRevRef.current = Math.max(walletRevRef.current, res.walletRev);
+          }
+          const patched: GameState = {
+            ...stateRef.current,
+            ...(typeof res.nextCash === 'number' ? { cash: capValue(res.nextCash, 1e13) } : {}),
+            ...(typeof res.nextGems === 'number' ? { gems: capValue(res.nextGems, 1e9) } : {}),
+            ...(typeof res.nextBuddyCoins === 'number'
+              ? { buddyCoins: capBuddyCoins(res.nextBuddyCoins) }
+              : {}),
+            ...(res.nextSub ? { sub: res.nextSub } : {}),
+            ...(res.nextQueueSub ? { queueSub: res.nextQueueSub } : {}),
+          };
+          stateRef.current = patched;
+          saveLocal(patched, currentUid);
+          setState((prev) => ({
+            ...prev,
+            ...(typeof res.nextCash === 'number' ? { cash: capValue(res.nextCash, 1e13) } : {}),
+            ...(typeof res.nextGems === 'number' ? { gems: capValue(res.nextGems, 1e9) } : {}),
+            ...(typeof res.nextBuddyCoins === 'number'
+              ? { buddyCoins: capBuddyCoins(res.nextBuddyCoins) }
+              : {}),
+            ...(res.nextSub ? { sub: res.nextSub } : {}),
+            ...(res.nextQueueSub ? { queueSub: res.nextQueueSub } : {}),
+          }));
+          const nowAfter = Date.now() + serverOffsetMsRef.current;
+          lastSyncedAtRef.current = Date.now();
+          lastSavedSaveHashRef.current = buildMeaningfulSaveFingerprint(patched, nowAfter);
+          lastPubMetricsHashRef.current = buildPublicMetricsFingerprint(
+            patched,
+            pubProfileRef.current?.stats,
+            completedTradesRef.current,
+            nowAfter,
+          );
+          pendingDirtyRef.current = false;
+          refreshCloudStatus();
+          playSfx('win', !!patched.set.sfx);
+          triggerBuzz(20, !!patched.set.vib);
 
-      const rewardLabel =
-        res.buddyCoinsAdded && res.buddyCoinsAdded > 0
-          ? `+${res.buddyCoinsAdded} Buddy Coins`
-          : res.diamondsAdded && res.diamondsAdded > 0
-            ? `+${res.diamondsAdded} Diamonds`
-            : res.subscriptionGranted
-              ? `${res.subscriptionGranted.label} (7 Days Free)`
-              : 'Milestone claimed';
-      const successMsg = `Ad milestone unlocked: ${rewardLabel}!`;
-      addToast(successMsg);
-      void refreshAdsProgress({ force: true });
-      return { ok: true, message: successMsg };
+          const rewardLabel =
+            res.buddyCoinsAdded && res.buddyCoinsAdded > 0
+              ? `+${res.buddyCoinsAdded} Buddy Coins`
+              : res.diamondsAdded && res.diamondsAdded > 0
+                ? `+${res.diamondsAdded} Diamonds`
+                : res.subscriptionGranted
+                  ? `${res.subscriptionGranted.label} (7 Days Free)`
+                  : 'Milestone claimed';
+          const successMsg = `Ad milestone unlocked: ${rewardLabel}!`;
+          addToast(successMsg);
+          void refreshAdsProgress({ force: true });
+          return { ok: true, message: successMsg };
+        });
+      } finally {
+        adClaimBusyRef.current.delete(milestoneId);
+      }
     },
-    [addToast, refreshAdsProgress, saveLocal],
+    [addToast, getWriteQueue, refreshAdsProgress, refreshCloudStatus, saveLocal],
   );
 
   const handleCheckRestrictionUnlock = useCallback(

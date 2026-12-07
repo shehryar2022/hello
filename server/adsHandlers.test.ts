@@ -431,4 +431,38 @@ test('milestone claiming works at 5/5 daily cap, grants atomic rewards once, and
   await handleClaimAdMilestone(replay15.req, replay15.res, deps);
   assert.equal(replay15.out().status, 200);
   assert.equal(replay15.out().json?.idempotentReplay, true);
+
+  // Reusing txId from one milestone against a different milestoneId fails with 409 TX_ID_MISMATCH
+  const mismatchCall = makeReqRes({
+    method: 'POST',
+    authHeader: 'Bearer tok',
+    body: { milestoneId: 'buddy_5', txId: 'tx_ad_sub_01' },
+  });
+  await handleClaimAdMilestone(mismatchCall.req, mismatchCall.res, deps);
+  assert.equal(mismatchCall.out().status, 409);
+  assert.equal(mismatchCall.out().json?.code, 'TX_ID_MISMATCH');
+
+  // lastBuddyClaimDay on wallet is preserved across ad milestone wallet writes
+  const uidKeep = 'player_keep_buddy_day';
+  const storeKeep = seedPlayerStore(uidKeep);
+  const keepWallet = storeKeep.docs.get(`players/${uidKeep}/private/wallet`) as Record<string, unknown>;
+  keepWallet.lastBuddyClaimDay = dayKey;
+  storeKeep.docs.set(`players/${uidKeep}/aiAdDaily/${dayKey}`, { completedCount: DAILY_AD_LIMIT });
+  storeKeep.docs.set(`players/${uidKeep}/private/adProgress`, {
+    uid: uidKeep,
+    cumulativeVerifiedAds: 5,
+    aiCompletedAds: 5,
+  });
+  const keepClaim = makeReqRes({
+    method: 'POST',
+    authHeader: 'Bearer tok',
+    body: { milestoneId: 'buddy_5', txId: 'tx_ad_keep_01' },
+  });
+  await handleClaimAdMilestone(keepClaim.req, keepClaim.res, {
+    ...deps,
+    verifyAuth: async () => ({ uid: uidKeep, idToken: 'tok' }),
+    createDb: () => makeMockDb(storeKeep),
+  });
+  assert.equal(keepClaim.out().status, 200);
+  assert.equal(storeKeep.docs.get(`players/${uidKeep}/private/wallet`)?.lastBuddyClaimDay, dayKey);
 });

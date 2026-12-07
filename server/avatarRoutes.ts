@@ -46,6 +46,9 @@ function resolveAvatarFilePath(uid: string): string | null {
   return target;
 }
 
+const MAX_FIRESTORE_AVATAR_DATA_URL_LEN = 100_000;
+const MAX_FIRESTORE_AVATAR_BYTES = 102_400;
+
 function isValidAvatarPayload(dataUrl: unknown): dataUrl is string {
   if (typeof dataUrl !== 'string') return false;
   const trimmed = dataUrl.trim();
@@ -54,6 +57,22 @@ function isValidAvatarPayload(dataUrl: unknown): dataUrl is string {
     trimmed.length <= MAX_DATA_URL_LEN &&
     /^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(trimmed)
   );
+}
+
+function getDataUrlByteLength(dataUrl: string): number {
+  const comma = dataUrl.indexOf(',');
+  if (comma < 0) return 0;
+  const b64 = dataUrl.slice(comma + 1).trim();
+  if (!b64) return 0;
+  let padding = 0;
+  if (b64.endsWith('==')) padding = 2;
+  else if (b64.endsWith('=')) padding = 1;
+  return Math.max(0, Math.floor((b64.length * 3) / 4) - padding);
+}
+
+function getFirestoreAvatarMimeType(dataUrl: string): 'image/webp' | 'image/jpeg' | null {
+  const m = /^data:(image\/(?:webp|jpeg));base64,/i.exec(dataUrl.trim());
+  return m ? (m[1].toLowerCase() as 'image/webp' | 'image/jpeg') : null;
 }
 
 function writeDiskCacheSafe(filePath: string, record: AvatarCacheRecord): void {
@@ -128,20 +147,28 @@ export async function handleGetAvatar(
   }
 
   try {
-    // 1. Prefer authoritative Firestore players/{uid}.avatarUrl when caller provides auth OR service account is configured
+    // 1. Prefer authoritative Firestore avatars/{uid} and players/{uid} when auth or Admin SDK is available
     const auth = await verifyBearerAuth(req.headers?.authorization as string | undefined).catch(() => null);
     if (auth?.idToken || isServiceAccountConfigured()) {
       const db = getServerFirestoreAdapter(auth?.idToken || '');
-      const snap = await db.getDoc(`players/${safeUid}`).catch(() => null);
-      if (snap && snap.exists && 'data' in snap && snap.data) {
-        const rawAvatar = typeof snap.data.avatarUrl === 'string' ? snap.data.avatarUrl.trim() : '';
-        if (!rawAvatar) {
-          // Avatar explicitly empty/removed in Firestore: clear any stale cache
-          memAvatarStore.delete(safeUid);
-          removeDiskCacheSafe(filePath);
-          sendJson(res, 200, { ok: true, dataUrl: null, updatedAt: 0 });
-          return;
-        }
+      const [avatarSnap, playerSnap] = await Promise.all([
+        db.getDoc(`avatars/${safeUid}`).catch(() => null),
+        db.getDoc(`players/${safeUid}`).catch(() => null),
+      ]);
+
+      const avatarDocData = avatarSnap && avatarSnap.exists && 'data' in avatarSnap ? avatarSnap.data : undefined;
+      const rawAvatarDocUrl = typeof avatarDocData?.dataUrl === 'string' ? avatarDocData.dataUrl.trim() : '';
+      if (isValidAvatarPayload(rawAvatarDocUrl)) {
+        const ver = Number(avatarDocData?.ver) > 0 ? Math.floor(Number(avatarDocData?.ver)) : Date.now();
+        const rec: AvatarCacheRecord = { uid: safeUid, dataUrl: rawAvatarDocUrl, updatedAt: ver };
+        memAvatarStore.set(safeUid, rec);
+        writeDiskCacheSafe(filePath, rec);
+        sendJson(res, 200, { ok: true, dataUrl: rawAvatarDocUrl, updatedAt: ver });
+        return;
+      }
+
+      if (playerSnap && playerSnap.exists && 'data' in playerSnap && playerSnap.data) {
+        const rawAvatar = typeof playerSnap.data.avatarUrl === 'string' ? playerSnap.data.avatarUrl.trim() : '';
         if (isValidAvatarPayload(rawAvatar) || /^https:\/\/[^\s"'<>]+$/.test(rawAvatar)) {
           const updatedAt = Date.now();
           if (isValidAvatarPayload(rawAvatar)) {
@@ -152,6 +179,11 @@ export async function handleGetAvatar(
           sendJson(res, 200, { ok: true, dataUrl: rawAvatar, updatedAt });
           return;
         }
+        // Authoritative Firestore confirms neither avatars/{uid} nor players/{uid}.avatarUrl has an image
+        memAvatarStore.delete(safeUid);
+        removeDiskCacheSafe(filePath);
+        sendJson(res, 200, { ok: true, dataUrl: null, updatedAt: 0 });
+        return;
       }
     }
 
@@ -210,7 +242,10 @@ export async function handleUpsertAvatar(req: ApiRequest, res: ApiResponse): Pro
     let syncedCloud = false;
     try {
       const db = getServerFirestoreAdapter(auth.idToken);
-      await db.updateDoc(`players/${auth.uid}`, { avatarUrl: '' });
+      await db.runTransaction(async (tx) => {
+        tx.delete(`avatars/${auth.uid}`);
+        tx.update(`players/${auth.uid}`, { avatarUrl: '', avatarVer: 0 });
+      });
       syncedCloud = true;
     } catch {
       // Best-effort sync (e.g., if player profile hasn't been created yet)
@@ -263,16 +298,39 @@ export async function handleUpsertAvatar(req: ApiRequest, res: ApiResponse): Pro
   writeDiskCacheSafe(filePath, record);
 
   let syncedCloud = false;
-  try {
-    const db = getServerFirestoreAdapter(auth.idToken);
-    await db.updateDoc(
-      `players/${auth.uid}`,
-      { avatarUrl: cleanDataUrl, lastSeen: new Date(updatedAt) },
-      { serverTimestampFields: ['lastSeen'] },
-    );
-    syncedCloud = true;
-  } catch {
-    syncedCloud = false;
+  const mimeType = getFirestoreAvatarMimeType(cleanDataUrl);
+  const bytes = getDataUrlByteLength(cleanDataUrl);
+  if (
+    mimeType &&
+    cleanDataUrl.length <= MAX_FIRESTORE_AVATAR_DATA_URL_LEN &&
+    bytes >= 1 &&
+    bytes <= MAX_FIRESTORE_AVATAR_BYTES
+  ) {
+    try {
+      const db = getServerFirestoreAdapter(auth.idToken);
+      await db.runTransaction(async (tx) => {
+        tx.set(
+          `avatars/${auth.uid}`,
+          {
+            uid: auth.uid,
+            dataUrl: cleanDataUrl,
+            mimeType,
+            bytes,
+            ver: updatedAt,
+            updatedAt: new Date(updatedAt),
+          },
+          { serverTimestampFields: ['updatedAt'] },
+        );
+        tx.update(
+          `players/${auth.uid}`,
+          { avatarUrl: '', avatarVer: updatedAt, lastSeen: new Date(updatedAt) },
+          { serverTimestampFields: ['lastSeen'] },
+        );
+      });
+      syncedCloud = true;
+    } catch {
+      syncedCloud = false;
+    }
   }
 
   sendJson(res, 200, { ok: true, updatedAt, syncedCloud });

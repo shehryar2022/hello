@@ -19,12 +19,58 @@ export interface ChangelogEntry {
   sections: ChangelogSection[];
 }
 
-export const CURRENT_APP_VERSION = '2.10.0';
+export const CURRENT_APP_VERSION = '2.10.1';
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
-    version: '2.10.0',
+    version: '2.10.1',
     badgeLabel: 'New',
+    title: 'Security, Economy Integrity & Reliability Audit v2.10.1',
+    summary:
+      'Completed a repository-wide audit across server economy handlers, avatar storage, social DMs, ad claims, Firestore rules alignment, and React client synchronization without altering player balances or Medium difficulty.',
+    releaseDate: 'Dec 7, 2026',
+    sections: [
+      {
+        category: 'fixes',
+        title: 'Economy & Transaction Integrity',
+        items: [
+          {
+            id: 'v2101-txid-and-wallet-parity',
+            title: 'Cross-Endpoint Transaction Validation & Buddy Claim Preservation',
+            description:
+              'Enforced exact operation kind and target binding on idempotent txId receipts across all economy and ad milestone endpoints, preserved wallet lastBuddyClaimDay across server updates, clamped reward leaderboard queries to match Firestore rules, and enforced economy restriction checks on boosters.',
+          },
+          {
+            id: 'v2101-client-queue-guards',
+            title: 'Concurrency Locks & Cloud Sync Fingerprint Alignment',
+            description:
+              'Added duplicate-click guards on rank promotions and ad milestone claims, serialized ad milestone grants through the ordered write queue, added server restriction rollback on booster rejections, and refreshed cloud sync fingerprints across milestone, mission, and achievement claims.',
+          },
+        ],
+      },
+      {
+        category: 'improvements',
+        title: 'Social, Avatar & Interface Polish',
+        items: [
+          {
+            id: 'v2101-avatar-social-hardening',
+            title: 'Avatar Storage Alignment & Social Endpoint Safeguards',
+            description:
+              'Aligned server avatar routes with Firestore /avatars/{uid} and players/{uid} rules, enforced thread participant membership before marking DMs read, replaced fallback random DM IDs with cryptographic IDs, bounded burst rate-limit maps, and blocked duplicate AI ad appeals.',
+          },
+          {
+            id: 'v2101-ui-rendering-clarity',
+            title: 'TopBar Subscription Updates, Labeling & Rewards Memoization',
+            description:
+              'Updated TopBar memoization to re-render on charter expiration or queue pass changes, clarified the Ecosystem & Finance navigation label, and reduced unnecessary per-second daily rewards recomputations.',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    version: '2.10.0',
+    badgeLabel: 'Archive',
     title: 'Real-Life Interconnected Economy Simulation v2.10.0',
     summary:
       'Transformed the economic simulation so production capacity, input shortages, power supply, supply & demand, CPI inflation & deflation, wages, purchasing power, and value-added GDP continuously drive one another across Expansion, Slowdown, and Recession cycles.',

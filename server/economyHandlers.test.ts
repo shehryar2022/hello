@@ -501,7 +501,7 @@ test('claimReward queries ordered players leaderboard for daily_quest and weekly
   assert.equal(qReq.result().status, 200);
   assert.deepEqual(store.lastQuery, {
     colPath: 'players',
-    opts: { orderByField: 'gdp', direction: 'DESC', limit: 200 },
+    opts: { orderByField: 'gdp', direction: 'DESC', limit: 100 },
   });
 });
 
@@ -756,4 +756,47 @@ test('citizenAction validates endorse/share rates, cooldowns, deduplication, ide
   await handleCitizenAction(share1.req, share1.res, makeDeps(uid, store, nowMs));
   assert.equal(share1.result().status, 200);
   assert.ok(Number(share1.result().json?.appliedWeight) < 1);
+});
+
+test('economy mutations preserve lastBuddyClaimDay, reject cross-endpoint txId reuse, and block restricted boosters', async () => {
+  const uid = 'u_audit_hardening';
+  const nowMs = 1_781_500_000_000;
+  const store = seedPlayerStore(uid, { cash: 5_000_000, gems: 500, rank: 1, buildings: 10, hap: 80 });
+  const wallet = store.docs.get(`players/${uid}/private/wallet`) as Record<string, unknown>;
+  wallet.lastBuddyClaimDay = '2026-06-15';
+
+  // 1. Rank promotion preserves lastBuddyClaimDay on wallet overwrite
+  const promo = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { targetRank: 2, txId: 'shared_audit_tx_01' },
+  });
+  await handlePromoteRank(promo.req, promo.res, makeDeps(uid, store, nowMs));
+  assert.equal(promo.result().status, 200);
+  assert.equal(store.docs.get(`players/${uid}/private/wallet`)?.lastBuddyClaimDay, '2026-06-15');
+
+  // 2. Reusing same txId across a different endpoint or target rejects with 409 TX_ID_MISMATCH
+  const crossReuse = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { boosterId: BOOSTERS[0].id, txId: 'shared_audit_tx_01' },
+  });
+  await handlePurchaseBooster(crossReuse.req, crossReuse.res, makeDeps(uid, store, nowMs));
+  assert.equal(crossReuse.result().status, 409);
+  assert.equal(crossReuse.result().json?.code, 'TX_ID_MISMATCH');
+
+  // 3. Active economy restriction blocks handlePurchaseBooster with 403 ECONOMY_RESTRICTED
+  store.docs.set(`players/${uid}/private/economyRestriction`, {
+    uid,
+    active: true,
+    restrictedAtMs: nowMs - 1_000,
+    restrictedUntilMs: nowMs + ECONOMY_RESTRICTION_DURATION_MS,
+    violationCode: 'CLOCK_TAMPER',
+    reason: 'Restricted during safeguard check.',
+  });
+  const blockedBoost = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { boosterId: BOOSTERS[0].id, txId: 'boost_blocked_tx_01' },
+  });
+  await handlePurchaseBooster(blockedBoost.req, blockedBoost.res, makeDeps(uid, store, nowMs));
+  assert.equal(blockedBoost.result().status, 403);
+  assert.equal(blockedBoost.result().json?.code, 'ECONOMY_RESTRICTED');
 });
