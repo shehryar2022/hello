@@ -172,6 +172,12 @@ export const AdsTab: React.FC<AdsTabProps> = ({
   const adminConfigured = Boolean(
     aiStateSnapshot?.adminConfigured ?? serverStatus?.adminConfigured,
   );
+  const adminConfigKnown = Boolean(serverStatus || aiStateSnapshot);
+  const adminSetupNotice =
+    uid && adminConfigKnown && !adminConfigured && !adsError
+      ? serverStatus?.adminConfigIssue ||
+        'Server Ads Progress sync is unavailable because Firebase Admin SDK credentials are not configured on the server.'
+      : null;
 
   const ultimatePlanDef = useMemo(() => SUBSCRIPTIONS.find((x) => x.id === 'monthly'), []);
   const weeklyQueueDef = useMemo(() => QUEUE_SUBSCRIPTIONS.find((x) => x.id === 'q_7d'), []);
@@ -364,6 +370,37 @@ export const AdsTab: React.FC<AdsTabProps> = ({
         </div>
       )}
 
+      {uid && adsLoading && !adsProgress && !adsError && (
+        <div className="ads-inline-notice is-loading" role="status" data-testid="ads-loading-banner">
+          <LoaderSpinnerIcon size={17} />
+          <div className="ads-notice-copy">
+            <b>Syncing Ads Progress…</b>
+            <span>Loading your server-verified daily count, cumulative progress, and milestone claims.</span>
+          </div>
+        </div>
+      )}
+
+      {adminSetupNotice && (
+        <div className="ads-inline-notice is-error" role="alert" data-testid="ads-admin-config-notice">
+          <AlertTriangle size={17} />
+          <div className="ads-notice-copy">
+            <b>Progress Sync Issue</b>
+            <span>{adminSetupNotice}</span>
+          </div>
+          {!isBusyRefreshing && (
+            <div className="ads-hero-actions">
+              <button
+                type="button"
+                className="btn sm ghost ads-retry-btn"
+                onClick={handleUnifiedRefresh}
+              >
+                Retry Sync
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       {adsError && (
         <div className="ads-inline-notice is-error" role="alert">
           <AlertTriangle size={17} />
@@ -444,9 +481,16 @@ export const AdsTab: React.FC<AdsTabProps> = ({
               ? Math.min(100, Math.round((cumulativeCompleted / m.requiredAds) * 100))
               : 0;
             const unlocked = hasVerifiedPlayerData && cumulativeCompleted >= m.requiredAds;
+            const canTriggerLogin = !uid && unlocked && !claimed;
             const canClaim = Boolean(
-              uid && isOnline && adminConfigured && unlocked && !claimed && claimBusyId !== m.id,
+              canTriggerLogin ||
+                (uid && isOnline && adminConfigured && unlocked && !claimed && claimBusyId !== m.id),
             );
+            const blockedReasonLabel = !isOnline
+              ? 'Offline · Connect to Claim'
+              : adminConfigKnown && !adminConfigured
+                ? 'Server Sync Unavailable'
+                : 'Syncing Progress…';
 
             return (
               <article
@@ -457,7 +501,13 @@ export const AdsTab: React.FC<AdsTabProps> = ({
                 <div className="ads-milestone-top">
                   <span className="ads-milestone-req">{m.requiredAds} Ads</span>
                   <span className={`ads-milestone-badge ${claimed ? 'claimed' : unlocked ? 'ready' : 'locked'}`}>
-                    {claimed ? 'Claimed' : unlocked ? 'Ready to Claim' : `${cumulativeCompleted}/${m.requiredAds}`}
+                    {claimed
+                      ? 'Claimed'
+                      : unlocked
+                        ? 'Ready to Claim'
+                        : hasVerifiedPlayerData
+                          ? `${cumulativeCompleted}/${m.requiredAds}`
+                          : `--/${m.requiredAds}`}
                   </span>
                 </div>
 
@@ -507,9 +557,15 @@ export const AdsTab: React.FC<AdsTabProps> = ({
 
                 <button
                   type="button"
-                  className={`btn sm ads-claim-btn ${claimed ? 'ghost' : unlocked ? 'mint' : 'ghost'}`}
+                  className={`btn sm ads-claim-btn ${claimed ? 'ghost' : canClaim && unlocked ? 'mint' : 'ghost'}`}
                   disabled={!canClaim}
-                  onClick={() => void handleDirectMilestoneClaim(m.id)}
+                  onClick={() => {
+                    if (canTriggerLogin) {
+                      onOpenLogin();
+                      return;
+                    }
+                    void handleDirectMilestoneClaim(m.id);
+                  }}
                 >
                   {claimed ? (
                     <>
@@ -521,8 +577,22 @@ export const AdsTab: React.FC<AdsTabProps> = ({
                       <LoaderSpinnerIcon size={14} />
                       <span>Claiming…</span>
                     </>
+                  ) : canTriggerLogin ? (
+                    <>
+                      <Lock size={14} />
+                      <span>Sign In to Claim</span>
+                    </>
                   ) : unlocked ? (
-                    <span>{m.rewardKind === 'weekly_subscription' ? 'Choose Weekly Plan' : 'Claim Reward'}</span>
+                    canClaim ? (
+                      <span>{m.rewardKind === 'weekly_subscription' ? 'Choose Weekly Plan' : 'Claim Reward'}</span>
+                    ) : (
+                      <>
+                        <AlertTriangle size={14} />
+                        <span>{blockedReasonLabel}</span>
+                      </>
+                    )
+                  ) : !hasVerifiedPlayerData && uid ? (
+                    <span>{adsLoading ? 'Loading…' : 'Sync Required'}</span>
                   ) : (
                     <>
                       <Lock size={14} />

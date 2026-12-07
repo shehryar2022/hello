@@ -9,8 +9,11 @@ import {
   evaluateEventMetric,
   getActiveEventWeekIndex,
   getEventWeekBounds,
+  getWeeklyTop3RewardForRank,
   resolveEffectiveEventStatus,
   simulateEventEconomyImpact,
+  WEEKLY_RANK2_DIAMONDS,
+  WEEKLY_RANK3_SOVEREIGN_COINS,
   WEEKLY_WINNER_BUDDY_COINS,
   WINTER_FESTIVAL_DURATION_MS,
   type EventLeaderboardRow,
@@ -328,4 +331,106 @@ test('Part 4, 5 & 6: Adaptive difficulty differentiates Beginner vs Trillion-tie
   });
   assert.equal(evalAfter.current, bBuildMission.target);
 });
+
+test('Buddy Coin Week Top 3 reward mapping and deterministic rank ordering enforce exact prizes (#1: 10 BC, #2: 150 Diamonds, #3: 500,000 Cash, #4+: none)', () => {
+  assert.equal(WEEKLY_WINNER_BUDDY_COINS, 10);
+  assert.equal(WEEKLY_RANK2_DIAMONDS, 150);
+  assert.equal(WEEKLY_RANK3_SOVEREIGN_COINS, 500_000);
+
+  const r1 = getWeeklyTop3RewardForRank(1);
+  assert.deepEqual(r1, {
+    rank: 1,
+    rewardKind: 'buddy_coins',
+    amount: 10,
+    label: '10 Buddy Coins',
+  });
+  const r2 = getWeeklyTop3RewardForRank(2);
+  assert.deepEqual(r2, {
+    rank: 2,
+    rewardKind: 'diamonds',
+    amount: 150,
+    label: '150 Diamonds',
+  });
+  const r3 = getWeeklyTop3RewardForRank(3);
+  assert.deepEqual(r3, {
+    rank: 3,
+    rewardKind: 'cash',
+    amount: 500_000,
+    label: '500,000 Sovereign Coins',
+  });
+  assert.equal(getWeeklyTop3RewardForRank(4), null);
+  assert.equal(getWeeklyTop3RewardForRank(0), null);
+  assert.equal(getWeeklyTop3RewardForRank(99), null);
+
+  const cfg = createDefaultWinterFestivalConfig(DEFAULT_WINTER_START_MS);
+  const rulesText = cfg.rulesSummary.join(' ');
+  assert.match(rulesText, /#1 = 10 Buddy Coins/);
+  assert.match(rulesText, /#2 = 150 Diamonds/);
+  assert.match(rulesText, /#3 = 500,000 Sovereign Coins/);
+
+  const tiedRows: EventLeaderboardRow[] = [
+    {
+      uid: 'u_z',
+      username: 'Zed',
+      countryCode: 'US',
+      countryName: 'US',
+      rank: 0,
+      gdp: 100_000,
+      weekIndex: 1,
+      weeklyPoints: 500,
+      overallPoints: 500,
+      reachedWeeklyAtMs: 2_000,
+      reachedOverallAtMs: 2_000,
+      updatedAtMs: 2_000,
+    },
+    {
+      uid: 'u_a',
+      username: 'Amy',
+      countryCode: 'PK',
+      countryName: 'PK',
+      rank: 0,
+      gdp: 100_000,
+      weekIndex: 1,
+      weeklyPoints: 500,
+      overallPoints: 500,
+      reachedWeeklyAtMs: 1_000,
+      reachedOverallAtMs: 1_000,
+      updatedAtMs: 1_000,
+    },
+    {
+      uid: 'u_b',
+      username: 'Ben',
+      countryCode: 'UK',
+      countryName: 'UK',
+      rank: 0,
+      gdp: 100_000,
+      weekIndex: 1,
+      weeklyPoints: 450,
+      overallPoints: 450,
+      reachedWeeklyAtMs: 500,
+      reachedOverallAtMs: 500,
+      updatedAtMs: 500,
+    },
+    {
+      uid: 'u_c',
+      username: 'Cam',
+      countryCode: 'CA',
+      countryName: 'CA',
+      rank: 0,
+      gdp: 100_000,
+      weekIndex: 1,
+      weeklyPoints: 200,
+      overallPoints: 200,
+      reachedWeeklyAtMs: 400,
+      reachedOverallAtMs: 400,
+      updatedAtMs: 400,
+    },
+  ];
+  const sorted = [...tiedRows].sort(compareEventLeaderboardRows);
+  assert.deepEqual(
+    sorted.map((r) => r.uid),
+    ['u_a', 'u_z', 'u_b', 'u_c'],
+  );
+});
+
 

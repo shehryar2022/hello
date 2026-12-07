@@ -2702,7 +2702,13 @@ export interface EventMutationResponse {
   leaderboardRow?: EventLeaderboardRow;
   ledgerEntry?: EventPointLedgerEntry;
   winner?: EventWeeklyWinnerRecord;
+  awardedRank?: 1 | 2 | 3;
+  rewardKind?: 'buddy_coins' | 'diamonds' | 'cash';
+  rewardAmount?: number;
+  rewardLabel?: string;
   buddyCoinsAwarded?: number;
+  diamondsAwarded?: number;
+  cashAwarded?: number;
   grantedCrateId?: EventCrateId | null;
   subscriptionClaim?: EventSubscriptionRewardClaim | null;
   lockedMission?: LockedMissionRecord;

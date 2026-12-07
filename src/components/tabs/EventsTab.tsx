@@ -37,10 +37,14 @@ import {
   createDefaultWinterFestivalConfig,
   DEFAULT_WINTER_START_MS,
   evaluateEventMetric,
+  formatEventCountdown,
   getActiveEventWeekIndex,
   getEventWeekBounds,
+  getWeeklyTop3RewardForRank,
   MAX_EVENT_MILESTONE_POINTS,
   resolveEffectiveEventStatus,
+  WEEKLY_RANK2_DIAMONDS,
+  WEEKLY_RANK3_SOVEREIGN_COINS,
   WEEKLY_WINNER_BUDDY_COINS,
   type EventConfig,
   type EventLeaderboardRow,
@@ -49,6 +53,7 @@ import {
   type EventPointLedgerEntry,
   type EventRewardGrant,
   type EventWeeklyWinnerRecord,
+  type WeeklyTop3Placement,
 } from '../../game/events';
 import type { EquippedCosmetics, GameState } from '../../game/types';
 import {
@@ -229,6 +234,7 @@ export const EventsTab: React.FC<EventsTabProps> = ({
   const [weeklyWinners, setWeeklyWinners] = useState<EventWeeklyWinnerRecord[]>([]);
   const [selectedWeek, setSelectedWeek] = useState<1 | 2 | 3 | 4>(1);
   const [leaderboardRows, setLeaderboardRows] = useState<EventLeaderboardRow[]>([]);
+  const [totalLeaderboardParticipants, setTotalLeaderboardParticipants] = useState<number>(0);
   const [myStandingRank, setMyStandingRank] = useState<number | null>(null);
   const [ledgerHistory, setLedgerHistory] = useState<EventPointLedgerEntry[]>([]);
   const [restrictionReason, setRestrictionReason] = useState<string>('');
@@ -366,6 +372,7 @@ export const EventsTab: React.FC<EventsTabProps> = ({
       const res = await fetchEventLeaderboardOnline(eventId, wk);
       if (!res.ok) return;
       if (res.rows) setLeaderboardRows(res.rows);
+      setTotalLeaderboardParticipants(res.totalParticipants ?? res.rows?.length ?? 0);
       if (res.weeklyWinners) setWeeklyWinners(res.weeklyWinners);
       setMyStandingRank(res.myStandingRank ?? null);
     },
@@ -661,7 +668,7 @@ export const EventsTab: React.FC<EventsTabProps> = ({
       return;
     }
     if (!isOnline) {
-      onToast('Connect online to claim weekly winner prize.');
+      onToast('Connect online to sync your Buddy Coin Week reward.');
       return;
     }
     if (actionBusyId) return;
@@ -676,23 +683,38 @@ export const EventsTab: React.FC<EventsTabProps> = ({
     setActionBusyId(null);
     if (!res.ok) {
       if (res.restriction?.restricted) setRestrictionReason(res.restriction.reason);
-      onToast(res.error || 'Could not claim weekly prize.');
+      onToast(res.error || 'Could not sync weekly reward.');
       return;
     }
     if (res.participant) setParticipant(res.participant);
     if (res.winner) {
-      setWeeklyWinners((prev) => prev.map((w) => (w.weekIndex === wkIdx ? res.winner! : w)));
+      setWeeklyWinners((prev) =>
+        prev.some((w) => w.weekIndex === wkIdx)
+          ? prev.map((w) => (w.weekIndex === wkIdx ? res.winner! : w))
+          : [...prev, res.winner!],
+      );
     }
     if (res.ledgerEntry) setLedgerHistory((prev) => [res.ledgerEntry!, ...prev]);
+    const awardedRank = res.awardedRank || 1;
+    const rewardLabel =
+      res.rewardLabel ||
+      getWeeklyTop3RewardForRank(awardedRank)?.label ||
+      `${WEEKLY_WINNER_BUDDY_COINS} Buddy Coins`;
     onServerStateSynced(
       res,
-      `Claimed Week ${wkIdx} #1 Prize: +${WEEKLY_WINNER_BUDDY_COINS} Buddy Coins!`,
+      `Synced Week ${wkIdx} Rank #${awardedRank} Reward: +${rewardLabel}!`,
       {
-        title: `Week ${wkIdx} Champion`,
-        subtitle: `Awarded fixed ${WEEKLY_WINNER_BUDDY_COINS} Buddy Coins & Winter Champion Emblem!`,
-        icon: 'badge_winter_champion',
-        rarityLabel: 'Weekly #1',
-        rewardSummary: `+${WEEKLY_WINNER_BUDDY_COINS} Buddy Coins · Winter Champion Emblem`,
+        title: `Week ${wkIdx} · Rank #${awardedRank}`,
+        subtitle:
+          awardedRank === 1
+            ? `Awarded exact ${WEEKLY_WINNER_BUDDY_COINS} Buddy Coins & Winter Champion Emblem!`
+            : `Delivered exact ${rewardLabel} to your account!`,
+        icon: awardedRank === 1 ? 'badge_winter_champion' : awardedRank === 2 ? 'gem' : 'coin',
+        rarityLabel: `Buddy Coin Week #${awardedRank}`,
+        rewardSummary:
+          awardedRank === 1
+            ? `+${rewardLabel} · Winter Champion Emblem`
+            : `+${rewardLabel}`,
       },
     );
   };
@@ -874,12 +896,15 @@ export const EventsTab: React.FC<EventsTabProps> = ({
           </div>
 
           <div className="winter-ev-glass-card">
-            <div className="winter-ev-kpi-label">Weekly #1 Champion Prize</div>
-            <div className="winter-ev-kpi-val" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <div className="winter-ev-kpi-label">Buddy Coin Week Top 3</div>
+            <div className="winter-ev-kpi-val" style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
               <BuddyCoinIcon size={20} />
-              <span>{WEEKLY_WINNER_BUDDY_COINS} Buddy Coins</span>
+              <span>{WEEKLY_WINNER_BUDDY_COINS} BC</span>
+              <span style={{ fontSize: 12, color: '#93c5fd', fontWeight: 700 }}>
+                · {WEEKLY_RANK2_DIAMONDS}💎 · 500k
+              </span>
             </div>
-            <div className="winter-ev-kpi-hint">Fixed payout · 1 winner per week</div>
+            <div className="winter-ev-kpi-hint">Top 3 weekly rewards · Auto-distributed</div>
           </div>
 
           <div className="winter-ev-glass-card">
@@ -980,7 +1005,7 @@ export const EventsTab: React.FC<EventsTabProps> = ({
                     Inspect 10 Crates &amp; Vault
                   </button>
                   <button type="button" className="winter-ev-btn winter-ev-btn--ghost" onClick={() => setSubTab('arena')}>
-                    Weekly Competition (10 BC)
+                    Buddy Coin Week Podium
                   </button>
                 </div>
               </div>
@@ -1005,14 +1030,14 @@ export const EventsTab: React.FC<EventsTabProps> = ({
             <div className="winter-ev-grid-2">
               <div className="winter-ev-glass-card">
                 <h4 style={{ margin: '0 0 8px', font: '800 15px/1.2 var(--d)' }}>
-                  {activeWeekObj.label} Competition ({activeWeekObj.dayRangeLabel})
+                  Buddy Coin Week · {activeWeekObj.label} ({activeWeekObj.dayRangeLabel})
                 </h4>
                 <p style={{ margin: '0 0 10px', fontSize: 12.5, color: '#cfe9ff', lineHeight: 1.45 }}>
-                  Weekly competition resets after Days 7, 14, and 21 (final round Days 22–30) while your cumulative Event Points keep accumulating toward 50,000 points.
+                  Top 3 weekly scorers win fixed prizes: #1 earns {WEEKLY_WINNER_BUDDY_COINS} Buddy Coins, #2 earns {WEEKLY_RANK2_DIAMONDS} Diamonds, #3 earns {WEEKLY_RANK3_SOVEREIGN_COINS.toLocaleString('en-US')} Sovereign Coins. Rank #4+ earn cumulative Event Points only.
                 </p>
                 {leaderboardRows.slice(0, 3).map((row, idx) => (
                   <div key={row.uid} className={`winter-ev-table-row${row.uid === uid ? ' is-me' : ''}`} style={{ marginBottom: 6 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
                       <b style={{ width: 22 }}>#{idx + 1}</b>
                       <CountryFlag code={row.countryCode} />
                       <CosmeticName name={row.username} nameEffectId={row.cosNameFx} />
@@ -1022,27 +1047,38 @@ export const EventsTab: React.FC<EventsTabProps> = ({
                 ))}
                 {leaderboardRows.length === 0 && (
                   <p style={{ margin: 0, fontSize: 12, color: '#93c5fd' }}>
-                    Complete your first mission or quest step to take #1 on {activeWeekObj.label}!
+                    Complete your first mission or quest step to enter the {activeWeekObj.label} podium!
                   </p>
                 )}
               </div>
 
               <div className="winter-ev-glass-card">
                 <h4 style={{ margin: '0 0 8px', font: '800 15px/1.2 var(--d)' }}>
-                  Weekly Winners Hall of Fame
+                  Weekly Top 3 Hall of Fame
                 </h4>
                 {weeklyWinners.length === 0 ? (
                   <p style={{ margin: 0, fontSize: 12.5, color: '#bae6fd' }}>
-                    Weekly champions are finalized automatically at the close of Weeks 1–4. Each #1 winner earns exactly {WEEKLY_WINNER_BUDDY_COINS} Buddy Coins.
+                    Top 3 weekly standings finalize and distribute rewards automatically when each week closes (#1: {WEEKLY_WINNER_BUDDY_COINS} BC, #2: {WEEKLY_RANK2_DIAMONDS} Diamonds, #3: 500k Sovereign Coins).
                   </p>
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     {weeklyWinners.map((w) => (
                       <div key={w.weekIndex} className="winter-ev-table-row">
-                        <div style={{ fontSize: 12 }}>
-                          <b>{w.weekLabel}</b>: {w.winnerUsername} ({w.winningPoints.toLocaleString('en-US')} pts)
+                        <div style={{ fontSize: 12, minWidth: 0 }}>
+                          <b>{w.weekLabel}</b>: #1 {w.winnerUsername} ({w.winningPoints.toLocaleString('en-US')} pts)
+                          {w.placements && w.placements.length > 1 && (
+                            <div style={{ fontSize: 11, color: '#bae6fd', marginTop: 2 }}>
+                              {w.placements.slice(1).map((p) => `#${p.rank} ${p.username}`).join(' · ')}
+                            </div>
+                          )}
                         </div>
-                        <span className="winter-ev-badge">+{w.prizeBuddyCoins} BC</span>
+                        <span className="winter-ev-badge">
+                          {w.distributionStatus === 'completed'
+                            ? 'Top 3 Delivered'
+                            : w.distributionStatus === 'partial'
+                              ? 'Partial Sync'
+                              : `+${w.prizeBuddyCoins} BC`}
+                        </span>
                       </div>
                     ))}
                   </div>
@@ -1524,113 +1560,517 @@ export const EventsTab: React.FC<EventsTabProps> = ({
           </div>
         )}
 
-        {/* ==================== WEEKLY ARENA ==================== */}
-        {subTab === 'arena' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-            <div className="winter-ev-glass-card">
-              <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginBottom: 10 }}>
-                <div>
-                  <h3 style={{ margin: 0, font: '900 16px/1.2 var(--d)' }}>
-                    Weekly Competition Arena · Fixed {WEEKLY_WINNER_BUDDY_COINS} Buddy Coins
-                  </h3>
-                  <p style={{ margin: '3px 0 0', fontSize: 12, color: '#cfe9ff' }}>
-                    Separate from overall 50,000-pt milestones · Tie-breaker: Highest Weekly Points → Earliest Timestamp → Deterministic UID.
-                  </p>
-                </div>
-                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                  {weekBounds.map((w) => (
-                    <button
-                      key={w.weekIndex}
-                      type="button"
-                      className={`winter-ev-subnav-btn${selectedWeek === w.weekIndex ? ' on' : ''}`}
-                      onClick={() => setSelectedWeek(w.weekIndex)}
-                    >
-                      {w.label} ({w.dayRangeLabel})
-                    </button>
-                  ))}
-                </div>
-              </div>
+        {/* ==================== BUDDY COIN WEEK ARENA & 3D PODIUM ==================== */}
+        {subTab === 'arena' && (() => {
+          const selectedBound =
+            weekBounds.find((b) => b.weekIndex === selectedWeek) || weekBounds[0];
+          const selectedWinnerRec = weeklyWinners.find(
+            (w) => w.weekIndex === selectedWeek,
+          );
+          const isFinalized = Boolean(selectedWinnerRec);
+          const hasEnded = Boolean(selectedBound && tickNowMs >= selectedBound.endAtMs);
+          const isActiveRound = Boolean(
+            selectedBound &&
+              tickNowMs >= selectedBound.startAtMs &&
+              tickNowMs < selectedBound.endAtMs &&
+              !isFinalized,
+          );
+          const countdownText = selectedBound
+            ? isFinalized
+              ? 'Finalized'
+              : hasEnded
+                ? 'Closing Round'
+                : tickNowMs < selectedBound.startAtMs
+                  ? `Starts in ${formatEventCountdown(selectedBound.startAtMs - tickNowMs)}`
+                  : `${formatEventCountdown(selectedBound.endAtMs - tickNowMs)} left`
+            : '';
 
-              {weeklyWinners
-                .filter((w) => w.weekIndex === selectedWeek)
-                .map((w) => (
-                  <div
-                    key={w.weekIndex}
-                    className="winter-ev-table-row"
-                    style={{ marginBottom: 10, borderColor: 'rgba(110,231,183,0.5)', background: 'rgba(6,78,59,0.4)' }}
-                  >
+          const podiumSlots: Array<{
+            rank: 1 | 2 | 3;
+            placement: WeeklyTop3Placement | null;
+            liveRow: EventLeaderboardRow | null;
+          }> = ([1, 2, 3] as const).map((r) => {
+            const finalizedSlot =
+              selectedWinnerRec?.placements?.find((p) => p.rank === r) ||
+              (r === 1 && selectedWinnerRec
+                ? {
+                    rank: 1 as const,
+                    uid: selectedWinnerRec.winnerUid,
+                    username: selectedWinnerRec.winnerUsername,
+                    countryCode: selectedWinnerRec.winnerCountryCode,
+                    countryName: selectedWinnerRec.winnerCountryName,
+                    weeklyPoints: selectedWinnerRec.winningPoints,
+                    reachedAtMs: selectedWinnerRec.reachedAtMs,
+                    rewardKind: 'buddy_coins' as const,
+                    rewardAmount: WEEKLY_WINNER_BUDDY_COINS,
+                    rewardLabel: `${WEEKLY_WINNER_BUDDY_COINS} Buddy Coins`,
+                    deliveryStatus: (selectedWinnerRec.claimedAtMs
+                      ? 'delivered'
+                      : 'pending') as WeeklyTop3Placement['deliveryStatus'],
+                  }
+                : null);
+            const liveRow =
+              !selectedWinnerRec && leaderboardRows[r - 1]?.weeklyPoints > 0
+                ? leaderboardRows[r - 1]
+                : null;
+            return { rank: r, placement: finalizedSlot, liveRow };
+          });
+
+          const myFinalPlacement =
+            uid && selectedWinnerRec?.placements
+              ? selectedWinnerRec.placements.find((p) => p.uid === uid) || null
+              : uid && selectedWinnerRec?.winnerUid === uid
+                ? podiumSlots[0].placement
+                : null;
+
+          return (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div className="winter-ev-glass-card">
+                <div className="bcw-arena-head">
+                  <div style={{ minWidth: 0, flex: '1 1 280px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <span className="winter-ev-badge">
+                        <BuddyCoinIcon size={13} /> Buddy Coin Week
+                      </span>
+                      <span
+                        className={`bcw-status-pill bcw-status-pill--${
+                          isFinalized
+                            ? selectedWinnerRec?.distributionStatus || 'completed'
+                            : 'live'
+                        }`}
+                      >
+                        {isFinalized
+                          ? selectedWinnerRec?.distributionStatus === 'completed'
+                            ? 'Top 3 Rewards Delivered'
+                            : selectedWinnerRec?.distributionStatus === 'partial'
+                              ? 'Partial Delivery'
+                              : 'Pending Delivery'
+                          : isActiveRound
+                            ? 'Live Competition'
+                            : hasEnded
+                              ? 'Awaiting Finalization'
+                              : 'Upcoming Round'}
+                      </span>
+                    </div>
+                    <h3 style={{ margin: '6px 0 2px', font: '900 18px/1.2 var(--d)' }}>
+                      {selectedBound?.label} ({selectedBound?.dayRangeLabel}) · Top 3 Podium
+                    </h3>
+                    <p style={{ margin: 0, fontSize: 12, color: '#cfe9ff', lineHeight: 1.45 }}>
+                      Deterministic ranking: Highest Weekly Points → Earliest Timestamp → UID.
+                      Rewards auto-distribute when each week ends.
+                    </p>
+                    <div className="bcw-arena-meta">
+                      <span className="winter-ev-badge" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                        <Clock size={12} /> {countdownText}
+                      </span>
+                      <span className="winter-ev-badge">
+                        Participants: {Math.max(totalLeaderboardParticipants, leaderboardRows.length)}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    {weekBounds.map((w) => (
+                      <button
+                        key={w.weekIndex}
+                        type="button"
+                        data-testid={`weekly-tab-${w.weekIndex}`}
+                        className={`winter-ev-subnav-btn${selectedWeek === w.weekIndex ? ' on' : ''}`}
+                        onClick={() => setSelectedWeek(w.weekIndex)}
+                      >
+                        {w.label} ({w.dayRangeLabel})
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Top 3 Prize Tier Strip */}
+                <div className="bcw-prize-legend">
+                  <div className="bcw-prize-chip bcw-prize-chip--1">
+                    <Crown size={15} color="#fbbf24" />
                     <div>
-                      <div style={{ fontSize: 13, fontWeight: 800 }}>
-                        🏆 {w.weekLabel} Champion: {w.winnerUsername} ({w.winningPoints.toLocaleString('en-US')} pts)
-                      </div>
-                      <div style={{ fontSize: 11.5, color: '#d1fae5' }}>
-                        Reward: Exact {w.prizeBuddyCoins} Buddy Coins
-                        {w.tieBreakApplied ? ' · Decided via earliest-score tie-breaker' : ''}
+                      <div style={{ fontWeight: 900, color: '#fde68a' }}>Rank #1 · Gold</div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                        <BuddyCoinIcon size={12} />
+                        <b>{WEEKLY_WINNER_BUDDY_COINS} Buddy Coins</b>
                       </div>
                     </div>
-                    {w.winnerUid === uid && !w.claimedAtMs ? (
+                  </div>
+                  <div className="bcw-prize-chip bcw-prize-chip--2">
+                    <Trophy size={15} color="#e2e8f0" />
+                    <div>
+                      <div style={{ fontWeight: 900, color: '#f1f5f9' }}>Rank #2 · Silver</div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                        <GemDiamondIcon size={12} />
+                        <b>{WEEKLY_RANK2_DIAMONDS} Diamonds</b>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="bcw-prize-chip bcw-prize-chip--3">
+                    <Award size={15} color="#fb923c" />
+                    <div>
+                      <div style={{ fontWeight: 900, color: '#fed7aa' }}>Rank #3 · Bronze</div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                        <CashCoinIcon size={12} />
+                        <b>{WEEKLY_RANK3_SOVEREIGN_COINS.toLocaleString('en-US')} Sovereign Coins</b>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="bcw-prize-chip bcw-prize-chip--none">
+                    <Info size={15} color="#93c5fd" />
+                    <div>
+                      <div style={{ fontWeight: 800, color: '#bae6fd' }}>Rank #4+</div>
+                      <div style={{ color: '#93c5fd', fontSize: 11.5 }}>No weekly prize (Event Pts only)</div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 3D Top 3 Podium Stage */}
+                <div className="bcw-podium-stage" data-testid="weekly-3d-podium">
+                  {podiumSlots.map(({ rank, placement, liveRow }) => {
+                    const spec = getWeeklyTop3RewardForRank(rank)!;
+                    const entryUid = placement?.uid || liveRow?.uid || '';
+                    const entryUsername = placement?.username || liveRow?.username || '';
+                    const entryCountryCode = placement?.countryCode || liveRow?.countryCode || 'US';
+                    const entryPoints = placement?.weeklyPoints ?? liveRow?.weeklyPoints ?? 0;
+                    const entryFrame = placement?.cosFrame || liveRow?.cosFrame;
+                    const entryNameFx = placement?.cosNameFx || liveRow?.cosNameFx;
+                    const isMe = Boolean(uid && entryUid && entryUid === uid);
+                    const isVacant = !entryUid;
+
+                    return (
+                      <div
+                        key={rank}
+                        data-testid={`weekly-podium-rank-${rank}`}
+                        className={`bcw-pod bcw-pod--${rank}${isMe ? ' is-me' : ''}${isVacant ? ' is-vacant' : ''}`}
+                      >
+                        <div className="bcw-pod-rank-badge">
+                          {rank === 1 && <Crown size={12} />}
+                          {rank === 1 ? '#1 Gold' : rank === 2 ? '#2 Silver' : '#3 Bronze'}
+                        </div>
+
+                        {isVacant ? (
+                          <>
+                            <div
+                              style={{
+                                width: 46,
+                                height: 46,
+                                borderRadius: '50%',
+                                border: '1.5px dashed rgba(186,230,253,0.4)',
+                                display: 'grid',
+                                placeItems: 'center',
+                                color: '#93c5fd',
+                                fontWeight: 800,
+                                fontSize: 13,
+                              }}
+                            >
+                              #{rank}
+                            </div>
+                            <div className="bcw-pod-name" style={{ color: '#93c5fd' }}>
+                              Open Podium Spot
+                            </div>
+                            <div className="bcw-pod-score">0 pts</div>
+                          </>
+                        ) : (
+                          <>
+                            <CosmeticAvatar
+                              uid={entryUid}
+                              username={entryUsername}
+                              countryCode={entryCountryCode}
+                              frameId={entryFrame}
+                              size="md"
+                            />
+                            <div
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                gap: 5,
+                                maxWidth: '100%',
+                              }}
+                            >
+                              <CountryFlag code={entryCountryCode} />
+                              <span className="bcw-pod-name">
+                                <CosmeticName name={entryUsername} nameEffectId={entryNameFx} />
+                              </span>
+                            </div>
+                            <div className="bcw-pod-score">
+                              {entryPoints.toLocaleString('en-US')} pts
+                            </div>
+                          </>
+                        )}
+
+                        <div className="bcw-pod-reward">
+                          {spec.rewardKind === 'buddy_coins' && <BuddyCoinIcon size={13} />}
+                          {spec.rewardKind === 'diamonds' && <GemDiamondIcon size={13} />}
+                          {spec.rewardKind === 'cash' && <CashCoinIcon size={13} />}
+                          <span>{spec.label}</span>
+                        </div>
+
+                        <div className="bcw-pod-base">
+                          {placement ? (
+                            <span
+                              className={`bcw-status-pill bcw-status-pill--${placement.deliveryStatus}`}
+                            >
+                              {placement.deliveryStatus === 'delivered'
+                                ? 'Delivered'
+                                : placement.deliveryStatus === 'failed'
+                                  ? 'Retry Needed'
+                                  : 'Pending Sync'}
+                            </span>
+                          ) : liveRow ? (
+                            <span className="bcw-status-pill bcw-status-pill--live">
+                              Live Leader
+                            </span>
+                          ) : (
+                            <span style={{ color: '#93c5fd' }}>Score points to qualify</span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Personal Finalized Reward Status & Retry/Claim Action */}
+                {selectedWinnerRec && myFinalPlacement && (
+                  <div
+                    className="winter-ev-table-row"
+                    style={{
+                      marginBottom: 12,
+                      borderColor:
+                        myFinalPlacement.deliveryStatus === 'delivered'
+                          ? 'rgba(110,231,183,0.55)'
+                          : 'rgba(251,191,36,0.65)',
+                      background:
+                        myFinalPlacement.deliveryStatus === 'delivered'
+                          ? 'rgba(6,78,59,0.42)'
+                          : 'rgba(120,53,15,0.38)',
+                    }}
+                  >
+                    <div style={{ minWidth: 0, flex: '1 1 240px' }}>
+                      <div style={{ fontSize: 13.5, fontWeight: 900 }}>
+                        Your {selectedWinnerRec.weekLabel} Placement: Rank #{myFinalPlacement.rank} ·{' '}
+                        {myFinalPlacement.rewardLabel}
+                      </div>
+                      <div style={{ fontSize: 11.5, color: '#e0f2fe', marginTop: 2 }}>
+                        {myFinalPlacement.deliveryStatus === 'delivered'
+                          ? `Delivered automatically on ${
+                              myFinalPlacement.distributedAtMs
+                                ? new Date(myFinalPlacement.distributedAtMs).toUTCString()
+                                : 'week close'
+                            }.`
+                          : myFinalPlacement.errorMsg ||
+                            'Reward ready for sync — click to deliver safely without duplicates.'}
+                      </div>
+                    </div>
+                    {myFinalPlacement.deliveryStatus !== 'delivered' ? (
                       <button
                         type="button"
+                        data-testid="claim-weekly-reward-btn"
                         className="winter-ev-btn"
-                        disabled={actionBusyId === `win_${w.weekIndex}`}
-                        onClick={() => void handleClaimWeeklyWin(w.weekIndex)}
+                        disabled={actionBusyId === `win_${selectedWinnerRec.weekIndex}`}
+                        onClick={() => void handleClaimWeeklyWin(selectedWinnerRec.weekIndex)}
                       >
-                        <BuddyCoinIcon size={15} /> Claim {WEEKLY_WINNER_BUDDY_COINS} Buddy Coins
+                        {actionBusyId === `win_${selectedWinnerRec.weekIndex}`
+                          ? 'Syncing…'
+                          : myFinalPlacement.deliveryStatus === 'failed'
+                            ? `Retry ${myFinalPlacement.rewardLabel}`
+                            : `Claim ${myFinalPlacement.rewardLabel}`}
                       </button>
                     ) : (
-                      <span className="winter-ev-badge">
-                        {w.claimedAtMs ? '10 BC Claimed' : '10 BC Awarded'}
+                      <span className="bcw-status-pill bcw-status-pill--delivered">
+                        <CheckCircle2 size={12} /> {myFinalPlacement.rewardLabel} Delivered
                       </span>
                     )}
                   </div>
-                ))}
+                )}
 
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                {leaderboardRows.map((row, idx) => (
+                {myStandingRank && myStandingRank > 3 && (
                   <div
-                    key={row.uid}
-                    className={`winter-ev-table-row${row.uid === uid ? ' is-me' : ''}${row.cosLbAnim ? ` lb-fx lb-fx--${row.cosLbAnim}` : ''}`}
+                    className="winter-ev-table-row"
+                    style={{ marginBottom: 12, borderStyle: 'dashed' }}
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-                      <strong style={{ width: 28, textAlign: 'center', fontVariantNumeric: 'tabular-nums' }}>
-                        #{idx + 1}
-                      </strong>
-                      <CosmeticAvatar
-                        uid={row.uid}
-                        username={row.username}
-                        countryCode={row.countryCode}
-                        frameId={row.cosFrame}
-                        size="sm"
-                      />
-                      <div style={{ minWidth: 0 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                          <CosmeticName name={row.username} nameEffectId={row.cosNameFx} />
-                          {row.cosBadge && <CosmeticBadgeChip badgeId={row.cosBadge} />}
-                        </div>
-                        <div style={{ fontSize: 11, color: '#bae6fd' }}>
-                          <CountryFlag code={row.countryCode} /> {row.countryName} · Overall: {row.overallPoints.toLocaleString('en-US')} pts
-                        </div>
-                      </div>
-                    </div>
-                    <div style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
-                      <div style={{ fontWeight: 900, fontSize: 14 }}>{row.weeklyPoints.toLocaleString('en-US')} pts</div>
-                      {row.reachedWeeklyAtMs > 0 && (
-                        <div style={{ fontSize: 10.5, color: '#93c5fd' }}>
-                          {new Date(row.reachedWeeklyAtMs).toISOString().slice(5, 16).replace('T', ' ')} UTC
-                        </div>
-                      )}
+                    <div style={{ fontSize: 12, color: '#cfe9ff' }}>
+                      <b>Your Current Standing: #{myStandingRank}</b> — Weekly prizes go strictly to Top 3
+                      (#1: {WEEKLY_WINNER_BUDDY_COINS} BC, #2: {WEEKLY_RANK2_DIAMONDS} Diamonds, #3: 500k Sovereign Coins).
+                      Your missions still build cumulative Event Points toward all 10 Crate Tiers &amp; 50,000 pts!
                     </div>
                   </div>
-                ))}
-                {leaderboardRows.length === 0 && (
-                  <p style={{ margin: 0, fontSize: 12.5, color: '#bae6fd' }}>
-                    No competitors logged in Week {selectedWeek} yet.
-                  </p>
                 )}
+
+                {/* Full Verified Weekly Standings */}
+                <h4 style={{ margin: '6px 0 8px', font: '800 14px/1.2 var(--d)' }}>
+                  Full Week {selectedWeek} Standings
+                </h4>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {leaderboardRows.map((row, idx) => {
+                    const rankNum = idx + 1;
+                    const rankSpec = row.weeklyPoints > 0 ? getWeeklyTop3RewardForRank(rankNum) : null;
+                    return (
+                      <div
+                        key={row.uid}
+                        className={`winter-ev-table-row${row.uid === uid ? ' is-me' : ''}${
+                          row.cosLbAnim ? ` lb-fx lb-fx--${row.cosLbAnim}` : ''
+                        }`}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: '1 1 210px' }}>
+                          <strong style={{ width: 30, textAlign: 'center', fontVariantNumeric: 'tabular-nums' }}>
+                            #{rankNum}
+                          </strong>
+                          <CosmeticAvatar
+                            uid={row.uid}
+                            username={row.username}
+                            countryCode={row.countryCode}
+                            frameId={row.cosFrame}
+                            size="sm"
+                          />
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                              <CosmeticName name={row.username} nameEffectId={row.cosNameFx} />
+                              {row.cosBadge && <CosmeticBadgeChip badgeId={row.cosBadge} />}
+                              {rankSpec ? (
+                                <span className="winter-ev-badge">{rankSpec.label}</span>
+                              ) : (
+                                <span style={{ fontSize: 10.5, color: '#93c5fd' }}>
+                                  Rank #{rankNum} · Points Only
+                                </span>
+                              )}
+                            </div>
+                            <div style={{ fontSize: 11, color: '#bae6fd' }}>
+                              <CountryFlag code={row.countryCode} /> {row.countryName} · Overall:{' '}
+                              {row.overallPoints.toLocaleString('en-US')} pts
+                            </div>
+                          </div>
+                        </div>
+                        <div style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+                          <div style={{ fontWeight: 900, fontSize: 14 }}>
+                            {row.weeklyPoints.toLocaleString('en-US')} pts
+                          </div>
+                          {row.reachedWeeklyAtMs > 0 && (
+                            <div style={{ fontSize: 10.5, color: '#93c5fd' }}>
+                              {new Date(row.reachedWeeklyAtMs).toISOString().slice(5, 16).replace('T', ' ')} UTC
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {leaderboardRows.length === 0 && (
+                    <p style={{ margin: 0, fontSize: 12.5, color: '#bae6fd' }}>
+                      No competitors logged in Week {selectedWeek} yet.
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {/* Weekly Reward History (Weeks 1–4) */}
+              <div className="winter-ev-glass-card" data-testid="weekly-reward-history">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+                  <div>
+                    <h4 style={{ margin: 0, font: '900 15.5px/1.2 var(--d)' }}>
+                      Buddy Coin Week · Weekly Reward History (Weeks 1–4)
+                    </h4>
+                    <div style={{ fontSize: 12, color: '#bae6fd', marginTop: 2 }}>
+                      Verified Top 3 winners, exact payouts, and delivery statuses for every week of the season.
+                    </div>
+                  </div>
+                </div>
+
+                <div className="bcw-history-grid">
+                  {weekBounds.map((wb) => {
+                    const rec = weeklyWinners.find((w) => w.weekIndex === wb.weekIndex);
+                    const placements = rec?.placements || [];
+                    const wbEnded = tickNowMs >= wb.endAtMs;
+                    const wbActive = tickNowMs >= wb.startAtMs && tickNowMs < wb.endAtMs;
+                    const mySlot = uid ? placements.find((p) => p.uid === uid) : undefined;
+
+                    return (
+                      <div key={wb.weekIndex} className="bcw-history-week-card">
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          <div>
+                            <strong style={{ fontSize: 13.5 }}>
+                              {wb.label} ({wb.dayRangeLabel})
+                            </strong>
+                          </div>
+                          {rec ? (
+                            <span
+                              className={`bcw-status-pill bcw-status-pill--${rec.distributionStatus || 'completed'}`}
+                            >
+                              {rec.distributionStatus === 'completed'
+                                ? 'Delivered'
+                                : rec.distributionStatus === 'partial'
+                                  ? 'Partial'
+                                  : 'Pending'}
+                            </span>
+                          ) : wbActive ? (
+                            <span className="bcw-status-pill bcw-status-pill--live">In Progress</span>
+                          ) : wbEnded ? (
+                            <span className="bcw-status-pill bcw-status-pill--pending">No Scorers</span>
+                          ) : (
+                            <span className="winter-ev-badge">Upcoming</span>
+                          )}
+                        </div>
+
+                        {placements.length > 0 ? (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                            {placements.map((p) => (
+                              <div
+                                key={`${wb.weekIndex}_${p.rank}`}
+                                className="winter-ev-table-row"
+                                style={{ padding: '7px 9px' }}
+                              >
+                                <div style={{ fontSize: 12, minWidth: 0, flex: '1 1 140px' }}>
+                                  <b>#{p.rank}</b> <CountryFlag code={p.countryCode} /> {p.username} ·{' '}
+                                  <span style={{ color: '#bae6fd' }}>
+                                    {p.weeklyPoints.toLocaleString('en-US')} pts
+                                  </span>
+                                </div>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                  <span style={{ fontSize: 11.5, fontWeight: 800 }}>
+                                    {p.rewardLabel}
+                                  </span>
+                                  <span
+                                    className={`bcw-status-pill bcw-status-pill--${p.deliveryStatus}`}
+                                  >
+                                    {p.deliveryStatus === 'delivered'
+                                      ? 'Sent'
+                                      : p.deliveryStatus === 'failed'
+                                        ? 'Retry'
+                                        : 'Pending'}
+                                  </span>
+                                </div>
+                              </div>
+                            ))}
+                            {mySlot && mySlot.deliveryStatus !== 'delivered' && (
+                              <button
+                                type="button"
+                                className="winter-ev-btn"
+                                disabled={actionBusyId === `win_${wb.weekIndex}`}
+                                onClick={() => void handleClaimWeeklyWin(wb.weekIndex)}
+                              >
+                                {actionBusyId === `win_${wb.weekIndex}`
+                                  ? 'Syncing…'
+                                  : `Retry Week ${wb.weekIndex} #${mySlot.rank} Reward`}
+                              </button>
+                            )}
+                          </div>
+                        ) : (
+                          <p style={{ margin: 0, fontSize: 11.5, color: '#93c5fd', lineHeight: 1.4 }}>
+                            {wbActive
+                              ? 'Live round active — Top 3 (#1: 10 Buddy Coins, #2: 150 Diamonds, #3: 500k Sovereign Coins) lock automatically at week close.'
+                              : wbEnded
+                                ? 'No eligible weekly scores recorded for this round.'
+                                : 'Scheduled future week — rewards unlock once this week concludes.'}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* ==================== RULES ==================== */}
         {subTab === 'rules' && (
@@ -1646,10 +2086,7 @@ export const EventsTab: React.FC<EventsTabProps> = ({
                 <b>Adaptive Progression &amp; 7-Day Pacing:</b> Daily missions (5,200 pts/day) and 4 adaptive quest chains (16,000 pts) adapt to your actual progression tier (Beginner → Trillion-tier). Accepting a delta mission locks your starting baseline so mid-task growth never shifts your target.
               </li>
               <li>
-                <b>Weekly Rewards &amp; Currencies:</b> Weekly competition winners receive an immutable fixed reward of{' '}
-                <b>{WEEKLY_WINNER_BUDDY_COINS} Buddy Coins</b> regardless of participant count. All Sovereign Cash,{' '}
-                <GemDiamondIcon size={12} style={{ display: 'inline' }} /> Diamonds,{' '}
-                <CashCoinIcon size={12} style={{ display: 'inline' }} /> Coins, 3D Crate drops, consumable items, and the 50,000-pt 7-day subscription choice are verified server-side.
+                <b>Buddy Coin Week Top 3 Rewards &amp; Currencies:</b> Weekly rewards distribute automatically and idempotently at week close: Rank #1 earns <b>{WEEKLY_WINNER_BUDDY_COINS} Buddy Coins</b>, Rank #2 earns <b>{WEEKLY_RANK2_DIAMONDS} Diamonds</b>, and Rank #3 earns <b>{WEEKLY_RANK3_SOVEREIGN_COINS.toLocaleString('en-US')} Sovereign Coins</b>. Rank #4+ earn cumulative seasonal Event Points only. All payouts, 3D Crate drops, consumable items, and the 50,000-pt 7-day subscription choice are verified server-side.
               </li>
               <li>
                 <b>Fair Play &amp; Anti-Cheat:</b> Tampering with device clocks, submitting fabricated scores, or attempting duplicate claim exploits logs an audit incident and triggers an automatic 30-minute temporary restriction. Network retries sharing the same transaction ID are safely deduplicated.

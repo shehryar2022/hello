@@ -186,7 +186,7 @@ export const PolicyTab: React.FC<PolicyTabProps> = memo(({
           onChange={(e) => setPolQuery(e.target.value)}
           placeholder="Filter 20 policy directives…"
           aria-label="Filter policy directives"
-          style={{ width: 220, margin: 0, padding: '6px 10px', fontSize: 12.5 }}
+          style={{ flex: '1 1 200px', width: '100%', maxWidth: 'min(260px, 100%)', minWidth: 0, margin: 0, padding: '8px 11px', fontSize: 12.5 }}
         />
       </div>
 

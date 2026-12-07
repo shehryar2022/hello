@@ -32,6 +32,7 @@ import {
 } from '../src/game/aiAds.js';
 import { getVerifiedBuiltInPromoVideos } from './cetyPromoCatalog.js';
 import {
+  getAdminConfigDiagnostic,
   isFirebaseAdminCredentialError,
   isFirestoreAuthTokenError,
   isServiceAccountConfigured,
@@ -642,10 +643,12 @@ function handleAiAdsFailure(res: ApiResponse, err: unknown, fallbackCode: string
     return;
   }
   if (isFirebaseAdminCredentialError(err)) {
+    const diag = getAdminConfigDiagnostic();
     sendJson(res, 503, {
       ok: false,
       code: 'ADMIN_NOT_CONFIGURED',
       error: 'Firebase Admin SDK credentials are missing or invalid on the server.',
+      adminConfigIssue: diag.issue,
     });
     return;
   }
@@ -1049,10 +1052,12 @@ export async function handleReserveAiAdSlot(
     adminConfigured = false;
   }
   if (!adminConfigured) {
+    const diag = deps?.isAdminConfigured ? null : getAdminConfigDiagnostic().issue;
     sendJson(res, 503, {
       ok: false,
       code: 'ADMIN_NOT_CONFIGURED',
       error: 'Firebase Admin SDK service account is not configured on the server; global ad slots cannot be reserved.',
+      ...(diag ? { adminConfigIssue: diag } : {}),
     });
     return;
   }
@@ -1345,7 +1350,13 @@ export async function handleReportAiAdProgress(
     adminConfigured = false;
   }
   if (!adminConfigured) {
-    sendJson(res, 503, { ok: false, code: 'ADMIN_NOT_CONFIGURED', error: 'Server Firebase Admin SDK is not configured.' });
+    const diag = deps?.isAdminConfigured ? null : getAdminConfigDiagnostic().issue;
+    sendJson(res, 503, {
+      ok: false,
+      code: 'ADMIN_NOT_CONFIGURED',
+      error: 'Firebase Admin SDK service account is not configured on the server.',
+      ...(diag ? { adminConfigIssue: diag } : {}),
+    });
     return;
   }
 
@@ -1573,7 +1584,13 @@ export async function handleCompleteAiAdSession(
     adminConfigured = false;
   }
   if (!adminConfigured) {
-    sendJson(res, 503, { ok: false, code: 'ADMIN_NOT_CONFIGURED', error: 'Server Firebase Admin SDK is not configured.' });
+    const diag = deps?.isAdminConfigured ? null : getAdminConfigDiagnostic().issue;
+    sendJson(res, 503, {
+      ok: false,
+      code: 'ADMIN_NOT_CONFIGURED',
+      error: 'Firebase Admin SDK service account is not configured on the server.',
+      ...(diag ? { adminConfigIssue: diag } : {}),
+    });
     return;
   }
 
@@ -2015,7 +2032,13 @@ export async function handleEndAiAdSession(
     adminConfigured = false;
   }
   if (!adminConfigured) {
-    sendJson(res, 503, { ok: false, code: 'ADMIN_NOT_CONFIGURED', error: 'Server Firebase Admin SDK is not configured.' });
+    const diag = deps?.isAdminConfigured ? null : getAdminConfigDiagnostic().issue;
+    sendJson(res, 503, {
+      ok: false,
+      code: 'ADMIN_NOT_CONFIGURED',
+      error: 'Firebase Admin SDK service account is not configured on the server.',
+      ...(diag ? { adminConfigIssue: diag } : {}),
+    });
     return;
   }
 
@@ -2173,7 +2196,13 @@ export async function handleAiAdAppeal(
     adminConfigured = false;
   }
   if (!adminConfigured) {
-    sendJson(res, 503, { ok: false, code: 'ADMIN_NOT_CONFIGURED', error: 'Server Firebase Admin SDK is not configured.' });
+    const diag = deps?.isAdminConfigured ? null : getAdminConfigDiagnostic().issue;
+    sendJson(res, 503, {
+      ok: false,
+      code: 'ADMIN_NOT_CONFIGURED',
+      error: 'Firebase Admin SDK service account is not configured on the server.',
+      ...(diag ? { adminConfigIssue: diag } : {}),
+    });
     return;
   }
 
@@ -2334,10 +2363,12 @@ export async function handleAiAdAdmin(
     }
 
     if (!adminConfigured) {
+      const diag = deps?.isAdminConfigured ? null : getAdminConfigDiagnostic().issue;
       sendJson(res, 503, {
         ok: false,
         code: 'ADMIN_NOT_CONFIGURED',
         error: 'Firebase Admin SDK service account is not configured on the server.',
+        ...(diag ? { adminConfigIssue: diag } : {}),
       });
       return;
     }

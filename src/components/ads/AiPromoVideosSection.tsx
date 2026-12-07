@@ -734,7 +734,7 @@ export const AiPromoVideosSection: React.FC<AiPromoVideosSectionProps> = ({
             <div className="ads-stat-card">
               <small>Cumulative Completed</small>
               <b data-testid="ai-ads-cumulative">{cumulativeCompleted}</b>
-              <span>Counts toward 5 / 8 / 15 milestones</span>
+              <span>Counts toward 5 / 15 / 30 milestones</span>
             </div>
 
             <AiSectionCountdown

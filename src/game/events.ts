@@ -37,7 +37,9 @@ export const EVENT_DAY_MS = 86_400_000;
 export const WINTER_FESTIVAL_DURATION_DAYS = 30;
 export const WINTER_FESTIVAL_DURATION_MS = WINTER_FESTIVAL_DURATION_DAYS * EVENT_DAY_MS;
 export const WINTER_FESTIVAL_ID = 'cety_winter_festival_v1';
-export const WEEKLY_WINNER_BUDDY_COINS = 10; // Fixed 10 Buddy Coins per weekly winner, never scaled
+export const WEEKLY_WINNER_BUDDY_COINS = 10; // Fixed 10 Buddy Coins for Rank #1 weekly winner, never scaled
+export const WEEKLY_RANK2_DIAMONDS = 150; // Fixed 150 Diamonds for Rank #2 weekly winner
+export const WEEKLY_RANK3_SOVEREIGN_COINS = 500_000; // Fixed 500,000 Sovereign Coins for Rank #3 weekly winner
 export const MAX_EVENT_MILESTONE_POINTS = 50_000;
 
 // Anchor default 30-day Winter Festival window: Dec 1 2026 00:00:00Z -> Dec 31 2026 00:00:00Z
@@ -208,6 +210,65 @@ export interface EventLeaderboardRow {
   updatedAtMs: number;
 }
 
+export type WeeklyTop3RewardKind = 'buddy_coins' | 'diamonds' | 'cash';
+export type WeeklyTop3DeliveryStatus = 'delivered' | 'pending' | 'failed';
+
+export interface WeeklyTop3RewardSpec {
+  rank: 1 | 2 | 3;
+  rewardKind: WeeklyTop3RewardKind;
+  amount: number;
+  label: string;
+}
+
+export function getWeeklyTop3RewardForRank(rank: number): WeeklyTop3RewardSpec | null {
+  if (rank === 1) {
+    return {
+      rank: 1,
+      rewardKind: 'buddy_coins',
+      amount: WEEKLY_WINNER_BUDDY_COINS,
+      label: `${WEEKLY_WINNER_BUDDY_COINS} Buddy Coins`,
+    };
+  }
+  if (rank === 2) {
+    return {
+      rank: 2,
+      rewardKind: 'diamonds',
+      amount: WEEKLY_RANK2_DIAMONDS,
+      label: `${WEEKLY_RANK2_DIAMONDS} Diamonds`,
+    };
+  }
+  if (rank === 3) {
+    return {
+      rank: 3,
+      rewardKind: 'cash',
+      amount: WEEKLY_RANK3_SOVEREIGN_COINS,
+      label: `${WEEKLY_RANK3_SOVEREIGN_COINS.toLocaleString('en-US')} Sovereign Coins`,
+    };
+  }
+  return null;
+}
+
+export interface WeeklyTop3Placement {
+  rank: 1 | 2 | 3;
+  uid: string;
+  username: string;
+  countryCode: string;
+  countryName: string;
+  cosFrame?: string;
+  cosNameFx?: string;
+  cosBadge?: string;
+  weeklyPoints: number;
+  reachedAtMs: number;
+  rewardKind: WeeklyTop3RewardKind;
+  rewardAmount: number;
+  rewardLabel: string;
+  deliveryStatus: WeeklyTop3DeliveryStatus;
+  txId?: string;
+  distributedAtMs?: number;
+  lastAttemptAtMs?: number;
+  errorMsg?: string;
+}
+
 export interface EventWeeklyWinnerRecord {
   eventId: string;
   weekIndex: 1 | 2 | 3 | 4;
@@ -225,6 +286,9 @@ export interface EventWeeklyWinnerRecord {
   tieBreakApplied: boolean;
   runnerUpUid?: string;
   runnerUpPoints?: number;
+  placements?: WeeklyTop3Placement[];
+  distributionStatus?: 'completed' | 'partial' | 'pending';
+  lastDistributionAtMs?: number;
 }
 
 export interface EventCrateOpenHistoryEntry {
@@ -392,7 +456,7 @@ export function createDefaultWinterFestivalConfig(
       'Zero daily login rewards — Event Points come strictly from verified Adaptive Daily Missions and Multi-Step Quest Chains tailored to your real economy.',
       'Cumulative Overall Event Points progress from 500 to 50,000 across 10 functional 3D Crate milestones and the final 50,000-pt 7-Day Subscription choice.',
       'Weekly Competition Points reset every week across 4 rounds (Days 1–7, 8–14, 15–21, 22–30) and never erase your 30-day Overall Points.',
-      'Each week’s #1 Winner earns a fixed 10 Buddy Coins (single winner, deterministic tie-break: earliest score timestamp, then UID).',
+      'Buddy Coin Week Top 3 Rewards (auto-distributed at week end): #1 = 10 Buddy Coins, #2 = 150 Diamonds, #3 = 500,000 Sovereign Coins (Rank #4+ receive seasonal points only). Deterministic tie-break: earliest score timestamp, then UID.',
       'Crate openings and mission verifications execute authoritatively on the server; tampering triggers the 30-minute restriction.',
     ],
     missions: [

@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { App } from 'firebase-admin/app';
@@ -8,6 +9,13 @@ export interface FirebasePublicConfig {
   projectId: string;
   apiKey: string;
 }
+
+export const REQUIRED_ADMIN_ENV_VARS = [
+  'FIREBASE_SERVICE_ACCOUNT_JSON',
+  'FIREBASE_CLIENT_EMAIL',
+  'FIREBASE_PRIVATE_KEY',
+  'FIREBASE_PROJECT_ID',
+] as const;
 
 function readAppletConfigFile(): { projectId?: string; apiKey?: string } | null {
   const dirnameFallback = typeof __dirname === 'string' ? path.resolve(__dirname, '..') : '';
@@ -61,20 +69,26 @@ function loadFallbackProjectId(): string {
 }
 
 function stripOuterQuotes(raw: string): string {
-  const s = raw.trim();
-  if (
-    (s.startsWith('"') && s.endsWith('"') && s.length >= 2) ||
-    (s.startsWith("'") && s.endsWith("'") && s.length >= 2)
+  let s = raw.trim();
+  while (
+    s.length >= 2 &&
+    ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'")))
   ) {
-    return s.slice(1, -1).trim();
+    s = s.slice(1, -1).trim();
   }
   return s;
 }
 
 export function normalizePrivateKeyPem(rawKey: string): string {
   let key = stripOuterQuotes(rawKey);
-  // Handle double-escaped \\\\n or single-escaped \\n from Vercel / .env UI pastes
-  key = key.replace(/\\\\n/g, '\n').replace(/\\n/g, '\n').trim();
+  // Handle CRLF, double-escaped \\r\\n / \\n, and single-escaped \r\n / \n from Vercel UI / .env pastes
+  key = key
+    .replace(/\\\\r\\\\n/g, '\n')
+    .replace(/\\r\\n/g, '\n')
+    .replace(/\r\n/g, '\n')
+    .replace(/\\\\n/g, '\n')
+    .replace(/\\n/g, '\n')
+    .trim();
   return key;
 }
 
@@ -87,38 +101,69 @@ export interface ParsedServiceAccountResult {
   issue: string | null;
 }
 
+function parseServiceAccountJsonString(
+  rawValue: string,
+  envVarName: string,
+): { account: ParsedServiceAccountResult['account']; issue: string | null } {
+  const rawJson = stripOuterQuotes(rawValue);
+  if (!rawJson) return { account: null, issue: null };
+  try {
+    const decoded = rawJson.startsWith('{')
+      ? rawJson
+      : Buffer.from(rawJson, 'base64').toString('utf8');
+    const parsed = JSON.parse(decoded) as {
+      project_id?: string;
+      projectId?: string;
+      client_email?: string;
+      clientEmail?: string;
+      private_key?: string;
+      privateKey?: string;
+    };
+    const projectId = (parsed.project_id || parsed.projectId || loadFallbackProjectId()).trim();
+    const clientEmail = (parsed.client_email || parsed.clientEmail || '').trim();
+    const privateKey = normalizePrivateKeyPem(parsed.private_key || parsed.privateKey || '');
+    if (
+      projectId &&
+      clientEmail.includes('@') &&
+      privateKey.includes('BEGIN') &&
+      privateKey.includes('PRIVATE KEY')
+    ) {
+      return { account: { projectId, clientEmail, privateKey }, issue: null };
+    }
+    return {
+      account: null,
+      issue: `${envVarName} is missing client_email or a valid PEM private_key.`,
+    };
+  } catch {
+    return {
+      account: null,
+      issue: `${envVarName} is not valid JSON or base64-encoded JSON.`,
+    };
+  }
+}
+
 export function parseServiceAccountFromEnvDetailed(): ParsedServiceAccountResult {
-  const rawJson = stripOuterQuotes(process.env.FIREBASE_SERVICE_ACCOUNT_JSON || '');
   let issue: string | null = null;
 
-  if (rawJson) {
-    try {
-      const decoded = rawJson.startsWith('{')
-        ? rawJson
-        : Buffer.from(rawJson, 'base64').toString('utf8');
-      const parsed = JSON.parse(decoded) as {
-        project_id?: string;
-        projectId?: string;
-        client_email?: string;
-        clientEmail?: string;
-        private_key?: string;
-        privateKey?: string;
-      };
-      const projectId = (parsed.project_id || parsed.projectId || loadFallbackProjectId()).trim();
-      const clientEmail = (parsed.client_email || parsed.clientEmail || '').trim();
-      const privateKey = normalizePrivateKeyPem(parsed.private_key || parsed.privateKey || '');
-      if (
-        projectId &&
-        clientEmail.includes('@') &&
-        privateKey.includes('BEGIN') &&
-        privateKey.includes('PRIVATE KEY')
-      ) {
-        return { account: { projectId, clientEmail, privateKey }, issue: null };
+  for (const jsonEnvName of ['FIREBASE_SERVICE_ACCOUNT_JSON', 'FIREBASE_SERVICE_ACCOUNT'] as const) {
+    const val = process.env[jsonEnvName];
+    if (val && val.trim()) {
+      const parsed = parseServiceAccountJsonString(val, jsonEnvName);
+      if (parsed.account) {
+        return { account: parsed.account, issue: null };
       }
-      issue = 'FIREBASE_SERVICE_ACCOUNT_JSON is missing client_email or a valid PEM private_key.';
-    } catch {
-      issue = 'FIREBASE_SERVICE_ACCOUNT_JSON is not valid JSON or base64-encoded JSON.';
+      if (parsed.issue && !issue) issue = parsed.issue;
     }
+  }
+
+  // Some deployments paste JSON directly into GOOGLE_APPLICATION_CREDENTIALS instead of a file path
+  const rawGac = stripOuterQuotes(process.env.GOOGLE_APPLICATION_CREDENTIALS || '');
+  if (rawGac && (rawGac.startsWith('{') || rawGac.startsWith('eyJ'))) {
+    const parsedGac = parseServiceAccountJsonString(rawGac, 'GOOGLE_APPLICATION_CREDENTIALS');
+    if (parsedGac.account) {
+      return { account: parsedGac.account, issue: null };
+    }
+    if (parsedGac.issue && !issue) issue = parsedGac.issue;
   }
 
   const rawClientEmail = stripOuterQuotes(process.env.FIREBASE_CLIENT_EMAIL || '');
@@ -143,16 +188,29 @@ export function parseServiceAccountFromEnvDetailed(): ParsedServiceAccountResult
     };
   }
 
+  if (rawGac && !rawGac.startsWith('{') && !rawGac.startsWith('eyJ') && !hasAdcCredentialsFile(rawGac)) {
+    issue = issue || 'GOOGLE_APPLICATION_CREDENTIALS points to a file path that does not exist on the server.';
+  }
+
   return { account: null, issue };
 }
 
 let cachedApp: App | null = null;
+let pendingAppInit: Promise<App> | null = null;
 let hasExplicitCertCredential = false;
 let lastAdminConfigIssue: string | null = null;
+let failedCertFingerprint: string | null = null;
 
-function hasAdcCredentialsEnv(): boolean {
-  const gac = stripOuterQuotes(process.env.GOOGLE_APPLICATION_CREDENTIALS || '');
-  if (!gac) return false;
+function fingerprintAccount(account: { projectId: string; clientEmail: string; privateKey: string }): string {
+  return crypto
+    .createHash('sha256')
+    .update(`${account.projectId}\0${account.clientEmail}\0${account.privateKey}`)
+    .digest('hex');
+}
+
+function hasAdcCredentialsFile(rawPath?: string): boolean {
+  const gac = rawPath !== undefined ? rawPath : stripOuterQuotes(process.env.GOOGLE_APPLICATION_CREDENTIALS || '');
+  if (!gac || gac.startsWith('{') || gac.startsWith('eyJ')) return false;
   try {
     return fs.existsSync(gac);
   } catch {
@@ -160,54 +218,77 @@ function hasAdcCredentialsEnv(): boolean {
   }
 }
 
+export function resetFirebaseAdminCacheForTests(): void {
+  cachedApp = null;
+  pendingAppInit = null;
+  hasExplicitCertCredential = false;
+  lastAdminConfigIssue = null;
+  failedCertFingerprint = null;
+}
+
 export async function getFirebaseAdminApp(): Promise<App> {
   if (cachedApp) return cachedApp;
-  const { cert, getApp, getApps, initializeApp } = await import('firebase-admin/app');
-  const parsed = parseServiceAccountFromEnvDetailed();
-  if (getApps().length > 0) {
-    cachedApp = getApp();
-    const credName = cachedApp.options?.credential?.constructor?.name || '';
-    hasExplicitCertCredential =
-      Boolean(parsed.account) ||
-      hasAdcCredentialsEnv() ||
-      (Boolean(cachedApp.options?.credential) && credName !== 'ApplicationDefaultCredential');
-    if (!hasExplicitCertCredential) {
-      lastAdminConfigIssue = parsed.issue;
-    }
-    return cachedApp;
-  }
+  if (pendingAppInit) return pendingAppInit;
 
-  const projectId = loadFallbackProjectId();
-  lastAdminConfigIssue = parsed.issue;
-  if (parsed.account) {
-    try {
-      cachedApp = initializeApp({
-        credential: cert({
-          projectId: parsed.account.projectId,
-          clientEmail: parsed.account.clientEmail,
-          privateKey: parsed.account.privateKey,
-        }),
-        projectId: parsed.account.projectId,
-      });
-      hasExplicitCertCredential = true;
-      lastAdminConfigIssue = null;
+  pendingAppInit = (async (): Promise<App> => {
+    const { cert, getApp, getApps, initializeApp } = await import('firebase-admin/app');
+    const parsed = parseServiceAccountFromEnvDetailed();
+    if (getApps().length > 0) {
+      cachedApp = getApp();
+      const credName = cachedApp.options?.credential?.constructor?.name || '';
+      const certPreviouslyFailed =
+        Boolean(parsed.account) && failedCertFingerprint === fingerprintAccount(parsed.account!);
+      hasExplicitCertCredential =
+        (Boolean(parsed.account) && !certPreviouslyFailed) ||
+        hasAdcCredentialsFile() ||
+        (Boolean(cachedApp.options?.credential) && credName !== 'ApplicationDefaultCredential');
+      if (!hasExplicitCertCredential) {
+        lastAdminConfigIssue = parsed.issue || lastAdminConfigIssue;
+      }
       return cachedApp;
-    } catch (err) {
-      hasExplicitCertCredential = false;
-      lastAdminConfigIssue =
-        err instanceof Error && err.message
-          ? `Firebase Admin credential failed validation: ${err.message}`
-          : 'Firebase Admin credential failed validation.';
-      console.warn(
-        '[firebaseAdmin] Invalid service account credential, falling back to projectId-only app:',
-        err instanceof Error ? err.message : err,
-      );
     }
-  }
 
-  hasExplicitCertCredential = hasAdcCredentialsEnv();
-  cachedApp = initializeApp({ projectId });
-  return cachedApp;
+    const projectId = loadFallbackProjectId();
+    lastAdminConfigIssue = parsed.issue;
+    if (parsed.account) {
+      const fp = fingerprintAccount(parsed.account);
+      try {
+        cachedApp = initializeApp({
+          credential: cert({
+            projectId: parsed.account.projectId,
+            clientEmail: parsed.account.clientEmail,
+            privateKey: parsed.account.privateKey,
+          }),
+          projectId: parsed.account.projectId,
+        });
+        hasExplicitCertCredential = true;
+        failedCertFingerprint = null;
+        lastAdminConfigIssue = null;
+        return cachedApp;
+      } catch (err) {
+        hasExplicitCertCredential = false;
+        failedCertFingerprint = fp;
+        lastAdminConfigIssue =
+          err instanceof Error && err.message
+            ? `Firebase Admin credential failed validation: ${err.message}`
+            : 'Firebase Admin credential failed validation.';
+        console.warn(
+          '[firebaseAdmin] Invalid service account credential, falling back to projectId-only app:',
+          err instanceof Error ? err.message : err,
+        );
+      }
+    }
+
+    hasExplicitCertCredential = hasAdcCredentialsFile();
+    cachedApp = initializeApp({ projectId });
+    return cachedApp;
+  })();
+
+  try {
+    return await pendingAppInit;
+  } finally {
+    pendingAppInit = null;
+  }
 }
 
 export async function getAdminAuth(): Promise<Auth> {
@@ -230,8 +311,18 @@ export function isServiceAccountConfigured(): boolean {
   try {
     if (hasExplicitCertCredential) return true;
     const parsed = parseServiceAccountFromEnvDetailed();
+    if (parsed.account) {
+      const fp = fingerprintAccount(parsed.account);
+      if (failedCertFingerprint && failedCertFingerprint === fp) {
+        return false;
+      }
+      failedCertFingerprint = null;
+      lastAdminConfigIssue = null;
+      return true;
+    }
     lastAdminConfigIssue = parsed.issue;
-    if (parsed.account || hasAdcCredentialsEnv()) {
+    if (hasAdcCredentialsFile()) {
+      lastAdminConfigIssue = null;
       return true;
     }
     if (cachedApp) {
@@ -246,9 +337,15 @@ export function isServiceAccountConfigured(): boolean {
 
 export function getAdminConfigDiagnostic(): { configured: boolean; issue: string | null } {
   const configured = isServiceAccountConfigured();
+  if (configured) {
+    return { configured: true, issue: null };
+  }
+  const issue =
+    lastAdminConfigIssue ||
+    'Missing server environment variables: set FIREBASE_SERVICE_ACCOUNT_JSON (or FIREBASE_CLIENT_EMAIL + FIREBASE_PRIVATE_KEY) and FIREBASE_PROJECT_ID=pakora-tab in Vercel Settings -> Environment Variables and redeploy.';
   return {
-    configured,
-    issue: configured ? null : lastAdminConfigIssue,
+    configured: false,
+    issue,
   };
 }
 

@@ -19,12 +19,52 @@ export interface ChangelogEntry {
   sections: ChangelogSection[];
 }
 
-export const CURRENT_APP_VERSION = '2.13.0';
+export const CURRENT_APP_VERSION = '2.14.0';
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
-    version: '2.13.0',
+    version: '2.14.0',
     badgeLabel: 'New',
+    title: 'Buddy Coin Week Top 3 Podium, Admin Ads Sync Fix & Responsive UI v2.14.0',
+    summary:
+      'Upgraded Weekly Leaderboard Rewards with Top 3 automated payouts (Rank #1: 10 Buddy Coins, Rank #2: 150 Diamonds, Rank #3: 500,000 Sovereign Coins) and a 3D Top 3 Podium, hardened Firebase Admin SDK Ads Progress synchronization, and fixed mobile, tablet, and desktop layouts across all tabs.',
+    releaseDate: 'Dec 7, 2026',
+    sections: [
+      {
+        category: 'features',
+        title: 'Buddy Coin Week — Top 3 Leaderboard Rewards & 3D Podium',
+        items: [
+          {
+            id: 'v2140-buddy-coin-week-top3',
+            title: 'Top 3 Weekly Payouts & Interactive 3D Podium (Weeks 1–4)',
+            description:
+              'Every 7-day cycle (Days 1–7, 8–14, 15–21, and 22–30) now awards Rank #1 with 10 Buddy Coins, Rank #2 with 150 Diamonds, and Rank #3 with 500,000 Sovereign Coins, while Ranks #4+ earn seasonal leaderboard placement only. Added an interactive 3D Top 3 Podium, rank badges, countdown timer, and Weekly Reward History with automated server-authoritative distribution and retry recovery.',
+          },
+        ],
+      },
+      {
+        category: 'fixes',
+        title: 'Firebase Admin SDK Ads Sync & Game-Wide Responsive UI',
+        items: [
+          {
+            id: 'v2140-admin-ads-sync-hardening',
+            title: 'Resilient Server Admin SDK Initialization & Ads Progress Sync',
+            description:
+              'Hardened server-side Firebase Admin initialization across /api/ads/* routes with PEM newline normalization, singleton initialization locking, recovery from failed credential boots, and clear non-secret diagnostic feedback—preserving cumulative 5 / 15 / 30 milestones and 5/day player limits separately from Daily Rewards.',
+          },
+          {
+            id: 'v2140-responsive-ui-polish',
+            title: 'Mobile (360px–430px), Tablet (768px) & Desktop (1366px–1920px) Layout Fixes',
+            description:
+              'Fixed overflow, clipped labels, pill wrapping, wallet card alignment, Ads status/sync controls, and grid spacing across Home, Build, Economy, Leaderboards, Store, Friends, Rewards, Ads, Events, Profile, Settings, and What’s New.',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    version: '2.13.0',
+    badgeLabel: 'Archive',
     title: 'Events 50,000-Pt 10-Crate Ladder & Adaptive Missions v2.13.0',
     summary:
       'Upgraded the CETY Events system with 10 distinct 3D Crates (500–40,000 pts), a final 50,000-pt choice of one 7-day subscription, 11 functional consumable inventory items, and an adaptive 6-tier mission & quest engine tuned for ~7-day completion.',

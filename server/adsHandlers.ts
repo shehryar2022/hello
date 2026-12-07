@@ -99,6 +99,9 @@ export function getAdsConfigStatus(deps?: AdsHandlerDeps, nowMsOverride?: number
   try {
     if (deps?.isAdminConfigured) {
       adminConfigured = Boolean(deps.isAdminConfigured());
+      if (!adminConfigured) {
+        adminConfigIssue = getAdminConfigDiagnostic().issue;
+      }
     } else {
       const diag = getAdminConfigDiagnostic();
       adminConfigured = diag.configured;
@@ -190,10 +193,12 @@ function handleAdsFailure(res: ApiResponse, err: unknown, fallbackCode: string):
     return;
   }
   if (isFirebaseAdminCredentialError(err)) {
+    const diag = getAdminConfigDiagnostic();
     sendJson(res, 503, {
       ok: false,
       code: 'ADMIN_NOT_CONFIGURED',
-      error: 'Firebase Admin SDK credentials are missing or invalid on the server.',
+      error: 'Firebase Admin SDK service account is not configured on the server.',
+      adminConfigIssue: diag.issue,
     });
     return;
   }
@@ -452,6 +457,7 @@ export async function handleClaimAdMilestone(
       ok: false,
       code: 'ADMIN_NOT_CONFIGURED',
       error: 'Firebase Admin SDK service account is not configured on the server.',
+      adminConfigIssue: status.adminConfigIssue,
     });
     return;
   }
@@ -739,6 +745,7 @@ export async function handleReconcileAdRewards(
       ok: false,
       code: 'ADMIN_NOT_CONFIGURED',
       error: 'Firebase Admin SDK service account is not configured on the server.',
+      adminConfigIssue: status.adminConfigIssue,
     });
     return;
   }
@@ -768,7 +775,7 @@ export async function handleReconcileAdRewards(
         .queryCollection(`players/${auth.uid}/aiAdCompletions`, {
           orderByField: 'completedAtMs',
           direction: 'DESC',
-          limit: 100,
+          limit: 500,
         })
         .catch(() => []),
       db

@@ -738,7 +738,8 @@ service cloud.firestore {
           'eventId', 'weekIndex', 'weekLabel', 'winnerUid', 'winnerUsername',
           'winnerCountryCode', 'winnerCountryName', 'winningPoints', 'reachedAtMs',
           'prizeBuddyCoins', 'finalizedAtMs', 'claimedAtMs', 'claimTxId',
-          'tieBreakApplied', 'runnerUpUid', 'runnerUpPoints'
+          'tieBreakApplied', 'runnerUpUid', 'runnerUpPoints',
+          'placements', 'distributionStatus', 'lastDistributionAtMs'
         ])
         && isValidId(data.eventId)
         && data.weekIndex is number && data.weekIndex >= 1 && data.weekIndex <= 4
@@ -753,7 +754,10 @@ service cloud.firestore {
         && data.finalizedAtMs is number && data.finalizedAtMs >= 0 && data.finalizedAtMs <= 10000000000000
         && (!('claimedAtMs' in data) || (data.claimedAtMs is number && data.claimedAtMs >= 0 && data.claimedAtMs <= 10000000000000))
         && (!('claimTxId' in data) || isValidId(data.claimTxId))
-        && data.tieBreakApplied is bool;
+        && data.tieBreakApplied is bool
+        && (!('placements' in data) || (data.placements is list && data.placements.size() >= 1 && data.placements.size() <= 3))
+        && (!('distributionStatus' in data) || data.distributionStatus in ['completed', 'partial', 'pending'])
+        && (!('lastDistributionAtMs' in data) || (data.lastDistributionAtMs is number && data.lastDistributionAtMs >= 0 && data.lastDistributionAtMs <= 10000000000000));
     }
 
     function isValidEventPointLedgerEntry(data) {
@@ -1706,9 +1710,26 @@ service cloud.firestore {
             isEventAdmin()
             || (
               isSignedIn()
-              && existing().winnerUid == request.auth.uid
-              && !('claimedAtMs' in existing())
-              && affectedOnly(['claimedAtMs', 'claimTxId'])
+              && incoming().weekIndex == existing().weekIndex
+              && incoming().weekLabel == existing().weekLabel
+              && incoming().winnerUid == existing().winnerUid
+              && incoming().winningPoints == existing().winningPoints
+              && incoming().prizeBuddyCoins == existing().prizeBuddyCoins
+              && incoming().finalizedAtMs == existing().finalizedAtMs
+              && incoming().tieBreakApplied == existing().tieBreakApplied
+              && affectedOnly(['claimedAtMs', 'claimTxId', 'placements', 'distributionStatus', 'lastDistributionAtMs'])
+              && (
+                (existing().winnerUid == request.auth.uid && !('claimedAtMs' in existing()))
+                || (
+                  'placements' in existing()
+                  && existing().placements is list
+                  && (
+                    (existing().placements.size() >= 1 && existing().placements[0].uid == request.auth.uid)
+                    || (existing().placements.size() >= 2 && existing().placements[1].uid == request.auth.uid)
+                    || (existing().placements.size() >= 3 && existing().placements[2].uid == request.auth.uid)
+                  )
+                )
+              )
             )
           );
         allow delete: if false;

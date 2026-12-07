@@ -28,10 +28,13 @@ import {
   getEligibleSevenDaySubscriptionOptions,
   getEventWeekBounds,
   getKarachiEventDayKey,
+  getWeeklyTop3RewardForRank,
   MAX_EVENT_MILESTONE_POINTS,
   pickWeightedCrateDrop,
   resolveEffectiveEventStatus,
   simulateEventEconomyImpact,
+  WEEKLY_RANK2_DIAMONDS,
+  WEEKLY_RANK3_SOVEREIGN_COINS,
   WEEKLY_WINNER_BUDDY_COINS,
   WINTER_FESTIVAL_DURATION_DAYS,
   WINTER_FESTIVAL_DURATION_MS,
@@ -54,6 +57,8 @@ import {
   type EventSuspiciousEntry,
   type EventWeeklyWinnerRecord,
   type LockedMissionRecord,
+  type WeeklyTop3DeliveryStatus,
+  type WeeklyTop3Placement,
 } from '../src/game/events.js';
 import { MAX_PLAYER_LEVEL } from '../src/game/economy.js';
 import {
@@ -1093,11 +1098,521 @@ async function loadLeaderboardRowsForWeek(
   return rows;
 }
 
+function computeDistributionStatus(
+  placements: WeeklyTop3Placement[],
+): 'completed' | 'partial' | 'pending' {
+  if (placements.length === 0) return 'completed';
+  const deliveredCount = placements.filter((p) => p.deliveryStatus === 'delivered').length;
+  if (deliveredCount >= placements.length) return 'completed';
+  if (deliveredCount > 0) return 'partial';
+  return 'pending';
+}
+
+function deterministicWeeklyTop3ReceiptId(
+  eventId: string,
+  weekIndex: number,
+  rank: 1 | 2 | 3,
+): string {
+  const safeEvent = sanitizeDocId(eventId, 48) || 'ev';
+  return sanitizeDocId(`wk_top3_${safeEvent}_w${weekIndex}_r${rank}`, 96);
+}
+
+function buildWeeklyTop3Grant(rank: 1 | 2 | 3): EventRewardGrant {
+  if (rank === 1) {
+    return {
+      buddyCoins: WEEKLY_WINNER_BUDDY_COINS,
+      cosmeticIds: ['badge_winter_champion'],
+      achievementId: 'ach_winter_champion',
+    };
+  }
+  if (rank === 2) {
+    return { diamonds: WEEKLY_RANK2_DIAMONDS };
+  }
+  return { cash: WEEKLY_RANK3_SOVEREIGN_COINS };
+}
+
+function buildTop3PlacementsFromStandings(
+  eligible: EventLeaderboardRow[],
+): WeeklyTop3Placement[] {
+  const sorted = [...eligible]
+    .filter((r) => r.weeklyPoints > 0)
+    .sort(compareEventLeaderboardRows)
+    .slice(0, 3);
+  return sorted.map((row, idx) => {
+    const rank = (idx + 1) as 1 | 2 | 3;
+    const spec = getWeeklyTop3RewardForRank(rank)!;
+    const cf = sanitizeCosmeticIdField(row.cosFrame);
+    const cn = sanitizeCosmeticIdField(row.cosNameFx);
+    const cb = sanitizeCosmeticIdField(row.cosBadge);
+    return {
+      rank,
+      uid: row.uid,
+      username: sanitizeText(row.username, 24) || 'Tycoon',
+      countryCode: sanitizeText(row.countryCode, 3) || 'US',
+      countryName: sanitizeText(row.countryName, 64) || 'United States',
+      ...(cf ? { cosFrame: cf } : {}),
+      ...(cn ? { cosNameFx: cn } : {}),
+      ...(cb ? { cosBadge: cb } : {}),
+      weeklyPoints: capNum(row.weeklyPoints, 200_000),
+      reachedAtMs: capNum(row.reachedWeeklyAtMs, 1e14),
+      rewardKind: spec.rewardKind,
+      rewardAmount: spec.amount,
+      rewardLabel: spec.label,
+      deliveryStatus: 'pending',
+    };
+  });
+}
+
+function normalizeWeeklyWinnerRecord(
+  raw: Record<string, unknown>,
+  fallbackEventId: string,
+): EventWeeklyWinnerRecord {
+  const weekIndexRaw = Number(raw.weekIndex);
+  const weekIndex = (weekIndexRaw >= 1 && weekIndexRaw <= 4 ? Math.floor(weekIndexRaw) : 1) as
+    | 1
+    | 2
+    | 3
+    | 4;
+  const eventId = sanitizeDocId(raw.eventId, 64) || fallbackEventId;
+  const claimedAtMs =
+    typeof raw.claimedAtMs === 'number' && raw.claimedAtMs > 0
+      ? capNum(raw.claimedAtMs, 1e14)
+      : undefined;
+  const claimTxId =
+    typeof raw.claimTxId === 'string' && raw.claimTxId
+      ? sanitizeDocId(raw.claimTxId, 96)
+      : undefined;
+
+  let placements: WeeklyTop3Placement[] = [];
+  if (Array.isArray(raw.placements) && raw.placements.length > 0) {
+    const seenRanks = new Set<number>();
+    for (const item of raw.placements.slice(0, 3)) {
+      if (!item || typeof item !== 'object') continue;
+      const p = item as Record<string, unknown>;
+      const rankNum = Math.floor(Number(p.rank));
+      if (rankNum !== 1 && rankNum !== 2 && rankNum !== 3) continue;
+      if (seenRanks.has(rankNum)) continue;
+      const rank = rankNum as 1 | 2 | 3;
+      const uid = sanitizeDocId(p.uid, 128);
+      if (!uid) continue;
+      seenRanks.add(rank);
+      const spec = getWeeklyTop3RewardForRank(rank)!;
+      const rawStatus = String(p.deliveryStatus || 'pending');
+      let deliveryStatus: WeeklyTop3DeliveryStatus =
+        rawStatus === 'delivered' || rawStatus === 'failed' ? rawStatus : 'pending';
+      let distributedAtMs =
+        typeof p.distributedAtMs === 'number' && p.distributedAtMs > 0
+          ? capNum(p.distributedAtMs, 1e14)
+          : undefined;
+      let txId =
+        typeof p.txId === 'string' && p.txId ? sanitizeDocId(p.txId, 96) : undefined;
+      if (rank === 1 && claimedAtMs && deliveryStatus !== 'delivered') {
+        deliveryStatus = 'delivered';
+        distributedAtMs = distributedAtMs || claimedAtMs;
+        txId = txId || claimTxId;
+      }
+      const cf = sanitizeCosmeticIdField(typeof p.cosFrame === 'string' ? p.cosFrame : undefined);
+      const cn = sanitizeCosmeticIdField(typeof p.cosNameFx === 'string' ? p.cosNameFx : undefined);
+      const cb = sanitizeCosmeticIdField(typeof p.cosBadge === 'string' ? p.cosBadge : undefined);
+      placements.push({
+        rank,
+        uid,
+        username: sanitizeText(p.username, 24) || 'Tycoon',
+        countryCode: sanitizeText(p.countryCode, 3) || 'US',
+        countryName: sanitizeText(p.countryName, 64) || 'United States',
+        ...(cf ? { cosFrame: cf } : {}),
+        ...(cn ? { cosNameFx: cn } : {}),
+        ...(cb ? { cosBadge: cb } : {}),
+        weeklyPoints: capNum(p.weeklyPoints, 200_000),
+        reachedAtMs: capNum(p.reachedAtMs, 1e14),
+        rewardKind: spec.rewardKind,
+        rewardAmount: spec.amount,
+        rewardLabel: spec.label,
+        deliveryStatus,
+        ...(txId ? { txId } : {}),
+        ...(distributedAtMs ? { distributedAtMs } : {}),
+        ...(typeof p.lastAttemptAtMs === 'number' && p.lastAttemptAtMs > 0
+          ? { lastAttemptAtMs: capNum(p.lastAttemptAtMs, 1e14) }
+          : {}),
+        ...(typeof p.errorMsg === 'string' && p.errorMsg
+          ? { errorMsg: sanitizeText(p.errorMsg, 140) }
+          : {}),
+      });
+    }
+    placements.sort((a, b) => a.rank - b.rank);
+  }
+
+  if (placements.length === 0 && sanitizeDocId(raw.winnerUid, 128)) {
+    const spec1 = getWeeklyTop3RewardForRank(1)!;
+    placements = [
+      {
+        rank: 1,
+        uid: sanitizeDocId(raw.winnerUid, 128),
+        username: sanitizeText(raw.winnerUsername, 24) || 'Tycoon',
+        countryCode: sanitizeText(raw.winnerCountryCode, 3) || 'US',
+        countryName: sanitizeText(raw.winnerCountryName, 64) || 'United States',
+        weeklyPoints: capNum(raw.winningPoints, 200_000),
+        reachedAtMs: capNum(raw.reachedAtMs, 1e14),
+        rewardKind: spec1.rewardKind,
+        rewardAmount: spec1.amount,
+        rewardLabel: spec1.label,
+        deliveryStatus: claimedAtMs ? 'delivered' : 'pending',
+        ...(claimTxId ? { txId: claimTxId } : {}),
+        ...(claimedAtMs ? { distributedAtMs: claimedAtMs } : {}),
+      },
+    ];
+  }
+
+  const top = placements[0];
+  const distributionStatus = computeDistributionStatus(placements);
+  return {
+    eventId,
+    weekIndex,
+    weekLabel: sanitizeText(raw.weekLabel, 32) || `Week ${weekIndex}`,
+    winnerUid: sanitizeDocId(raw.winnerUid, 128) || top?.uid || '',
+    winnerUsername: sanitizeText(raw.winnerUsername, 24) || top?.username || 'Tycoon',
+    winnerCountryCode: sanitizeText(raw.winnerCountryCode, 3) || top?.countryCode || 'US',
+    winnerCountryName: sanitizeText(raw.winnerCountryName, 64) || top?.countryName || 'United States',
+    winningPoints: capNum(raw.winningPoints, 200_000),
+    reachedAtMs: capNum(raw.reachedAtMs, 1e14),
+    prizeBuddyCoins: WEEKLY_WINNER_BUDDY_COINS,
+    finalizedAtMs: capNum(raw.finalizedAtMs, 1e14),
+    ...(claimedAtMs ? { claimedAtMs } : {}),
+    ...(claimTxId ? { claimTxId } : {}),
+    tieBreakApplied: Boolean(raw.tieBreakApplied),
+    ...(typeof raw.runnerUpUid === 'string' && raw.runnerUpUid
+      ? { runnerUpUid: sanitizeDocId(raw.runnerUpUid, 128) }
+      : {}),
+    ...(typeof raw.runnerUpPoints === 'number'
+      ? { runnerUpPoints: capNum(raw.runnerUpPoints, 200_000) }
+      : {}),
+    placements,
+    distributionStatus,
+    ...(typeof raw.lastDistributionAtMs === 'number' && raw.lastDistributionAtMs > 0
+      ? { lastDistributionAtMs: capNum(raw.lastDistributionAtMs, 1e14) }
+      : {}),
+  };
+}
+
+async function distributeWeeklyTop3Placement(params: {
+  db: DbAdapter;
+  event: EventConfig;
+  weekIndex: 1 | 2 | 3 | 4;
+  uid: string;
+  nowMs: number;
+  sid: string;
+  txIdOverride?: string;
+}): Promise<{
+  ok: true;
+  idempotentReplay?: boolean;
+  alreadyDelivered?: boolean;
+  awardedRank: 1 | 2 | 3;
+  rewardKind: WeeklyTop3Placement['rewardKind'];
+  rewardAmount: number;
+  rewardLabel: string;
+  buddyCoinsAwarded: number;
+  diamondsAwarded: number;
+  cashAwarded: number;
+  winner: EventWeeklyWinnerRecord;
+  placement: WeeklyTop3Placement;
+  participant: EventParticipantState;
+  ledgerEntry?: EventPointLedgerEntry;
+  save?: Record<string, unknown>;
+  nextCash?: number;
+  nextGems?: number;
+  nextBuddyCoins?: number;
+  walletRev?: number;
+}> {
+  const { db, event, weekIndex, uid, nowMs, sid, txIdOverride } = params;
+  const docPath = `events/${event.id}/weeklyWinners/week_${weekIndex}`;
+
+  return db.runTransaction(async (tx) => {
+    const winnerSnap = await tx.get(docPath);
+    if (!winnerSnap.exists || !winnerSnap.data) {
+      throw new EventServiceError(
+        'WEEK_NOT_FINALIZED',
+        `Week ${weekIndex} has not been finalized yet.`,
+        409,
+      );
+    }
+
+    const winner = normalizeWeeklyWinnerRecord(winnerSnap.data, event.id);
+    const placements = [...(winner.placements || [])];
+    const pIdx = placements.findIndex((p) => p.uid === uid);
+    if (pIdx === -1) {
+      throw new EventServiceError(
+        'NOT_TOP3_WINNER',
+        'Only verified Top 3 weekly players (Rank #1–#3) receive Buddy Coin Week rewards.',
+        403,
+      );
+    }
+
+    const placement = placements[pIdx];
+    const detTxId = deterministicWeeklyTop3ReceiptId(event.id, weekIndex, placement.rank);
+    const claimKey = `week_${weekIndex}_r${placement.rank}`;
+
+    const [detReceiptSnap, detLedgerSnap, saveSnap, walletSnap, playerSnap, pSnap] =
+      await Promise.all([
+        tx.get(`players/${uid}/economyReceipts/${detTxId}`),
+        tx.get(`events/${event.id}/pointLedger/${detTxId}`),
+        tx.get(`saves/${uid}`),
+        tx.get(`players/${uid}/private/wallet`),
+        tx.get(`players/${uid}`),
+        tx.get(`events/${event.id}/participants/${uid}`),
+      ]);
+
+    const participant = normalizeParticipantState(pSnap.data, uid, event.id, nowMs);
+    const receiptClientTxId =
+      typeof (detReceiptSnap.data?.meta as Record<string, unknown> | undefined)?.clientTxId ===
+      'string'
+        ? String((detReceiptSnap.data?.meta as Record<string, unknown>).clientTxId)
+        : '';
+
+    const alreadyRecorded =
+      placement.deliveryStatus === 'delivered' ||
+      detReceiptSnap.exists ||
+      detLedgerSnap.exists ||
+      Boolean(participant.claimedWeeklyWins[claimKey]) ||
+      (placement.rank === 1 &&
+        Boolean(winner.claimedAtMs || participant.claimedWeeklyWins[String(weekIndex)]));
+
+    if (alreadyRecorded) {
+      if (txIdOverride && (placement.txId === txIdOverride || receiptClientTxId === txIdOverride)) {
+        const rd = detReceiptSnap.data || {};
+        const meta = (rd.meta && typeof rd.meta === 'object' ? rd.meta : {}) as Record<
+          string,
+          unknown
+        >;
+        return {
+          ok: true as const,
+          idempotentReplay: true,
+          alreadyDelivered: true,
+          awardedRank: placement.rank,
+          rewardKind: placement.rewardKind,
+          rewardAmount: placement.rewardAmount,
+          rewardLabel: placement.rewardLabel,
+          buddyCoinsAwarded: placement.rank === 1 ? WEEKLY_WINNER_BUDDY_COINS : 0,
+          diamondsAwarded: placement.rank === 2 ? WEEKLY_RANK2_DIAMONDS : 0,
+          cashAwarded: placement.rank === 3 ? WEEKLY_RANK3_SOVEREIGN_COINS : 0,
+          winner,
+          placement,
+          participant,
+          ...(rd.nextCash !== undefined ? { nextCash: Number(rd.nextCash) } : {}),
+          ...(rd.nextGems !== undefined ? { nextGems: Number(rd.nextGems) } : {}),
+          ...(meta.nextBuddyCoins !== undefined
+            ? { nextBuddyCoins: capBuddyCoins(meta.nextBuddyCoins) }
+            : {}),
+          ...(rd.walletRev !== undefined ? { walletRev: Number(rd.walletRev) } : {}),
+        };
+      }
+
+      let syncedWinner = winner;
+      if (placement.deliveryStatus !== 'delivered') {
+        const syncedPlacement: WeeklyTop3Placement = {
+          ...placement,
+          deliveryStatus: 'delivered',
+          txId: placement.txId || detTxId,
+          distributedAtMs: placement.distributedAtMs || winner.claimedAtMs || Math.floor(nowMs),
+          lastAttemptAtMs: Math.floor(nowMs),
+        };
+        delete syncedPlacement.errorMsg;
+        placements[pIdx] = syncedPlacement;
+        syncedWinner = {
+          ...winner,
+          ...(placement.rank === 1 && !winner.claimedAtMs
+            ? {
+                claimedAtMs: syncedPlacement.distributedAtMs,
+                claimTxId: syncedPlacement.txId,
+              }
+            : {}),
+          placements,
+          distributionStatus: computeDistributionStatus(placements),
+          lastDistributionAtMs: Math.floor(nowMs),
+        };
+        tx.set(docPath, syncedWinner as unknown as Record<string, unknown>);
+      }
+
+      return {
+        ok: true as const,
+        alreadyDelivered: true,
+        awardedRank: placement.rank,
+        rewardKind: placement.rewardKind,
+        rewardAmount: placement.rewardAmount,
+        rewardLabel: placement.rewardLabel,
+        buddyCoinsAwarded: 0,
+        diamondsAwarded: 0,
+        cashAwarded: 0,
+        winner: syncedWinner,
+        placement: placements[pIdx],
+        participant,
+      };
+    }
+
+    if (!saveSnap.exists || !walletSnap.exists || !playerSnap.exists) {
+      throw new EventServiceError(
+        'PLAYER_NOT_READY',
+        'Player save or wallet not initialized.',
+        409,
+      );
+    }
+
+    const hydrated = hydrateState(saveSnap.data, walletSnap.data, nowMs);
+    const grant = buildWeeklyTop3Grant(placement.rank);
+    const rankTitle =
+      placement.rank === 1
+        ? `${winner.weekLabel} #1 Winner (10 Buddy Coins)`
+        : placement.rank === 2
+          ? `${winner.weekLabel} #2 Runner-Up (150 Diamonds)`
+          : `${winner.weekLabel} #3 Podium (500,000 Sovereign Coins)`;
+    const applied = applyEventRewardGrantToState(hydrated.state, grant, nowMs, rankTitle);
+
+    const nextClaimedWins: Record<string, number> = {
+      ...participant.claimedWeeklyWins,
+      [claimKey]: Math.floor(nowMs),
+      ...(placement.rank === 1 ? { [String(weekIndex)]: Math.floor(nowMs) } : {}),
+    };
+    const nextParticipant: EventParticipantState = {
+      ...participant,
+      claimedWeeklyWins: nextClaimedWins,
+      lastActiveAtMs: Math.floor(nowMs),
+      updatedAtMs: Math.floor(nowMs),
+    };
+
+    const ledgerEntry: EventPointLedgerEntry = {
+      txId: detTxId,
+      eventId: event.id,
+      uid,
+      sourceType: 'weekly_winner',
+      sourceId: `week_${weekIndex}_rank_${placement.rank}`,
+      title: `${winner.weekLabel} Rank #${placement.rank} (${placement.rewardLabel})`.slice(0, 120),
+      overallPointsDelta: 0,
+      weeklyPointsDelta: 0,
+      weekIndex,
+      cashGranted: applied.cashGranted,
+      diamondsGranted: applied.diamondsGranted,
+      buddyCoinsGranted: applied.buddyCoinsGranted,
+      ...(applied.cosmeticsGranted.length > 0 ? { cosmeticsGranted: applied.cosmeticsGranted } : {}),
+      ...(applied.achievementGranted ? { achievementGranted: applied.achievementGranted } : {}),
+      createdAtMs: Math.floor(nowMs),
+    };
+
+    const committed = commitWalletAndSaveInTx({
+      tx,
+      uid,
+      hydrated,
+      nextState: applied.state,
+      nowMs,
+      sid,
+      txId: detTxId,
+      targetId: `weekly_win:${event.id}:week_${weekIndex}:rank_${placement.rank}`,
+      meta: {
+        sourceType: 'weekly_winner',
+        weekIndex,
+        rank: placement.rank,
+        rewardKind: placement.rewardKind,
+        rewardAmount: placement.rewardAmount,
+        buddyCoinsGranted: applied.buddyCoinsGranted,
+        diamondsGranted: applied.diamondsGranted,
+        cashGranted: applied.cashGranted,
+        ...(txIdOverride ? { clientTxId: txIdOverride } : {}),
+      },
+    });
+
+    const deliveredPlacement: WeeklyTop3Placement = {
+      ...placement,
+      deliveryStatus: 'delivered',
+      txId: txIdOverride || detTxId,
+      distributedAtMs: Math.floor(nowMs),
+      lastAttemptAtMs: Math.floor(nowMs),
+    };
+    delete deliveredPlacement.errorMsg;
+    placements[pIdx] = deliveredPlacement;
+
+    const updatedWinner: EventWeeklyWinnerRecord = {
+      ...winner,
+      ...(placement.rank === 1
+        ? {
+            claimedAtMs: Math.floor(nowMs),
+            claimTxId: txIdOverride || detTxId,
+          }
+        : {}),
+      placements,
+      distributionStatus: computeDistributionStatus(placements),
+      lastDistributionAtMs: Math.floor(nowMs),
+    };
+
+    tx.set(docPath, updatedWinner as unknown as Record<string, unknown>);
+    tx.set(`events/${event.id}/participants/${uid}`, nextParticipant as unknown as Record<string, unknown>);
+    tx.set(`events/${event.id}/pointLedger/${detTxId}`, ledgerEntry as unknown as Record<string, unknown>, {
+      requireMissing: true,
+    });
+
+    return {
+      ok: true as const,
+      awardedRank: placement.rank,
+      rewardKind: placement.rewardKind,
+      rewardAmount: placement.rewardAmount,
+      rewardLabel: placement.rewardLabel,
+      buddyCoinsAwarded: applied.buddyCoinsGranted,
+      diamondsAwarded: applied.diamondsGranted,
+      cashAwarded: applied.cashGranted,
+      winner: updatedWinner,
+      placement: deliveredPlacement,
+      participant: nextParticipant,
+      ledgerEntry,
+      save: committed.cleanedSave,
+      nextCash: committed.nextCash,
+      nextGems: committed.nextGems,
+      nextBuddyCoins: committed.nextBuddyCoins,
+      walletRev: committed.walletRev,
+    };
+  });
+}
+
+async function markWeeklyPlacementFailed(params: {
+  db: DbAdapter;
+  eventId: string;
+  weekIndex: 1 | 2 | 3 | 4;
+  rank: 1 | 2 | 3;
+  nowMs: number;
+  errorMsg: string;
+}): Promise<EventWeeklyWinnerRecord | null> {
+  const { db, eventId, weekIndex, rank, nowMs, errorMsg } = params;
+  const docPath = `events/${eventId}/weeklyWinners/week_${weekIndex}`;
+  return db
+    .runTransaction(async (tx) => {
+      const snap = await tx.get(docPath);
+      if (!snap.exists || !snap.data) return null;
+      const winner = normalizeWeeklyWinnerRecord(snap.data, eventId);
+      const placements = [...(winner.placements || [])];
+      const idx = placements.findIndex((p) => p.rank === rank);
+      if (idx === -1 || placements[idx].deliveryStatus === 'delivered') {
+        return winner;
+      }
+      placements[idx] = {
+        ...placements[idx],
+        deliveryStatus: 'failed',
+        lastAttemptAtMs: Math.floor(nowMs),
+        errorMsg: sanitizeText(errorMsg, 140) || 'Pending player retry.',
+      };
+      const updated: EventWeeklyWinnerRecord = {
+        ...winner,
+        placements,
+        distributionStatus: computeDistributionStatus(placements),
+        lastDistributionAtMs: Math.floor(nowMs),
+      };
+      tx.set(docPath, updated as unknown as Record<string, unknown>);
+      return updated;
+    })
+    .catch(() => null);
+}
+
 async function autoFinalizeCompletedWeeks(
   db: DbAdapter,
   event: EventConfig,
   nowMs: number,
   canWriteServerDocs: boolean,
+  options?: { skipDistribution?: boolean },
 ): Promise<EventWeeklyWinnerRecord[]> {
   const weeks = getEventWeekBounds(event);
   const winners: EventWeeklyWinnerRecord[] = [];
@@ -1107,13 +1622,17 @@ async function autoFinalizeCompletedWeeks(
 
   for (const w of weeks) {
     const docPath = `events/${event.id}/weeklyWinners/week_${w.weekIndex}`;
-    const snap = await db.getDoc(docPath).catch(() => ({ exists: false } as DbDocSnapshot));
-    if (snap.exists && snap.data) {
-      winners.push(snap.data as unknown as EventWeeklyWinnerRecord);
-      continue;
-    }
+    let snap = await db.getDoc(docPath).catch(() => ({ exists: false } as DbDocSnapshot));
+    let currentRec: EventWeeklyWinnerRecord | null =
+      snap.exists && snap.data ? normalizeWeeklyWinnerRecord(snap.data, event.id) : null;
 
-    if (w.endAtMs <= nowMs && canWriteServerDocs) {
+    const needsTop3Backfill = Boolean(
+      currentRec &&
+        canWriteServerDocs &&
+        (!Array.isArray(snap.data?.placements) || snap.data.placements.length === 0),
+    );
+
+    if ((!currentRec && w.endAtMs <= nowMs && canWriteServerDocs) || needsTop3Backfill) {
       const standings = await loadLeaderboardRowsForWeek(
         db,
         event.id,
@@ -1123,30 +1642,108 @@ async function autoFinalizeCompletedWeeks(
       );
       const eligible = standings.filter((r) => r.weeklyPoints > 0);
       if (eligible.length > 0) {
+        const freshPlacements = buildTop3PlacementsFromStandings(eligible);
         const top = eligible[0];
         const runner = eligible[1];
-        const tieBreakApplied = Boolean(
-          runner && runner.weeklyPoints === top.weeklyPoints,
-        );
-        const rec: EventWeeklyWinnerRecord = {
-          eventId: event.id,
-          weekIndex: w.weekIndex,
-          weekLabel: `${w.label} (${w.dayRangeLabel})`.slice(0, 32),
-          winnerUid: top.uid,
-          winnerUsername: top.username,
-          winnerCountryCode: top.countryCode,
-          winnerCountryName: top.countryName,
-          winningPoints: top.weeklyPoints,
-          reachedAtMs: top.reachedWeeklyAtMs,
-          prizeBuddyCoins: WEEKLY_WINNER_BUDDY_COINS,
-          finalizedAtMs: Math.floor(nowMs),
-          tieBreakApplied,
-          ...(runner ? { runnerUpUid: runner.uid, runnerUpPoints: runner.weeklyPoints } : {}),
-        };
-        await db.setDoc(docPath, rec as unknown as Record<string, unknown>).catch(() => null);
-        winners.push(rec);
+        const tieBreakApplied = Boolean(runner && runner.weeklyPoints === top.weeklyPoints);
+
+        currentRec = await db
+          .runTransaction(async (tx) => {
+            const txSnap = await tx.get(docPath);
+            if (txSnap.exists && txSnap.data) {
+              const existing = normalizeWeeklyWinnerRecord(txSnap.data, event.id);
+              if (Array.isArray(txSnap.data.placements) && txSnap.data.placements.length > 0) {
+                return existing;
+              }
+              // Backfill missing Top 2/3 onto legacy doc without touching Rank #1's delivery status
+              const existingRank1 = existing.placements?.find((p) => p.rank === 1);
+              const mergedPlacements = freshPlacements.map((fp) =>
+                fp.rank === 1 && existingRank1 ? existingRank1 : fp,
+              );
+              const backfilled: EventWeeklyWinnerRecord = {
+                ...existing,
+                placements: mergedPlacements,
+                distributionStatus: computeDistributionStatus(mergedPlacements),
+              };
+              tx.set(docPath, backfilled as unknown as Record<string, unknown>);
+              return backfilled;
+            }
+            const created: EventWeeklyWinnerRecord = {
+              eventId: event.id,
+              weekIndex: w.weekIndex,
+              weekLabel: `${w.label} (${w.dayRangeLabel})`.slice(0, 32),
+              winnerUid: top.uid,
+              winnerUsername: top.username,
+              winnerCountryCode: top.countryCode,
+              winnerCountryName: top.countryName,
+              winningPoints: top.weeklyPoints,
+              reachedAtMs: top.reachedWeeklyAtMs,
+              prizeBuddyCoins: WEEKLY_WINNER_BUDDY_COINS,
+              finalizedAtMs: Math.floor(nowMs),
+              tieBreakApplied,
+              ...(runner ? { runnerUpUid: runner.uid, runnerUpPoints: runner.weeklyPoints } : {}),
+              placements: freshPlacements,
+              distributionStatus: 'pending',
+            };
+            tx.set(docPath, created as unknown as Record<string, unknown>, { requireMissing: true });
+            return created;
+          })
+          .catch(async () => {
+            snap = await db.getDoc(docPath).catch(() => ({ exists: false } as DbDocSnapshot));
+            return snap.exists && snap.data
+              ? normalizeWeeklyWinnerRecord(snap.data, event.id)
+              : null;
+          });
       }
     }
+
+    if (!currentRec) continue;
+
+    if (
+      canWriteServerDocs &&
+      !options?.skipDistribution &&
+      currentRec.distributionStatus !== 'completed' &&
+      currentRec.placements &&
+      currentRec.placements.length > 0
+    ) {
+      for (const p of currentRec.placements) {
+        if (p.deliveryStatus === 'delivered') continue;
+        // Brief cooldown on automatic retries after a failure so passive overview polling stays light
+        if (
+          p.deliveryStatus === 'failed' &&
+          p.lastAttemptAtMs &&
+          Math.abs(nowMs - p.lastAttemptAtMs) < 60_000
+        ) {
+          continue;
+        }
+        try {
+          const distributed = await distributeWeeklyTop3Placement({
+            db,
+            event,
+            weekIndex: w.weekIndex,
+            uid: p.uid,
+            nowMs,
+            sid: 'srv_auto',
+          });
+          currentRec = distributed.winner;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Reward distribution failed.';
+          const updatedFailed = await markWeeklyPlacementFailed({
+            db,
+            eventId: event.id,
+            weekIndex: w.weekIndex,
+            rank: p.rank,
+            nowMs,
+            errorMsg: msg,
+          });
+          if (updatedFailed) {
+            currentRec = updatedFailed;
+          }
+        }
+      }
+    }
+
+    winners.push(currentRec);
   }
   return winners;
 }
@@ -2762,46 +3359,80 @@ export async function handleFinalizeWeek(
 
     const docPath = `events/${event.id}/weeklyWinners/week_${weekIndex}`;
     const existing = await db.getDoc(docPath);
+    let alreadyFinalized = false;
+    let winner: EventWeeklyWinnerRecord;
+
     if (existing.exists && existing.data) {
-      sendJson(res, 200, { ok: true, alreadyFinalized: true, winner: existing.data });
-      return;
+      alreadyFinalized = true;
+      winner = normalizeWeeklyWinnerRecord(existing.data, event.id);
+    } else {
+      const standings = await loadLeaderboardRowsForWeek(db, event.id, weekIndex, nowMs, true);
+      const eligible = standings.filter((r) => r.weeklyPoints > 0);
+      if (eligible.length === 0) {
+        throw new EventServiceError('NO_ELIGIBLE_PARTICIPANTS', `No eligible scorers found for ${bound.label}.`, 409);
+      }
+
+      const placements = buildTop3PlacementsFromStandings(eligible);
+      const top = eligible[0];
+      const runner = eligible[1];
+      winner = {
+        eventId: event.id,
+        weekIndex,
+        weekLabel: `${bound.label} (${bound.dayRangeLabel})`.slice(0, 32),
+        winnerUid: top.uid,
+        winnerUsername: top.username,
+        winnerCountryCode: top.countryCode,
+        winnerCountryName: top.countryName,
+        winningPoints: top.weeklyPoints,
+        reachedAtMs: top.reachedWeeklyAtMs,
+        prizeBuddyCoins: WEEKLY_WINNER_BUDDY_COINS,
+        finalizedAtMs: Math.floor(nowMs),
+        tieBreakApplied: Boolean(runner && runner.weeklyPoints === top.weeklyPoints),
+        ...(runner ? { runnerUpUid: runner.uid, runnerUpPoints: runner.weeklyPoints } : {}),
+        placements,
+        distributionStatus: 'pending',
+      };
+      await db.setDoc(docPath, winner as unknown as Record<string, unknown>);
+      await writeAuditLog(
+        db,
+        event.id,
+        auth.uid,
+        auth.email,
+        'finalize_week',
+        `Finalized ${bound.label}: Top 3 locked (#1 ${winner.winnerUsername}, ${winner.winningPoints} pts).`,
+        nowMs,
+      );
     }
 
-    const standings = await loadLeaderboardRowsForWeek(db, event.id, weekIndex, nowMs, true);
-    const eligible = standings.filter((r) => r.weeklyPoints > 0);
-    if (eligible.length === 0) {
-      throw new EventServiceError('NO_ELIGIBLE_PARTICIPANTS', `No eligible scorers found for ${bound.label}.`, 409);
+    if (canWriteServerDocs && winner.distributionStatus !== 'completed' && winner.placements?.length) {
+      for (const p of winner.placements) {
+        if (p.deliveryStatus === 'delivered') continue;
+        try {
+          const distributed = await distributeWeeklyTop3Placement({
+            db,
+            event,
+            weekIndex,
+            uid: p.uid,
+            nowMs,
+            sid: 'srv_finalize',
+          });
+          winner = distributed.winner;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Distribution failed.';
+          const updatedFailed = await markWeeklyPlacementFailed({
+            db,
+            eventId: event.id,
+            weekIndex,
+            rank: p.rank,
+            nowMs,
+            errorMsg: msg,
+          });
+          if (updatedFailed) winner = updatedFailed;
+        }
+      }
     }
 
-    const top = eligible[0];
-    const runner = eligible[1];
-    const winner: EventWeeklyWinnerRecord = {
-      eventId: event.id,
-      weekIndex,
-      weekLabel: `${bound.label} (${bound.dayRangeLabel})`.slice(0, 32),
-      winnerUid: top.uid,
-      winnerUsername: top.username,
-      winnerCountryCode: top.countryCode,
-      winnerCountryName: top.countryName,
-      winningPoints: top.weeklyPoints,
-      reachedAtMs: top.reachedWeeklyAtMs,
-      prizeBuddyCoins: WEEKLY_WINNER_BUDDY_COINS,
-      finalizedAtMs: Math.floor(nowMs),
-      tieBreakApplied: Boolean(runner && runner.weeklyPoints === top.weeklyPoints),
-      ...(runner ? { runnerUpUid: runner.uid, runnerUpPoints: runner.weeklyPoints } : {}),
-    };
-    await db.setDoc(docPath, winner as unknown as Record<string, unknown>);
-    await writeAuditLog(
-      db,
-      event.id,
-      auth.uid,
-      auth.email,
-      'finalize_week',
-      `Finalized ${bound.label}: winner ${winner.winnerUsername} (${winner.winningPoints} pts, 10 Buddy Coins).`,
-      nowMs,
-    );
-
-    sendJson(res, 200, { ok: true, winner });
+    sendJson(res, 200, { ok: true, ...(alreadyFinalized ? { alreadyFinalized: true } : {}), winner });
   } catch (err) {
     handleFailure(res, err, 'FINALIZE_WEEK_ERROR');
   }
@@ -2833,114 +3464,29 @@ export async function handleClaimWeeklyWinner(
     const event = allEvents.find((e) => e.id === eventId);
     if (!event) throw new EventServiceError('EVENT_NOT_FOUND', 'Event not found.', 404);
 
-    await autoFinalizeCompletedWeeks(db, event, nowMs, canWriteServerDocs || isAdmin);
-    const targetKey = `weekly_win:${event.id}:week_${weekIndex}`;
-
-    const result = await db.runTransaction(async (tx) => {
-      const replay = await checkIdempotentReplay(tx, auth.uid, event.id, txId, targetKey);
-      if (replay) return replay;
-
-      const [winnerSnap, saveSnap, walletSnap, playerSnap, pSnap] = await Promise.all([
-        tx.get(`events/${event.id}/weeklyWinners/week_${weekIndex}`),
-        tx.get(`saves/${auth.uid}`),
-        tx.get(`players/${auth.uid}/private/wallet`),
-        tx.get(`players/${auth.uid}`),
-        tx.get(`events/${event.id}/participants/${auth.uid}`),
-      ]);
-      if (!winnerSnap.exists || !winnerSnap.data) {
-        throw new EventServiceError('WEEK_NOT_FINALIZED', `Week ${weekIndex} has not been finalized yet.`, 409);
-      }
-      const winner = winnerSnap.data as unknown as EventWeeklyWinnerRecord;
-      if (winner.winnerUid !== auth.uid) {
-        throw new EventServiceError('NOT_WEEK_WINNER', 'Only the verified #1 weekly winner may claim this prize.', 403);
-      }
-      if (!saveSnap.exists || !walletSnap.exists || !playerSnap.exists) {
-        throw new EventServiceError('PLAYER_NOT_READY', 'Player save or wallet not initialized.', 409);
-      }
-      const participant = normalizeParticipantState(pSnap.data, auth.uid, event.id, nowMs);
-      if (winner.claimedAtMs || participant.claimedWeeklyWins[String(weekIndex)]) {
-        throw new EventServiceError('ALREADY_CLAIMED', `Week ${weekIndex} winner reward was already claimed.`, 409);
-      }
-
-      const hydrated = hydrateState(saveSnap.data, walletSnap.data, nowMs);
-      // Fixed exact 10 Buddy Coins regardless of participant count
-      const applied = applyEventRewardGrantToState(
-        hydrated.state,
-        {
-          buddyCoins: WEEKLY_WINNER_BUDDY_COINS,
-          cosmeticIds: ['badge_winter_champion'],
-          achievementId: 'ach_winter_champion',
-        },
-        nowMs,
-        `${winner.weekLabel} #1 Winner (10 Buddy Coins)`,
-      );
-
-      const nextParticipant: EventParticipantState = {
-        ...participant,
-        claimedWeeklyWins: { ...participant.claimedWeeklyWins, [String(weekIndex)]: Math.floor(nowMs) },
-        lastActiveAtMs: Math.floor(nowMs),
-        updatedAtMs: Math.floor(nowMs),
-      };
-
-      const ledgerEntry: EventPointLedgerEntry = {
-        txId,
-        eventId: event.id,
-        uid: auth.uid,
-        sourceType: 'weekly_winner',
-        sourceId: `week_${weekIndex}`,
-        title: `${winner.weekLabel} Weekly Champion`.slice(0, 120),
-        overallPointsDelta: 0,
-        weeklyPointsDelta: 0,
-        weekIndex,
-        cashGranted: 0,
-        diamondsGranted: 0,
-        buddyCoinsGranted: WEEKLY_WINNER_BUDDY_COINS,
-        ...(applied.cosmeticsGranted.length > 0 ? { cosmeticsGranted: applied.cosmeticsGranted } : {}),
-        ...(applied.achievementGranted ? { achievementGranted: applied.achievementGranted } : {}),
-        createdAtMs: Math.floor(nowMs),
-      };
-
-      const committed = commitWalletAndSaveInTx({
-        tx,
-        uid: auth.uid,
-        hydrated,
-        nextState: applied.state,
-        nowMs,
-        sid,
-        txId,
-        targetId: targetKey,
-        meta: {
-          sourceType: 'weekly_winner',
-          weekIndex,
-          buddyCoinsGranted: WEEKLY_WINNER_BUDDY_COINS,
-        },
-      });
-
-      tx.update(`events/${event.id}/weeklyWinners/week_${weekIndex}`, {
-        claimedAtMs: Math.floor(nowMs),
-        claimTxId: txId,
-      });
-      tx.set(`events/${event.id}/participants/${auth.uid}`, nextParticipant as unknown as Record<string, unknown>);
-      tx.set(`events/${event.id}/pointLedger/${txId}`, ledgerEntry as unknown as Record<string, unknown>, {
-        requireMissing: true,
-      });
-
-      return {
-        ok: true,
-        serverNowMs: Math.floor(nowMs),
-        buddyCoinsAwarded: WEEKLY_WINNER_BUDDY_COINS,
-        winner: { ...winner, claimedAtMs: Math.floor(nowMs), claimTxId: txId },
-        participant: nextParticipant,
-        ledgerEntry,
-        save: committed.cleanedSave,
-        nextCash: committed.nextCash,
-        nextGems: committed.nextGems,
-        nextBuddyCoins: committed.nextBuddyCoins,
-        walletRev: committed.walletRev,
-      };
+    await autoFinalizeCompletedWeeks(db, event, nowMs, canWriteServerDocs || isAdmin, {
+      skipDistribution: true,
     });
 
-    sendJson(res, 200, result);
+    const distributed = await distributeWeeklyTop3Placement({
+      db,
+      event,
+      weekIndex,
+      uid: auth.uid,
+      nowMs,
+      sid,
+      txIdOverride: txId,
+    });
+
+    if (distributed.alreadyDelivered && !distributed.idempotentReplay) {
+      throw new EventServiceError(
+        'ALREADY_CLAIMED',
+        `Week ${weekIndex} Rank #${distributed.awardedRank} reward was already delivered.`,
+        409,
+      );
+    }
+
+    sendJson(res, 200, distributed);
   } catch (err) {
     handleFailure(res, err, 'CLAIM_WEEKLY_WINNER_ERROR');
   }

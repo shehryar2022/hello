@@ -14,6 +14,12 @@ import {
 } from './adsHandlers';
 import type { DbAdapter, DbDocSnapshot, DbTx } from './firestoreClient';
 import type { ApiRequest, ApiResponse } from './httpHelpers';
+import {
+  getAdminConfigDiagnostic,
+  normalizePrivateKeyPem,
+  parseServiceAccountFromEnvDetailed,
+  resetFirebaseAdminCacheForTests,
+} from './firebaseAdmin';
 
 interface MockStore {
   docs: Map<string, Record<string, unknown>>;
@@ -618,3 +624,69 @@ test('handleReconcileAdRewards recovers count from completions, auto-credits eli
   assert.equal(rec2.out().json?.buddyCoinsAdded, 0);
   assert.equal(rec2.out().json?.pendingSubscriptionChoice, true);
 });
+
+test('Firebase Admin SDK credential normalization, missing-env diagnostics, and 503 adminConfigIssue never expose secrets', async () => {
+  const savedEnv = {
+    FIREBASE_SERVICE_ACCOUNT_JSON: process.env.FIREBASE_SERVICE_ACCOUNT_JSON,
+    FIREBASE_SERVICE_ACCOUNT: process.env.FIREBASE_SERVICE_ACCOUNT,
+    GOOGLE_APPLICATION_CREDENTIALS: process.env.GOOGLE_APPLICATION_CREDENTIALS,
+    FIREBASE_CLIENT_EMAIL: process.env.FIREBASE_CLIENT_EMAIL,
+    FIREBASE_PRIVATE_KEY: process.env.FIREBASE_PRIVATE_KEY,
+    FIREBASE_PROJECT_ID: process.env.FIREBASE_PROJECT_ID,
+  };
+
+  try {
+    delete process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+    delete process.env.FIREBASE_SERVICE_ACCOUNT;
+    delete process.env.GOOGLE_APPLICATION_CREDENTIALS;
+    delete process.env.FIREBASE_CLIENT_EMAIL;
+    delete process.env.FIREBASE_PRIVATE_KEY;
+    process.env.FIREBASE_PROJECT_ID = 'pakora-tab';
+    resetFirebaseAdminCacheForTests();
+
+    const missingDiag = getAdminConfigDiagnostic();
+    assert.equal(missingDiag.configured, false);
+    assert.match(String(missingDiag.issue), /FIREBASE_SERVICE_ACCOUNT_JSON|FIREBASE_PRIVATE_KEY/);
+
+    // PEM normalization supports quoted CRLF and double-escaped \\n sequences
+    const normalized = normalizePrivateKeyPem('"-----BEGIN PRIVATE KEY-----\\\\r\\\\nABC\\\\nDEF-----END PRIVATE KEY-----"');
+    assert.equal(normalized, '-----BEGIN PRIVATE KEY-----\nABC\nDEF-----END PRIVATE KEY-----');
+
+    // Separate env vars with escaped \n parse cleanly
+    process.env.FIREBASE_CLIENT_EMAIL = 'firebase-adminsdk@pakora-tab.iam.gserviceaccount.com';
+    process.env.FIREBASE_PRIVATE_KEY =
+      '"-----BEGIN PRIVATE KEY-----\\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQCtest\\n-----END PRIVATE KEY-----\\n"';
+    const parsedSplit = parseServiceAccountFromEnvDetailed();
+    assert.equal(parsedSplit.issue, null);
+    assert.equal(parsedSplit.account?.projectId, 'pakora-tab');
+    assert.equal(parsedSplit.account?.clientEmail, 'firebase-adminsdk@pakora-tab.iam.gserviceaccount.com');
+    assert.ok(parsedSplit.account?.privateKey.includes('\nMIIEvQIBADAN'));
+
+    // Malformed JSON reports clear diagnostic without leaking key values
+    delete process.env.FIREBASE_CLIENT_EMAIL;
+    delete process.env.FIREBASE_PRIVATE_KEY;
+    process.env.FIREBASE_SERVICE_ACCOUNT_JSON = '{not_valid_json_secret_value}';
+    const badParsed = parseServiceAccountFromEnvDetailed();
+    assert.equal(badParsed.account, null);
+    assert.match(String(badParsed.issue), /not valid JSON/i);
+    assert.equal(String(badParsed.issue).includes('not_valid_json_secret_value'), false);
+
+    // /api/ads/status returns diagnostic info safely when admin is unconfigured
+    const statusCall = makeReqRes({ method: 'GET' });
+    await handleAdsStatus(statusCall.req, statusCall.res, {
+      verifyAuth: async () => null,
+      createDb: () => makeMockDb({ docs: new Map() }),
+    });
+    assert.equal(statusCall.out().status, 200);
+    assert.equal(statusCall.out().json?.adminConfigured, false);
+    assert.equal(typeof statusCall.out().json?.adminConfigIssue, 'string');
+    assert.ok(String(statusCall.out().json?.adminConfigIssue || '').length > 10);
+  } finally {
+    for (const [k, v] of Object.entries(savedEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    resetFirebaseAdminCacheForTests();
+  }
+});
+

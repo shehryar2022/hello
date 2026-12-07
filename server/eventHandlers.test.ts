@@ -10,6 +10,8 @@ import {
   DEFAULT_WINTER_END_MS,
   DEFAULT_WINTER_START_MS,
   getKarachiEventDayKey,
+  WEEKLY_RANK2_DIAMONDS,
+  WEEKLY_RANK3_SOVEREIGN_COINS,
   WEEKLY_WINNER_BUDDY_COINS,
   WINTER_FESTIVAL_ID,
 } from '../src/game/events';
@@ -429,38 +431,88 @@ test('Authoritative Events backend covers full 30-day Winter Festival lifecycle,
     assert.equal(rows[1].weeklyPoints, 680);
   }
 
-  // 8. Advance server clock to Week 2 -> Week 1 finalizes automatically, Bob blocked from claiming, Alice receives exact +10 Buddy Coins!
+  // 8. Seed Rank #3 (Carol) and Rank #4 (Dave), advance to Week 2 -> Week 1 auto-distributes Top 3 (#1: +10 BC, #2: +150 Diamonds, #3: +500,000 Cash, #4: none)!
   {
+    seedHighAchievementPlayer(store, 'u_carol', 'CarolGov');
+    seedHighAchievementPlayer(store, 'u_dave', 'DaveGov');
+    const carolTime = clock + 60_000;
+    const daveTime = clock + 70_000;
+    const carolMis = makeReqRes('POST', '/api/events/verify-mission', {
+      eventId: WINTER_FESTIVAL_ID,
+      missionId: 'wf_eco_revenue',
+      txId: 'tx_carol_mis_1',
+      sid: 's3',
+      clientNowMs: carolTime,
+    });
+    await handleVerifyMission(carolMis.req, carolMis.res, makeDeps(store, { uid: 'u_carol', nowMs: carolTime }));
+    assert.equal(carolMis.out.status, 200);
+
+    const daveMis = makeReqRes('POST', '/api/events/verify-mission', {
+      eventId: WINTER_FESTIVAL_ID,
+      missionId: 'wf_con_urban',
+      txId: 'tx_dave_mis_1',
+      sid: 's4',
+      clientNowMs: daveTime,
+    });
+    await handleVerifyMission(daveMis.req, daveMis.res, makeDeps(store, { uid: 'u_dave', nowMs: daveTime }));
+    assert.equal(daveMis.out.status, 200);
+
+    const aliceBefore = (store.docs.get('players/u_alice/private/wallet') as { buddyCoins: number; gems: number; cash: number }).buddyCoins;
+    const bobBeforeGems = (store.docs.get('players/u_bob/private/wallet') as { gems: number }).gems;
+    const carolBeforeCash = (store.docs.get('players/u_carol/private/wallet') as { cash: number }).cash;
+    const daveBefore = { ...(store.docs.get('players/u_dave/private/wallet') as { buddyCoins: number; gems: number; cash: number }) };
+
     clock = DEFAULT_WINTER_START_MS + 7 * 86_400_000 + 60_000; // Week 2
-    const bobClaim = makeReqRes('POST', '/api/events/claim-weekly-winner', {
-      eventId: WINTER_FESTIVAL_ID,
-      weekIndex: 1,
-      txId: 'tx_bob_steal_w1',
-      sid: 's2',
-      clientNowMs: clock,
-    });
-    await handleClaimWeeklyWinner(
-      bobClaim.req,
-      bobClaim.res,
-      makeDeps(store, { uid: 'u_bob', nowMs: clock }),
-    );
-    assert.equal(bobClaim.out.status, 403);
-    assert.equal(bobClaim.out.json.code, 'NOT_WEEK_WINNER');
-
     const aliceDeps = makeDeps(store, { uid: 'u_alice', nowMs: clock });
-    const aliceClaim = makeReqRes('POST', '/api/events/claim-weekly-winner', {
+
+    // Fetching overview triggers automatic Week 1 finalization & atomic Top 3 distribution
+    const w2Ov = makeReqRes('GET', '/api/events/overview', undefined, { eventId: WINTER_FESTIVAL_ID });
+    await handleEventsOverview(w2Ov.req, w2Ov.res, aliceDeps);
+    assert.equal(w2Ov.out.status, 200);
+
+    const w1WinnerDoc = store.docs.get(`events/${WINTER_FESTIVAL_ID}/weeklyWinners/week_1`) as {
+      winnerUid: string;
+      distributionStatus: string;
+      placements: Array<{ rank: number; uid: string; rewardKind: string; rewardAmount: number; deliveryStatus: string }>;
+    };
+    assert.equal(w1WinnerDoc.winnerUid, 'u_alice');
+    assert.equal(w1WinnerDoc.distributionStatus, 'completed');
+    assert.equal(w1WinnerDoc.placements.length, 3);
+    assert.deepEqual(
+      w1WinnerDoc.placements.map((p) => [p.rank, p.uid, p.rewardKind, p.rewardAmount, p.deliveryStatus]),
+      [
+        [1, 'u_alice', 'buddy_coins', WEEKLY_WINNER_BUDDY_COINS, 'delivered'],
+        [2, 'u_bob', 'diamonds', WEEKLY_RANK2_DIAMONDS, 'delivered'],
+        [3, 'u_carol', 'cash', WEEKLY_RANK3_SOVEREIGN_COINS, 'delivered'],
+      ],
+    );
+
+    // Verify exact wallet balances after Week 1 automatic Top 3 distribution
+    const aliceWallet = store.docs.get('players/u_alice/private/wallet') as { buddyCoins: number; gems: number; cash: number };
+    const bobWallet = store.docs.get('players/u_bob/private/wallet') as { buddyCoins: number; gems: number; cash: number };
+    const carolWallet = store.docs.get('players/u_carol/private/wallet') as { buddyCoins: number; gems: number; cash: number };
+    const daveWallet = store.docs.get('players/u_dave/private/wallet') as { buddyCoins: number; gems: number; cash: number };
+    assert.equal(aliceWallet.buddyCoins, aliceBefore + WEEKLY_WINNER_BUDDY_COINS);
+    assert.equal(bobWallet.gems, bobBeforeGems + WEEKLY_RANK2_DIAMONDS);
+    assert.equal(bobWallet.buddyCoins, 5);
+    assert.equal(carolWallet.cash, carolBeforeCash + WEEKLY_RANK3_SOVEREIGN_COINS);
+    assert.equal(daveWallet.buddyCoins, daveBefore.buddyCoins);
+    assert.equal(daveWallet.gems, daveBefore.gems);
+    assert.equal(daveWallet.cash, daveBefore.cash);
+
+    // Rank #4+ blocked from claiming Week 1 Top 3 rewards
+    const daveClaim = makeReqRes('POST', '/api/events/claim-weekly-winner', {
       eventId: WINTER_FESTIVAL_ID,
       weekIndex: 1,
-      txId: 'tx_alice_win_w1',
-      sid: 's1',
+      txId: 'tx_dave_steal_w1',
+      sid: 's4',
       clientNowMs: clock,
     });
-    await handleClaimWeeklyWinner(aliceClaim.req, aliceClaim.res, aliceDeps);
-    assert.equal(aliceClaim.out.status, 200);
-    assert.equal(aliceClaim.out.json.buddyCoinsAwarded, WEEKLY_WINNER_BUDDY_COINS);
-    assert.equal(aliceClaim.out.json.nextBuddyCoins, 5 + 10);
+    await handleClaimWeeklyWinner(daveClaim.req, daveClaim.res, makeDeps(store, { uid: 'u_dave', nowMs: clock }));
+    assert.equal(daveClaim.out.status, 403);
+    assert.equal(daveClaim.out.json.code, 'NOT_TOP3_WINNER');
 
-    // Duplicate Week 1 winner claim rejected
+    // Duplicate Week 1 claim by already-delivered Top 3 winner returns 409 ALREADY_CLAIMED without double crediting
     const aliceDup = makeReqRes('POST', '/api/events/claim-weekly-winner', {
       eventId: WINTER_FESTIVAL_ID,
       weekIndex: 1,
@@ -470,6 +522,8 @@ test('Authoritative Events backend covers full 30-day Winter Festival lifecycle,
     });
     await handleClaimWeeklyWinner(aliceDup.req, aliceDup.res, aliceDeps);
     assert.equal(aliceDup.out.status, 409);
+    assert.equal(aliceDup.out.json.code, 'ALREADY_CLAIMED');
+    assert.equal((store.docs.get('players/u_alice/private/wallet') as { buddyCoins: number }).buddyCoins, 15);
 
     // Alice earns a Week 2 mission: weekly points reset cleanly to new week score while overall points continue climbing!
     const w2Mis = makeReqRes('POST', '/api/events/verify-mission', {
@@ -504,6 +558,7 @@ test('Authoritative Events backend covers full 30-day Winter Festival lifecycle,
       makeDeps(store, { uid: 'u_alice', nowMs: clock }),
     );
     assert.equal(aliceW2Claim.out.status, 200);
+    assert.equal(aliceW2Claim.out.json.awardedRank, 1);
     assert.equal(aliceW2Claim.out.json.nextBuddyCoins, 25);
   }
 
@@ -810,3 +865,131 @@ test('Adaptive mission baseline locking, server-authoritative 3D crate opening, 
   assert.equal(dupSubClaim.out.status, 409);
   assert.equal(dupSubClaim.out.json.code, 'ALREADY_CLAIMED');
 });
+
+test('Buddy Coin Week Top 3 handles partial failure recovery, retry claim for #2/#3, and concurrent week-end finalization without double credit', async () => {
+  const store: MemStore = { docs: new Map() };
+  seedHighAchievementPlayer(store, 'u_r1', 'Rank1Gov');
+  seedHighAchievementPlayer(store, 'u_r2', 'Rank2Gov');
+  seedHighAchievementPlayer(store, 'u_r3', 'Rank3Gov');
+  seedHighAchievementPlayer(store, 'u_r4', 'Rank4Gov');
+
+  let clock = DEFAULT_WINTER_START_MS + 3_600_000;
+  // Seed overview config
+  const ov0 = makeReqRes('GET', '/api/events/overview');
+  await handleEventsOverview(ov0.req, ov0.res, makeDeps(store, { uid: 'u_r1', nowMs: clock }));
+  assert.equal(ov0.out.status, 200);
+
+  // Assign distinct Week 1 leaderboard standings directly so all 4 ranks exist
+  for (const [uid, name, pts, ts] of [
+    ['u_r1', 'Rank1Gov', 2400, clock + 1000],
+    ['u_r2', 'Rank2Gov', 1900, clock + 2000],
+    ['u_r3', 'Rank3Gov', 1200, clock + 3000],
+    ['u_r4', 'Rank4Gov', 800, clock + 4000],
+  ] as const) {
+    store.docs.set(`events/${WINTER_FESTIVAL_ID}/participants/${uid}`, {
+      uid,
+      eventId: WINTER_FESTIVAL_ID,
+      username: name,
+      countryCode: 'US',
+      countryName: 'United States',
+      overallPoints: pts,
+      weeklyPointsByWeek: { '1': pts },
+      reachedOverallAtMs: ts,
+      reachedWeeklyAtByWeek: { '1': ts },
+      claimedMissions: {},
+      claimedQuestSteps: {},
+      claimedMilestones: {},
+      claimedWeeklyWins: {},
+      crates: {},
+      inventory: {},
+      crateHistory: [],
+      acceptedMissions: {},
+      updatedAtMs: ts,
+    });
+  }
+
+  // Simulate u_r2 save doc temporarily missing during automatic Week 1 finalization (partial failure scenario)
+  const savedR2Doc = store.docs.get('saves/u_r2')!;
+  store.docs.delete('saves/u_r2');
+
+  clock = DEFAULT_WINTER_START_MS + 7 * 86_400_000 + 60_000; // Week 2
+  // Fire concurrent leaderboard reads at week close -> must only deliver #1 and #3 once, and mark #2 as failed!
+  const lbA = makeReqRes('GET', '/api/events/leaderboard', undefined, { eventId: WINTER_FESTIVAL_ID, weekIndex: '1' });
+  const lbB = makeReqRes('GET', '/api/events/leaderboard', undefined, { eventId: WINTER_FESTIVAL_ID, weekIndex: '1' });
+  await Promise.all([
+    handleWeeklyLeaderboard(lbA.req, lbA.res, makeDeps(store, { uid: 'u_r1', nowMs: clock })),
+    handleWeeklyLeaderboard(lbB.req, lbB.res, makeDeps(store, { uid: 'u_r3', nowMs: clock })),
+  ]);
+  assert.equal(lbA.out.status, 200);
+  assert.equal(lbB.out.status, 200);
+
+  const w1Partial = store.docs.get(`events/${WINTER_FESTIVAL_ID}/weeklyWinners/week_1`) as {
+    distributionStatus: string;
+    placements: Array<{ rank: number; uid: string; deliveryStatus: string; errorMessage?: string }>;
+  };
+  assert.equal(w1Partial.distributionStatus, 'partial');
+  assert.equal(w1Partial.placements[0].deliveryStatus, 'delivered');
+  assert.equal(w1Partial.placements[1].deliveryStatus, 'failed');
+  assert.equal(w1Partial.placements[2].deliveryStatus, 'delivered');
+
+  // Verify #1 and #3 received exact rewards exactly once despite concurrent finalization calls
+  assert.equal((store.docs.get('players/u_r1/private/wallet') as { buddyCoins: number }).buddyCoins, 5 + 10);
+  assert.equal((store.docs.get('players/u_r3/private/wallet') as { cash: number }).cash, 10_000_000 + 500_000);
+  // #2 hasn't been credited yet
+  assert.equal((store.docs.get('players/u_r2/private/wallet') as { gems: number }).gems, 100);
+
+  // Restore u_r2 save doc and allow #2 to retry delivery cleanly via claim-weekly-winner
+  store.docs.set('saves/u_r2', savedR2Doc);
+  const retryR2 = makeReqRes('POST', '/api/events/claim-weekly-winner', {
+    eventId: WINTER_FESTIVAL_ID,
+    weekIndex: 1,
+    txId: 'tx_r2_retry_w1',
+    sid: 'test_sid',
+    clientNowMs: clock + 5000,
+  });
+  await handleClaimWeeklyWinner(retryR2.req, retryR2.res, makeDeps(store, { uid: 'u_r2', nowMs: clock + 5000 }));
+  assert.equal(retryR2.out.status, 200);
+  assert.equal(retryR2.out.json.awardedRank, 2);
+  assert.equal(retryR2.out.json.rewardKind, 'diamonds');
+  assert.equal(retryR2.out.json.diamondsAwarded, WEEKLY_RANK2_DIAMONDS);
+  assert.equal(retryR2.out.json.nextGems, 100 + WEEKLY_RANK2_DIAMONDS);
+
+  // Replay with same txId is idempotent and does not double-credit u_r2
+  const replayR2 = makeReqRes('POST', '/api/events/claim-weekly-winner', {
+    eventId: WINTER_FESTIVAL_ID,
+    weekIndex: 1,
+    txId: 'tx_r2_retry_w1',
+    sid: 'test_sid',
+    clientNowMs: clock + 6000,
+  });
+  await handleClaimWeeklyWinner(replayR2.req, replayR2.res, makeDeps(store, { uid: 'u_r2', nowMs: clock + 6000 }));
+  assert.equal(replayR2.out.status, 200);
+  assert.equal(replayR2.out.json.idempotentReplay, true);
+  assert.equal((store.docs.get('players/u_r2/private/wallet') as { gems: number }).gems, 100 + WEEKLY_RANK2_DIAMONDS);
+
+  // Final placement state is now completed and #1 / #3 remain untouched
+  const w1Done = store.docs.get(`events/${WINTER_FESTIVAL_ID}/weeklyWinners/week_1`) as {
+    distributionStatus: string;
+    placements: Array<{ deliveryStatus: string }>;
+  };
+  assert.equal(w1Done.distributionStatus, 'completed');
+  assert.deepEqual(
+    w1Done.placements.map((p) => p.deliveryStatus),
+    ['delivered', 'delivered', 'delivered'],
+  );
+  assert.equal((store.docs.get('players/u_r1/private/wallet') as { buddyCoins: number }).buddyCoins, 5 + 10);
+  assert.equal((store.docs.get('players/u_r3/private/wallet') as { cash: number }).cash, 10_000_000 + 500_000);
+
+  // Rank #4 gets 403 NOT_TOP3_WINNER
+  const r4Claim = makeReqRes('POST', '/api/events/claim-weekly-winner', {
+    eventId: WINTER_FESTIVAL_ID,
+    weekIndex: 1,
+    txId: 'tx_r4_denied',
+    sid: 'test_sid',
+    clientNowMs: clock + 7000,
+  });
+  await handleClaimWeeklyWinner(r4Claim.req, r4Claim.res, makeDeps(store, { uid: 'u_r4', nowMs: clock + 7000 }));
+  assert.equal(r4Claim.out.status, 403);
+  assert.equal(r4Claim.out.json.code, 'NOT_TOP3_WINNER');
+});
+

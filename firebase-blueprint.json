@@ -684,7 +684,10 @@
         "winningPoints": { "type": "integer", "minimum": 0, "maximum": 200000 },
         "prizeBuddyCoins": { "type": "integer", "minimum": 10, "maximum": 10 },
         "finalizedAtMs": { "type": "number" },
-        "claimedAtMs": { "type": "number" }
+        "claimedAtMs": { "type": "number" },
+        "placements": { "type": "array" },
+        "distributionStatus": { "type": "string", "enum": ["completed", "partial", "pending"] },
+        "lastDistributionAtMs": { "type": "number" }
       },
       "required": ["eventId", "weekIndex", "winnerUid", "winningPoints", "prizeBuddyCoins", "finalizedAtMs"]
     },

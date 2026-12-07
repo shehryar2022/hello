@@ -2031,4 +2031,16 @@ test('Seasonal Event 50k milestone & 10-crate rules allow crate/inventory fields
   assert.deepEqual(restored.eventInventory, { item_repair_kit: 3, item_sovereign_stimulus: 2 });
 });
 
+test('Buddy Coin Week Top 3 weeklyWinners rules validate Top 3 placements schema and protect immutable winner records', () => {
+  assert.match(rules, /function isValidEventWeeklyWinner\(data\)/);
+  assert.match(rules, /'placements', 'distributionStatus', 'lastDistributionAtMs'/);
+  assert.match(rules, /data\.prizeBuddyCoins == 10/);
+  assert.match(rules, /data\.placements is list && data\.placements\.size\(\) >= 1 && data\.placements\.size\(\) <= 3/);
+  assert.match(rules, /data\.distributionStatus in \['completed', 'partial', 'pending'\]/);
+  assert.match(
+    rules,
+    /match \/weeklyWinners\/\{weekId\}[\s\S]*incoming\(\)\.winnerUid == existing\(\)\.winnerUid[\s\S]*incoming\(\)\.prizeBuddyCoins == existing\(\)\.prizeBuddyCoins[\s\S]*affectedOnly\(\['claimedAtMs', 'claimTxId', 'placements', 'distributionStatus', 'lastDistributionAtMs'\]\)/,
+  );
+});
+
 
