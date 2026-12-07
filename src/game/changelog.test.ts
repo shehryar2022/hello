@@ -11,7 +11,7 @@ import {
 test('changelog defines current version and truthful non-empty sections', () => {
   const latest = getLatestChangelogEntry();
   assert.equal(latest.version, CURRENT_APP_VERSION);
-  assert.equal(CURRENT_APP_VERSION, '2.11.0');
+  assert.equal(CURRENT_APP_VERSION, '2.12.0');
   assert.equal(latest.releaseDate, 'Dec 7, 2026');
   assert.ok(CHANGELOG_ENTRIES.length >= 2);
   assert.ok(latest.sections.length >= 1);
@@ -27,9 +27,21 @@ test('changelog defines current version and truthful non-empty sections', () => 
     .map((i) => `${i.title} ${i.description}`)
     .join(' ')
     .toLowerCase();
-  assert.match(latestCopy, /winter festival/);
-  assert.match(latestCopy, /10 buddy coins/);
-  assert.match(latestCopy, /frozen castle/);
+  assert.match(latestCopy, /50 diamonds/);
+  assert.match(latestCopy, /5 buddy coins/);
+  assert.match(latestCopy, /30 verified ads/);
+  assert.match(latestCopy, /daily/i);
+
+  const v2110 = CHANGELOG_ENTRIES.find((e) => e.version === '2.11.0');
+  assert.ok(v2110);
+  const v2110Copy = v2110.sections
+    .flatMap((s) => s.items)
+    .map((i) => `${i.title} ${i.description}`)
+    .join(' ')
+    .toLowerCase();
+  assert.match(v2110Copy, /winter festival/);
+  assert.match(v2110Copy, /10 buddy coins/);
+  assert.match(v2110Copy, /frozen castle/);
 
   const v2102 = CHANGELOG_ENTRIES.find((e) => e.version === '2.10.2');
   assert.ok(v2102);

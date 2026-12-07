@@ -350,7 +350,7 @@ test('/api/ads/* handles status, auth checks, AI promo state, and rejects remove
     method: 'POST',
     url: '/api/ads/claim-milestone',
     query: { action: 'claim-milestone' },
-    body: { milestoneId: 'buddy_5' },
+    body: { milestoneId: 'diamonds_5' },
   });
   await adsActionHandler(unauthClaim.req, unauthClaim.res);
   assert.equal(unauthClaim.out.statusCode, 401);
@@ -385,6 +385,7 @@ test('/api/ads/* handles status, auth checks, AI promo state, and rejects remove
   assert.equal(aiStateJson.videos.length, 6);
 
   for (const postAction of [
+    'reconcile',
     'ai-reserve',
     'ai-progress',
     'ai-complete',

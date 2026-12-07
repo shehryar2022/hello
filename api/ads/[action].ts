@@ -2,6 +2,7 @@ import {
   handleAdsStatus,
   handleClaimAdMilestone,
   handleGetAdProgress,
+  handleReconcileAdRewards,
 } from '../../server/adsHandlers.js';
 import {
   handleAiAdAdmin,
@@ -28,6 +29,7 @@ const ADS_ACTION_HANDLERS: Record<
   status: handleAdsStatus,
   progress: handleGetAdProgress,
   'claim-milestone': handleClaimAdMilestone,
+  reconcile: handleReconcileAdRewards,
   'ai-state': handleGetAiAdsState,
   'ai-reserve': handleReserveAiAdSlot,
   'ai-progress': handleReportAiAdProgress,

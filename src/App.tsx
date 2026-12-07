@@ -165,6 +165,7 @@ import {
   purchaseQueueSubscriptionOnline,
   purchaseStickerOnline,
   purchaseSubscriptionOnline,
+  reconcileAdRewardsOnline,
   rejectGiftOffer,
   removeFriendOnline,
   removeOwnFirestoreAvatar,
@@ -7704,6 +7705,90 @@ export default function App() {
     [addToast, getWriteQueue, refreshAdsProgress, refreshCloudStatus, saveLocal],
   );
 
+  const handleReconcileAds = useCallback(async (): Promise<{
+    ok: boolean;
+    message: string;
+    pendingSubscriptionChoice?: boolean;
+  }> => {
+    const currentUid = uidRef.current;
+    const capturedSeq = authSeqRef.current;
+    if (!currentUid || !cloudReadyRef.current || !isOnlineRef.current) {
+      return { ok: false, message: 'Sign in online to sync and reconcile ad rewards.' };
+    }
+    if (adClaimBusyRef.current.has('reconcile')) {
+      return { ok: false, message: 'Ad reward sync is already running.' };
+    }
+    adClaimBusyRef.current.add('reconcile');
+    try {
+      return await getWriteQueue(currentUid, capturedSeq).enqueue(async () => {
+        if (!isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
+          return { ok: false, message: 'Session changed while syncing ad rewards.' };
+        }
+        const res = await reconcileAdRewardsOnline({ sid: sidRef.current, claimMissing: true });
+        if (!isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
+          return { ok: false, message: 'Session changed while syncing ad rewards.' };
+        }
+        if (!res.ok) {
+          const msg = res.error || 'Unable to reconcile ad progress right now.';
+          setAdsError(msg);
+          addToast(msg);
+          return { ok: false, message: msg };
+        }
+
+        if (typeof res.walletRev === 'number') {
+          walletRevRef.current = Math.max(walletRevRef.current, res.walletRev);
+        }
+        const patched: GameState = {
+          ...stateRef.current,
+          ...(typeof res.nextCash === 'number' && res.nextCash > 0 ? { cash: capValue(res.nextCash, 1e13) } : {}),
+          ...(typeof res.nextGems === 'number' && (res.grantedMilestones?.length || 0) > 0
+            ? { gems: capValue(res.nextGems, 1e9) }
+            : {}),
+          ...(typeof res.nextBuddyCoins === 'number' && (res.grantedMilestones?.length || 0) > 0
+            ? { buddyCoins: capBuddyCoins(res.nextBuddyCoins) }
+            : {}),
+        };
+        if ((res.grantedMilestones?.length || 0) > 0) {
+          stateRef.current = patched;
+          saveLocal(patched, currentUid);
+          setState((prev) => ({
+            ...prev,
+            ...(typeof res.nextGems === 'number' ? { gems: capValue(res.nextGems, 1e9) } : {}),
+            ...(typeof res.nextBuddyCoins === 'number'
+              ? { buddyCoins: capBuddyCoins(res.nextBuddyCoins) }
+              : {}),
+          }));
+          const nowAfter = Date.now() + serverOffsetMsRef.current;
+          lastSyncedAtRef.current = Date.now();
+          lastSavedSaveHashRef.current = buildMeaningfulSaveFingerprint(patched, nowAfter);
+          pendingDirtyRef.current = false;
+          refreshCloudStatus();
+          playSfx('win', !!patched.set.sfx);
+        }
+        setAdsError(null);
+        void refreshAdsProgress({ force: true });
+
+        const grantedCount = res.grantedMilestones?.length || 0;
+        const msg =
+          grantedCount > 0
+            ? `Synced ${res.cumulativeVerifiedAds ?? 0} verified ads and credited ${
+                res.diamondsAdded ? `+${res.diamondsAdded} Diamonds ` : ''
+              }${res.buddyCoinsAdded ? `+${res.buddyCoinsAdded} Buddy Coins` : ''}.`.trim()
+            : res.pendingSubscriptionChoice
+              ? `Synced ${res.cumulativeVerifiedAds ?? 0} verified ads — choose your 7-day subscription below!`
+              : `Ad progress verified (${res.cumulativeVerifiedAds ?? 0} cumulative verified ads).`;
+        addToast(msg);
+        return {
+          ok: true,
+          message: msg,
+          pendingSubscriptionChoice: Boolean(res.pendingSubscriptionChoice),
+        };
+      });
+    } finally {
+      adClaimBusyRef.current.delete('reconcile');
+    }
+  }, [addToast, getWriteQueue, refreshAdsProgress, refreshCloudStatus, saveLocal]);
+
   const handleEventServerSynced = useCallback(
     (
       res: EventMutationResponse,
@@ -9205,6 +9290,7 @@ export default function App() {
                     adsLoading={adsLoading}
                     adsError={adsError}
                     onRefreshProgress={refreshAdsProgress}
+                    onReconcileAds={handleReconcileAds}
                     onClaimMilestone={handleClaimAdMilestone}
                     onOpenLogin={handleOpenLoginGate}
                     onOpenLegalDoc={handleOpenLegalDoc}

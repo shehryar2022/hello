@@ -84,15 +84,19 @@ export const RewardsDashboard = memo(function RewardsDashboard({
   const [achTierFilter, setAchTierFilter] = useState<'all' | 'Bronze' | 'Silver' | 'Gold' | 'Diamond'>('all');
   const [showAllWeekly, setShowAllWeekly] = useState(false);
 
-  const rawNowMs = state.t || Date.now() + serverOffsetMs;
+  const [minuteTick, setMinuteTick] = useState(0);
+  useEffect(() => {
+    const id = window.setInterval(() => setMinuteTick((v) => v + 1), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
+  void minuteTick;
+
+  const rawNowMs = Date.now() + serverOffsetMs;
   const activeDayKey = dayKey || rewardsDayKey(rawNowMs);
-  const minuteBucketNowMs = Math.floor(rawNowMs / 60_000) * 60_000;
+  const minuteBucketNowMs = Math.floor(rawNowMs / 30_000) * 30_000;
   const dailyView = useMemo(() => {
-    return getDailyRewardsView(
-      { dLastDay: state.dLastDay, dSlot: state.dSlot, dHist: state.dHist } as GameState,
-      minuteBucketNowMs,
-    );
-  }, [state.dLastDay, state.dSlot, state.dHist, minuteBucketNowMs]);
+    return getDailyRewardsView(state, minuteBucketNowMs);
+  }, [state, minuteBucketNowMs]);
 
   const dailyQuestsView = useMemo(
     () => getDailyQuestsView(state, activeDayKey, rankPosition),
@@ -117,6 +121,7 @@ export const RewardsDashboard = memo(function RewardsDashboard({
 
   const dailyAvailCount = dailyView.slots.filter((s) => s.status === 'available').length;
   const dailyQuestsReady = dailyQuestsView.quests.filter((q) => q.ready && !q.claimed).length;
+  const activeSlot = dailyView.slots.find((s) => s.day === dailyView.activeSlotDay) || dailyView.slots[0];
 
   return (
     <div className="rw-dash" data-testid="rewards-dashboard">
@@ -127,94 +132,168 @@ export const RewardsDashboard = memo(function RewardsDashboard({
         <div className="rw-hero-copy">
           <h3>National Rewards Vault</h3>
           <p>
-            {dailyQuestsView.claimedCount}/5 daily quests · {unlockedAchCount}/{ACHIEVEMENTS.length} achievements ·{' '}
-            {completedChalCount}/{CHALLENGES_ALL.length} challenges
+            Complete daily national objectives, rotating quests, and strategic milestones. Separate from
+            promotional ads.
           </p>
+          <div className="rw-hero-metrics" aria-label="Rewards progress summary">
+            <span>{dailyQuestsView.claimedCount}/5 Quests</span>
+            <span>{unlockedAchCount}/{ACHIEVEMENTS.length} Achievements</span>
+            <span>{completedChalCount}/{CHALLENGES_ALL.length} Challenges</span>
+          </div>
         </div>
-        <div className="rw-hero-badge">
+        <div className={`rw-hero-badge${dailyAvailCount + dailyQuestsReady > 0 ? ' is-ready' : ''}`}>
           {dailyAvailCount + dailyQuestsReady > 0
-            ? `${dailyAvailCount + dailyQuestsReady} Ready`
-            : `Day ${dailyView.slots.filter((s) => s.status === 'claimed').length}/5`}
+            ? `${dailyAvailCount + dailyQuestsReady} Ready to Claim`
+            : `Cycle Day ${dailyView.slots.filter((s) => s.status === 'claimed').length}/5`}
         </div>
       </div>
 
-      {/* SECTION 1: DAILY REWARDS (5-DAY CYCLE) */}
-      <section className="rw-section" aria-label="Daily Rewards" data-testid="daily-rewards-section">
+      {/* SECTION 1: DAILY REWARDS (5-DAY CHALLENGE CYCLE) */}
+      <section className="rw-section rw-daily-sec" aria-label="Daily Rewards" data-testid="daily-rewards-section">
         <div className="rw-sec-hdr">
-          <h3>
-            <Gift size={17} color="var(--mint)" />
-            <span>Daily Rewards (5-Day Cycle)</span>
-          </h3>
+          <div className="rw-sec-title-group">
+            <h3>
+              <Gift size={18} color="var(--mint)" />
+              <span>Daily Rewards &middot; 5-Day Challenge Cycle</span>
+            </h3>
+            <p className="rw-sec-sub">
+              Each vault tier requires an active national objective — no passive login handouts. Resets daily at
+              00:00 Asia/Karachi.
+            </p>
+          </div>
           <DailyResetCountdown serverOffsetMs={serverOffsetMs} />
+        </div>
+
+        <div className={`rw-active-banner ${dailyView.claimedToday ? 'is-done' : dailyView.activeSlotMet ? 'is-ready' : 'is-progress'}`}>
+          <div className="rw-active-banner-copy">
+            <span className="rw-active-kicker">
+              {dailyView.claimedToday
+                ? `Today's Vault Claimed (Day ${dailyView.activeSlotDay})`
+                : dailyView.activeSlotMet
+                  ? `Day ${activeSlot.day} Objective Complete — Ready`
+                  : `Today's Objective · Day ${activeSlot.day}: ${activeSlot.title}`}
+            </span>
+            <p>
+              {dailyView.claimedToday
+                ? 'Return after midnight Asia/Karachi to unlock the next challenge tier.'
+                : activeSlot.reqDetail}
+            </p>
+          </div>
+          {!dailyView.claimedToday && (
+            <div className="rw-active-banner-stat">
+              <b>
+                {activeSlot.progress} / {activeSlot.goal}
+              </b>
+              {dailyView.activeSlotMet && (
+                <button
+                  type="button"
+                  className="btn sm mint btn-glow rw-claim-btn"
+                  disabled={!onClaimDailySlot}
+                  onClick={(e) => onClaimDailySlot?.(e)}
+                >
+                  Claim Day {activeSlot.day}
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="rw-daily-grid">
           {dailyView.slots.map((slot) => {
             const isAvail = slot.status === 'available';
+            const isInProg = slot.status === 'in_progress';
             const isClaimed = slot.status === 'claimed';
+            const pct = Math.min(100, Math.round((slot.progress / Math.max(1, slot.goal)) * 100));
+
             return (
-              <div key={slot.day} className={`rw-slot ${slot.status}`} data-testid={`daily-slot-${slot.day}`}>
-                <span className="rw-slot-day">Day {slot.day}</span>
-                <span className={`rw-slot-ic${isAvail ? ' li-reward-ready' : ''}`} aria-hidden="true">
-                  {slot.day === 1 ? (
-                    <Sun size={24} color="#f59e0b" />
-                  ) : slot.day === 2 ? (
-                    <CashCoinIcon size={24} />
-                  ) : slot.day === 3 ? (
-                    <Landmark size={23} color="#2563eb" />
-                  ) : slot.day === 4 ? (
-                    <Zap size={23} color="#7c3aed" />
-                  ) : (
-                    <Crown size={24} color="#d97706" />
-                  )}
-                </span>
-                <b style={{ fontSize: 12.5, fontFamily: 'var(--d)' }}>{slot.title}</b>
+              <article key={slot.day} className={`rw-slot ${slot.status}`} data-testid={`daily-slot-${slot.day}`}>
+                <div className="rw-slot-top">
+                  <span className="rw-slot-day">Day {slot.day}</span>
+                  <span className={`rw-slot-state ${slot.status}`}>
+                    {isClaimed ? 'Claimed' : isAvail ? 'Ready' : isInProg ? 'Active' : 'Locked'}
+                  </span>
+                </div>
+
+                <div className="rw-slot-head">
+                  <span className={`rw-slot-ic${isAvail ? ' li-reward-ready' : ''}`} aria-hidden="true">
+                    {slot.day === 1 ? (
+                      <Sun size={22} color="#f59e0b" />
+                    ) : slot.day === 2 ? (
+                      <CashCoinIcon size={22} />
+                    ) : slot.day === 3 ? (
+                      <Landmark size={21} color="#2563eb" />
+                    ) : slot.day === 4 ? (
+                      <Zap size={21} color="#7c3aed" />
+                    ) : (
+                      <Crown size={22} color="#d97706" />
+                    )}
+                  </span>
+                  <div className="rw-slot-titles">
+                    <b>{slot.title}</b>
+                    <small>{slot.reqTitle}</small>
+                  </div>
+                </div>
+
+                <div className="rw-slot-req-box">
+                  <div className="rw-slot-req-meta">
+                    <span>Objective</span>
+                    <b>
+                      {slot.progress}/{slot.goal}
+                    </b>
+                  </div>
+                  <div className="rw-slot-track" aria-label={`Day ${slot.day} objective progress`}>
+                    <i style={{ width: `${pct}%` }} />
+                  </div>
+                </div>
+
                 <div className="rw-slot-rewards">
-                  <span style={{ color: 'var(--gold)', display: 'inline-flex', alignItems: 'center', gap: 4, justifyContent: 'center' }}>
-                    <CashCoinIcon size={12} />
+                  <span className="rw-reward-cash">
+                    <CashCoinIcon size={13} />
                     <span>+₨ {formatNumber(slot.coins)}</span>
                   </span>
-                  <span style={{ color: 'var(--cy)', display: 'inline-flex', alignItems: 'center', gap: 4, justifyContent: 'center' }}>
-                    <GemDiamondIcon size={12} />
+                  <span className="rw-reward-gems">
+                    <GemDiamondIcon size={13} />
                     <span>+{slot.diamonds} Diamonds</span>
                   </span>
-                  {slot.bonusLabel && (
-                    <span className="ok" style={{ fontSize: 10.5 }}>{slot.bonusLabel}</span>
+                  {slot.bonusLabel && <span className="rw-reward-bonus">{slot.bonusLabel}</span>}
+                </div>
+
+                <div className="rw-slot-foot">
+                  {isClaimed ? (
+                    <span className="rw-claimed-tag">
+                      <CheckCircle2 size={14} />
+                      <span>Completed</span>
+                    </span>
+                  ) : isAvail ? (
+                    <button
+                      type="button"
+                      className="btn sm mint btn-glow rw-claim-btn"
+                      disabled={!onClaimDailySlot}
+                      onClick={(e) => onClaimDailySlot?.(e)}
+                    >
+                      Claim Day {slot.day}
+                    </button>
+                  ) : isInProg ? (
+                    <span className="rw-progress-tag">Progress {pct}%</span>
+                  ) : (
+                    <span className="rw-locked-tag">Complete Day {slot.day - 1}</span>
                   )}
                 </div>
-                {isClaimed ? (
-                  <span className="lv" style={{ borderColor: 'var(--mint)', color: 'var(--mint)' }}>
-                    Claimed
-                  </span>
-                ) : isAvail ? (
-                  <button
-                    type="button"
-                    className="btn sm mint btn-glow"
-                    disabled={!onClaimDailySlot}
-                    onClick={(e) => onClaimDailySlot?.(e)}
-                  >
-                    Claim Day {slot.day}
-                  </button>
-                ) : (
-                  <span className="dim" style={{ fontSize: 11, fontWeight: 700 }}>
-                    Locked
-                  </span>
-                )}
-              </div>
+              </article>
             );
           })}
         </div>
 
         {dailyView.history.length > 0 && (
           <div className="rw-hist">
-            <span className="rw-hist-title">Recent Daily Claims</span>
+            <span className="rw-hist-title">Recent Daily Vault Claims</span>
             {dailyView.history.slice(0, 4).map((h, i) => (
               <div key={`${h.day}-${h.label}-${i}`} className="rw-hist-row">
                 <span>
-                  <b>{h.label}</b> · {h.day}
+                  <b>{h.label}</b> &middot; {h.day}
                 </span>
-                <span style={{ color: 'var(--gold)' }}>
-                  +₨ {formatNumber(h.coins)} · +{h.diamonds} Diamonds{h.bonus ? ` · ${h.bonus}` : ''}
+                <span className="rw-hist-val">
+                  +₨ {formatNumber(h.coins)} &middot; +{h.diamonds} Diamonds{h.bonus ? ` · ${h.bonus}` : ''}
                 </span>
               </div>
             ))}

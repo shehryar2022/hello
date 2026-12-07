@@ -1,6 +1,27 @@
 import { ACHIEVEMENTS, STICKERS, TZ } from './constants.js';
 import type { GameState, RewardHistoryEntry, StickerDef } from './types.js';
 
+const totalOwnedBuildings = (s: GameState) =>
+  Object.values(s.b || {}).reduce((acc, v) => acc + Math.max(0, Math.floor(Number(v) || 0)), 0);
+
+const totalUpgradeLevels = (s: GameState) =>
+  Object.values(s.gx?.lvl || {}).reduce((acc, v) => acc + Math.max(0, Math.floor(Number(v) || 1) - 1), 0);
+
+const totalResearchedTechs = (s: GameState) =>
+  Object.values(s.tech || {}).filter((v) => Number(v) > 0).length;
+
+const totalStickersOwned = (s: GameState) =>
+  Object.values(s.stk || {}).reduce((acc, v) => acc + Math.max(0, Math.floor(Number(v) || 0)), 0);
+
+const totalPoliciesActive = (s: GameState) =>
+  Object.values(s.pol || {}).filter((v) => Number(v) > 0).length;
+
+export interface DailySlotRequirementResult {
+  progress: number;
+  goal: number;
+  met: boolean;
+}
+
 export interface DailySlotDef {
   day: 1 | 2 | 3 | 4 | 5;
   title: string;
@@ -9,13 +30,72 @@ export interface DailySlotDef {
   diamonds: number;
   bonusLabel?: string;
   grantsSticker?: boolean;
+  reqTitle: string;
+  reqDetail: string;
+  evaluate: (s: GameState) => DailySlotRequirementResult;
 }
 
 export const DAILY_SLOT_REWARDS: readonly DailySlotDef[] = [
-  { day: 1, title: 'Treasury Starter', icon: '🌅', coins: 1_500, diamonds: 1 },
-  { day: 2, title: 'Trade Dividend', icon: '🪙', coins: 4_500, diamonds: 2 },
-  { day: 3, title: 'Civic Reserve', icon: '🏛️', coins: 12_000, diamonds: 2 },
-  { day: 4, title: 'Expansion Grant', icon: '⚡', coins: 30_000, diamonds: 3 },
+  {
+    day: 1,
+    title: 'Treasury Starter',
+    icon: '🌅',
+    coins: 1_500,
+    diamonds: 1,
+    reqTitle: 'Own 15+ Buildings',
+    reqDetail: 'Construct at least 15 total buildings across your economy.',
+    evaluate: (s) => {
+      const count = totalOwnedBuildings(s);
+      return { progress: Math.min(15, count), goal: 15, met: count >= 15 };
+    },
+  },
+  {
+    day: 2,
+    title: 'Trade Dividend',
+    icon: '🪙',
+    coins: 4_500,
+    diamonds: 2,
+    reqTitle: 'Hold 8+ Upgrade Levels',
+    reqDetail: 'Upgrade your active infrastructure to 8+ total upgrade levels.',
+    evaluate: (s) => {
+      const count = totalUpgradeLevels(s);
+      return { progress: Math.min(8, count), goal: 8, met: count >= 8 };
+    },
+  },
+  {
+    day: 3,
+    title: 'Civic Reserve',
+    icon: '🏛️',
+    coins: 12_000,
+    diamonds: 2,
+    reqTitle: 'Unlock 6 Techs & 3 Policies',
+    reqDetail: 'Research 6+ national technologies and enact 3+ national policies.',
+    evaluate: (s) => {
+      const techs = totalResearchedTechs(s);
+      const policies = totalPoliciesActive(s);
+      return {
+        progress: Math.min(6, techs) + Math.min(3, policies),
+        goal: 9,
+        met: techs >= 6 && policies >= 3,
+      };
+    },
+  },
+  {
+    day: 4,
+    title: 'Expansion Grant',
+    icon: '⚡',
+    coins: 30_000,
+    diamonds: 3,
+    reqTitle: 'Rank 4+, 75% Hap & 40+ Bldgs',
+    reqDetail: 'Reach National Rank 4+, 75% Happiness, and own 40+ buildings.',
+    evaluate: (s) => {
+      const rankOk = Math.floor(Number(s.rank) || 1) >= 4;
+      const hapOk = Math.floor(Number(s.hap) || 0) >= 75;
+      const bldOk = totalOwnedBuildings(s) >= 40;
+      const metCount = (rankOk ? 1 : 0) + (hapOk ? 1 : 0) + (bldOk ? 1 : 0);
+      return { progress: metCount, goal: 3, met: metCount === 3 };
+    },
+  },
   {
     day: 5,
     title: 'Sovereign Vault',
@@ -24,19 +104,33 @@ export const DAILY_SLOT_REWARDS: readonly DailySlotDef[] = [
     diamonds: 6,
     bonusLabel: '+1 Rare Sticker',
     grantsSticker: true,
+    reqTitle: 'Rank 6+, 82% Hap, 75 Bldgs & 15 Upgr',
+    reqDetail: 'Reach Rank 6+, 82% Happiness, 75+ buildings, and 15+ upgrade levels.',
+    evaluate: (s) => {
+      const rankOk = Math.floor(Number(s.rank) || 1) >= 6;
+      const hapOk = Math.floor(Number(s.hap) || 0) >= 82;
+      const bldOk = totalOwnedBuildings(s) >= 75;
+      const upgOk = totalUpgradeLevels(s) >= 15;
+      const metCount = (rankOk ? 1 : 0) + (hapOk ? 1 : 0) + (bldOk ? 1 : 0) + (upgOk ? 1 : 0);
+      return { progress: metCount, goal: 4, met: metCount === 4 };
+    },
   },
 ] as const;
 
-export type DailySlotStatus = 'claimed' | 'available' | 'locked';
+export type DailySlotStatus = 'claimed' | 'available' | 'in_progress' | 'locked';
 
 export interface DailySlotView extends DailySlotDef {
   status: DailySlotStatus;
+  progress: number;
+  goal: number;
+  met: boolean;
 }
 
 export interface DailyRewardsView {
   slots: DailySlotView[];
   canClaimToday: boolean;
   claimedToday: boolean;
+  activeSlotMet: boolean;
   activeSlotDay: number;
   completedInCycle: number;
   msUntilNextReset: number;
@@ -95,25 +189,37 @@ export function getDailyRewardsView(s: GameState, nowMs = Date.now()): DailyRewa
   const rawCompleted = Math.max(0, Math.min(5, Math.floor(Number(s.dSlot) || 0)));
   // After Day 5 is claimed and a new day arrives, start cleanly on a fresh 5-day cycle
   const completedInCycle = !claimedToday && rawCompleted >= 5 ? 0 : rawCompleted;
-  const canClaimToday = !claimedToday;
   const activeSlotDay = claimedToday
     ? Math.max(1, completedInCycle)
     : Math.min(5, completedInCycle + 1);
 
+  const activeDef = DAILY_SLOT_REWARDS[Math.max(0, Math.min(4, activeSlotDay - 1))];
+  const activeEval = activeDef.evaluate(s);
+  const activeSlotMet = activeEval.met;
+  const canClaimToday = !claimedToday && activeSlotMet;
+
   const slots: DailySlotView[] = DAILY_SLOT_REWARDS.map((def) => {
+    const evalRes = def.evaluate(s);
     let status: DailySlotStatus = 'locked';
     if (def.day <= completedInCycle) {
       status = 'claimed';
-    } else if (canClaimToday && def.day === completedInCycle + 1) {
-      status = 'available';
+    } else if (!claimedToday && def.day === completedInCycle + 1) {
+      status = evalRes.met ? 'available' : 'in_progress';
     }
-    return { ...def, status };
+    return {
+      ...def,
+      status,
+      progress: evalRes.progress,
+      goal: evalRes.goal,
+      met: evalRes.met,
+    };
   });
 
   return {
     slots,
     canClaimToday,
     claimedToday,
+    activeSlotMet,
     activeSlotDay,
     completedInCycle,
     msUntilNextReset: msUntilNextKarachiDay(nowMs),
@@ -135,7 +241,7 @@ export function applyClaimDailySlot(
   reason?: string;
 } {
   const view = getDailyRewardsView(s, nowMs);
-  if (!view.canClaimToday) {
+  if (view.claimedToday) {
     return {
       ok: false,
       state: s,
@@ -147,6 +253,16 @@ export function applyClaimDailySlot(
   }
   const slotIdx = Math.max(0, Math.min(4, view.completedInCycle));
   const slot = DAILY_SLOT_REWARDS[slotIdx];
+  if (!view.activeSlotMet) {
+    return {
+      ok: false,
+      state: s,
+      coinsAdded: 0,
+      diamondsAdded: 0,
+      sticker: null,
+      reason: `Complete Day ${slot.day} objective first: ${slot.reqTitle}`,
+    };
+  }
   const today = rewardsDayKey(nowMs);
 
   let nextStk = s.stk || {};
@@ -216,23 +332,8 @@ export interface DailyQuestDef {
   coins: number;
 }
 
-const totalOwnedBuildings = (s: GameState) =>
-  Object.values(s.b || {}).reduce((acc, v) => acc + Math.max(0, Math.floor(Number(v) || 0)), 0);
-
-const totalUpgradeLevels = (s: GameState) =>
-  Object.values(s.gx?.lvl || {}).reduce((acc, v) => acc + Math.max(0, Math.floor(Number(v) || 1) - 1), 0);
-
-const totalResearchedTechs = (s: GameState) =>
-  Object.values(s.tech || {}).filter((v) => Number(v) > 0).length;
-
-const totalStickersOwned = (s: GameState) =>
-  Object.values(s.stk || {}).reduce((acc, v) => acc + Math.max(0, Math.floor(Number(v) || 0)), 0);
-
-const totalPoliciesActive = (s: GameState) =>
-  Object.values(s.pol || {}).filter((v) => Number(v) > 0).length;
-
 export const DAILY_QUEST_POOL: readonly DailyQuestDef[] = [
-  { id: 'dq_bld_20', t: 'Urban Planner: Maintain 20+ buildings', cat: 'build', f: totalOwnedBuildings, g: 20, r: 1, coins: 2_500 },
+  { id: 'dq_bld_20', t: 'Urban Planner: Maintain 25+ buildings', cat: 'build', f: totalOwnedBuildings, g: 25, r: 1, coins: 2_500 },
   { id: 'dq_bld_60', t: 'Civic Architect: Own 60+ total buildings', cat: 'build', f: totalOwnedBuildings, g: 60, r: 2, coins: 12_000 },
   { id: 'dq_bld_140', t: 'Metropolitan Drive: Own 140+ total buildings', cat: 'build', f: totalOwnedBuildings, g: 140, r: 2, coins: 45_000 },
   { id: 'dq_upg_10', t: 'Structural Upgrade: Hold 10+ total upgrade levels', cat: 'build', f: totalUpgradeLevels, g: 10, r: 1, coins: 6_000 },
@@ -244,10 +345,10 @@ export const DAILY_QUEST_POOL: readonly DailyQuestDef[] = [
   { id: 'dq_appr_72', t: 'Public Mandate: Maintain 72% Approval', cat: 'civic', f: (s) => Math.floor(s.appr || 0), g: 72, r: 1, coins: 7_500 },
   { id: 'dq_pol_3', t: 'Cabinet Agenda: Enact 3+ National Policies', cat: 'civic', f: totalPoliciesActive, g: 3, r: 1, coins: 8_500 },
   { id: 'dq_pol_8', t: 'Policy Suite: Enact 8+ National Policies', cat: 'civic', f: totalPoliciesActive, g: 8, r: 2, coins: 30_000 },
-  { id: 'dq_stk_8', t: 'Sticker Collector: Own 8+ Stickers', cat: 'economy', f: totalStickersOwned, g: 8, r: 1, coins: 4_500 },
+  { id: 'dq_stk_8', t: 'Sticker Collector: Own 10+ Stickers', cat: 'economy', f: totalStickersOwned, g: 10, r: 1, coins: 4_500 },
   { id: 'dq_fuse_2', t: 'Sticker Synthesis: Fuse 2+ Stickers', cat: 'economy', f: (s) => Math.floor(s.fused || 0), g: 2, r: 2, coins: 15_000 },
   { id: 'dq_pop_65', t: 'Growing Nation: Reach 65M Population', cat: 'civic', f: (s) => Math.floor(s.pop || 0), g: 65, r: 1, coins: 10_000 },
-  { id: 'dq_cash_50k', t: 'Liquidity Reserve: Hold ₨ 50,000 Coins', cat: 'economy', f: (s) => Math.floor(s.cash || 0), g: 50_000, r: 1, coins: 7_500 },
+  { id: 'dq_cash_50k', t: 'Liquidity Reserve: Hold ₨ 75,000 Coins', cat: 'economy', f: (s) => Math.floor(s.cash || 0), g: 75_000, r: 1, coins: 7_500 },
   { id: 'dq_cash_5m', t: 'Treasury Surplus: Hold ₨ 5,000,000 Coins', cat: 'economy', f: (s) => Math.floor(s.cash || 0), g: 5_000_000, r: 2, coins: 60_000 },
   { id: 'dq_rank_5', t: 'Rising Republic: Reach National Rank 5', cat: 'economy', f: (s) => Math.floor(s.rank || 1), g: 5, r: 2, coins: 25_000 },
 ];

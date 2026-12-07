@@ -1964,6 +1964,11 @@ test('AI Promotional Video Ads & Rewarded Ads rules block all client writes and 
   ]) {
     assert.ok(rules.includes(pathMatch), `Missing match block: ${pathMatch}`);
   }
+  assert.match(rules, /match \/private\/adProgress\s*\{\s*allow get: if isOwner\(uid\) && isValidId\(uid\);\s*allow list, write: if false;\s*\}/);
+  assert.match(
+    rules,
+    /match \/aiAdCompletions\/\{sessionId\}[\s\S]*allow get: if isOwner\(uid\) && isValidId\(uid\) && isValidId\(sessionId\);[\s\S]*allow list: if isOwner\(uid\) && isValidId\(uid\) && request\.query\.limit <= 100;[\s\S]*allow write: if false;/,
+  );
   assert.match(rules, /match \/private\/aiAdAbuse\s*\{\s*allow read, write: if false;\s*\}/);
   assert.match(rules, /match \/admins\/\{uid\}\s*\{\s*allow read, write: if false;\s*\}/);
   assert.match(
@@ -1979,7 +1984,7 @@ test('AI Promotional Video Ads & Rewarded Ads rules block all client writes and 
 test('Version 2.9 economy anti-cheat collections & receipt kinds enforce server-only writes and owner scoping', () => {
   assert.match(
     rules,
-    /function isValidEconomyReceipt\(data\)[\s\S]*'offline_claim'/,
+    /function isValidEconomyReceipt\(data\)[\s\S]*'ad_reconcile'[\s\S]*'offline_claim'/,
   );
   assert.doesNotMatch(rules, /'citizen_action'/);
   assert.match(

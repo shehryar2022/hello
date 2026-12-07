@@ -245,8 +245,8 @@ test('Part 16.7, 16.8 & 16.9: Sovereign bonds debt ceiling, Diplomacy treaties, 
   assert.ok(computeNationalDevelopmentIndex(s, stab) > 0);
 });
 
-test('Part 16.10, 16.11 & 16.13: Achievements (49), Challenges (14), Leaderboard metrics & lossless v2Pack <= 50 chunks', () => {
-  assert.equal(ACHIEVEMENTS.length, 49);
+test('Part 16.10, 16.11 & 16.13: Achievements (53 incl. Winter), Challenges (14), Leaderboard metrics & lossless v2Pack <= 50 chunks', () => {
+  assert.equal(ACHIEVEMENTS.length, 53);
   assert.equal(CHALLENGES_ALL.length, 14);
 
   const now = 1_750_000_000_000;

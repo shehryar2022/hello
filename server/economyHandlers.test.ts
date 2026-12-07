@@ -324,13 +324,23 @@ test('purchaseCosmetic and purchaseBundle verify Diamonds, create receipts, and 
   assert.equal(bundleFail.result().status, 400);
 });
 
-test('claimReward enforces server clock period keys and immutable claim ledger across all 7 reward types', async () => {
+test('claimReward enforces server clock period keys, gameplay challenges, and immutable claim ledger across reward types', async () => {
   const uid = 'u_rew';
   const nowMs = 1_780_000_000_000;
+
+  // 0. Fresh player (< 15 buildings) cannot claim Day 1 for free
+  const freshStore = seedPlayerStore(uid, { cash: 5_000_000, gems: 20, rank: 1, buildings: 2 });
+  const blockedFreshDaily = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { kind: 'daily_slot', rewardId: 'day_1', txId: 'rew_daily_00' },
+  });
+  await handleClaimReward(blockedFreshDaily.req, blockedFreshDaily.res, makeDeps(uid, freshStore, nowMs));
+  assert.equal(blockedFreshDaily.result().status, 400);
+
   const store = seedPlayerStore(uid, { cash: 5_000_000, gems: 20, rank: 5, buildings: 100 });
   const deps = makeDeps(uid, store, nowMs);
 
-  // 1. Daily slot succeeds once, blocks second attempt today even with different txId
+  // 1. Daily slot succeeds once when challenge met, blocks second attempt today even with different txId
   const d1 = makeMockReqRes({
     authHeader: 'Bearer valid-token',
     body: { kind: 'daily_slot', rewardId: 'day_1', txId: 'rew_daily_01' },

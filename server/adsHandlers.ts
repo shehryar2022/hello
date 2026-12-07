@@ -251,6 +251,12 @@ export async function handleAdsStatus(
 
 // ==================== AUTHED: /api/ads/progress ====================
 
+const LEGACY_EQUIVALENT_CLAIM_DOC_MAP: Record<AdMilestoneId, string> = {
+  diamonds_5: 'diamonds_8',
+  buddy_15: 'buddy_5',
+  weekly_sub_30: 'weekly_sub_15',
+};
+
 export async function handleGetAdProgress(
   req: ApiRequest,
   res: ApiResponse,
@@ -295,6 +301,9 @@ export async function handleGetAdProgress(
       readDocStrict(db, `players/${auth.uid}/aiAdDaily/${status.karachiDayKey}`),
       readDocStrict(db, `players/${auth.uid}/adDaily/${status.karachiDayKey}`),
       ...AD_MILESTONES.map((m) => readDocStrict(db, `players/${auth.uid}/adClaims/${m.id}`)),
+      ...AD_MILESTONES.map((m) =>
+        readDocStrict(db, `players/${auth.uid}/adClaims/${LEGACY_EQUIVALENT_CLAIM_DOC_MAP[m.id]}`),
+      ),
     ]);
 
     const firstFatal =
@@ -335,18 +344,20 @@ export async function handleGetAdProgress(
       AdMilestoneId,
       { claimed: boolean; choice?: string | null; claimedAt?: unknown }
     > = {
-      buddy_5: { claimed: false },
-      diamonds_8: { claimed: false },
-      weekly_sub_15: { claimed: false },
+      diamonds_5: { claimed: false },
+      buddy_15: { claimed: false },
+      weekly_sub_30: { claimed: false },
     };
 
     AD_MILESTONES.forEach((m, idx) => {
-      const snap = claimResults[idx]?.snap;
-      if (snap?.exists && snap.data) {
+      const currentSnap = claimResults[idx]?.snap;
+      const legacySnap = claimResults[AD_MILESTONES.length + idx]?.snap;
+      const effectiveSnap = currentSnap?.exists && currentSnap.data ? currentSnap : legacySnap;
+      if (effectiveSnap?.exists && effectiveSnap.data) {
         claims[m.id] = {
           claimed: true,
-          choice: typeof snap.data.choice === 'string' ? snap.data.choice : null,
-          claimedAt: snap.data.claimedAt || null,
+          choice: typeof effectiveSnap.data.choice === 'string' ? effectiveSnap.data.choice : null,
+          claimedAt: effectiveSnap.data.claimedAt || null,
         };
       }
     });
@@ -463,7 +474,7 @@ export async function handleClaimAdMilestone(
       throw new AdsError('INVALID_AD_MILESTONE', 'Unknown milestone ID.', 400);
     }
     const choiceRaw = body.choice;
-    if (milestoneIdRaw === 'weekly_sub_15' && !isValidAdWeeklyChoice(choiceRaw)) {
+    if (milestoneIdRaw === 'weekly_sub_30' && !isValidAdWeeklyChoice(choiceRaw)) {
       throw new AdsError(
         'INVALID_WEEKLY_SUB_CHOICE',
         'Choose either Ultimate Plan (monthly) or Weekly Mega Queue (q_7d).',
@@ -475,19 +486,22 @@ export async function handleClaimAdMilestone(
     const sid = sanitizeSid(body.sid);
     const createDb = deps?.createDb || getServerFirestoreAdapter;
     const db = createDb(auth.idToken);
+    const legacyDocId = LEGACY_EQUIVALENT_CLAIM_DOC_MAP[milestoneIdRaw];
 
     const out = await db.runTransaction(async (tx) => {
       const replay = await checkAdClaimIdempotentReplay(tx, auth.uid, txId, milestoneIdRaw);
       if (replay) return replay;
 
-      const [saveSnap, walletSnap, playerSnap, progressSnap, claimSnap, restrictionSnap] = await Promise.all([
-        tx.get(`saves/${auth.uid}`),
-        tx.get(`players/${auth.uid}/private/wallet`),
-        tx.get(`players/${auth.uid}`),
-        tx.get(`players/${auth.uid}/private/adProgress`),
-        tx.get(`players/${auth.uid}/adClaims/${milestoneIdRaw}`),
-        tx.get(`players/${auth.uid}/private/aiAdRestriction`),
-      ]);
+      const [saveSnap, walletSnap, playerSnap, progressSnap, claimSnap, legacyClaimSnap, restrictionSnap] =
+        await Promise.all([
+          tx.get(`saves/${auth.uid}`),
+          tx.get(`players/${auth.uid}/private/wallet`),
+          tx.get(`players/${auth.uid}`),
+          tx.get(`players/${auth.uid}/private/adProgress`),
+          tx.get(`players/${auth.uid}/adClaims/${milestoneIdRaw}`),
+          tx.get(`players/${auth.uid}/adClaims/${legacyDocId}`),
+          tx.get(`players/${auth.uid}/private/aiAdRestriction`),
+        ]);
 
       if (
         restrictionSnap.exists &&
@@ -513,7 +527,7 @@ export async function handleClaimAdMilestone(
         : 0;
       const cumulativeVerifiedAds = Math.max(rawCum, rawAiCum);
 
-      if (claimSnap.exists) {
+      if (claimSnap.exists || legacyClaimSnap.exists) {
         throw new AdsError('AD_MILESTONE_ALREADY_CLAIMED', 'This milestone has already been claimed.', 409);
       }
 
@@ -680,5 +694,425 @@ export async function handleClaimAdMilestone(
     sendJson(res, 200, out);
   } catch (err) {
     handleAdsFailure(res, err, 'AD_MILESTONE_CLAIM_FAILED');
+  }
+}
+
+// ==================== AUTHED: /api/ads/reconcile ====================
+
+export async function handleReconcileAdRewards(
+  req: ApiRequest,
+  res: ApiResponse,
+  deps?: AdsHandlerDeps,
+): Promise<void> {
+  const corsAllowed = applyCorsHeaders(req, res);
+  if (req.method === 'OPTIONS') {
+    sendEmpty(res, corsAllowed ? 204 : 403);
+    return;
+  }
+  if (!corsAllowed) {
+    sendJson(res, 403, { ok: false, code: 'ORIGIN_NOT_ALLOWED', error: 'Origin not allowed.' });
+    return;
+  }
+  if (req.method !== 'POST') {
+    sendJson(res, 405, { ok: false, code: 'METHOD_NOT_ALLOWED', error: 'Method not allowed.' });
+    return;
+  }
+
+  let auth: VerifiedBearerAuth | null = null;
+  try {
+    const verifyAuth = deps?.verifyAuth || verifyBearerAuth;
+    auth = await verifyAuth(req.headers.authorization);
+  } catch {
+    auth = null;
+  }
+
+  if (!auth?.uid) {
+    sendJson(res, 401, { ok: false, code: 'UNAUTHENTICATED', error: 'Authentication required.' });
+    return;
+  }
+
+  const nowMs = Math.floor((deps?.nowFn || Date.now)());
+  const status = getAdsConfigStatus(deps, nowMs);
+
+  if (!status.adminConfigured) {
+    sendJson(res, 503, {
+      ok: false,
+      code: 'ADMIN_NOT_CONFIGURED',
+      error: 'Firebase Admin SDK service account is not configured on the server.',
+    });
+    return;
+  }
+
+  let body: Record<string, unknown> = {};
+  try {
+    body = await readJsonBody(req);
+  } catch (err) {
+    if (err instanceof Error && err.message === 'PAYLOAD_TOO_LARGE') {
+      sendJson(res, 413, { ok: false, code: 'PAYLOAD_TOO_LARGE', error: 'Request body too large.' });
+      return;
+    }
+    sendJson(res, 400, { ok: false, code: 'INVALID_BODY', error: 'Invalid JSON payload.' });
+    return;
+  }
+
+  try {
+    const claimMissing = body.claimMissing !== false;
+    const txId = sanitizeOptionalTxId(body.txId);
+    const sid = sanitizeSid(body.sid);
+    const createDb = deps?.createDb || getServerFirestoreAdapter;
+    const db = createDb(auth.idToken);
+
+    // Gather verified ad completion logs safely before running atomic write transaction.
+    const [completionRows, aiDailyRows, legacyDailyRows] = await Promise.all([
+      db
+        .queryCollection(`players/${auth.uid}/aiAdCompletions`, {
+          orderByField: 'completedAtMs',
+          direction: 'DESC',
+          limit: 100,
+        })
+        .catch(() => []),
+      db
+        .queryCollection(`players/${auth.uid}/aiAdDaily`, {
+          orderByField: 'dayKey',
+          direction: 'DESC',
+          limit: 30,
+        })
+        .catch(() => []),
+      db
+        .queryCollection(`players/${auth.uid}/adDaily`, {
+          orderByField: 'dayKey',
+          direction: 'DESC',
+          limit: 30,
+        })
+        .catch(() => []),
+    ]);
+
+    const verifiedCompletionCount = completionRows.length;
+    const dailyByKey = new Map<string, number>();
+    for (const row of aiDailyRows) {
+      const dk = String(row.data.dayKey || row.id || '');
+      const cnt = Math.min(DAILY_AD_LIMIT, capNum(row.data.completedCount, DAILY_AD_LIMIT));
+      if (dk) dailyByKey.set(dk, Math.max(dailyByKey.get(dk) || 0, cnt));
+    }
+    for (const row of legacyDailyRows) {
+      const dk = String(row.data.dayKey || row.id || '');
+      const cnt = Math.min(DAILY_AD_LIMIT, capNum(row.data.verifiedCount, DAILY_AD_LIMIT));
+      if (dk) dailyByKey.set(dk, Math.max(dailyByKey.get(dk) || 0, cnt));
+    }
+    let recentDailySum = 0;
+    for (const cnt of dailyByKey.values()) {
+      recentDailySum += cnt;
+    }
+
+    const out = await db.runTransaction(async (tx) => {
+      if (txId) {
+        const replaySnap = await tx.get(`players/${auth.uid}/economyReceipts/${txId}`);
+        if (replaySnap.exists && replaySnap.data) {
+          const d = replaySnap.data;
+          if (d.kind !== 'ad_reconcile') {
+            throw new AdsError('TX_ID_MISMATCH', 'Transaction ID was already used for a different operation.', 409);
+          }
+          const meta = d.meta && typeof d.meta === 'object' ? (d.meta as Record<string, unknown>) : {};
+          return {
+            ok: true,
+            idempotentReplay: true,
+            ...meta,
+            nextCash: Number(d.nextCash ?? 0),
+            nextGems: Number(d.nextGems ?? 0),
+            walletRev: Number(d.walletRev ?? 1),
+          };
+        }
+      }
+
+      const [
+        saveSnap,
+        walletSnap,
+        playerSnap,
+        progressSnap,
+        aiTodaySnap,
+        legacyTodaySnap,
+        restrictionSnap,
+        ...claimSnaps
+      ] = await Promise.all([
+        tx.get(`saves/${auth.uid}`),
+        tx.get(`players/${auth.uid}/private/wallet`),
+        tx.get(`players/${auth.uid}`),
+        tx.get(`players/${auth.uid}/private/adProgress`),
+        tx.get(`players/${auth.uid}/aiAdDaily/${status.karachiDayKey}`),
+        tx.get(`players/${auth.uid}/adDaily/${status.karachiDayKey}`),
+        tx.get(`players/${auth.uid}/private/aiAdRestriction`),
+        ...AD_MILESTONES.map((m) => tx.get(`players/${auth.uid}/adClaims/${m.id}`)),
+        ...AD_MILESTONES.map((m) =>
+          tx.get(`players/${auth.uid}/adClaims/${LEGACY_EQUIVALENT_CLAIM_DOC_MAP[m.id]}`),
+        ),
+      ]);
+
+      if (
+        restrictionSnap.exists &&
+        restrictionSnap.data?.active === true &&
+        Number(restrictionSnap.data?.restrictedUntilMs || 0) > nowMs
+      ) {
+        throw new AdsError(
+          'ACCOUNT_RESTRICTED',
+          'Temporary Access Restriction is active on your account.',
+          403,
+        );
+      }
+
+      const aiToday = aiTodaySnap.exists
+        ? Math.min(DAILY_AD_LIMIT, capNum(aiTodaySnap.data?.completedCount, DAILY_AD_LIMIT))
+        : 0;
+      const legacyToday = legacyTodaySnap.exists
+        ? Math.min(DAILY_AD_LIMIT, capNum(legacyTodaySnap.data?.verifiedCount, DAILY_AD_LIMIT))
+        : 0;
+      const todayVerifiedAds = Math.min(DAILY_AD_LIMIT, Math.max(aiToday, legacyToday));
+      const remainingToday = Math.max(0, DAILY_AD_LIMIT - todayVerifiedAds);
+
+      const rawCum = progressSnap.exists
+        ? capNum(progressSnap.data?.cumulativeVerifiedAds, 1_000_000_000)
+        : 0;
+      const rawAiCum = progressSnap.exists
+        ? capNum(progressSnap.data?.aiCompletedAds, 1_000_000_000)
+        : 0;
+
+      const reconciledCumulative = Math.max(
+        rawCum,
+        rawAiCum,
+        verifiedCompletionCount,
+        recentDailySum,
+        todayVerifiedAds,
+      );
+      const syncedAdCountDelta = Math.max(0, reconciledCumulative - rawCum);
+
+      if (syncedAdCountDelta > 0 || !progressSnap.exists) {
+        tx.set(
+          `players/${auth.uid}/private/adProgress`,
+          {
+            uid: auth.uid,
+            cumulativeVerifiedAds: reconciledCumulative,
+            aiCompletedAds: Math.max(rawAiCum, verifiedCompletionCount, recentDailySum, todayVerifiedAds),
+            lastVerifiedDay: String(progressSnap.data?.lastVerifiedDay || status.karachiDayKey),
+            lastVerifiedAtMs: capNum(progressSnap.data?.lastVerifiedAtMs, 1e14) || nowMs,
+            reconciledAtMs: nowMs,
+            updatedAtMs: nowMs,
+            updatedAt: new Date(nowMs),
+          },
+          { merge: true, serverTimestampFields: ['updatedAt'] },
+        );
+      }
+
+      const claims: Record<
+        AdMilestoneId,
+        { claimed: boolean; choice?: string | null; claimedAt?: unknown }
+      > = {
+        diamonds_5: { claimed: false },
+        buddy_15: { claimed: false },
+        weekly_sub_30: { claimed: false },
+      };
+
+      AD_MILESTONES.forEach((m, idx) => {
+        const currentSnap = claimSnaps[idx];
+        const legacySnap = claimSnaps[AD_MILESTONES.length + idx];
+        const effectiveSnap = currentSnap?.exists && currentSnap.data ? currentSnap : legacySnap;
+        if (effectiveSnap?.exists && effectiveSnap.data) {
+          claims[m.id] = {
+            claimed: true,
+            choice: typeof effectiveSnap.data.choice === 'string' ? effectiveSnap.data.choice : null,
+            claimedAt: effectiveSnap.data.claimedAt || null,
+          };
+        }
+      });
+
+      const grantedMilestones: AdMilestoneId[] = [];
+      let totalDiamondsAdded = 0;
+      let totalBuddyCoinsAdded = 0;
+
+      let nextCash = 0;
+      let nextGems = 0;
+      let nextBuddyCoins = 0;
+      let walletRev = 1;
+
+      if (saveSnap.exists && walletSnap.exists && playerSnap.exists) {
+        const rawSave = (saveSnap.data?.save && typeof saveSnap.data.save === 'object'
+          ? saveSnap.data.save
+          : {}) as Record<string, unknown>;
+        const walletDoc = walletSnap.data || {};
+        const walletCash =
+          walletDoc.cash !== undefined ? capNum(walletDoc.cash, 1e13) : capNum(rawSave.cash, 1e13);
+        const walletGems =
+          walletDoc.gems !== undefined ? capNum(walletDoc.gems, 1e9) : capNum(rawSave.gems, 1e9);
+        const walletBuddyCoins =
+          walletDoc.buddyCoins !== undefined
+            ? capBuddyCoins(walletDoc.buddyCoins)
+            : capBuddyCoins(rawSave.buddyCoins);
+        const walletStk =
+          walletDoc.stk && typeof walletDoc.stk === 'object'
+            ? cleanStickersMap(walletDoc.stk as Record<string, number>)
+            : cleanStickersMap(rawSave.stk as Record<string, number> | undefined);
+        const lastBuddyClaimDay =
+          typeof walletDoc.lastBuddyClaimDay === 'string' &&
+          /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(walletDoc.lastBuddyClaimDay)
+            ? walletDoc.lastBuddyClaimDay
+            : undefined;
+        walletRev = Math.max(1, Math.min(1e9, Math.floor(Number(walletDoc.rev) || 1)));
+
+        let workingState = migrateState(
+          {
+            ...rawSave,
+            cash: walletCash,
+            gems: walletGems,
+            buddyCoins: walletBuddyCoins,
+            stk: walletStk,
+          } as Partial<GameState>,
+          nowMs,
+        );
+        workingState.cash = walletCash;
+        workingState.gems = walletGems;
+        workingState.buddyCoins = walletBuddyCoins;
+        workingState.stk = walletStk;
+
+        if (claimMissing) {
+          for (const autoId of ['diamonds_5', 'buddy_15'] as const) {
+            const def = AD_MILESTONES.find((m) => m.id === autoId);
+            if (!def || claims[autoId].claimed || reconciledCumulative < def.requiredAds) {
+              continue;
+            }
+            const rewardRes = applyAdMilestoneReward({
+              state: workingState,
+              milestoneId: autoId,
+              cumulativeVerifiedAds: reconciledCumulative,
+              alreadyClaimed: false,
+              nowMs,
+            });
+            if (rewardRes.ok) {
+              workingState = rewardRes.state;
+              grantedMilestones.push(autoId);
+              totalDiamondsAdded += rewardRes.diamondsAdded;
+              totalBuddyCoinsAdded += rewardRes.buddyCoinsAdded;
+              claims[autoId] = { claimed: true, choice: null, claimedAt: nowMs };
+              tx.set(
+                `players/${auth.uid}/adClaims/${autoId}`,
+                {
+                  uid: auth.uid,
+                  milestoneId: autoId,
+                  requiredAds: def.requiredAds,
+                  cumulativeAtClaim: reconciledCumulative,
+                  choice: null,
+                  buddyCoinsAdded: rewardRes.buddyCoinsAdded,
+                  diamondsAdded: rewardRes.diamondsAdded,
+                  reconciled: true,
+                  claimedAt: new Date(nowMs),
+                },
+                { requireMissing: true, serverTimestampFields: ['claimedAt'] },
+              );
+            }
+          }
+        }
+
+        const cleanedSave = cleanSavePayload(workingState, nowMs);
+        nextCash = capNum(cleanedSave.cash, 1e13);
+        nextGems = capNum(cleanedSave.gems, 1e9);
+        nextBuddyCoins = capBuddyCoins(cleanedSave.buddyCoins);
+        const nextStk = cleanStickersMap(cleanedSave.stk as Record<string, number> | undefined);
+
+        if (grantedMilestones.length > 0) {
+          const nextRev = Math.min(1e9, walletRev + 1);
+          walletRev = nextRev;
+          const gdp = Math.max(1, capNum(calculateGdp(workingState), 1e13));
+          const level = Math.max(1, Math.min(MAX_PLAYER_LEVEL, Math.floor(playerLevel(workingState))));
+          const rank = Math.max(0, Math.min(CLOUD_MAX_RANK, Math.floor(Number(workingState.rank) || 0)));
+          const activeSub = getActiveSubscription(workingState, nowMs);
+          const eqCos = getEquippedCosmetics(workingState);
+
+          tx.update(`saves/${auth.uid}`, { save: cleanedSave });
+          tx.set(
+            `players/${auth.uid}/private/wallet`,
+            {
+              cash: nextCash,
+              gems: nextGems,
+              buddyCoins: nextBuddyCoins,
+              ...(lastBuddyClaimDay ? { lastBuddyClaimDay } : {}),
+              stk: nextStk,
+              rev: nextRev,
+              sid: sanitizeSid(body.sid, sanitizeSid(walletDoc.sid, sid)),
+              t: new Date(nowMs),
+            },
+            { serverTimestampFields: ['t'] },
+          );
+          tx.update(
+            `players/${auth.uid}`,
+            {
+              gdp,
+              cash: nextCash,
+              gems: nextGems,
+              level,
+              rank,
+              subTier: activeSub ? activeSub.def.id : '',
+              subExp: activeSub ? capNum(activeSub.exp, 1e13) : 0,
+              cosFrame: sanitizeCosmeticIdField(eqCos.frame),
+              cosNameFx: sanitizeCosmeticIdField(eqCos.nameEffect),
+              cosBadge: sanitizeCosmeticIdField(eqCos.badge),
+              cosAnim: sanitizeCosmeticIdField(eqCos.anim),
+              cosLbAnim: sanitizeCosmeticIdField(eqCos.lbAnim),
+              eqStk: sanitizeCosmeticIdField(workingState.eqStk),
+              lastSeen: new Date(nowMs),
+            },
+            { serverTimestampFields: ['lastSeen'] },
+          );
+        }
+      }
+
+      const pendingSubscriptionChoice =
+        !claims.weekly_sub_30.claimed && reconciledCumulative >= 30;
+
+      const resultPayload = {
+        ok: true,
+        uid: auth.uid,
+        cumulativeVerifiedAds: reconciledCumulative,
+        todayVerifiedAds,
+        dailyLimit: DAILY_AD_LIMIT,
+        remainingToday,
+        syncedAdCountDelta,
+        grantedMilestones,
+        diamondsAdded: totalDiamondsAdded,
+        buddyCoinsAdded: Number(totalBuddyCoinsAdded.toFixed(1)),
+        pendingSubscriptionChoice,
+        claims,
+        nextCash,
+        nextGems,
+        nextBuddyCoins,
+        walletRev,
+        karachiDayKey: status.karachiDayKey,
+        serverNowMs: status.serverNowMs,
+        nextResetAtMs: status.nextResetAtMs,
+        msUntilReset: status.msUntilReset,
+      };
+
+      if (txId && grantedMilestones.length > 0) {
+        tx.set(
+          `players/${auth.uid}/economyReceipts/${txId}`,
+          {
+            txId,
+            uid: auth.uid,
+            kind: 'ad_reconcile',
+            targetId: grantedMilestones.join(','),
+            cashDelta: 0,
+            gemsDelta: totalDiamondsAdded,
+            nextCash,
+            nextGems,
+            walletRev,
+            meta: resultPayload,
+            createdAt: new Date(nowMs),
+          },
+          { requireMissing: true, serverTimestampFields: ['createdAt'] },
+        );
+      }
+
+      return resultPayload;
+    });
+
+    sendJson(res, 200, out);
+  } catch (err) {
+    handleAdsFailure(res, err, 'AD_RECONCILE_FAILED');
   }
 }

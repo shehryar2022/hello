@@ -85,6 +85,11 @@ interface AdsTabProps {
   adsLoading: boolean;
   adsError: string | null;
   onRefreshProgress: (options?: { force?: boolean }) => void;
+  onReconcileAds?: () => Promise<{
+    ok: boolean;
+    message: string;
+    pendingSubscriptionChoice?: boolean;
+  }>;
   onClaimMilestone: (
     milestoneId: AdMilestoneId,
     choice?: AdWeeklySubscriptionChoice,
@@ -104,6 +109,7 @@ export const AdsTab: React.FC<AdsTabProps> = ({
   adsLoading,
   adsError,
   onRefreshProgress,
+  onReconcileAds,
   onClaimMilestone,
   onOpenLogin,
   onOpenLegalDoc,
@@ -112,6 +118,7 @@ export const AdsTab: React.FC<AdsTabProps> = ({
   const [aiStateSnapshot, setAiStateSnapshot] = useState<AiAdSystemStatePayload | null>(null);
   const [aiSyncNonce, setAiSyncNonce] = useState(0);
   const [aiSyncing, setAiSyncing] = useState(false);
+  const [reconciling, setReconciling] = useState(false);
 
   const [weeklyModalOpen, setWeeklyModalOpen] = useState(false);
   const [selectedChoice, setSelectedChoice] = useState<AdWeeklySubscriptionChoice>('monthly');
@@ -172,12 +179,29 @@ export const AdsTab: React.FC<AdsTabProps> = ({
   const activeSub = getActiveSubscription(state, refNowMs);
   const activeQueue = getActiveQueueSubscription(state, refNowMs);
 
-  const isBusyRefreshing = adsLoading || aiSyncing;
+  const isBusyRefreshing = adsLoading || aiSyncing || reconciling;
 
   const handleUnifiedRefresh = useCallback(() => {
     onRefreshProgress({ force: true });
     setAiSyncNonce((n) => n + 1);
   }, [onRefreshProgress]);
+
+  const handleReconcileSync = useCallback(async () => {
+    if (!onReconcileAds || reconciling) return;
+    setReconciling(true);
+    setClaimFeedback(null);
+    try {
+      const res = await onReconcileAds();
+      setClaimFeedback({ ok: res.ok, text: res.message });
+      setAiSyncNonce((n) => n + 1);
+      if (res.ok && res.pendingSubscriptionChoice) {
+        setWeeklyConfirmStep(false);
+        setWeeklyModalOpen(true);
+      }
+    } finally {
+      setReconciling(false);
+    }
+  }, [onReconcileAds, reconciling]);
 
   const handleRestrictionCallback = useCallback(
     (info: AiAdRestrictionInfo) => {
@@ -187,7 +211,7 @@ export const AdsTab: React.FC<AdsTabProps> = ({
   );
 
   const handleDirectMilestoneClaim = async (milestoneId: AdMilestoneId) => {
-    if (milestoneId === 'weekly_sub_15') {
+    if (milestoneId === 'weekly_sub_30') {
       setWeeklyConfirmStep(false);
       setWeeklyModalOpen(true);
       return;
@@ -203,10 +227,10 @@ export const AdsTab: React.FC<AdsTabProps> = ({
   };
 
   const handleConfirmWeeklySubscriptionClaim = async () => {
-    setClaimBusyId('weekly_sub_15');
+    setClaimBusyId('weekly_sub_30');
     setClaimFeedback(null);
     try {
-      const res = await onClaimMilestone('weekly_sub_15', selectedChoice);
+      const res = await onClaimMilestone('weekly_sub_30', selectedChoice);
       setClaimFeedback({ ok: res.ok, text: res.message });
       if (res.ok) {
         setWeeklyModalOpen(false);
@@ -224,26 +248,41 @@ export const AdsTab: React.FC<AdsTabProps> = ({
         <div className="ads-hero-top-row">
           <div className="ads-hero-kicker">
             <Sparkles size={14} color="#059669" />
-            <span>Original CETY Promotional Videos &middot; Separate From Rewards Centre</span>
+            <span>Original CETY Promotional Videos &middot; Separate From Daily Rewards</span>
           </div>
-          <button
-            type="button"
-            className="btn sm ghost ads-refresh-btn"
-            disabled={isBusyRefreshing}
-            onClick={handleUnifiedRefresh}
-            aria-label="Sync CETY AI promotional videos and milestone progress"
-          >
-            {isBusyRefreshing ? <LoaderSpinnerIcon size={14} /> : <RefreshCw size={14} />}
-            <span>{isBusyRefreshing ? 'Syncing…' : 'Refresh'}</span>
-          </button>
+          <div className="ads-hero-actions">
+            {uid && onReconcileAds && (
+              <button
+                type="button"
+                className="btn sm ghost ads-refresh-btn"
+                disabled={isBusyRefreshing || !isOnline}
+                onClick={() => void handleReconcileSync()}
+                aria-label="Sync and reconcile verified ad rewards"
+              >
+                <ShieldCheck size={14} />
+                <span>{reconciling ? 'Reconciling…' : 'Sync Rewards'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn sm ghost ads-refresh-btn"
+              disabled={isBusyRefreshing}
+              onClick={handleUnifiedRefresh}
+              aria-label="Sync CETY AI promotional videos and milestone progress"
+            >
+              {isBusyRefreshing ? <LoaderSpinnerIcon size={14} /> : <RefreshCw size={14} />}
+              <span>{isBusyRefreshing ? 'Syncing…' : 'Refresh'}</span>
+            </button>
+          </div>
         </div>
 
         <div className="ads-hero-main">
           <div className="ads-hero-copy">
             <h1 className="ads-hero-title">CETY AI Promotional Videos</h1>
             <p>
-              Watch original Country Economy Tycoon showcases and unlock rewards. Earn +5 Buddy Coins at 5
-              videos, +50 Diamonds at 8 videos, and choose one free 7-day subscription at 15 cumulative videos.
+              Watch original Country Economy Tycoon showcases and unlock cumulative rewards: +50 Diamonds at 5
+              verified ads, +5 Buddy Coins at 15 verified ads, and choose ONE free 7-day subscription at 30
+              cumulative verified ads.
             </p>
           </div>
 
@@ -333,13 +372,24 @@ export const AdsTab: React.FC<AdsTabProps> = ({
             <span>{adsError}</span>
           </div>
           {!isBusyRefreshing && (
-            <button
-              type="button"
-              className="btn sm ghost ads-retry-btn"
-              onClick={handleUnifiedRefresh}
-            >
-              Retry
-            </button>
+            <div className="ads-hero-actions">
+              {uid && onReconcileAds && (
+                <button
+                  type="button"
+                  className="btn sm ghost ads-retry-btn"
+                  onClick={() => void handleReconcileSync()}
+                >
+                  Sync Rewards
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn sm ghost ads-retry-btn"
+                onClick={handleUnifiedRefresh}
+              >
+                Retry
+              </button>
+            </div>
           )}
         </div>
       )}
@@ -372,10 +422,10 @@ export const AdsTab: React.FC<AdsTabProps> = ({
       <section className="ads-milestones-sec">
         <div className="ads-sec-head">
           <div className="ads-sec-title-wrap">
-            <h3>Verified Video Milestones</h3>
+            <h3>Verified Ad Milestones</h3>
             <small className="dim">
-              Cumulative across all days (5, 8, and 15 verified videos). Claim unlocked rewards even if today&apos;s
-              5/5 limit is reached.
+              Cumulative across all days (5, 15, and 30 verified ads). Claim unlocked rewards even if today&apos;s
+              5/5 daily limit is reached.
             </small>
           </div>
           {adminConfigured && (
@@ -405,7 +455,7 @@ export const AdsTab: React.FC<AdsTabProps> = ({
                 data-testid={`ads-milestone-${m.id}`}
               >
                 <div className="ads-milestone-top">
-                  <span className="ads-milestone-req">{m.requiredAds} Videos</span>
+                  <span className="ads-milestone-req">{m.requiredAds} Ads</span>
                   <span className={`ads-milestone-badge ${claimed ? 'claimed' : unlocked ? 'ready' : 'locked'}`}>
                     {claimed ? 'Claimed' : unlocked ? 'Ready to Claim' : `${cumulativeCompleted}/${m.requiredAds}`}
                   </span>
@@ -508,7 +558,7 @@ export const AdsTab: React.FC<AdsTabProps> = ({
         </div>
       </footer>
 
-      {/* 15-Video Milestone Weekly Subscription Selector & Confirmation Modal */}
+      {/* 30-Ad Milestone Weekly Subscription Selector & Confirmation Modal */}
       {weeklyModalOpen && (
         <div
           className="modal"
@@ -522,7 +572,7 @@ export const AdsTab: React.FC<AdsTabProps> = ({
           }}
         >
           <div className="card ads-modal-card" onClick={(e) => e.stopPropagation()}>
-            <h2>{weeklyConfirmStep ? 'Confirm Subscription Choice' : '15-Video Milestone · Choose ONE Weekly Plan'}</h2>
+            <h2>{weeklyConfirmStep ? 'Confirm Subscription Choice' : '30-Ad Milestone · Choose ONE 7-Day Plan'}</h2>
             {!weeklyConfirmStep ? (
               <>
                 <p className="dim">
@@ -603,7 +653,7 @@ export const AdsTab: React.FC<AdsTabProps> = ({
                     Duration: <b>7 Days</b> &middot; Cost: <b>0 Buddy Coins / 0 Diamonds</b>
                   </p>
                   <p className="dim">
-                    Once claimed, the 15-Video milestone is permanently marked claimed and the other plan cannot be
+                    Once claimed, the 30-Ad milestone is permanently marked claimed and the other plan cannot be
                     claimed for this milestone.
                   </p>
                 </div>
@@ -611,7 +661,7 @@ export const AdsTab: React.FC<AdsTabProps> = ({
                   <button
                     type="button"
                     className="btn ghost"
-                    disabled={claimBusyId === 'weekly_sub_15'}
+                    disabled={claimBusyId === 'weekly_sub_30'}
                     onClick={() => setWeeklyConfirmStep(false)}
                   >
                     Back
@@ -619,10 +669,10 @@ export const AdsTab: React.FC<AdsTabProps> = ({
                   <button
                     type="button"
                     className="btn mint"
-                    disabled={claimBusyId === 'weekly_sub_15'}
+                    disabled={claimBusyId === 'weekly_sub_30'}
                     onClick={() => void handleConfirmWeeklySubscriptionClaim()}
                   >
-                    {claimBusyId === 'weekly_sub_15' ? (
+                    {claimBusyId === 'weekly_sub_30' ? (
                       <>
                         <LoaderSpinnerIcon size={14} />
                         <span>Claiming…</span>

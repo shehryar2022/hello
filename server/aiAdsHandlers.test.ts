@@ -303,11 +303,11 @@ test('global 50/day shared inventory + personal 5/day cap + PKT midnight reset +
   assert.equal(g51.out().json?.code, 'GLOBAL_INVENTORY_EXHAUSTED');
   assert.match(String(g51.out().json?.error), /midnight PKT/);
 
-  // Claim 5-video milestone even while player_1 is at 5/5 for the day
+  // Claim 5-video milestone even while player_1 is at 5/5 for the day -> +50 Diamonds
   const claim5 = makeReqRes({
     method: 'POST',
     authHeader: 'Bearer player_1',
-    body: { milestoneId: 'buddy_5', txId: 'tx_ai_m5_001' },
+    body: { milestoneId: 'diamonds_5', txId: 'tx_ai_m5_001' },
   });
   await handleClaimAdMilestone(claim5.req, claim5.res, {
     verifyAuth: deps.verifyAuth,
@@ -316,7 +316,7 @@ test('global 50/day shared inventory + personal 5/day cap + PKT midnight reset +
     nowFn: deps.nowFn,
   });
   assert.equal(claim5.out().status, 200);
-  assert.equal(claim5.out().json?.buddyCoinsAdded, 5);
+  assert.equal(claim5.out().json?.diamondsAdded, 50);
 
   // Advance clock past Day 1 midnight PKT -> Day 2 (2026-07-11)
   clockMs = Date.UTC(2026, 6, 10, 19, 0, 5);
@@ -337,7 +337,7 @@ test('global 50/day shared inventory + personal 5/day cap + PKT midnight reset +
   assert.equal(pProg.remainingToday, PLAYER_AI_AD_DAILY_LIMIT);
   assert.equal(pProg.cumulativeCompletedAds, 5);
 
-  // Watch 5 on Day 2 (cumulative=10) + 5 on Day 3 (cumulative=15) -> claim 15-video milestone!
+  // Watch 5 on Day 2 (cumulative=10) + 5 on Day 3 (cumulative=15) -> claim 15-ad milestone (+5 Buddy Coins)!
   for (let i = 0; i < 5; i += 1) await watchOne('player_1');
   clockMs = Date.UTC(2026, 6, 11, 19, 0, 5); // 2026-07-12 PKT
   for (let i = 0; i < 5; i += 1) await watchOne('player_1');
@@ -345,7 +345,7 @@ test('global 50/day shared inventory + personal 5/day cap + PKT midnight reset +
   const claim15 = makeReqRes({
     method: 'POST',
     authHeader: 'Bearer player_1',
-    body: { milestoneId: 'weekly_sub_15', choice: 'monthly', txId: 'tx_ai_m15_001' },
+    body: { milestoneId: 'buddy_15', txId: 'tx_ai_m15_001' },
   });
   await handleClaimAdMilestone(claim15.req, claim15.res, {
     verifyAuth: deps.verifyAuth,
@@ -354,7 +354,27 @@ test('global 50/day shared inventory + personal 5/day cap + PKT midnight reset +
     nowFn: deps.nowFn,
   });
   assert.equal(claim15.out().status, 200);
-  assert.equal((claim15.out().json?.nextSub as { tier: string }).tier, 'monthly');
+  assert.equal(claim15.out().json?.buddyCoinsAdded, 5);
+
+  // Watch 5/day on Days 4, 5, 6 (cumulative=30) -> claim 30-ad milestone (Ultimate Plan)!
+  for (let dayOffset = 12; dayOffset <= 14; dayOffset += 1) {
+    clockMs = Date.UTC(2026, 6, dayOffset, 19, 0, 5);
+    for (let i = 0; i < 5; i += 1) await watchOne('player_1');
+  }
+
+  const claim30 = makeReqRes({
+    method: 'POST',
+    authHeader: 'Bearer player_1',
+    body: { milestoneId: 'weekly_sub_30', choice: 'monthly', txId: 'tx_ai_m30_001' },
+  });
+  await handleClaimAdMilestone(claim30.req, claim30.res, {
+    verifyAuth: deps.verifyAuth,
+    createDb: deps.createDb,
+    isAdminConfigured: deps.isAdminConfigured,
+    nowFn: deps.nowFn,
+  });
+  assert.equal(claim30.out().status, 200);
+  assert.equal((claim30.out().json?.nextSub as { tier: string }).tier, 'monthly');
 });
 
 test('multi-tab duplicate lock, expired reservation purge, and safe cancel/fail slot release without punishment', async () => {

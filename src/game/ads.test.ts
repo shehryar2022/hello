@@ -9,11 +9,26 @@ import {
   formatAdCountdown,
   getKarachiDayKey,
   getNextKarachiMidnightMs,
+  isValidAdMilestoneId,
 } from './ads';
 
 test('Asia/Karachi day key and midnight reset boundaries roll over at 19:00:00 UTC', () => {
   assert.equal(DAILY_AD_LIMIT, 5);
   assert.equal(AD_MILESTONES.length, 3);
+  assert.deepEqual(
+    AD_MILESTONES.map((m) => [m.id, m.requiredAds]),
+    [
+      ['diamonds_5', 5],
+      ['buddy_15', 15],
+      ['weekly_sub_30', 30],
+    ],
+  );
+  assert.equal(isValidAdMilestoneId('diamonds_5'), true);
+  assert.equal(isValidAdMilestoneId('buddy_15'), true);
+  assert.equal(isValidAdMilestoneId('weekly_sub_30'), true);
+  assert.equal(isValidAdMilestoneId('buddy_5'), false);
+  assert.equal(isValidAdMilestoneId('diamonds_8'), false);
+  assert.equal(isValidAdMilestoneId('weekly_sub_15'), false);
 
   // 2026-06-15 18:59:59 UTC == 2026-06-15 23:59:59 Asia/Karachi
   const beforeMidnight = Date.UTC(2026, 5, 15, 18, 59, 59);
@@ -28,14 +43,14 @@ test('Asia/Karachi day key and midnight reset boundaries roll over at 19:00:00 U
   assert.equal(getNextKarachiMidnightMs(atMidnight), Date.UTC(2026, 5, 16, 19, 0, 0));
 });
 
-test('applyAdMilestoneReward grants 5 Buddy Coins at 5 ads and 50 Diamonds at 8 ads', () => {
+test('applyAdMilestoneReward grants 50 Diamonds at 5 ads and 5 Buddy Coins at 15 ads', () => {
   const base = freshState();
   base.buddyCoins = 2.5;
   base.gems = 10;
 
   const failLow = applyAdMilestoneReward({
     state: base,
-    milestoneId: 'buddy_5',
+    milestoneId: 'diamonds_5',
     cumulativeVerifiedAds: 4,
     alreadyClaimed: false,
     nowMs: 1_780_000_000_000,
@@ -44,39 +59,60 @@ test('applyAdMilestoneReward grants 5 Buddy Coins at 5 ads and 50 Diamonds at 8 
 
   const claim5 = applyAdMilestoneReward({
     state: base,
-    milestoneId: 'buddy_5',
+    milestoneId: 'diamonds_5',
     cumulativeVerifiedAds: 5,
     alreadyClaimed: false,
     nowMs: 1_780_000_000_000,
   });
   assert.equal(claim5.ok, true);
-  assert.equal(claim5.buddyCoinsAdded, 5);
-  assert.equal(claim5.state.buddyCoins, 7.5);
-  assert.equal(claim5.state.gems, 10);
+  assert.equal(claim5.diamondsAdded, 50);
+  assert.equal(claim5.buddyCoinsAdded, 0);
+  assert.equal(claim5.state.gems, 60);
+  assert.equal(claim5.state.buddyCoins, 2.5);
 
-  const claim8 = applyAdMilestoneReward({
+  const fail14 = applyAdMilestoneReward({
     state: claim5.state,
-    milestoneId: 'diamonds_8',
-    cumulativeVerifiedAds: 8,
+    milestoneId: 'buddy_15',
+    cumulativeVerifiedAds: 14,
     alreadyClaimed: false,
     nowMs: 1_780_000_000_000,
   });
-  assert.equal(claim8.ok, true);
-  assert.equal(claim8.diamondsAdded, 50);
-  assert.equal(claim8.state.gems, 60);
-  assert.equal(claim8.state.buddyCoins, 7.5);
+  assert.equal(fail14.ok, false);
+
+  const claim15 = applyAdMilestoneReward({
+    state: claim5.state,
+    milestoneId: 'buddy_15',
+    cumulativeVerifiedAds: 15,
+    alreadyClaimed: false,
+    nowMs: 1_780_000_000_000,
+  });
+  assert.equal(claim15.ok, true);
+  assert.equal(claim15.buddyCoinsAdded, 5);
+  assert.equal(claim15.diamondsAdded, 0);
+  assert.equal(claim15.state.buddyCoins, 7.5);
+  assert.equal(claim15.state.gems, 60);
 });
 
-test('15-ad weekly subscription milestone costs 0 currency, enforces single choice, and extends active plan by 7 days', () => {
+test('30-ad weekly subscription milestone costs 0 currency, enforces single choice, and extends active plan by 7 days', () => {
   const nowMs = 1_780_000_000_000;
   const base = freshState();
   base.buddyCoins = 0;
   base.gems = 0;
 
+  const fail29 = applyAdMilestoneReward({
+    state: base,
+    milestoneId: 'weekly_sub_30',
+    cumulativeVerifiedAds: 29,
+    alreadyClaimed: false,
+    choice: 'monthly',
+    nowMs,
+  });
+  assert.equal(fail29.ok, false);
+
   const missingChoice = applyAdMilestoneReward({
     state: base,
-    milestoneId: 'weekly_sub_15',
-    cumulativeVerifiedAds: 15,
+    milestoneId: 'weekly_sub_30',
+    cumulativeVerifiedAds: 30,
     alreadyClaimed: false,
     choice: 'invalid',
     nowMs,
@@ -86,8 +122,8 @@ test('15-ad weekly subscription milestone costs 0 currency, enforces single choi
   // Fresh Ultimate Plan (monthly)
   const freshMonthly = applyAdMilestoneReward({
     state: base,
-    milestoneId: 'weekly_sub_15',
-    cumulativeVerifiedAds: 15,
+    milestoneId: 'weekly_sub_30',
+    cumulativeVerifiedAds: 30,
     alreadyClaimed: false,
     choice: 'monthly',
     nowMs,
@@ -107,8 +143,8 @@ test('15-ad weekly subscription milestone costs 0 currency, enforces single choi
   };
   const extendedMonthly = applyAdMilestoneReward({
     state: activeState,
-    milestoneId: 'weekly_sub_15',
-    cumulativeVerifiedAds: 15,
+    milestoneId: 'weekly_sub_30',
+    cumulativeVerifiedAds: 30,
     alreadyClaimed: false,
     choice: 'monthly',
     nowMs,
@@ -125,8 +161,8 @@ test('15-ad weekly subscription milestone costs 0 currency, enforces single choi
   };
   const extendedQueue = applyAdMilestoneReward({
     state: activeQueueState,
-    milestoneId: 'weekly_sub_15',
-    cumulativeVerifiedAds: 15,
+    milestoneId: 'weekly_sub_30',
+    cumulativeVerifiedAds: 30,
     alreadyClaimed: false,
     choice: 'q_7d',
     nowMs,
@@ -140,8 +176,8 @@ test('15-ad weekly subscription milestone costs 0 currency, enforces single choi
   // Duplicate claim is blocked
   const dup = applyAdMilestoneReward({
     state: extendedQueue.state,
-    milestoneId: 'weekly_sub_15',
-    cumulativeVerifiedAds: 15,
+    milestoneId: 'weekly_sub_30',
+    cumulativeVerifiedAds: 30,
     alreadyClaimed: true,
     choice: 'monthly',
     nowMs,

@@ -411,7 +411,7 @@
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "dayKey": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
-        "verifiedCount": { "type": "integer", "minimum": 0, "maximum": 15 },
+        "verifiedCount": { "type": "integer", "minimum": 0, "maximum": 5 },
         "updatedAtMs": { "type": "number", "minimum": 0 }
       },
       "required": ["uid", "dayKey", "verifiedCount"]
@@ -422,7 +422,7 @@
       "type": "object",
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "milestoneId": { "type": "string", "enum": ["buddy_5", "diamonds_8", "weekly_sub_15"] },
+        "milestoneId": { "type": "string", "enum": ["diamonds_5", "buddy_15", "weekly_sub_30"] },
         "claimedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "milestoneId", "claimedAt"]
@@ -480,12 +480,12 @@
     },
     "PlayerAiAdDaily": {
       "title": "PlayerAiAdDaily",
-      "description": "Server-authoritative player daily AI video ad limit counter (max 15/day).",
+      "description": "Server-authoritative player daily AI video ad limit counter (max 5/day).",
       "type": "object",
       "properties": {
         "uid": { "type": "string" },
         "dayKey": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
-        "completedCount": { "type": "integer", "minimum": 0, "maximum": 15 },
+        "completedCount": { "type": "integer", "minimum": 0, "maximum": 5 },
         "activeSessionId": { "type": "string" }
       },
       "required": ["uid", "dayKey", "completedCount"]

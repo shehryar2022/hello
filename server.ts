@@ -29,6 +29,7 @@ import {
   handleAdsStatus,
   handleClaimAdMilestone,
   handleGetAdProgress,
+  handleReconcileAdRewards,
 } from './server/adsHandlers.js';
 import {
   handleAiAdAdmin,
@@ -170,6 +171,10 @@ async function startServer(): Promise<void> {
 
   app.all('/api/ads/claim-milestone', (req, res) => {
     void handleClaimAdMilestone(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/ads/reconcile', (req, res) => {
+    void handleReconcileAdRewards(req as unknown as ApiRequest, res as unknown as ApiResponse);
   });
 
   app.all('/api/ads/ai-state', (req, res) => {

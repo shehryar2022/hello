@@ -2272,6 +2272,75 @@ export async function claimAdMilestoneOnline(params: {
   }
 }
 
+export interface AdsReconcilePayload {
+  ok: boolean;
+  code?: string;
+  error?: string;
+  cumulativeVerifiedAds?: number;
+  todayVerifiedAds?: number;
+  dailyLimit?: number;
+  remainingToday?: number;
+  syncedAdCountDelta?: number;
+  grantedMilestones?: AdMilestoneId[];
+  diamondsAdded?: number;
+  buddyCoinsAdded?: number;
+  pendingSubscriptionChoice?: boolean;
+  claims?: AdsProgressPayload['claims'];
+  nextCash?: number;
+  nextGems?: number;
+  nextBuddyCoins?: number;
+  walletRev?: number;
+  serverNowMs?: number;
+}
+
+export async function reconcileAdRewardsOnline(params: {
+  sid: string;
+  claimMissing?: boolean;
+  txId?: string;
+}): Promise<AdsReconcilePayload> {
+  const headers = await getBearerAuthHeaders({ 'Content-Type': 'application/json' });
+  if (!headers) {
+    return {
+      ok: false,
+      code: 'UNAUTHENTICATED',
+      error: 'Sign in with your cloud account to reconcile ad progress.',
+    };
+  }
+  const txId = params.txId || createClientTxId('adrec');
+  try {
+    const res = await fetch('/api/ads/reconcile', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        sid: params.sid,
+        claimMissing: params.claimMissing !== false,
+        txId,
+      }),
+    });
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    const isJson = contentType.includes('application/json');
+    const json = isJson
+      ? ((await res.json().catch(() => null)) as AdsReconcilePayload | null)
+      : null;
+    if (!res.ok || !json?.ok) {
+      return {
+        ok: false,
+        code: json?.code || `HTTP_${res.status}`,
+        error: String(json?.error || `Ad reconciliation failed (${res.status}).`),
+      };
+    }
+    sharedAdsCoordinator.clear('ads-progress:');
+    sharedAdsCoordinator.clear('ai-state:');
+    return json;
+  } catch {
+    return {
+      ok: false,
+      code: 'NETWORK_ERROR',
+      error: 'Network error while reconciling ad rewards.',
+    };
+  }
+}
+
 // ==================== CETY AI PROMOTIONAL VIDEO ADS API ====================
 
 export async function fetchAiAdsStateOnline(options?: {

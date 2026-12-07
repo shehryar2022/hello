@@ -6,7 +6,7 @@ export const AD_TIMEZONE = 'Asia/Karachi';
 export const AD_WEEKLY_DURATION_MS = 7 * 86_400_000;
 const KARACHI_OFFSET_MS = 5 * 3_600_000;
 
-export type AdMilestoneId = 'buddy_5' | 'diamonds_8' | 'weekly_sub_15';
+export type AdMilestoneId = 'diamonds_5' | 'buddy_15' | 'weekly_sub_30';
 export type AdWeeklySubscriptionChoice = 'monthly' | 'q_7d';
 
 export interface AdMilestoneDef {
@@ -23,31 +23,31 @@ export interface AdMilestoneDef {
 
 export const AD_MILESTONES: readonly AdMilestoneDef[] = [
   {
-    id: 'buddy_5',
+    id: 'diamonds_5',
     requiredAds: 5,
-    title: '5 Verified Videos',
-    subtitle: 'Complete 5 cumulative verified CETY promotional videos.',
-    rewardSummary: '5 Buddy Coins',
-    rewardKind: 'buddy_coins',
-    buddyCoins: 5,
-    diamonds: 0,
-  },
-  {
-    id: 'diamonds_8',
-    requiredAds: 8,
-    title: '8 Verified Videos',
-    subtitle: 'Complete 8 cumulative verified CETY promotional videos.',
+    title: '5 Verified Ads',
+    subtitle: 'Complete 5 cumulative verified CETY promotional ads.',
     rewardSummary: '50 Diamonds',
     rewardKind: 'diamonds',
     buddyCoins: 0,
     diamonds: 50,
   },
   {
-    id: 'weekly_sub_15',
+    id: 'buddy_15',
     requiredAds: 15,
-    title: '15 Verified Videos',
-    subtitle: 'At 15 cumulative verified views, choose one 7-day subscription.',
-    rewardSummary: 'Weekly Ultimate Plan OR Weekly Mega Queue',
+    title: '15 Verified Ads',
+    subtitle: 'Complete 15 cumulative verified CETY promotional ads.',
+    rewardSummary: '5 Buddy Coins',
+    rewardKind: 'buddy_coins',
+    buddyCoins: 5,
+    diamonds: 0,
+  },
+  {
+    id: 'weekly_sub_30',
+    requiredAds: 30,
+    title: '30 Verified Ads',
+    subtitle: 'At 30 cumulative verified ads, choose one 7-day subscription.',
+    rewardSummary: 'Ultimate Plan (7 Days) OR Weekly Mega Queue (7 Days)',
     rewardKind: 'weekly_subscription',
     buddyCoins: 0,
     diamonds: 0,
@@ -85,7 +85,7 @@ export function formatAdCountdown(msRemaining: number): string {
 }
 
 export function isValidAdMilestoneId(raw: unknown): raw is AdMilestoneId {
-  return raw === 'buddy_5' || raw === 'diamonds_8' || raw === 'weekly_sub_15';
+  return raw === 'diamonds_5' || raw === 'buddy_15' || raw === 'weekly_sub_30';
 }
 
 export function isValidAdWeeklyChoice(raw: unknown): raw is AdWeeklySubscriptionChoice {
@@ -138,26 +138,10 @@ export function applyAdMilestoneReward(params: {
   const existingLog = Array.isArray(state.gx?.log) ? state.gx.log : [];
   const stamp = new Date(nowMs).toISOString().slice(5, 16).replace('T', ' ');
 
-  if (def.id === 'buddy_5') {
-    const baseBuddy = Number.isFinite(state.buddyCoins) ? Math.max(0, Number(state.buddyCoins)) : 0;
-    const nextBuddyCoins = Math.min(1_000_000, Math.round((baseBuddy + def.buddyCoins) * 10) / 10);
-    const txEntry = `Ad Milestone (5 Ads): +${def.buddyCoins} Buddy Coins · ${stamp}`.slice(0, 120);
-    return {
-      ok: true,
-      buddyCoinsAdded: def.buddyCoins,
-      diamondsAdded: 0,
-      state: {
-        ...state,
-        buddyCoins: nextBuddyCoins,
-        gx: { ...state.gx, log: [txEntry, ...existingLog].slice(0, 8) },
-      },
-    };
-  }
-
-  if (def.id === 'diamonds_8') {
+  if (def.id === 'diamonds_5') {
     const baseGems = Number.isFinite(state.gems) ? Math.max(0, Math.floor(Number(state.gems))) : 0;
     const nextGems = Math.min(1_000_000_000, baseGems + def.diamonds);
-    const txEntry = `Ad Milestone (8 Ads): +${def.diamonds} Diamonds · ${stamp}`.slice(0, 120);
+    const txEntry = `Ad Milestone (5 Ads): +${def.diamonds} Diamonds · ${stamp}`.slice(0, 120);
     return {
       ok: true,
       buddyCoinsAdded: 0,
@@ -165,6 +149,22 @@ export function applyAdMilestoneReward(params: {
       state: {
         ...state,
         gems: nextGems,
+        gx: { ...state.gx, log: [txEntry, ...existingLog].slice(0, 8) },
+      },
+    };
+  }
+
+  if (def.id === 'buddy_15') {
+    const baseBuddy = Number.isFinite(state.buddyCoins) ? Math.max(0, Number(state.buddyCoins)) : 0;
+    const nextBuddyCoins = Math.min(1_000_000, Math.round((baseBuddy + def.buddyCoins) * 10) / 10);
+    const txEntry = `Ad Milestone (15 Ads): +${def.buddyCoins} Buddy Coins · ${stamp}`.slice(0, 120);
+    return {
+      ok: true,
+      buddyCoinsAdded: def.buddyCoins,
+      diamondsAdded: 0,
+      state: {
+        ...state,
+        buddyCoins: nextBuddyCoins,
         gx: { ...state.gx, log: [txEntry, ...existingLog].slice(0, 8) },
       },
     };
@@ -190,7 +190,7 @@ export function applyAdMilestoneReward(params: {
     );
     const baseStart = existingActiveSame ? Math.floor(Number(state.sub!.exp)) : nowMs;
     const nextExp = baseStart + AD_WEEKLY_DURATION_MS;
-    const txEntry = `Ad Milestone (15 Ads): ${subDef.n} (7 Days Free) · ${stamp}`.slice(0, 120);
+    const txEntry = `Ad Milestone (30 Ads): ${subDef.n} (7 Days Free) · ${stamp}`.slice(0, 120);
 
     return {
       ok: true,
@@ -224,7 +224,7 @@ export function applyAdMilestoneReward(params: {
   );
   const baseStart = existingActiveSame ? Math.floor(Number(state.queueSub!.exp)) : nowMs;
   const nextExp = baseStart + AD_WEEKLY_DURATION_MS;
-  const txEntry = `Ad Milestone (15 Ads): ${qDef.n} (7 Days Free) · ${stamp}`.slice(0, 120);
+  const txEntry = `Ad Milestone (30 Ads): ${qDef.n} (7 Days Free) · ${stamp}`.slice(0, 120);
 
   return {
     ok: true,

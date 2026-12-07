@@ -9,6 +9,7 @@ import {
   handleAdsStatus,
   handleClaimAdMilestone,
   handleGetAdProgress,
+  handleReconcileAdRewards,
   type AdsHandlerDeps,
 } from './adsHandlers';
 import type { DbAdapter, DbDocSnapshot, DbTx } from './firestoreClient';
@@ -46,8 +47,16 @@ function makeMockDb(store: MockStore): DbAdapter {
     async deleteDoc(docPath) {
       store.docs.delete(docPath);
     },
-    async queryCollection() {
-      return [];
+    async queryCollection(colPath, opts) {
+      const prefix = `${colPath.replace(/\/+$/, '')}/`;
+      const rows: Array<{ id: string; data: Record<string, unknown> }> = [];
+      for (const [k, v] of store.docs.entries()) {
+        if (!k.startsWith(prefix)) continue;
+        const rest = k.slice(prefix.length);
+        if (rest.includes('/')) continue;
+        rows.push({ id: rest, data: clone(v) });
+      }
+      return typeof opts?.limit === 'number' ? rows.slice(0, opts.limit) : rows;
     },
     async deleteCollectionDocs() {},
     async runTransaction<T>(fn: (tx: DbTx) => Promise<T>): Promise<T> {
@@ -330,18 +339,18 @@ test('handleGetAdProgress reconciles legacy adDaily + aiAdDaily idempotently, re
   assert.equal(progDenied.out().json?.ok, false);
 });
 
-test('milestone claiming works at 5/5 daily cap, grants atomic rewards once, and supports idempotent txId replay', async () => {
+test('milestone claiming works at 5/5 daily cap for 5/15/30 rewards, rejects obsolete IDs, and supports idempotent txId replay', async () => {
   const uid = 'player_milestones';
   const store = seedPlayerStore(uid);
   const nowMs = Date.UTC(2026, 5, 15, 12, 0, 0);
   const dayKey = getKarachiDayKey(nowMs);
 
-  // Player reached daily limit 5/5 today and has 15 cumulative completions
+  // Player reached daily limit 5/5 today and has 30 cumulative completions
   store.docs.set(`players/${uid}/aiAdDaily/${dayKey}`, { completedCount: DAILY_AD_LIMIT });
   store.docs.set(`players/${uid}/private/adProgress`, {
     uid,
-    cumulativeVerifiedAds: 15,
-    aiCompletedAds: 15,
+    cumulativeVerifiedAds: 30,
+    aiCompletedAds: 30,
   });
 
   const depsNoAdmin: AdsHandlerDeps = {
@@ -353,7 +362,7 @@ test('milestone claiming works at 5/5 daily cap, grants atomic rewards once, and
   const blockedNoAdmin = makeReqRes({
     method: 'POST',
     authHeader: 'Bearer tok',
-    body: { milestoneId: 'buddy_5', txId: 'tx_ad_111111' },
+    body: { milestoneId: 'diamonds_5', txId: 'tx_ad_111111' },
   });
   await handleClaimAdMilestone(blockedNoAdmin.req, blockedNoAdmin.res, depsNoAdmin);
   assert.equal(blockedNoAdmin.out().status, 503);
@@ -366,77 +375,91 @@ test('milestone claiming works at 5/5 daily cap, grants atomic rewards once, and
     nowFn: () => nowMs,
   };
 
-  // Claim 5-video milestone -> +5 Buddy Coins (even though daily count is 5/5!)
+  // Obsolete milestone IDs must be rejected with 400 INVALID_AD_MILESTONE
+  for (const legacyId of ['buddy_5', 'diamonds_8', 'weekly_sub_15']) {
+    const badLegacy = makeReqRes({
+      method: 'POST',
+      authHeader: 'Bearer tok',
+      body: { milestoneId: legacyId, txId: `tx_legacy_${legacyId}` },
+    });
+    await handleClaimAdMilestone(badLegacy.req, badLegacy.res, deps);
+    assert.equal(badLegacy.out().status, 400);
+    assert.equal(badLegacy.out().json?.code, 'INVALID_AD_MILESTONE');
+  }
+
+  // Claim 5-ad milestone -> +50 Diamonds (even though daily count is 5/5!)
   const claim5 = makeReqRes({
     method: 'POST',
     authHeader: 'Bearer tok',
-    body: { milestoneId: 'buddy_5', txId: 'tx_ad_buddy_01' },
+    body: { milestoneId: 'diamonds_5', txId: 'tx_ad_gems_01' },
   });
   await handleClaimAdMilestone(claim5.req, claim5.res, deps);
   assert.equal(claim5.out().status, 200);
-  assert.equal(claim5.out().json?.buddyCoinsAdded, 5);
-  assert.equal(claim5.out().json?.nextBuddyCoins, 7);
+  assert.equal(claim5.out().json?.diamondsAdded, 50);
+  assert.equal(claim5.out().json?.buddyCoinsAdded, 0);
+  assert.equal(claim5.out().json?.nextGems, 65);
 
-  // Re-claiming buddy_5 with a different txId is rejected
+  // Re-claiming diamonds_5 with a different txId is rejected
   const dup5 = makeReqRes({
     method: 'POST',
     authHeader: 'Bearer tok',
-    body: { milestoneId: 'buddy_5', txId: 'tx_ad_buddy_02' },
+    body: { milestoneId: 'diamonds_5', txId: 'tx_ad_gems_02' },
   });
   await handleClaimAdMilestone(dup5.req, dup5.res, deps);
   assert.equal(dup5.out().status, 409);
   assert.equal(dup5.out().json?.code, 'AD_MILESTONE_ALREADY_CLAIMED');
 
-  // Claim 8-video milestone -> +50 Diamonds
-  const claim8 = makeReqRes({
-    method: 'POST',
-    authHeader: 'Bearer tok',
-    body: { milestoneId: 'diamonds_8', txId: 'tx_ad_gems_01' },
-  });
-  await handleClaimAdMilestone(claim8.req, claim8.res, deps);
-  assert.equal(claim8.out().status, 200);
-  assert.equal(claim8.out().json?.diamondsAdded, 50);
-  assert.equal(claim8.out().json?.nextGems, 65);
-
-  // Claim 15-video milestone -> Weekly Mega Queue (q_7d) for 0 cost
+  // Claim 15-ad milestone -> +5 Buddy Coins
   const claim15 = makeReqRes({
     method: 'POST',
     authHeader: 'Bearer tok',
-    body: { milestoneId: 'weekly_sub_15', choice: 'q_7d', txId: 'tx_ad_sub_01' },
+    body: { milestoneId: 'buddy_15', txId: 'tx_ad_buddy_01' },
   });
   await handleClaimAdMilestone(claim15.req, claim15.res, deps);
   assert.equal(claim15.out().status, 200);
-  assert.equal(claim15.out().json?.nextGems, 65);
+  assert.equal(claim15.out().json?.buddyCoinsAdded, 5);
+  assert.equal(claim15.out().json?.diamondsAdded, 0);
   assert.equal(claim15.out().json?.nextBuddyCoins, 7);
-  const queueSub = claim15.out().json?.nextQueueSub as { tier: string; exp: number; slotsBonus: number };
+
+  // Claim 30-ad milestone -> Weekly Mega Queue (q_7d) for 0 cost
+  const claim30 = makeReqRes({
+    method: 'POST',
+    authHeader: 'Bearer tok',
+    body: { milestoneId: 'weekly_sub_30', choice: 'q_7d', txId: 'tx_ad_sub_01' },
+  });
+  await handleClaimAdMilestone(claim30.req, claim30.res, deps);
+  assert.equal(claim30.out().status, 200);
+  assert.equal(claim30.out().json?.nextGems, 65);
+  assert.equal(claim30.out().json?.nextBuddyCoins, 7);
+  const queueSub = claim30.out().json?.nextQueueSub as { tier: string; exp: number; slotsBonus: number };
   assert.equal(queueSub.tier, 'q_7d');
   assert.equal(queueSub.slotsBonus, 15);
   assert.equal(queueSub.exp, nowMs + AD_WEEKLY_DURATION_MS);
 
-  // Cannot claim the other subscription after claiming weekly_sub_15
+  // Cannot claim the other subscription after claiming weekly_sub_30
   const claimOtherSub = makeReqRes({
     method: 'POST',
     authHeader: 'Bearer tok',
-    body: { milestoneId: 'weekly_sub_15', choice: 'monthly', txId: 'tx_ad_sub_02' },
+    body: { milestoneId: 'weekly_sub_30', choice: 'monthly', txId: 'tx_ad_sub_02' },
   });
   await handleClaimAdMilestone(claimOtherSub.req, claimOtherSub.res, deps);
   assert.equal(claimOtherSub.out().status, 409);
 
   // Idempotent replay with original txId succeeds safely without re-granting
-  const replay15 = makeReqRes({
+  const replay30 = makeReqRes({
     method: 'POST',
     authHeader: 'Bearer tok',
-    body: { milestoneId: 'weekly_sub_15', choice: 'q_7d', txId: 'tx_ad_sub_01' },
+    body: { milestoneId: 'weekly_sub_30', choice: 'q_7d', txId: 'tx_ad_sub_01' },
   });
-  await handleClaimAdMilestone(replay15.req, replay15.res, deps);
-  assert.equal(replay15.out().status, 200);
-  assert.equal(replay15.out().json?.idempotentReplay, true);
+  await handleClaimAdMilestone(replay30.req, replay30.res, deps);
+  assert.equal(replay30.out().status, 200);
+  assert.equal(replay30.out().json?.idempotentReplay, true);
 
   // Reusing txId from one milestone against a different milestoneId fails with 409 TX_ID_MISMATCH
   const mismatchCall = makeReqRes({
     method: 'POST',
     authHeader: 'Bearer tok',
-    body: { milestoneId: 'buddy_5', txId: 'tx_ad_sub_01' },
+    body: { milestoneId: 'diamonds_5', txId: 'tx_ad_sub_01' },
   });
   await handleClaimAdMilestone(mismatchCall.req, mismatchCall.res, deps);
   assert.equal(mismatchCall.out().status, 409);
@@ -456,7 +479,7 @@ test('milestone claiming works at 5/5 daily cap, grants atomic rewards once, and
   const keepClaim = makeReqRes({
     method: 'POST',
     authHeader: 'Bearer tok',
-    body: { milestoneId: 'buddy_5', txId: 'tx_ad_keep_01' },
+    body: { milestoneId: 'diamonds_5', txId: 'tx_ad_keep_01' },
   });
   await handleClaimAdMilestone(keepClaim.req, keepClaim.res, {
     ...deps,
@@ -465,4 +488,133 @@ test('milestone claiming works at 5/5 daily cap, grants atomic rewards once, and
   });
   assert.equal(keepClaim.out().status, 200);
   assert.equal(storeKeep.docs.get(`players/${uidKeep}/private/wallet`)?.lastBuddyClaimDay, dayKey);
+});
+
+test('handleGetAdProgress & handleClaimAdMilestone honor legacy claim-doc parity without duplicate payouts', async () => {
+  const uid = 'player_legacy_parity';
+  const store = seedPlayerStore(uid);
+  const nowMs = Date.UTC(2026, 5, 16, 12, 0, 0);
+
+  // Player previously claimed legacy buddy_5 (5 Buddy Coins), now has 15 cumulative verified ads
+  store.docs.set(`players/${uid}/private/adProgress`, {
+    uid,
+    cumulativeVerifiedAds: 15,
+    aiCompletedAds: 15,
+  });
+  store.docs.set(`players/${uid}/adClaims/buddy_5`, {
+    uid,
+    milestoneId: 'buddy_5',
+    buddyCoinsAdded: 5,
+    claimedAt: nowMs - 86_400_000,
+  });
+
+  const deps: AdsHandlerDeps = {
+    verifyAuth: async () => ({ uid, idToken: 'tok' }),
+    createDb: () => makeMockDb(store),
+    isAdminConfigured: () => true,
+    nowFn: () => nowMs,
+  };
+
+  const prog = makeReqRes({ method: 'GET', authHeader: 'Bearer tok' });
+  await handleGetAdProgress(prog.req, prog.res, deps);
+  assert.equal(prog.out().status, 200);
+  const claims = prog.out().json?.claims as Record<string, { claimed: boolean }>;
+  assert.equal(claims.buddy_15.claimed, true);
+  assert.equal(claims.diamonds_5.claimed, false);
+  assert.equal(claims.weekly_sub_30.claimed, false);
+
+  // Attempting to claim buddy_15 is blocked because equivalent legacy buddy_5 was already claimed
+  const dupBuddy = makeReqRes({
+    method: 'POST',
+    authHeader: 'Bearer tok',
+    body: { milestoneId: 'buddy_15', txId: 'tx_parity_buddy_01' },
+  });
+  await handleClaimAdMilestone(dupBuddy.req, dupBuddy.res, deps);
+  assert.equal(dupBuddy.out().status, 409);
+  assert.equal(dupBuddy.out().json?.code, 'AD_MILESTONE_ALREADY_CLAIMED');
+
+  // Claiming diamonds_5 (50 Diamonds) succeeds cleanly since legacy player hadn't received 50 Diamonds
+  const okGems = makeReqRes({
+    method: 'POST',
+    authHeader: 'Bearer tok',
+    body: { milestoneId: 'diamonds_5', txId: 'tx_parity_gems_01' },
+  });
+  await handleClaimAdMilestone(okGems.req, okGems.res, deps);
+  assert.equal(okGems.out().status, 200);
+  assert.equal(okGems.out().json?.diamondsAdded, 50);
+  assert.equal(okGems.out().json?.nextGems, 65);
+});
+
+test('handleReconcileAdRewards recovers count from completions, auto-credits eligible 5/15 milestones, flags 30-ad sub choice, and replays idempotently', async () => {
+  const uid = 'player_sync_recovery';
+  const store = seedPlayerStore(uid);
+  const nowMs = Date.UTC(2026, 5, 18, 12, 0, 0);
+  const dayKey = getKarachiDayKey(nowMs);
+  const wallet = store.docs.get(`players/${uid}/private/wallet`) as Record<string, unknown>;
+  wallet.lastBuddyClaimDay = dayKey;
+
+  // Lagging private/adProgress (only shows 4), while aiAdCompletions holds 30 verified sessions
+  store.docs.set(`players/${uid}/private/adProgress`, {
+    uid,
+    cumulativeVerifiedAds: 4,
+    aiCompletedAds: 4,
+  });
+  for (let i = 1; i <= 30; i += 1) {
+    store.docs.set(`players/${uid}/aiAdCompletions/sess_${i}`, {
+      uid,
+      sessionId: `sess_${i}`,
+      completedAtMs: nowMs - i * 10_000,
+    });
+  }
+
+  const deps: AdsHandlerDeps = {
+    verifyAuth: async () => ({ uid, idToken: 'tok' }),
+    createDb: () => makeMockDb(store),
+    isAdminConfigured: () => true,
+    nowFn: () => nowMs,
+  };
+
+  const rec1 = makeReqRes({
+    method: 'POST',
+    authHeader: 'Bearer tok',
+    body: { sid: 's_sync', claimMissing: true, txId: 'tx_reconcile_001' },
+  });
+  await handleReconcileAdRewards(rec1.req, rec1.res, deps);
+  const out1 = rec1.out();
+  assert.equal(out1.status, 200);
+  assert.equal(out1.json?.cumulativeVerifiedAds, 30);
+  assert.equal(out1.json?.syncedAdCountDelta, 26);
+  assert.deepEqual(out1.json?.grantedMilestones, ['diamonds_5', 'buddy_15']);
+  assert.equal(out1.json?.diamondsAdded, 50);
+  assert.equal(out1.json?.buddyCoinsAdded, 5);
+  assert.equal(out1.json?.nextGems, 65);
+  assert.equal(out1.json?.nextBuddyCoins, 7);
+  assert.equal(out1.json?.pendingSubscriptionChoice, true);
+  assert.equal(store.docs.get(`players/${uid}/private/wallet`)?.lastBuddyClaimDay, dayKey);
+  assert.equal(store.docs.get(`players/${uid}/economyReceipts/tx_reconcile_001`)?.kind, 'ad_reconcile');
+
+  // Replaying same txId returns idempotentReplay without double crediting
+  const replay = makeReqRes({
+    method: 'POST',
+    authHeader: 'Bearer tok',
+    body: { sid: 's_sync', claimMissing: true, txId: 'tx_reconcile_001' },
+  });
+  await handleReconcileAdRewards(replay.req, replay.res, deps);
+  assert.equal(replay.out().status, 200);
+  assert.equal(replay.out().json?.idempotentReplay, true);
+  assert.equal(store.docs.get(`players/${uid}/private/wallet`)?.gems, 65);
+  assert.equal(store.docs.get(`players/${uid}/private/wallet`)?.buddyCoins, 7);
+
+  // Second sync with new txId grants nothing new
+  const rec2 = makeReqRes({
+    method: 'POST',
+    authHeader: 'Bearer tok',
+    body: { sid: 's_sync', claimMissing: true, txId: 'tx_reconcile_002' },
+  });
+  await handleReconcileAdRewards(rec2.req, rec2.res, deps);
+  assert.equal(rec2.out().status, 200);
+  assert.deepEqual(rec2.out().json?.grantedMilestones, []);
+  assert.equal(rec2.out().json?.diamondsAdded, 0);
+  assert.equal(rec2.out().json?.buddyCoinsAdded, 0);
+  assert.equal(rec2.out().json?.pendingSubscriptionChoice, true);
 });

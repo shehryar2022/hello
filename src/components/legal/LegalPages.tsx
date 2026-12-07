@@ -557,7 +557,7 @@ export const LegalPageView: React.FC<LegalPageViewProps> = ({
               </li>
               <li>
                 Cumulative verified completions carry permanently across days and unlock one-time milestone claims
-                (5 Buddy Coins at 5 videos, 50 Diamonds at 8 videos, or one chosen 7-day subscription at 15 videos).
+                (50 Diamonds at 5 ads, 5 Buddy Coins at 15 ads, or one chosen 7-day subscription at 30 ads).
               </li>
               <li>
                 All completions and milestone claims are verified atomically on the server before updating your account

@@ -19,12 +19,52 @@ export interface ChangelogEntry {
   sections: ChangelogSection[];
 }
 
-export const CURRENT_APP_VERSION = '2.11.0';
+export const CURRENT_APP_VERSION = '2.12.0';
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
-    version: '2.11.0',
+    version: '2.12.0',
     badgeLabel: 'New',
+    title: 'Ads Rewards Overhaul (5/15/30) & Daily Challenge Vault v2.12.0',
+    summary:
+      'Updated Promotional Ads cumulative milestones to 5 ads (50 Diamonds), 15 ads (5 Buddy Coins), and 30 ads (choose one 7-day subscription), added server-authoritative reward reconciliation and hardened Firestore progress rules, and redesigned Daily Rewards with active gameplay objectives.',
+    releaseDate: 'Dec 7, 2026',
+    sections: [
+      {
+        category: 'features',
+        title: 'Promotional Ads Milestones & Sync Recovery',
+        items: [
+          {
+            id: 'v2120-ads-5-15-30-milestones',
+            title: 'New 5 / 15 / 30 Cumulative Ad Milestones',
+            description:
+              'Replaced legacy ad milestones with cumulative server-verified rewards: 50 Diamonds at 5 verified ads, 5 Buddy Coins at 15 verified ads, and your choice of Ultimate Plan (7 Days) or Weekly Mega Queue (7 Days) at 30 verified ads, while preserving 5/day player and 50/day global limits at midnight Asia/Karachi.',
+          },
+          {
+            id: 'v2120-ads-reconcile-and-rules',
+            title: 'Firestore Progress Sync Fix & Reward Reconciliation',
+            description:
+              'Hardened owner-scoped Firestore rules (including bounded completion receipt queries) and added atomic /api/ads/reconcile synchronization to safely recover missed eligible milestone rewards without duplicate payouts.',
+          },
+        ],
+      },
+      {
+        category: 'improvements',
+        title: 'Daily Rewards Challenge Redesign (Separate System)',
+        items: [
+          {
+            id: 'v2120-daily-rewards-redesign',
+            title: 'Challenge-Gated 5-Day Daily Vault & Liquid Glass UI',
+            description:
+              'Redesigned the Daily Rewards section with Apple Liquid Glass and Claymorphism cards, live server-synced Asia/Karachi reset clocks, and progressive national gameplay objectives across Days 1–5 so every daily tier rewards real economic progress rather than passive login clicks.',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    version: '2.11.0',
+    badgeLabel: 'Archive',
     title: '30-Day Winter Festival & Seasonal Events System v2.11.0',
     summary:
       'Launched a permanent, reusable Seasonal Events System starting with the 30-Day CETY Winter Festival featuring Frost Crown & Frozen Castle cosmetics, multi-step verified Quest Chains, the Weekly 10 Buddy Coins Arena, and strict anti-cheat & inflation safeguards.',

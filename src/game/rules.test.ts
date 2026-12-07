@@ -1255,8 +1255,8 @@ test('applyEquipSticker equips/unequips owned stickers, rejects unowned/invalid,
   assert.equal(fused.state.eqStk, '');
 });
 
-test('targetApproval reflects National Policy stances and ACHIEVEMENTS includes all 49 + 10-sector achievement', () => {
-  assert.equal(ACHIEVEMENTS.length, 49);
+test('targetApproval reflects National Policy stances and ACHIEVEMENTS includes all 53 achievements + 10-sector achievement', () => {
+  assert.equal(ACHIEVEMENTS.length, 53);
   const ach10 = ACHIEVEMENTS.find((a) => a.id === 'ach_sectors_10');
   assert.ok(ach10);
 
