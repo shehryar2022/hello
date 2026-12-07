@@ -790,31 +790,3 @@ test('16. Safe large-number math, sextillion formatting, non-destructive balance
   assert.equal(extremeAudit.status, 'legacy_extreme');
   assert.equal(extremeAudit.preservedWithoutReset, true);
 });
-
-test('17. Citizen Social Economy state survives lossless v2 save packing within Firestore caps', async () => {
-  const { citizenDayKey } = await import('./citizenEconomy');
-  const now = Date.now();
-  const s = freshState();
-  s.b.farms = 4;
-  s.citizen = {
-    confidence: 6.4,
-    engagement: 42,
-    tourism: 4.1,
-    sharesDay: citizenDayKey(now),
-    sharesToday: 3,
-    lastActionMs: now - 15_000,
-    recentActionMs: [now - 60_000, now - 15_000],
-    endorsedIds: ['cit_price_stability', 'cit_clean_air'],
-    sharedMilestones: ['ms_infra_growth'],
-    updatedAtMs: now - 15_000,
-  };
-
-  const cleaned = cleanSavePayload(s, now);
-  assert.ok((cleaned.provBudgetLog as string[]).length <= 50);
-  const restored = migrateState(cleaned as never);
-  assert.equal(restored.citizen?.sharesToday, 3);
-  assert.deepEqual(restored.citizen?.endorsedIds, ['cit_price_stability', 'cit_clean_air']);
-  assert.deepEqual(restored.citizen?.sharedMilestones, ['ms_infra_growth']);
-  assert.ok(Math.abs((restored.citizen?.confidence ?? 0) - 6.4) < 0.05);
-});
-

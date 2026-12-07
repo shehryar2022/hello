@@ -3328,22 +3328,6 @@ export const DYNAMIC_EVENTS_16: DynamicEventDef16[] = [
     ],
   },
   {
-    id: 'ev_global_slowdown',
-    title: 'Global Trade Slowdown',
-    e: '📉',
-    category: 'market',
-    durSec: 420,
-    incomeMult: 0.94,
-    energyMult: 1.0,
-    tradeMult: 0.9,
-    hapShift: -1.5,
-    desc: 'External consumer demand softens across partner regions.',
-    choices: [
-      { label: 'Domestic Infrastructure Stimulus', costPctCash: 0.06, hapDelta: 4, stabilityDelta: 6, summary: 'Supports construction jobs & demand' },
-      { label: 'Prudent Budget Trim', costPctCash: 0.01, hapDelta: -1, stabilityDelta: 4, summary: 'Shields treasury reserves during downturn' },
-    ],
-  },
-  {
     id: 'ev_fdi_boom',
     title: 'Foreign Capital Inflow Boom',
     e: '💹',

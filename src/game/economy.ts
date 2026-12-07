@@ -45,7 +45,6 @@ import {
   getBondLimits,
   getDiplomacyBonuses,
 } from './ecosystem16.js';
-import { computeCitizenEconomyModifiers } from './citizenEconomy.js';
 import {
   MAX_CLOUD_CASH,
   clampCurrency,
@@ -2036,7 +2035,7 @@ let lastStructuralSnapshot: StructuralSnapshotEntry | null = null;
 
 export function normalizeMacroState(raw: unknown, nowMs = Date.now()): MacroEconomyState {
   const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
-  const validCycles = new Set<EconomicCyclePhase>(['expansion', 'stable', 'slowdown', 'recession', 'recovery']);
+  const validCycles = new Set<EconomicCyclePhase>(['expansion', 'stable', 'recession']);
   const rawCycle = typeof obj.cycle === 'string' && validCycles.has(obj.cycle as EconomicCyclePhase)
     ? (obj.cycle as EconomicCyclePhase)
     : 'stable';
@@ -2058,7 +2057,6 @@ function classifyEconomicCycle(params: {
   unemploymentPct: number;
   stabilityScore: number;
   net: number;
-  prevCycle: EconomicCyclePhase;
   totalOwnedBuildings: number;
 }): { cycle: EconomicCyclePhase; cycleStrength: number; cycleReason: string } {
   const {
@@ -2068,7 +2066,6 @@ function classifyEconomicCycle(params: {
     unemploymentPct,
     stabilityScore,
     net,
-    prevCycle,
     totalOwnedBuildings,
   } = params;
 
@@ -2098,27 +2095,6 @@ function classifyEconomicCycle(params: {
           : capacityUtilPct < 65
             ? 'Power/input shortages and idle capacity are dragging GDP downward.'
             : 'Weak demand and macro instability triggered a temporary downturn.',
-    };
-  }
-
-  if ((prevCycle === 'recession' || prevCycle === 'slowdown') && gdpGrowthPct >= 0.45 && stabilityScore >= 48) {
-    return {
-      cycle: 'recovery',
-      cycleStrength: 0.45,
-      cycleReason: 'Production utilization and household spending are rebounding from earlier slowdown.',
-    };
-  }
-
-  if (gdpGrowthPct < -0.25 || capacityUtilPct < 74 || inflationRate > 7.5 || inflationRate < -0.8) {
-    return {
-      cycle: 'slowdown',
-      cycleStrength: -0.35,
-      cycleReason:
-        capacityUtilPct < 74
-          ? 'Supply bottlenecks or power strain are capping plant utilization.'
-          : inflationRate > 7.5
-            ? 'Elevated price inflation is eroding household purchasing power.'
-            : 'Soft demand or price deflation is tempering business momentum.',
     };
   }
 
@@ -2193,7 +2169,6 @@ export function tickMacroEconomy(
     unemploymentPct: snap.unemploymentPct ?? 25,
     stabilityScore: snap.stabilityScore ?? 65,
     net: snap.net,
-    prevCycle: prev.cycle,
     totalOwnedBuildings: owned,
   });
 
@@ -2337,9 +2312,6 @@ function buildSnapshotCacheKey(
   const resSig = hashMapValues(s.resources);
   const treatySig = Array.isArray(s.diplomacy?.treaties) ? s.diplomacy!.treaties.join(',') : '';
   const cosSig = Array.isArray(s.cos) ? s.cos.join(',') : '';
-  const citizenSig = s.citizen
-    ? `${s.citizen.confidence}:${s.citizen.engagement}:${s.citizen.tourism}:${s.citizen.updatedAtMs}`
-    : '';
   const macroSig = s.macro
     ? `${Math.round(s.macro.priceIndex * 10)}:${Math.round(s.macro.inflationPct * 10)}:${s.macro.cycle}:${Math.round(s.macro.gdpGrowthPct * 10)}`
     : '';
@@ -2378,7 +2350,6 @@ function buildSnapshotCacheKey(
     s.finance?.debt ?? 0,
     s.diplomacy?.rep ?? 52,
     s.diplomacy?.sanctionTarget ?? '',
-    citizenSig,
     macroSig,
     bSig,
     lvlSig,
@@ -2428,7 +2399,6 @@ function sameEconomyInputs(a: GameState, b: GameState): boolean {
     a.resources === b.resources &&
     a.finance === b.finance &&
     a.diplomacy === b.diplomacy &&
-    a.citizen === b.citizen &&
     a.macro === b.macro &&
     a.megaProjects === b.megaProjects &&
     a.cos === b.cos
@@ -2562,7 +2532,6 @@ export function computeEconomySnapshot(
   let totalOwnedBuildings = 0;
   const ecoRes = computeResourceEcosystem(s);
   const dip = getDiplomacyBonuses(s);
-  const citizenMods = computeCitizenEconomyModifiers(s, nowMs);
 
   const techMaintMult = 1 - getTechMaintReduction(s);
   const techEnergyMult = 1 + getTechEnergyBonus(s);
@@ -2851,12 +2820,12 @@ export function computeEconomySnapshot(
   );
   const realWage = Math.round(nominalWageIdx * 10) / 10;
 
-  // Household consumption flows from employed wages, purchasing power, income tax headroom, and citizen sentiment
+  // Household consumption flows from employed wages, purchasing power, income tax headroom, and happiness
   const disposableRatio = Math.max(0.55, Math.min(1.12, 1 - Math.max(0, safeFinite(s.tax, 20) - 18) * 0.012));
-  const confidencePropensity = Math.max(0.82, Math.min(1.16, citizenMods.productivityMod * (0.85 + (safeFinite(s.hap, 60) / 400))));
+  const confidencePropensity = Math.max(0.82, Math.min(1.16, 0.85 + safeFinite(s.hap, 60) / 400));
   const cycleState = persistedMacro?.cycle ?? 'stable';
   const cycleDemandMod =
-    cycleState === 'expansion' ? 1.04 : cycleState === 'recession' ? 0.92 : cycleState === 'slowdown' ? 0.96 : 1;
+    cycleState === 'expansion' ? 1.04 : cycleState === 'recession' ? 0.92 : 1;
   const householdConsumption =
     totalOwnedBuildings > 0
       ? Math.max(0, employedWorkers * (realWage / 100) * (purchasingPowerIdx / 100) * disposableRatio * confidencePropensity * cycleDemandMod * 0.95)
@@ -2883,7 +2852,6 @@ export function computeEconomySnapshot(
     tradeTier * 0.05 +
     getTechTradeBonus(s) +
     dip.tradeBonusPct / 100 +
-    citizenMods.tourismInvestmentBonus +
     Math.min(
       0.38,
       (b.ports || 0) * 0.02 +
@@ -3054,7 +3022,6 @@ export function computeEconomySnapshot(
     ecoRes.resourceMult *
     wf.skilledRatio *
     wf.healthcareProductivity *
-    citizenMods.productivityMod *
     (1 + tradeExportBonus) *
     (1 - tradeImportDrag);
   if (prodBoostActive) prodMult *= 1.3;
@@ -3184,7 +3151,6 @@ export function computeEconomySnapshot(
     unemploymentPct,
     stabilityScore,
     net,
-    prevCycle: cycleState,
     totalOwnedBuildings,
   });
 
@@ -3229,8 +3195,6 @@ export function computeEconomySnapshot(
     stabilityScore,
     netBudget: net,
     resourceNet: ecoRes.net,
-    citizenMult: citizenMods.productivityMod,
-    citizenConfidencePct: citizenMods.confidencePctDisplay,
     priceIndex: Math.round(priceIndex * 10) / 10,
     livingCostIdx,
     realWage,

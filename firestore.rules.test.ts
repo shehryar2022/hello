@@ -1965,8 +1965,9 @@ test('AI Promotional Video Ads & Rewarded Ads rules block all client writes and 
 test('Version 2.9 economy anti-cheat collections & receipt kinds enforce server-only writes and owner scoping', () => {
   assert.match(
     rules,
-    /function isValidEconomyReceipt\(data\)[\s\S]*'offline_claim'[\s\S]*'citizen_action'/,
+    /function isValidEconomyReceipt\(data\)[\s\S]*'offline_claim'/,
   );
+  assert.doesNotMatch(rules, /'citizen_action'/);
   assert.match(
     rules,
     /match \/private\/economyRestriction\s*\{\s*allow get: if isOwner\(uid\) && isValidId\(uid\);\s*allow list, write: if false;\s*\}/,

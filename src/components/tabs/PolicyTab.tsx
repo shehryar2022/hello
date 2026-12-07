@@ -48,7 +48,6 @@ interface PolicyTabProps {
   onChangeGov: (govId: string) => void;
   onResetGame: () => void;
   onSaveCloudNow: () => void;
-  citizenPanel?: React.ReactNode;
 }
 
 const TAX_SLIDERS: Array<{
@@ -97,7 +96,6 @@ export const PolicyTab: React.FC<PolicyTabProps> = memo(({
   onChangeGov,
   onResetGame,
   onSaveCloudNow,
-  citizenPanel,
 }) => {
   const [selectedBldgId, setSelectedBldgId] = useState<string>('');
   const [polQuery, setPolQuery] = useState<string>('');
@@ -497,8 +495,6 @@ export const PolicyTab: React.FC<PolicyTabProps> = memo(({
         </div>
       </div>
 
-      {citizenPanel}
-
       <div className="gxc" style={{ marginBottom: 12 }}>
         <h2 style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
           <Globe size={18} color="var(--cy)" />
@@ -544,8 +540,7 @@ export const PolicyTab: React.FC<PolicyTabProps> = memo(({
     prev.onSetBuildingPolicy !== next.onSetBuildingPolicy ||
     prev.onChangeGov !== next.onChangeGov ||
     prev.onResetGame !== next.onResetGame ||
-    prev.onSaveCloudNow !== next.onSaveCloudNow ||
-    prev.citizenPanel !== next.citizenPanel
+    prev.onSaveCloudNow !== next.onSaveCloudNow
   ) {
     return false;
   }

@@ -344,7 +344,7 @@
       "properties": {
         "txId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "kind": { "type": "string", "enum": ["promote_rank", "cosmetic_item", "cosmetic_bundle", "reward_claim", "subscription", "queue_subscription", "booster", "sticker_crate", "sticker_unlock", "ad_milestone", "offline_claim", "citizen_action"] },
+        "kind": { "type": "string", "enum": ["promote_rank", "cosmetic_item", "cosmetic_bundle", "reward_claim", "subscription", "queue_subscription", "booster", "sticker_crate", "sticker_unlock", "ad_milestone", "offline_claim"] },
         "targetId": { "type": "string", "minLength": 1, "maxLength": 96 },
         "cashDelta": { "type": "number" },
         "gemsDelta": { "type": "number" },

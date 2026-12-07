@@ -48,7 +48,6 @@ import {
 import type {
   BoosterDef,
   BuildingPolicyId,
-  CitizenSentimentState,
   CityTimeMode,
   CityWeatherMode,
   CosmeticPurchaseHistoryEntry,
@@ -90,10 +89,6 @@ import {
   safeAdd,
   safeFinite,
 } from './numberSafety.js';
-import {
-  computeCitizenEconomyModifiers,
-  normalizeCitizenState,
-} from './citizenEconomy.js';
 import {
   computeReadyAchievementCount,
   getDailyQuestsView,
@@ -487,7 +482,6 @@ interface PackedV2Extension {
   vcv?: string;
   oct?: number;
   tct?: number;
-  cz?: CitizenSentimentState;
   mc?: {
     pi: number;
     inf: number;
@@ -1165,11 +1159,7 @@ export function migrateState(
   const rawLastT = Number(s.t);
   s.t = Number.isFinite(rawLastT) && rawLastT >= 0 ? Math.min(1e13, Math.floor(rawLastT)) : 0;
 
-  if (raw?.citizen !== undefined || v2Pack?.cz) {
-    s.citizen = normalizeCitizenState(raw?.citizen ?? v2Pack?.cz, now);
-  } else {
-    delete s.citizen;
-  }
+  delete (s as unknown as Record<string, unknown>).citizen;
 
   const rawMacroSource = raw?.macro !== undefined
     ? raw.macro
@@ -1410,16 +1400,6 @@ export function cleanSavePayload(s: GameState, nowMs = Date.now()): Record<strin
   }
   if ((normalized.taxColT || 0) > 0) {
     pack.tct = Math.min(1e13, Math.floor(normalized.taxColT!));
-  }
-  if (
-    normalized.citizen &&
-    (normalized.citizen.sharesToday > 0 ||
-      normalized.citizen.endorsedIds.length > 0 ||
-      normalized.citizen.sharedMilestones.length > 0 ||
-      Math.abs(normalized.citizen.confidence) > 0.01 ||
-      normalized.citizen.engagement > 0.01)
-  ) {
-    pack.cz = normalized.citizen;
   }
   if (
     normalized.macro &&
@@ -1697,7 +1677,6 @@ export function targetHappiness(s: GameState, nowMs = Date.now()): number {
 
   const empBoostBonus = isBoosterActive(s, 'emp_boost', nowMs) ? 4 : 0;
   const assetHapBonus = getDiamondAssetBonuses(s).hapBonus;
-  const citizenHapBonus = computeCitizenEconomyModifiers(s, nowMs).happinessDelta;
 
   return Math.max(
     5,
@@ -1708,7 +1687,6 @@ export function targetHappiness(s: GameState, nowMs = Date.now()): number {
         policyHap +
         empBoostBonus +
         assetHapBonus +
-        citizenHapBonus +
         gxHappinessMod(s) +
         s.wel * 1.45 +
         s.edu * 0.55 +

@@ -219,7 +219,7 @@ test('Part 16.7, 16.8 & 16.9: Sovereign bonds debt ceiling, Diplomacy treaties, 
   assert.ok(dipBonus.tradeBonusPct > 0 || dipBonus.fdiBonusPct > 0);
 
   // Dynamic events
-  assert.equal(DYNAMIC_EVENTS_16.length, 8);
+  assert.equal(DYNAMIC_EVENTS_16.length, 7);
   const rolled = rollDynamicEventIfDue(s, now, 2);
   assert.ok(rolled.dynEvent?.id);
   const resolved = applyResolveDynamicEvent(rolled, 0, now);

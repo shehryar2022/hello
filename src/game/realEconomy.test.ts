@@ -7,11 +7,6 @@ import {
   SUBSCRIPTIONS,
   TAB_META,
 } from './constants';
-import {
-  applyCitizenAction,
-  computeCitizenEconomyModifiers,
-  generateCitizenComments,
-} from './citizenEconomy';
 import { auditLegacyBalance } from './numberSafety';
 import {
   ALLOWED_SAVE_KEYS,
@@ -139,13 +134,16 @@ test('real economy: economic cycles & tickMacroEconomy only advance when active 
   const frozen = tickMacroEconomy(s, snap, 0, 1_780_000_005_000);
   assert.equal(frozen, s);
 
-  const validCycles = new Set(['expansion', 'stable', 'slowdown', 'recession', 'recovery']);
+  const validCycles = new Set(['expansion', 'stable', 'recession']);
   assert.ok(snap.cycle && validCycles.has(snap.cycle));
   assert.ok(typeof snap.cycleReason === 'string' && snap.cycleReason.length > 10);
 });
 
-test('real economy: citizen comments reflect CPI/cycles and macro state packs losslessly within Firestore Spark schema limits', () => {
+test('real economy: macro state packs losslessly and legacy saves with removed systems preserve progression', () => {
   const s = freshState();
+  s.cash = 12_345_678;
+  s.gems = 250;
+  s.rank = 6;
   s.b.farms = 8;
   s.b.homes = 4;
   s.b.power_plants = 2;
@@ -159,19 +157,6 @@ test('real economy: citizen comments reflect CPI/cycles and macro state packs lo
     updatedAtMs: 1_780_000_000_000,
   };
 
-  const snap = computeEconomySnapshot(s, { nowMs: 1_780_000_000_000 });
-  const comments = generateCitizenComments(s, snap, 1_780_000_000_000);
-  assert.ok(comments.some((c) => c.id === 'cit_deflation_slump' || c.id === 'cit_cycle_slowdown'));
-
-  const mods = computeCitizenEconomyModifiers(s, 1_780_000_000_000);
-  assert.ok(mods.productivityMod >= 0.9 && mods.productivityMod <= 1.14);
-
-  const act = applyCitizenAction(s, 'endorse_comment', comments[0].id, 1_780_000_000_000, {
-    baseNetPerSec: snap.net,
-    buildingCount: 14,
-  });
-  assert.equal(act.ok, true);
-
   // Verify cleanSavePayload + migrateState preserves macro without adding disallowed Firestore top-level keys
   const payload = cleanSavePayload(s, 1_780_000_000_000);
   for (const key of Object.keys(payload)) {
@@ -184,6 +169,41 @@ test('real economy: citizen comments reflect CPI/cycles and macro state packs lo
   assert.equal(restored.macro?.cycle, 'recession');
   assert.ok(Math.abs((restored.macro?.priceIndex || 0) - 94.2) < 0.05);
   assert.ok(Math.abs((restored.macro?.inflationPct || 0) - (-1.4)) < 0.05);
+
+  // Existing player saves that stored legacy citizen, recovery/slowdown cycle, or ev_global_slowdown migrate safely
+  const legacyWithRemovedSystems = {
+    ...s,
+    citizen: {
+      confidence: 18,
+      engagement: 42,
+      tourism: 7,
+      sharesDay: '2026-12-05',
+      sharesToday: 4,
+      lastActionMs: 1_779_999_000_000,
+      recentActionMs: [],
+      endorsedIds: ['cit_clean_air'],
+      sharedMilestones: ['ms_infra_growth'],
+      updatedAtMs: 1_779_999_000_000,
+    },
+    macro: {
+      ...s.macro,
+      cycle: 'recovery',
+    },
+    dynEvent: {
+      id: 'ev_global_slowdown',
+      expiresAt: 1_780_005_000_000,
+      resolved: false,
+    },
+  } as unknown as Partial<ReturnType<typeof freshState>>;
+
+  const migratedLegacy = migrateState(legacyWithRemovedSystems, 1_780_000_000_000);
+  assert.equal(migratedLegacy.cash, 12_345_678);
+  assert.equal(migratedLegacy.gems, 250);
+  assert.equal(migratedLegacy.rank, 6);
+  assert.equal(migratedLegacy.b.farms, 8);
+  assert.equal('citizen' in migratedLegacy, false);
+  assert.equal(migratedLegacy.macro?.cycle, 'stable');
+  assert.equal(migratedLegacy.dynEvent ?? null, null);
 });
 
 test('constraints check: no bank tab, unchanged subscription prices/durations, exact 20% 30m offline, legacy sextillion preservation', () => {

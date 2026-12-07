@@ -1,5 +1,4 @@
 import {
-  handleCitizenAction,
   handleClaimOfflineEarnings,
   handleClaimReward,
   handleGetEconomyRestrictionStatus,
@@ -25,7 +24,6 @@ const ECONOMY_ACTION_HANDLERS: Record<
   string,
   (req: ApiRequest, res: ApiResponse) => Promise<void>
 > = {
-  'citizen-action': handleCitizenAction,
   'claim-offline': handleClaimOfflineEarnings,
   'claim-reward': handleClaimReward,
   'promote-rank': handlePromoteRank,

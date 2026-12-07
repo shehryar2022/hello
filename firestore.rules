@@ -605,7 +605,7 @@ service cloud.firestore {
         && data.keys().hasOnly(['txId', 'uid', 'kind', 'targetId', 'cashDelta', 'gemsDelta', 'nextCash', 'nextGems', 'walletRev', 'meta', 'createdAt'])
         && isValidId(data.txId)
         && isValidId(data.uid)
-        && data.kind in ['promote_rank', 'cosmetic_item', 'cosmetic_bundle', 'reward_claim', 'subscription', 'queue_subscription', 'booster', 'sticker_crate', 'sticker_unlock', 'ad_milestone', 'offline_claim', 'citizen_action']
+        && data.kind in ['promote_rank', 'cosmetic_item', 'cosmetic_bundle', 'reward_claim', 'subscription', 'queue_subscription', 'booster', 'sticker_crate', 'sticker_unlock', 'ad_milestone', 'offline_claim']
         && data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 96
         && data.cashDelta is number && data.cashDelta >= -10000000000000 && data.cashDelta <= 10000000000000
         && data.gemsDelta is number && data.gemsDelta >= -1000000000 && data.gemsDelta <= 1000000000

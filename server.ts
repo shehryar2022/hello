@@ -4,7 +4,6 @@ import path from 'node:path';
 import express from 'express';
 import { handleGetAvatar, handleUpsertAvatar } from './server/avatarRoutes.js';
 import {
-  handleCitizenAction,
   handleClaimOfflineEarnings,
   handleClaimReward,
   handleGetEconomyRestrictionStatus,
@@ -110,10 +109,6 @@ async function startServer(): Promise<void> {
 
   app.all('/api/economy/claim-offline', (req, res) => {
     void handleClaimOfflineEarnings(req as unknown as ApiRequest, res as unknown as ApiResponse);
-  });
-
-  app.all('/api/economy/citizen-action', (req, res) => {
-    void handleCitizenAction(req as unknown as ApiRequest, res as unknown as ApiResponse);
   });
 
   app.all('/api/social/friend-request', (req, res) => {

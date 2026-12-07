@@ -28,7 +28,6 @@ import { DAILY_QUEST_POOL, rewardsDayKey } from '../src/game/rewards';
 import { computeAuthoritativeCountryGdp } from './economyGdp';
 import {
   ECONOMY_RESTRICTION_DURATION_MS,
-  handleCitizenAction,
   handleClaimOfflineEarnings,
   handleClaimReward,
   handleGetEconomyRestrictionStatus,
@@ -703,59 +702,6 @@ test('claimOfflineEarnings enforces 20% / 30m cap, single claim per session, and
   await handleClaimOfflineEarnings(cheatOff.req, cheatOff.res, makeDeps(uid, store, nowMs + 10_000));
   assert.equal(cheatOff.result().status, 403);
   assert.equal(cheatOff.result().json?.code, 'ECONOMY_RESTRICTED');
-});
-
-test('citizenAction validates endorse/share rates, cooldowns, deduplication, idempotent txId replay, and restriction lock', async () => {
-  const uid = 'u_citizen_srv';
-  let nowMs = 1_781_000_000_000;
-  const store = seedPlayerStore(uid, { cash: 100_000, buildings: 10, hap: 75 });
-
-  // Endorse a citizen comment
-  const e1 = makeMockReqRes({
-    authHeader: 'Bearer valid-token',
-    body: { kind: 'endorse_comment', targetId: 'cit_clean_air', txId: 'cit_tx_00001' },
-  });
-  await handleCitizenAction(e1.req, e1.res, makeDeps(uid, store, nowMs));
-  const r1 = e1.result();
-  assert.equal(r1.status, 200);
-  assert.equal(r1.json?.ok, true);
-  assert.equal(r1.json?.appliedWeight, 1);
-  assert.ok(Number(r1.json?.coinTip) > 0 && Number(r1.json?.coinTip) <= 25_000);
-
-  // Idempotent txId replay returns original response without double-crediting
-  const replay = makeMockReqRes({
-    authHeader: 'Bearer valid-token',
-    body: { kind: 'endorse_comment', targetId: 'cit_clean_air', txId: 'cit_tx_00001' },
-  });
-  await handleCitizenAction(replay.req, replay.res, makeDeps(uid, store, nowMs));
-  assert.equal(replay.result().status, 200);
-  assert.equal(replay.result().json?.idempotentReplay, true);
-
-  // Immediate action within 12s cooldown rejected
-  nowMs += 3_000;
-  const tooSoon = makeMockReqRes({
-    authHeader: 'Bearer valid-token',
-    body: { kind: 'share_milestone', targetId: 'ms_infra_growth', txId: 'cit_tx_00002' },
-  });
-  await handleCitizenAction(tooSoon.req, tooSoon.res, makeDeps(uid, store, nowMs));
-  assert.equal(tooSoon.result().status, 400);
-
-  // After cooldown, duplicate target rejected, fresh milestone share succeeds with diminishing weight
-  nowMs += 15_000;
-  const dupTarget = makeMockReqRes({
-    authHeader: 'Bearer valid-token',
-    body: { kind: 'endorse_comment', targetId: 'cit_clean_air', txId: 'cit_tx_00003' },
-  });
-  await handleCitizenAction(dupTarget.req, dupTarget.res, makeDeps(uid, store, nowMs));
-  assert.equal(dupTarget.result().status, 400);
-
-  const share1 = makeMockReqRes({
-    authHeader: 'Bearer valid-token',
-    body: { kind: 'share_milestone', targetId: 'ms_infra_growth', txId: 'cit_tx_00004' },
-  });
-  await handleCitizenAction(share1.req, share1.res, makeDeps(uid, store, nowMs));
-  assert.equal(share1.result().status, 200);
-  assert.ok(Number(share1.result().json?.appliedWeight) < 1);
 });
 
 test('economy mutations preserve lastBuddyClaimDay, reject cross-endpoint txId reuse, and block restricted boosters', async () => {

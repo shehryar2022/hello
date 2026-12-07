@@ -385,8 +385,6 @@ export interface EconomySnapshot {
   stabilityScore?: number;
   netBudget?: number;
   resourceNet?: Partial<Record<ResourceId, number>>;
-  citizenMult?: number;
-  citizenConfidencePct?: number;
   // Real-life interconnected macroeconomic engine metrics
   priceIndex?: number;
   livingCostIdx?: number;
@@ -407,7 +405,7 @@ export interface EconomySnapshot {
   sectorUtil?: Record<ExcludeAllBuildingCategory, number>;
 }
 
-export type EconomicCyclePhase = 'expansion' | 'stable' | 'slowdown' | 'recession' | 'recovery';
+export type EconomicCyclePhase = 'expansion' | 'stable' | 'recession';
 
 export interface MacroEconomyState {
   priceIndex: number; // CPI baseline = 100, bounded [70, 220]
@@ -774,21 +772,7 @@ export interface GameState {
   viewedChangelogVersion?: string;
   offClaimT?: number;
   taxColT?: number;
-  citizen?: CitizenSentimentState;
   macro?: MacroEconomyState;
-}
-
-export interface CitizenSentimentState {
-  confidence: number; // -20 .. +25
-  engagement: number; // 0 .. 100
-  tourism: number; // -10 .. +15
-  sharesDay: string;
-  sharesToday: number;
-  lastActionMs: number;
-  recentActionMs: number[];
-  endorsedIds: string[];
-  sharedMilestones: string[];
-  updatedAtMs: number;
 }
 
 export interface PlayerStats {

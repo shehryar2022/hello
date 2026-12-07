@@ -15,7 +15,6 @@ import {
   Award,
   BadgeCheck,
   Banknote,
-  BarChart3,
   Bell,
   Building2,
   CalendarDays,
@@ -622,8 +621,6 @@ export const DynamicEventIcon: React.FC<{
       return <Zap {...props} />;
     case 'ev_bumper_crop':
       return <Wheat {...props} />;
-    case 'ev_global_slowdown':
-      return <BarChart3 {...props} />;
     case 'ev_fdi_boom':
       return <TrendingUp {...props} />;
     case 'ev_tourism_wave':

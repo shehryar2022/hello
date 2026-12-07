@@ -107,7 +107,7 @@ test('Vercel Hobby Serverless Function count is <= 12 and matches consolidated /
   assert.deepEqual(actualRelFiles, expectedFiles);
 });
 
-test('POST /api/economy/* handles all 12 consolidated economy routes (OPTIONS, 401 unauthenticated, 405 wrong method)', async () => {
+test('POST /api/economy/* handles all 11 consolidated economy routes (OPTIONS, 401 unauthenticated, 405 wrong method)', async () => {
   const economyActions = [
     'promote-rank',
     'purchase-cosmetic',
@@ -120,7 +120,6 @@ test('POST /api/economy/* handles all 12 consolidated economy routes (OPTIONS, 4
     'restriction-status',
     'sync-session-tick',
     'claim-offline',
-    'citizen-action',
   ];
 
   for (const action of economyActions) {
@@ -191,6 +190,17 @@ test('unknown /api/economy/* action returns JSON 404 and handles OPTIONS cleanly
   await economyActionHandler(protoCall.req, protoCall.res);
   assert.equal(protoCall.out.statusCode, 404);
   assert.equal(JSON.parse(protoCall.out.body).code, 'API_NOT_FOUND');
+
+  // Removed citizen-action route returns 404
+  const removedCitizen = createMockReqRes({
+    method: 'POST',
+    url: '/api/economy/citizen-action',
+    query: { action: 'citizen-action' },
+    body: {},
+  });
+  await economyActionHandler(removedCitizen.req, removedCitizen.res);
+  assert.equal(removedCitizen.out.statusCode, 404);
+  assert.equal(JSON.parse(removedCitizen.out.body).code, 'API_NOT_FOUND');
 });
 
 test('/api/profile/avatar and /api/profile/avatar/[uid] handle GET/HEAD/OPTIONS/POST/DELETE cleanly', async () => {

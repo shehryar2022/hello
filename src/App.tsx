@@ -24,7 +24,6 @@ import {
 import { AvatarCropModal, type CroppedAvatarPayload } from './components/AvatarCropModal';
 import { UnlockCelebrationModal, type UnlockCelebrationInfo } from './components/CosmeticIdentity';
 import { AlertTriangle, BuddyCoinIcon, CashCoinIcon, Clock, GemDiamondIcon, Landmark, RarityStars, ShieldAlert, StickerArt, TabIcon } from './components/GameIcons';
-import { CitizenEconomyCard } from './components/CitizenEconomyCard';
 import { HeroPanel } from './components/HeroPanel';
 import { HomeDashboard } from './components/HomeDashboard';
 import { LoginGate } from './components/LoginGate';
@@ -156,7 +155,6 @@ import {
   markNotificationsRead,
   normalizeProject,
   payGovProjectStage,
-  performCitizenActionOnline,
   promoteRankOnline,
   purchaseBoosterOnline,
   purchaseBundleOnline,
@@ -349,7 +347,6 @@ import {
   type CosmeticPreviewLoadout,
   type DailyOfflineCheckResult,
 } from './game/rules';
-import { applyCitizenAction, type CitizenActionKind } from './game/citizenEconomy';
 import {
   GENUINE_ACTIVITY_EVENTS,
   INACTIVITY_TIMEOUT_MS,
@@ -620,7 +617,6 @@ export default function App() {
     phase: 'active',
     saveError: null,
   });
-  const [citizenActionBusyId, setCitizenActionBusyId] = useState<string | null>(null);
   const inactivityCtrlRef = useRef<InactivityController | null>(null);
   const activeDeltaSecAccRef = useRef<number>(0);
   const lastServerSessionTickAtRef = useRef<number>(0);
@@ -1804,7 +1800,6 @@ export default function App() {
       setAiRestriction(null);
       setEconomyRestriction(null);
       economyRestrictionRef.current = null;
-      setCitizenActionBusyId(null);
       activeDeltaSecAccRef.current = 0;
       lastServerSessionTickAtRef.current = 0;
       syncSessionTickBusyRef.current = false;
@@ -4621,133 +4616,6 @@ export default function App() {
       addToast(`Stage ${res.stage} milestone claimed! +₨ ${formatNumber(res.coinsAdded)} & +${res.gemsAdded} Diamonds`);
     },
     [isGameplayBlocked, isEconomyEarningRestricted, addToast, saveLocal, scheduleCloudSync],
-  );
-
-  const handleCitizenAction = useCallback(
-    (kind: CitizenActionKind, targetId: string) => {
-      recordGenuineActivity();
-      if (isGameplayBlocked()) return;
-      if (isEconomyEarningRestricted()) {
-        addToast(economyRestrictionRef.current?.reason || 'Citizen economy actions paused during 30m safeguard.');
-        return;
-      }
-      const lockId = `${kind}:${targetId}`;
-      if (citizenActionBusyId) return;
-
-      const nowSrv = Date.now() + serverOffsetMsRef.current;
-      const inc = calculateIncome(stateRef.current, { tradeTier: tradeTierRef.current, nowMs: nowSrv });
-      const buildingCount = Object.values(stateRef.current.b || {}).reduce((s, v) => s + Math.max(0, Number(v) || 0), 0);
-      const res = applyCitizenAction(stateRef.current, kind, targetId, nowSrv, {
-        baseNetPerSec: inc.net,
-        buildingCount,
-      });
-      if (!res.ok) {
-        if (res.reason) addToast(res.reason);
-        return;
-      }
-
-      const preOptimisticState = stateRef.current;
-      stateRef.current = res.state;
-      saveLocal(res.state);
-      setState(res.state);
-      playSfx('coin', !!res.state.set.sfx);
-      triggerBuzz(12, !!res.state.set.vib);
-      addToast(
-        kind === 'endorse_comment'
-          ? `Citizen feedback endorsed (+${Math.round(res.confidenceDelta)} confidence, +${Math.round(res.engagementDelta)} engagement)`
-          : `Milestone shared! +₨ ${formatNumber(res.coinTip)} & +${Math.round(res.tourismDelta)}% Tourism boost`,
-      );
-
-      const currentUid = uidRef.current;
-      const capturedSeq = authSeqRef.current;
-      if (currentUid && cloudReadyRef.current && isOnlineRef.current) {
-        setCitizenActionBusyId(lockId);
-        mutationSeqRef.current += 1;
-        pendingDirtyRef.current = true;
-        refreshCloudStatus();
-        void getWriteQueue(currentUid, capturedSeq)
-          .enqueue(async () => {
-            if (!isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
-              return 'aborted' as const;
-            }
-            const srv = await performCitizenActionOnline({
-              kind,
-              targetId,
-              sid: sidRef.current,
-            });
-            if (!isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
-              return 'aborted' as const;
-            }
-            if (srv.usedServer && !srv.rejected) {
-              if (typeof srv.walletRev === 'number') {
-                walletRevRef.current = Math.max(walletRevRef.current, srv.walletRev);
-              }
-              const patched: GameState = {
-                ...stateRef.current,
-                ...(typeof srv.nextCash === 'number' ? { cash: capValue(srv.nextCash, 1e13) } : {}),
-                ...(typeof srv.nextGems === 'number' ? { gems: capValue(srv.nextGems, 1e9) } : {}),
-                ...(srv.nextCitizen ? { citizen: srv.nextCitizen } : {}),
-              };
-              stateRef.current = patched;
-              saveLocal(patched, currentUid);
-              setState(patched);
-              const nowAfter = Date.now() + serverOffsetMsRef.current;
-              lastSyncedAtRef.current = Date.now();
-              lastSavedSaveHashRef.current = buildMeaningfulSaveFingerprint(patched, nowAfter);
-              pendingDirtyRef.current = false;
-              refreshCloudStatus();
-              return 'server-ok' as const;
-            }
-            if (srv.usedServer && srv.rejected) {
-              if (srv.code === 'ECONOMY_RESTRICTED' && srv.restriction) {
-                applyEconomyRestrictionFromServer(srv.restriction);
-              }
-              rollbackOptimisticMutation(
-                preOptimisticState,
-                currentUid,
-                srv.error || 'Citizen action rejected by server.',
-              );
-              return 'rejected' as const;
-            }
-            return 'fallback' as const;
-          })
-          .then((outcome) => {
-            if (
-              outcome === 'fallback' &&
-              isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)
-            ) {
-              scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
-            }
-          })
-          .catch((err) => {
-            if (isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
-              rollbackOptimisticMutation(
-                preOptimisticState,
-                currentUid,
-                extractErrorMessage(err) || 'Citizen action could not be verified.',
-              );
-            }
-          })
-          .finally(() => {
-            setCitizenActionBusyId((cur) => (cur === lockId ? null : cur));
-          });
-      } else {
-        scheduleCloudSync(SYNC_COALESCE_DEBOUNCE_MS);
-      }
-    },
-    [
-      addToast,
-      applyEconomyRestrictionFromServer,
-      citizenActionBusyId,
-      getWriteQueue,
-      isEconomyEarningRestricted,
-      isGameplayBlocked,
-      recordGenuineActivity,
-      refreshCloudStatus,
-      rollbackOptimisticMutation,
-      saveLocal,
-      scheduleCloudSync,
-    ],
   );
 
   const handleBorrowBond = useCallback(
@@ -9021,20 +8889,6 @@ export default function App() {
               onNavigateShopSub={setShopSubTab}
               onOpenAvatarEditor={handleOpenAvatarEditor}
               onOpenPlayerProfile={handleOpenPlayerProfileCb}
-              citizenPanel={
-                <CitizenEconomyCard
-                  state={state}
-                  serverOffsetMs={serverOffsetMs}
-                  disabledReason={
-                    economyRestriction?.restricted &&
-                    economyRestriction.restrictedUntilMs > (state.t || Date.now() + serverOffsetMs)
-                      ? economyRestriction.reason
-                      : null
-                  }
-                  busyActionId={citizenActionBusyId}
-                  onAction={handleCitizenAction}
-                />
-              }
             />
           </div>
         ) : (
@@ -9140,20 +8994,6 @@ export default function App() {
                     onChangeGov={handleChangeGov}
                     onResetGame={handleResetGame}
                     onSaveCloudNow={handleSaveCloudNow}
-                    citizenPanel={
-                      <CitizenEconomyCard
-                        state={state}
-                        serverOffsetMs={serverOffsetMs}
-                        disabledReason={
-                          economyRestriction?.restricted &&
-                          economyRestriction.restrictedUntilMs > (state.t || Date.now() + serverOffsetMs)
-                            ? economyRestriction.reason
-                            : null
-                        }
-                        busyActionId={citizenActionBusyId}
-                        onAction={handleCitizenAction}
-                      />
-                    }
                   />
                 </Suspense>
               )}

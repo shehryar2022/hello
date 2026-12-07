@@ -7,7 +7,6 @@ import {
   QUEUE_SUBSCRIPTIONS,
   SUBSCRIPTIONS,
 } from '../src/game/constants.js';
-import { applyCitizenAction, type CitizenActionKind } from '../src/game/citizenEconomy.js';
 import { applyBuyQueueSubscription, MAX_PLAYER_LEVEL } from '../src/game/economy.js';
 import { COSMETIC_BUNDLES } from '../src/game/cosmetics.js';
 import { auditLegacyBalance, clampCurrency, safeFinite } from '../src/game/numberSafety.js';
@@ -103,8 +102,7 @@ type EconomyReceiptKind =
   | 'booster'
   | 'sticker_crate'
   | 'sticker_unlock'
-  | 'offline_claim'
-  | 'citizen_action';
+  | 'offline_claim';
 
 class EconomyError extends Error {
   public readonly status: number;
@@ -1768,112 +1766,5 @@ export async function handleClaimOfflineEarnings(
     sendJson(res, 200, out);
   } catch (err) {
     handleEconomyFailure(res, err, 'OFFLINE_CLAIM_FAILED');
-  }
-}
-
-// ==================== 11. CITIZEN COMMENTS & MILESTONE SHARES SOCIAL ECONOMY ====================
-
-export async function handleCitizenAction(
-  req: ApiRequest,
-  res: ApiResponse,
-  deps?: EconomyHandlerDeps,
-): Promise<void> {
-  const prep = await prepareAuthorizedRequest(req, res, deps);
-  if (!prep) return;
-  const { auth, body, db } = prep;
-  const nowMs = Math.floor((deps?.nowFn || Date.now)());
-
-  try {
-    const kind = String(body.kind ?? '').trim() as CitizenActionKind;
-    if (kind !== 'endorse_comment' && kind !== 'share_milestone') {
-      throw new EconomyError('INVALID_CITIZEN_ACTION', 'Unknown citizen action type.', 400);
-    }
-    const targetId = sanitizeDocId(body.targetId, 48);
-    if (!targetId) {
-      throw new EconomyError('INVALID_CITIZEN_TARGET', 'Invalid citizen comment or milestone ID.', 400);
-    }
-    const txId = sanitizeOptionalTxId(body.txId);
-
-    const out = await db.runTransaction(async (tx) => {
-      const replay = await checkIdempotentReplay(
-        tx,
-        auth.uid,
-        txId,
-        'citizen_action',
-        `${kind}_${targetId}`.slice(0, 96),
-      );
-      if (replay) return replay;
-
-      const [saveSnap, walletSnap, playerSnap, restrictionSnap] = await Promise.all([
-        tx.get(`saves/${auth.uid}`),
-        tx.get(`players/${auth.uid}/private/wallet`),
-        tx.get(`players/${auth.uid}`),
-        tx.get(`players/${auth.uid}/private/economyRestriction`),
-      ]);
-      const restriction = parseEconomyRestrictionSnap(restrictionSnap, undefined, nowMs);
-      if (restriction.restricted) {
-        throw new EconomyError('ECONOMY_RESTRICTED', restriction.reason, 403, { restriction });
-      }
-      if (!saveSnap.exists || !walletSnap.exists || !playerSnap.exists) {
-        throw new EconomyError('PLAYER_NOT_READY', 'Player save or wallet not initialized.', 409);
-      }
-
-      const ctx = hydrateAuthoritativeState(saveSnap.data, walletSnap.data, nowMs);
-      const baseNetPerSec = Math.max(
-        0,
-        calculateIncome(ctx.state, { nowMs, ignoreTempBoosters: true }).net,
-      );
-      const bCount = totalBuildings(ctx.state);
-      const actRes = applyCitizenAction(ctx.state, kind, targetId, nowMs, {
-        baseNetPerSec,
-        buildingCount: bCount,
-      });
-
-      if (!actRes.ok) {
-        throw new EconomyError(
-          'CITIZEN_ACTION_REJECTED',
-          actRes.reason || 'Citizen outreach is currently cooling down.',
-          400,
-        );
-      }
-
-      const committed = commitAuthoritativeMutation({
-        tx,
-        uid: auth.uid,
-        ctx,
-        nextState: actRes.state,
-        nowMs,
-        sid: sanitizeSid(body.sid, ctx.walletSid),
-        txId,
-        receiptKind: 'citizen_action',
-        targetId: `${kind}_${targetId}`.slice(0, 96),
-        meta: {
-          kind,
-          targetId,
-          appliedWeight: actRes.appliedWeight,
-          confidenceDelta: actRes.confidenceDelta,
-          engagementDelta: actRes.engagementDelta,
-          tourismDelta: actRes.tourismDelta,
-          coinTip: actRes.coinTip,
-        },
-      });
-
-      return {
-        ok: true,
-        kind,
-        targetId,
-        appliedWeight: actRes.appliedWeight,
-        confidenceDelta: actRes.confidenceDelta,
-        engagementDelta: actRes.engagementDelta,
-        tourismDelta: actRes.tourismDelta,
-        coinTip: actRes.coinTip,
-        nextCitizen: actRes.state.citizen,
-        ...committed,
-      };
-    });
-
-    sendJson(res, 200, out);
-  } catch (err) {
-    handleEconomyFailure(res, err, 'CITIZEN_ACTION_FAILED');
   }
 }

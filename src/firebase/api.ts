@@ -1956,44 +1956,6 @@ export async function claimOfflineEarningsOnline(params: {
   );
 }
 
-export async function performCitizenActionOnline(params: {
-  kind: 'endorse_comment' | 'share_milestone';
-  targetId: string;
-  sid: string;
-  txId?: string;
-}): Promise<{
-  usedServer: boolean;
-  rejected?: boolean;
-  error?: string;
-  code?: string;
-  restriction?: EconomyRestrictionInfo;
-  appliedWeight?: number;
-  confidenceDelta?: number;
-  engagementDelta?: number;
-  tourismDelta?: number;
-  coinTip?: number;
-  nextCitizen?: GameState['citizen'];
-  nextCash?: number;
-  nextGems?: number;
-  walletRev?: number;
-}> {
-  return postEconomyEndpoint<{
-    appliedWeight?: number;
-    confidenceDelta?: number;
-    engagementDelta?: number;
-    tourismDelta?: number;
-    coinTip?: number;
-    nextCitizen?: GameState['citizen'];
-    nextCash?: number;
-    nextGems?: number;
-    walletRev?: number;
-  }>(
-    '/api/economy/citizen-action',
-    params,
-    'CITIZEN_ACTION_REJECTED',
-  );
-}
-
 export { fetchOlderDmMessagesSpark, subscribeActivePeerProfiles };
 
 export async function sendFriendRequestActionOnline(params: {

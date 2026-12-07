@@ -19,12 +19,34 @@ export interface ChangelogEntry {
   sections: ChangelogSection[];
 }
 
-export const CURRENT_APP_VERSION = '2.10.1';
+export const CURRENT_APP_VERSION = '2.10.2';
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
-    version: '2.10.1',
+    version: '2.10.2',
     badgeLabel: 'New',
+    title: 'Streamlined Economy Update v2.10.2',
+    summary:
+      'Recovery, Slowdown, and Live Citizens have been removed to simplify gameplay, focus the national economy loop, and eliminate related bugs while preserving all player accounts and progress.',
+    releaseDate: 'Dec 7, 2026',
+    sections: [
+      {
+        category: 'removed',
+        title: 'Removed Gameplay Systems',
+        items: [
+          {
+            id: 'v2102-removed-recovery-slowdown-live-citizens',
+            title: 'Recovery, Slowdown & Live Citizens Removed',
+            description:
+              'Recovery, Slowdown, and Live Citizens have been removed to simplify gameplay and eliminate related bugs. Economic cycles now transition cleanly between Expansion, Stable, and Recession, and existing player saves migrate automatically without losing cash, gems, buildings, ranks, or subscriptions.',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    version: '2.10.1',
+    badgeLabel: 'Archive',
     title: 'Security, Economy Integrity & Reliability Audit v2.10.1',
     summary:
       'Completed a repository-wide audit across server economy handlers, avatar storage, social DMs, ad claims, Firestore rules alignment, and React client synchronization without altering player balances or Medium difficulty.',
