@@ -7,7 +7,7 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    // ==================== PRIMITIVES ====================
+    // ==================== PRIMITIVE HELPERS ====================
     function isSignedIn() {
       return request.auth != null;
     }
@@ -222,53 +222,29 @@ service cloud.firestore {
         && (!('exp' in gx) || gx.exp == null || isValidGxExp(gx.exp));
     }
 
-    function isValidProvinceItem(p) {
-      return p is map
-        && p.keys().hasAll(['id', 'slot', 'name', 'flagId', 'color', 'gdp', 'pop', 'hap', 'dev', 'emp', 'budget', 'lvls'])
-        && p.keys().hasOnly([
-          'id', 'slot', 'name', 'desc', 'flagId', 'color', 'unlockedAt', 'paidPrice',
-          'gdp', 'pop', 'hap', 'dev', 'emp', 'prod', 'budget', 'allocTotal', 'lvls', 'lastMaint', 'fundingRatio'
-        ])
-        && p.id is string && p.id.matches('^prov_([1-9]|10)$')
-        && p.slot is number && p.slot >= 1 && p.slot <= 10
-        && p.name is string && p.name.size() >= 2 && p.name.size() <= 24
-        && (!('desc' in p) || (p.desc is string && p.desc.size() <= 120))
-        && p.flagId is string && p.flagId.size() >= 2 && p.flagId.size() <= 32
-        && p.color is string && p.color.matches('^#[0-9A-Fa-f]{6}$')
-        && (!('unlockedAt' in p) || (p.unlockedAt is number && p.unlockedAt >= 0 && p.unlockedAt <= 10000000000000))
-        && (!('paidPrice' in p) || (p.paidPrice is number && p.paidPrice >= 0 && p.paidPrice <= 10000000000000))
-        && p.gdp is number && p.gdp >= 0 && p.gdp <= 10000000000000
-        && p.pop is number && p.pop >= 0.5 && p.pop <= 10000
-        && p.hap is number && p.hap >= 0 && p.hap <= 100
-        && p.dev is number && p.dev >= 1 && p.dev <= 100
-        && p.emp is number && p.emp >= 0 && p.emp <= 100
-        && (!('prod' in p) || (p.prod is number && p.prod >= 0 && p.prod <= 100))
-        && p.budget is map && p.budget.size() == 6
-        && p.budget.keys().hasOnly(['infrastructure', 'education', 'healthcare', 'security', 'welfare', 'industry'])
-        && p.budget.infrastructure is number && p.budget.infrastructure >= 0 && p.budget.infrastructure <= 1000000000000
-        && p.budget.education is number && p.budget.education >= 0 && p.budget.education <= 1000000000000
-        && p.budget.healthcare is number && p.budget.healthcare >= 0 && p.budget.healthcare <= 1000000000000
-        && p.budget.security is number && p.budget.security >= 0 && p.budget.security <= 1000000000000
-        && p.budget.welfare is number && p.budget.welfare >= 0 && p.budget.welfare <= 1000000000000
-        && p.budget.industry is number && p.budget.industry >= 0 && p.budget.industry <= 1000000000000
-        && (!('allocTotal' in p) || (p.allocTotal is number && p.allocTotal >= 0 && p.allocTotal <= 10000000000000))
-        && p.lvls is map && p.lvls.size() == 6
-        && p.lvls.keys().hasOnly(['infrastructure', 'education', 'healthcare', 'security', 'welfare', 'businessActivity'])
-        && (!('lastMaint' in p) || (p.lastMaint is number && p.lastMaint >= 0 && p.lastMaint <= 100000000000))
-        && (!('fundingRatio' in p) || (p.fundingRatio is number && p.fundingRatio >= 0 && p.fundingRatio <= 100));
+    function isValidSavePolicies(s) {
+      return (!('tax' in s) || (s.tax is number && s.tax >= 5 && s.tax <= 45))
+        && (!('wel' in s) || (s.wel is number && s.wel >= 0 && s.wel <= 50))
+        && (!('edu' in s) || (s.edu is number && s.edu >= 0 && s.edu <= 30))
+        && (!('fuel' in s) || (s.fuel is number && s.fuel >= 0 && s.fuel <= 50))
+        && (!('carbon' in s) || (s.carbon is number && s.carbon >= 0 && s.carbon <= 30))
+        && (!('luxury' in s) || (s.luxury is number && s.luxury >= 0 && s.luxury <= 25))
+        && (!('corp' in s) || (s.corp is number && s.corp >= 0 && s.corp <= 30))
+        && (!('gst' in s) || (s.gst is number && s.gst >= 0 && s.gst <= 25))
+        && (!('prop' in s) || (s.prop is number && s.prop >= 0 && s.prop <= 15))
+        && (!('duty' in s) || (s.duty is number && s.duty >= 0 && s.duty <= 30))
+        && (!('tourism' in s) || (s.tourism is number && s.tourism >= 0 && s.tourism <= 20))
+        && (!('digital' in s) || (s.digital is number && s.digital >= 0 && s.digital <= 20))
+        && (!('wealth' in s) || (s.wealth is number && s.wealth >= 0 && s.wealth <= 20))
+        && (!('rd' in s) || (s.rd is number && s.rd >= 0 && s.rd <= 25))
+        && (!('green' in s) || (s.green is number && s.green >= 0 && s.green <= 25))
+        && (!('transitSub' in s) || (s.transitSub is number && s.transitSub >= 0 && s.transitSub <= 25));
     }
 
-    // Save validation is intentionally compatible with cleanSavePayload() in src/game/rules.ts.
-    // Keep owner-only access and a strict top-level allowlist, but avoid brittle nested
-    // value checks that reject legitimate saves after normal game updates/migrations.
-    // Saves are private, owner-only client snapshots. Keep validation aligned with
-    // cleanSavePayload(): strict document envelope + top-level allowlist + bounded
-    // core economy values and collection sizes. Do not reject valid migrated
-    // nested game-state fields with stale per-field schemas.
+    // Compatible with cleanSavePayload() in src/game/rules.ts (v2.14.0):
+    // strict { save } envelope, top-level allowlist, numeric bounds (is number for JS floats),
+    // v2Pack chunked provBudgetLog (<= 50 chunks), and legacy provinces/provTxs preservation.
     function isValidSave(data) {
-      // Match the exact cloud payload produced by cleanSavePayload() in
-      // src/game/rules.ts while enforcing strict envelope, key allowlists,
-      // and bounded economy/policy/subsystem values.
       return data is map
         && data.keys().hasAll(['save'])
         && data.keys().hasOnly(['save'])
@@ -286,16 +262,20 @@ service cloud.firestore {
         && (!('gems' in data.save) || (data.save.gems is number && data.save.gems >= 0 && data.save.gems <= 1000000000))
         && (!('buddyCoins' in data.save) || (data.save.buddyCoins is number && data.save.buddyCoins >= 0 && data.save.buddyCoins <= 1000000))
         && (!('taxPool' in data.save) || (data.save.taxPool is number && data.save.taxPool >= 0 && data.save.taxPool <= 10000000000000))
+        && (!('day' in data.save) || (data.save.day is number && data.save.day >= 0 && data.save.day <= 100000000))
         && (!('rank' in data.save) || (data.save.rank is number && data.save.rank >= 0 && data.save.rank <= 25))
         && (!('boost' in data.save) || (data.save.boost is number && data.save.boost >= 0 && data.save.boost <= 30))
         && (!('crateCd' in data.save) || (data.save.crateCd is number && data.save.crateCd >= 0 && data.save.crateCd <= 10000000000000))
-        && (!('tax' in data.save) || (data.save.tax is number && data.save.tax >= 5 && data.save.tax <= 45))
-        && (!('wel' in data.save) || (data.save.wel is number && data.save.wel >= 0 && data.save.wel <= 50))
+        && (!('t' in data.save) || (data.save.t is number && data.save.t >= 0 && data.save.t <= 10000000000000))
+        && (!('ev' in data.save) || (data.save.ev is number && data.save.ev >= 0 && data.save.ev <= 1000))
+        && (!('lastDaily' in data.save) || (data.save.lastDaily is number && data.save.lastDaily >= 0 && data.save.lastDaily <= 10000000000000))
+        && (!('govT' in data.save) || (data.save.govT is number && data.save.govT >= 0 && data.save.govT <= 10000000000000))
+        && (!('fused' in data.save) || (data.save.fused is number && data.save.fused >= 0 && data.save.fused <= 1000000))
+        && (!('streak' in data.save) || (data.save.streak is number && data.save.streak >= 0 && data.save.streak <= 10000))
         && (!('hap' in data.save) || (data.save.hap is number && data.save.hap >= 0 && data.save.hap <= 100))
         && (!('appr' in data.save) || (data.save.appr is number && data.save.appr >= 0 && data.save.appr <= 100))
         && (!('pop' in data.save) || (data.save.pop is number && data.save.pop >= 1 && data.save.pop <= 100000))
-        && (!('wealth' in data.save) || (data.save.wealth is number && data.save.wealth >= 0 && data.save.wealth <= 20))
-        && (!('transitSub' in data.save) || (data.save.transitSub is number && data.save.transitSub >= 0 && data.save.transitSub <= 25))
+        && isValidSavePolicies(data.save)
         && (!('gov' in data.save) || data.save.gov in ['rep', 'tech', 'wlf', 'ind'])
         && (!('b' in data.save) || (data.save.b is map && data.save.b.size() <= 60))
         && (!('stk' in data.save) || (data.save.stk is map && data.save.stk.size() <= 75))
@@ -309,6 +289,7 @@ service cloud.firestore {
         && (!('questDay' in data.save) || (data.save.questDay is string && data.save.questDay.size() <= 32))
         && (!('provBudgetLog' in data.save) || (data.save.provBudgetLog is list && data.save.provBudgetLog.size() <= 50))
         && (!('provTxs' in data.save) || (data.save.provTxs is list && data.save.provTxs.size() <= 30))
+        && (!('provinces' in data.save) || (data.save.provinces is list && data.save.provinces.size() <= 10))
         && (!('set' in data.save) || (
           data.save.set is map
           && data.save.set.size() <= 10
@@ -351,6 +332,22 @@ service cloud.firestore {
           && (!('pct' in data.save.subPromo) || (data.save.subPromo.pct is number && data.save.subPromo.pct >= 5 && data.save.subPromo.pct <= 40))
           && (!('exp' in data.save.subPromo) || (data.save.subPromo.exp is number && data.save.subPromo.exp >= 0 && data.save.subPromo.exp <= 10000000000000))
         ));
+    }
+
+    // Allows atomic Spark-REST partial sync (`{ 'save.buddyCoins': ... }`) on legacy
+    // pre-v2 saves ONLY when wallet.buddyCoins in the same transaction matches.
+    function isWalletSyncedBuddyCoinSaveUpdate(uid) {
+      return affectedOnly(['save'])
+        && incoming().save is map
+        && 'save' in existing()
+        && existing().save is map
+        && incoming().save.diff(existing().save).affectedKeys().hasOnly(['buddyCoins'])
+        && 'buddyCoins' in incoming().save
+        && incoming().save.buddyCoins is number
+        && incoming().save.buddyCoins >= 0
+        && incoming().save.buddyCoins <= 1000000
+        && existsAfter(/databases/$(database)/documents/players/$(uid)/private/wallet)
+        && getAfter(/databases/$(database)/documents/players/$(uid)/private/wallet).data.buddyCoins == incoming().save.buddyCoins;
     }
 
     function isValidNotification(data) {
@@ -536,45 +533,6 @@ service cloud.firestore {
         && isValidId(data.pairId)
         && data.amount == 1
         && data.claimedAt is timestamp;
-    }
-
-    function isValidProvinceTx(data) {
-      return data.keys().hasAll(['uid', 'txId', 'kind', 'provId', 'slot', 'finalPrice', 'discountPct', 'createdAt'])
-        && data.keys().hasOnly(['uid', 'txId', 'kind', 'provId', 'slot', 'finalPrice', 'discountPct', 'createdAt'])
-        && isValidId(data.uid)
-        && isValidId(data.txId)
-        && data.kind in ['unlock', 'alloc']
-        && data.provId is string && data.provId.matches('^prov_([1-9]|10)$')
-        && data.slot is number && data.slot >= 1 && data.slot <= 10
-        && data.finalPrice is number && data.finalPrice >= 0 && data.finalPrice <= 10000000000000
-        && data.discountPct is number && data.discountPct >= 0 && data.discountPct <= 40
-        && data.createdAt is timestamp;
-    }
-
-    function isValidProvinceLeaderboardEntry(data) {
-      return data.keys().hasAll([
-          'ownerUid', 'ownerName', 'countryCode', 'provId', 'slot', 'name',
-          'flagId', 'color', 'gdp', 'pop', 'hap', 'dev', 'emp', 'overallScore', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
-          'ownerUid', 'ownerName', 'countryCode', 'provId', 'slot', 'name',
-          'flagId', 'color', 'gdp', 'pop', 'hap', 'dev', 'emp', 'overallScore', 'updatedAt'
-        ])
-        && isValidId(data.ownerUid)
-        && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 16
-        && data.countryCode is string && data.countryCode.size() <= 3
-        && data.provId is string && data.provId.matches('^prov_([1-9]|10)$')
-        && data.slot is number && data.slot >= 1 && data.slot <= 10
-        && data.name is string && data.name.size() >= 2 && data.name.size() <= 24
-        && data.flagId is string && data.flagId.size() >= 2 && data.flagId.size() <= 32
-        && data.color is string && data.color.matches('^#[0-9A-Fa-f]{6}$')
-        && data.gdp is number && data.gdp >= 0 && data.gdp <= 10000000000000
-        && data.pop is number && data.pop >= 0.5 && data.pop <= 10000
-        && data.hap is number && data.hap >= 0 && data.hap <= 100
-        && data.dev is number && data.dev >= 1 && data.dev <= 100
-        && data.emp is number && data.emp >= 0 && data.emp <= 100
-        && data.overallScore is number && data.overallScore >= 0 && data.overallScore <= 1000
-        && data.updatedAt is timestamp;
     }
 
     function isValidRewardClaim(data) {
@@ -789,22 +747,27 @@ service cloud.firestore {
 
     function isValidEventAuditLogEntry(data) {
       return data.keys().hasAll(['id', 'eventId', 'actorUid', 'action', 'summary', 'createdAtMs'])
+        && data.keys().hasOnly(['id', 'eventId', 'actorUid', 'actorEmail', 'action', 'summary', 'simulationStatus', 'createdAtMs'])
         && isValidId(data.id)
         && isValidId(data.eventId)
         && isValidId(data.actorUid)
+        && (!('actorEmail' in data) || (data.actorEmail is string && data.actorEmail.size() <= 96))
         && data.action is string && data.action.size() >= 1 && data.action.size() <= 48
         && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 280
+        && (!('simulationStatus' in data) || (data.simulationStatus is string && data.simulationStatus.size() <= 32))
         && data.createdAtMs is number && data.createdAtMs >= 0 && data.createdAtMs <= 10000000000000;
     }
 
     function isValidEventSuspiciousEntry(data) {
       return data.keys().hasAll(['id', 'eventId', 'uid', 'code', 'reason', 'createdAtMs', 'resolved'])
-        && data.keys().hasOnly(['id', 'eventId', 'uid', 'code', 'reason', 'createdAtMs', 'resolved'])
+        && data.keys().hasOnly(['id', 'eventId', 'uid', 'code', 'reason', 'detail', 'severity', 'createdAtMs', 'resolved'])
         && isValidId(data.id)
         && isValidId(data.eventId)
         && isValidId(data.uid)
         && data.code is string && data.code.size() >= 1 && data.code.size() <= 64
         && data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 240
+        && (!('detail' in data) || (data.detail is string && data.detail.size() <= 240))
+        && (!('severity' in data) || data.severity in ['low', 'medium', 'high'])
         && data.createdAtMs is number && data.createdAtMs >= 0 && data.createdAtMs <= 10000000000000
         && data.resolved is bool;
     }
@@ -849,8 +812,11 @@ service cloud.firestore {
         || (
           !('buddyCoins' in existing())
           && 'buddyCoins' in incoming()
-          && existsAfter(/databases/$(database)/documents/saves/$(request.auth.uid))
-          && getAfter(/databases/$(database)/documents/saves/$(request.auth.uid)).data.save.buddyCoins == incoming().buddyCoins
+          && isBuddyCoinSameLastClaim()
+          && exists(/databases/$(database)/documents/saves/$(request.auth.uid))
+          && 'save' in get(/databases/$(database)/documents/saves/$(request.auth.uid)).data
+          && 'buddyCoins' in get(/databases/$(database)/documents/saves/$(request.auth.uid)).data.save
+          && get(/databases/$(database)/documents/saves/$(request.auth.uid)).data.save.buddyCoins == incoming().buddyCoins
         )
       );
     }
@@ -879,8 +845,6 @@ service cloud.firestore {
         && incoming().lastSeen == request.time
         && existsAfter(/databases/$(database)/documents/usernames/$(incoming().usernameLower))
         && existsAfter(/databases/$(database)/documents/players/$(uid)/private/wallet);
-      // Avatar-only updates (including atomic /avatars/{uid} + avatarVer commits),
-      // heartbeat-only updates, strict full-schema metrics sync, OR legacy-compatible partial metrics updates.
       allow update: if isOwner(uid)
         && isValidId(uid)
         && (!('username' in existing()) || incoming().username == existing().username)
@@ -961,8 +925,10 @@ service cloud.firestore {
             !('buddyCoins' in incoming())
             || incoming().buddyCoins == 0
             || (
-              existsAfter(/databases/$(database)/documents/saves/$(uid))
-              && getAfter(/databases/$(database)/documents/saves/$(uid)).data.save.buddyCoins == incoming().buddyCoins
+              exists(/databases/$(database)/documents/saves/$(uid))
+              && 'save' in get(/databases/$(database)/documents/saves/$(uid)).data
+              && 'buddyCoins' in get(/databases/$(database)/documents/saves/$(uid)).data.save
+              && get(/databases/$(database)/documents/saves/$(uid)).data.save.buddyCoins == incoming().buddyCoins
             )
           )
           && incoming().t == request.time
@@ -1060,17 +1026,9 @@ service cloud.firestore {
         allow delete: if false;
       }
 
+      // Legacy unused subcollection (0 active code refs) — locked without deleting historical docs
       match /provinceTxs/{txId} {
-        allow get: if isOwner(uid) && isValidId(uid) && isValidId(txId);
-        allow list: if isOwner(uid) && request.query.limit <= 50;
-        allow create: if isOwner(uid)
-          && isValidId(uid)
-          && isValidId(txId)
-          && isValidProvinceTx(incoming())
-          && incoming().uid == uid
-          && incoming().txId == txId
-          && incoming().createdAt == request.time;
-        allow update, delete: if false;
+        allow read, write: if false;
       }
 
       match /rewardClaims/{claimId} {
@@ -1176,6 +1134,7 @@ service cloud.firestore {
         allow write: if false;
       }
 
+      // Legacy unused ad session/event logs (0 active code refs)
       match /adSessions/{sessionId} {
         allow read, write: if false;
       }
@@ -1228,9 +1187,6 @@ service cloud.firestore {
       }
     }
 
-    // Dedicated compact WebP/JPEG avatar documents (<= 100 KB).
-    // Signed-in players can read individual avatars for profiles/leaderboards/DMs without list scraping.
-    // Only the authenticated owner can create, update, or delete their own avatar document.
     match /avatars/{uid} {
       allow get: if isSignedIn() && isValidId(uid);
       allow list: if false;
@@ -1246,7 +1202,9 @@ service cloud.firestore {
       allow get: if isOwner(uid) && isValidId(uid);
       allow list: if false;
       allow create: if isOwner(uid) && isValidId(uid) && isValidSave(incoming());
-      allow update: if isOwner(uid) && isValidId(uid) && isValidSave(incoming());
+      allow update: if isOwner(uid)
+        && isValidId(uid)
+        && (isValidSave(incoming()) || isWalletSyncedBuddyCoinSaveUpdate(uid));
       allow delete: if false;
     }
 
@@ -1567,32 +1525,9 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // Legacy unused collection (0 active code refs) — locked without deleting historical docs
     match /provinceLeaderboard/{entryId} {
-      allow get: if isSignedIn() && isValidId(entryId);
-      allow list: if isSignedIn() && request.query.limit <= 100;
-      allow create: if isSignedIn()
-        && isValidId(entryId)
-        && isValidProvinceLeaderboardEntry(incoming())
-        && incoming().ownerUid == request.auth.uid
-        && exists(/databases/$(database)/documents/players/$(request.auth.uid))
-        && incoming().ownerName == get(/databases/$(database)/documents/players/$(request.auth.uid)).data.username
-        && incoming().countryCode == get(/databases/$(database)/documents/players/$(request.auth.uid)).data.countryCode
-        && entryId == request.auth.uid + '_' + incoming().provId
-        && incoming().updatedAt == request.time;
-      allow update: if isSignedIn()
-        && isValidId(entryId)
-        && isValidProvinceLeaderboardEntry(incoming())
-        && incoming().ownerUid == request.auth.uid
-        && existing().ownerUid == request.auth.uid
-        && incoming().provId == existing().provId
-        && exists(/databases/$(database)/documents/players/$(request.auth.uid))
-        && incoming().ownerName == get(/databases/$(database)/documents/players/$(request.auth.uid)).data.username
-        && incoming().countryCode == get(/databases/$(database)/documents/players/$(request.auth.uid)).data.countryCode
-        && entryId == request.auth.uid + '_' + incoming().provId
-        && incoming().updatedAt == request.time;
-      allow delete: if isSignedIn()
-        && isValidId(entryId)
-        && existing().ownerUid == request.auth.uid;
+      allow read, write: if false;
     }
 
     match /pushDevices/{deviceId} {
@@ -1807,7 +1742,7 @@ service cloud.firestore {
       match /suspicious/{entryId} {
         allow get: if isEventAdmin() && isValidId(entryId);
         allow list: if isEventAdmin() && request.query.limit <= 100;
-        allow create, update: if (
+        allow create: if (
             isEventAdmin()
             || (isSignedIn() && incoming().uid == request.auth.uid)
           )
@@ -1815,6 +1750,12 @@ service cloud.firestore {
           && isValidEventSuspiciousEntry(incoming())
           && incoming().id == entryId
           && incoming().eventId == eventId;
+        allow update: if isEventAdmin()
+          && isValidId(entryId)
+          && isValidEventSuspiciousEntry(incoming())
+          && incoming().id == existing().id
+          && incoming().eventId == existing().eventId
+          && incoming().uid == existing().uid;
         allow delete: if false;
       }
     }

@@ -344,7 +344,7 @@
       "properties": {
         "txId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "kind": { "type": "string", "enum": ["promote_rank", "cosmetic_item", "cosmetic_bundle", "reward_claim", "subscription", "queue_subscription", "booster", "sticker_crate", "sticker_unlock", "ad_milestone", "offline_claim", "event_reward"] },
+        "kind": { "type": "string", "enum": ["promote_rank", "cosmetic_item", "cosmetic_bundle", "reward_claim", "subscription", "queue_subscription", "booster", "sticker_crate", "sticker_unlock", "ad_milestone", "ad_reconcile", "offline_claim", "event_reward"] },
         "targetId": { "type": "string", "minLength": 1, "maxLength": 96 },
         "cashDelta": { "type": "number" },
         "gemsDelta": { "type": "number" },
@@ -731,10 +731,23 @@
         "uid": { "type": "string" },
         "code": { "type": "string" },
         "reason": { "type": "string" },
+        "detail": { "type": "string" },
+        "severity": { "type": "string", "enum": ["low", "medium", "high"] },
         "createdAtMs": { "type": "number" },
         "resolved": { "type": "boolean" }
       },
       "required": ["id", "eventId", "uid", "code", "reason", "createdAtMs", "resolved"]
+    },
+    "AppMeta": {
+      "title": "AppMeta",
+      "description": "Server-only production release version metadata for push notification announcements.",
+      "type": "object",
+      "properties": {
+        "version": { "type": "string" },
+        "buildId": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["version"]
     }
   },
   "firestore": {
@@ -768,7 +781,7 @@
     },
     "/players/{uid}/provinceTxs/{txId}": {
       "schema": { "$ref": "#/entities/ProvinceTransaction" },
-      "description": "Immutable province transaction receipts."
+      "description": "Legacy locked province transaction receipts (0 active code refs; read/write denied)."
     },
     "/players/{uid}/rewardClaims/{claimId}": {
       "schema": { "$ref": "#/entities/RewardClaim" },
@@ -828,7 +841,7 @@
     },
     "/provinceLeaderboard/{entryId}": {
       "schema": { "$ref": "#/entities/ProvinceLeaderboardEntry" },
-      "description": "Public province leaderboard entries."
+      "description": "Legacy locked province leaderboard entries (0 active code refs; read/write denied)."
     },
     "/pushDevices/{deviceId}": {
       "schema": { "$ref": "#/entities/PushDevice" },
@@ -905,6 +918,10 @@
     "/admins/{uid}": {
       "schema": { "$ref": "#/entities/AdminRecord" },
       "description": "Server-only admin role assignments."
+    },
+    "/appMeta/{docId}": {
+      "schema": { "$ref": "#/entities/AppMeta" },
+      "description": "Server-only release metadata for PWA push update broadcasts."
     },
     "/events/{eventId}": {
       "schema": { "$ref": "#/entities/SeasonalEventConfig" },

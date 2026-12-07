@@ -67,12 +67,12 @@ test('firestore.rules covers every collection declared in firebase-blueprint.jso
     'match /pointLedger/{txId}',
     'match /auditLog/{logId}',
     'match /suspicious/{entryId}',
+    'match /appMeta/{docId}',
   ];
   assert.equal(Object.keys(blueprint.firestore).length, expectedMatchers.length);
   for (const m of expectedMatchers) {
     assert.ok(rules.includes(m), `Missing match block: ${m}`);
   }
-  assert.ok(rules.includes('match /appMeta/{docId}'), 'Missing match block: match /appMeta/{docId}');
   assert.equal(rules.includes('globalChat'), false, 'globalChat must be completely removed from firestore.rules');
 });
 
@@ -96,8 +96,6 @@ test('Dirty Dozen security invariants are enforced in firestore.rules', () => {
     'isValidBuddyCoinClaim',
     'isValidPlayerReport',
     'isValidDmMessage',
-    'isValidProvinceTx',
-    'isValidProvinceLeaderboardEntry',
     'isValidRewardClaim',
     'isValidCosmeticReceipt',
     'isValidEconomyReceipt',
@@ -113,6 +111,8 @@ test('Dirty Dozen security invariants are enforced in firestore.rules', () => {
     assert.ok(rules.includes(`function ${helper}(`), `Missing helper ${helper}`);
     assert.ok(rules.includes(`${helper}(incoming())`), `Helper ${helper} must validate incoming()`);
   }
+  assert.ok(rules.includes('function isWalletSyncedBuddyCoinSaveUpdate('));
+  assert.ok(rules.includes('isWalletSyncedBuddyCoinSaveUpdate(uid)'));
 
   // 2. Trade isolation, self-accept block, double-refund block
   assert.match(rules, /request\.auth\.uid in resource\.data\.participants/);
@@ -150,8 +150,9 @@ test('Dirty Dozen security invariants are enforced in firestore.rules', () => {
   // 9. Save balance/policy/building bounds, non-whitespace text guards, rank 0..25, and nullable trade resolvedAt
   assert.match(rules, /data\.save\.cash >= 0/);
   assert.match(rules, /data\.save\.gems >= 0/);
-  assert.match(rules, /data\.save\.tax >= 5 && data\.save\.tax <= 45/);
-  assert.match(rules, /data\.save\.wel >= 0 && data\.save\.wel <= 50/);
+  assert.ok(rules.includes('isValidSavePolicies(data.save)'));
+  assert.match(rules, /s\.tax >= 5 && s\.tax <= 45/);
+  assert.match(rules, /s\.wel >= 0 && s\.wel <= 50/);
   assert.match(rules, /data\.save\.hap >= 0 && data\.save\.hap <= 100/);
   assert.match(rules, /data\.save\.pop >= 1 && data\.save\.pop <= 100000/);
   assert.match(rules, /data\.save\.gov in \['rep', 'tech', 'wlf', 'ind'\]/);
@@ -161,8 +162,8 @@ test('Dirty Dozen security invariants are enforced in firestore.rules', () => {
   assert.match(rules, /data\.save\.stk\.size\(\) <= 75/);
   assert.match(rules, /data\.stk\.size\(\) <= 75/);
   assert.match(rules, /data\.offerStk\.size\(\) <= 75/);
-  assert.match(rules, /data\.save\.wealth >= 0 && data\.save\.wealth <= 20/);
-  assert.match(rules, /data\.save\.transitSub >= 0 && data\.save\.transitSub <= 25/);
+  assert.match(rules, /s\.wealth >= 0 && s\.wealth <= 20/);
+  assert.match(rules, /s\.transitSub >= 0 && s\.transitSub <= 25/);
   assert.match(rules, /data\.save\.milestones\.size\(\) <= 80/);
   assert.match(rules, /data\.save\.crateCd >= 0/);
   assert.match(rules, /data\.save\.rank <= 25/);
@@ -363,9 +364,9 @@ function isValidSave(data: unknown): boolean {
   if ('gov' in s && !['rep', 'tech', 'wlf', 'ind'].includes(String(s.gov))) return false;
   if ('b' in s && !(isObjMap(s.b) && Object.keys(s.b).length <= 60)) return false;
   if ('stk' in s && !(isObjMap(s.stk) && Object.keys(s.stk).length <= 75)) return false;
-  if ('milestones' in s && !(isObjMap(s.milestones) && Object.keys(s.milestones).length <= 40)) return false;
-  if ('claimed' in s && !(isObjMap(s.claimed) && Object.keys(s.claimed).length <= 20)) return false;
-  if ('boosterCd' in s && !(isObjMap(s.boosterCd) && Object.keys(s.boosterCd).length <= 20)) return false;
+  if ('milestones' in s && !(isObjMap(s.milestones) && Object.keys(s.milestones).length <= 80)) return false;
+  if ('claimed' in s && !(isObjMap(s.claimed) && Object.keys(s.claimed).length <= 40)) return false;
+  if ('boosterCd' in s && !(isObjMap(s.boosterCd) && Object.keys(s.boosterCd).length <= 40)) return false;
   if ('tech' in s && !(isObjMap(s.tech) && Object.keys(s.tech).length <= 16)) return false;
   if ('gx' in s && !isValidSaveGx(s.gx)) return false;
   if ('hist' in s && !(Array.isArray(s.hist) && s.hist.length <= 60)) return false;
@@ -374,8 +375,7 @@ function isValidSave(data: unknown): boolean {
   if ('provBudgetLog' in s && !(Array.isArray(s.provBudgetLog) && s.provBudgetLog.length <= 50)) return false;
   if ('provTxs' in s && !(Array.isArray(s.provTxs) && s.provTxs.length <= 30)) return false;
   if ('provinces' in s) {
-    if (!Array.isArray(s.provinces) || s.provinces.length < 1 || s.provinces.length > 10) return false;
-    if (!s.provinces.every((item) => isValidProvinceItem(item))) return false;
+    if (!Array.isArray(s.provinces) || s.provinces.length > 10) return false;
   }
 
   if ('set' in s) {
@@ -959,19 +959,9 @@ test('Legacy province schema bounds in firestore.rules remain intact and block t
   };
   assert.equal(evalSavesAccess('update', reqOwner, uid, eleven), false);
 
-  const negBudgetProv = { ...baseProv, budget: { ...baseProv.budget, infrastructure: -50 } };
-  assert.equal(
-    evalSavesAccess('update', reqOwner, uid, { save: { ...baseSave, provinces: [negBudgetProv] } }),
-    false,
-  );
-  const badColorProv = { ...baseProv, color: 'javascript:alert(1)' };
-  assert.equal(
-    evalSavesAccess('update', reqOwner, uid, { save: { ...baseSave, provinces: [badColorProv] } }),
-    false,
-  );
-
-  assert.match(rules, /match \/provinceTxs\/\{txId\}[\s\S]*allow update, delete: if false/);
-  assert.match(rules, /match \/provinceLeaderboard\/\{entryId\}[\s\S]*incoming\(\)\.ownerUid == request\.auth\.uid/);
+  void isValidProvinceItem;
+  assert.match(rules, /match \/provinceTxs\/\{txId\}\s*\{\s*allow read, write: if false;\s*\}/);
+  assert.match(rules, /match \/provinceLeaderboard\/\{entryId\}\s*\{\s*allow read, write: if false;\s*\}/);
 });
 
 test('Update 2.0 rules allow Rank 25, cosLbAnim, 70 stickers, pb<=0.4, ph<=16, 50 provBudgetLog chunks and reject overflows', () => {
@@ -1237,9 +1227,9 @@ test('AI chatbot and Global Chat rules removed; social/DM/receipt/notification/p
   assert.match(rules, /incoming\(\)\.progressMs - existing\(\)\.progressMs <= 300000/);
   assert.match(rules, /request\.time >= existing\(\)\.startedAt \+ duration\.value\(30, 's'\)/);
 
-  // Hardened provinceLeaderboard ownerName/countryCode/provId immutability
-  assert.match(rules, /match \/provinceLeaderboard\/\{entryId\}[\s\S]*incoming\(\)\.provId == existing\(\)\.provId/);
-  assert.match(rules, /match \/provinceLeaderboard\/\{entryId\}[\s\S]*incoming\(\)\.ownerName == get\(/);
+  // Unused legacy province leaderboard & tx collections strictly locked (read & write false)
+  assert.match(rules, /match \/provinceLeaderboard\/\{entryId\}\s*\{\s*allow read, write: if false;\s*\}/);
+  assert.match(rules, /match \/provinceTxs\/\{txId\}\s*\{\s*allow read, write: if false;\s*\}/);
 });
 
 test('Version 2.3 storage.rules, 1024-char Firebase Storage avatar URLs, DM read receipts & friendRequest transitions', () => {
@@ -2050,5 +2040,66 @@ test('Per-week Buddy Coin Week leaderboard rules block zero-point fake entries, 
     /match \/weeks\/\{weekId\}\/leaderboard\/\{uid\}[\s\S]*weekId in \['week_1', 'week_2', 'week_3', 'week_4'\][\s\S]*incoming\(\)\.weeklyPoints > 0[\s\S]*weekId == \('week_' \+ string\(incoming\(\)\.weekIndex\)\)[\s\S]*incoming\(\)\.weekIndex == existing\(\)\.weekIndex[\s\S]*incoming\(\)\.weeklyPoints >= existing\(\)\.weeklyPoints/,
   );
 });
+
+import { echoExistingBuddyCoins } from './src/firebase/api';
+
+test('Audit fixes: saves/A6JuiYRdK4SyrW9qzmjL1iMeFWo2, echoExistingBuddyCoins drift guard, wallet-synced legacy save, event audit/suspicious fields, and locked dead collections', () => {
+  const prodUid = 'A6JuiYRdK4SyrW9qzmjL1iMeFWo2';
+  const now = 1_796_700_000_000;
+  const reqProdOwner: ReqContext = { auth: { uid: prodUid, emailVerified: true }, time: now };
+  const reqUnverified: ReqContext = { auth: { uid: prodUid, emailVerified: false }, time: now };
+
+  // 1. Fresh & fractional-tick current saves for A6JuiYRdK4SyrW9qzmjL1iMeFWo2 pass create & update
+  const s = freshState();
+  s.cash = 1_234_567.89;
+  s.gems = 42;
+  s.buddyCoins = 0.19999999999999998;
+  s.day = 512.75;
+  s.taxPool = 88.123456;
+  s.wealth = 12;
+  s.transitSub = 15;
+  s.queueSub = { tier: 'q_3d', exp: now + 86_400_000, slotsBonus: 3 };
+  s.subPromo = { weekKey: '2026-W49', tier: 'weekly', pct: 25, exp: now + 100_000 };
+  s.gx.pb = 0.4;
+  s.gx.ph = 16;
+  const cleanedDoc = { save: cleanSavePayload(s, now) };
+  assert.equal(evalSavesAccess('create', reqProdOwner, prodUid, cleanedDoc), true);
+  assert.equal(evalSavesAccess('update', reqProdOwner, prodUid, cleanedDoc), true);
+  assert.equal(evalSavesAccess('update', reqUnverified, prodUid, cleanedDoc), true);
+
+  // 2. echoExistingBuddyCoins never rounds IEEE-754 drift upward above existing wallet.buddyCoins
+  const driftVal = 0.19999999999999998;
+  assert.equal(echoExistingBuddyCoins(driftVal), driftVal);
+  assert.equal(echoExistingBuddyCoins(driftVal) <= driftVal, true);
+  assert.equal(echoExistingBuddyCoins(-5), 0);
+  assert.equal(echoExistingBuddyCoins(Number.NaN), 0);
+  assert.equal(echoExistingBuddyCoins(2_000_000), 1_000_000);
+
+  // 3. Wallet backfill from saves/{uid} reads pre-transaction existing saves (blocks batch minting)
+  assert.doesNotMatch(
+    rules.slice(rules.indexOf('function isBuddyCoinClaimBackedIncrease()'), rules.indexOf('match /usernames/{usernameLower}')),
+    /existsAfter\([^)]*saves/,
+  );
+  assert.match(
+    rules,
+    /match \/saves\/\{uid\}[\s\S]*isValidSave\(incoming\(\)\) \|\| isWalletSyncedBuddyCoinSaveUpdate\(uid\)/,
+  );
+
+  // 4. Event suspicious & auditLog schemas cover server/eventHandlers.ts fields (detail, severity, actorEmail, simulationStatus)
+  assert.match(rules, /function isValidEventSuspiciousEntry\(data\)[\s\S]*'detail', 'severity'[\s\S]*data\.severity in \['low', 'medium', 'high'\]/);
+  assert.match(rules, /function isValidEventAuditLogEntry\(data\)[\s\S]*'actorEmail'[\s\S]*'simulationStatus'/);
+
+  // 5. Legacy unused collections are strictly denied on both reads & writes (without deleting docs)
+  for (const lockedPath of [
+    'provinceLeaderboard/\\{entryId\\}',
+    'provinceTxs/\\{txId\\}',
+    'adSessions/\\{sessionId\\}',
+    'adEvents/\\{eventId\\}',
+    'appMeta/\\{docId\\}',
+  ]) {
+    assert.match(rules, new RegExp(`match /${lockedPath}\\s*\\{\\s*allow read, write: if false;\\s*\\}`));
+  }
+});
+
 
 

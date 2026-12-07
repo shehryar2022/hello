@@ -137,6 +137,17 @@ export function capBuddyCoins(v: unknown): number {
   return Math.min(1_000_000, Math.round(raw * 10) / 10);
 }
 
+/**
+ * Echoes an existing wallet.buddyCoins value without ever rounding IEEE-754 drift
+ * upward above the stored value (which would fail Firestore Rules monotonicity).
+ */
+export function echoExistingBuddyCoins(v: unknown): number {
+  const raw = Number(v);
+  if (!Number.isFinite(raw) || raw <= 0) return 0;
+  const rounded = capBuddyCoins(raw);
+  return rounded <= raw ? rounded : Math.min(1_000_000, raw);
+}
+
 function buildExtendedPublicMetrics(state: GameState) {
   const snap = computeEconomySnapshot(state, { ignoreTempBoosters: true });
   const stability = Math.max(0, Math.min(100, Math.round((snap.stabilityScore ?? 65) * 10) / 10));
@@ -463,7 +474,8 @@ export async function syncSaveToCloud(params: {
           typeof wData?.lastBuddyClaimDay === 'string' && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(wData.lastBuddyClaimDay)
             ? wData.lastBuddyClaimDay
             : undefined;
-        const authoritativeBuddyCoins = wData?.buddyCoins !== undefined ? capBuddyCoins(wData.buddyCoins) : 0;
+        const authoritativeBuddyCoins =
+          wData?.buddyCoins !== undefined ? echoExistingBuddyCoins(wData.buddyCoins) : 0;
 
         if (accepted) {
           const nextRev = (curRev >= 1e9 ? 1e9 : curRev + 1) + 0;
@@ -594,7 +606,8 @@ export async function syncSaveToCloud(params: {
       typeof wData?.lastBuddyClaimDay === 'string' && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(wData.lastBuddyClaimDay)
         ? wData.lastBuddyClaimDay
         : undefined;
-    const salvageBuddyCoins = wData?.buddyCoins !== undefined ? capBuddyCoins(wData.buddyCoins) : 0;
+    const salvageBuddyCoins =
+      wData?.buddyCoins !== undefined ? echoExistingBuddyCoins(wData.buddyCoins) : 0;
     if (wData && curRev !== rev) {
       if (wData.sid && wData.sid !== sid) {
         onKicked();
@@ -692,7 +705,11 @@ export async function syncSaveToCloud(params: {
           wallet: { cash, gems, buddyCoins: salvageBuddyCoins, stk, rev: nextRev },
         };
       } catch (coreErr) {
-        const info = recordFirestoreError(coreErr, OperationType.WRITE, `saves/${uid}`);
+        const info = recordFirestoreError(
+          coreErr,
+          OperationType.WRITE,
+          `saves/${uid} (or players/${uid}/private/wallet)`,
+        );
         console.error('Firestore Error: ', JSON.stringify(info));
         throw firstFatalErr || coreErr;
       }
