@@ -605,7 +605,7 @@ service cloud.firestore {
         && data.keys().hasOnly(['txId', 'uid', 'kind', 'targetId', 'cashDelta', 'gemsDelta', 'nextCash', 'nextGems', 'walletRev', 'meta', 'createdAt'])
         && isValidId(data.txId)
         && isValidId(data.uid)
-        && data.kind in ['promote_rank', 'cosmetic_item', 'cosmetic_bundle', 'reward_claim', 'subscription', 'queue_subscription', 'booster', 'sticker_crate', 'sticker_unlock', 'ad_milestone', 'offline_claim']
+        && data.kind in ['promote_rank', 'cosmetic_item', 'cosmetic_bundle', 'reward_claim', 'subscription', 'queue_subscription', 'booster', 'sticker_crate', 'sticker_unlock', 'ad_milestone', 'offline_claim', 'event_reward']
         && data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 96
         && data.cashDelta is number && data.cashDelta >= -10000000000000 && data.cashDelta <= 10000000000000
         && data.gemsDelta is number && data.gemsDelta >= -1000000000 && data.gemsDelta <= 1000000000
@@ -635,6 +635,166 @@ service cloud.firestore {
         && data.appVersion is string && data.appVersion.size() >= 1 && data.appVersion.size() <= 32
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isEventAdmin() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        || (
+          'email' in request.auth.token
+          && request.auth.token.email in ['syedmuhammad2027@gmail.com', 'itxmuhammad2022@gmail.com', 'geobrand2027@gmail.com']
+        )
+      );
+    }
+
+    function isValidEventConfig(data) {
+      return data.keys().hasAll([
+          'id', 'title', 'status', 'published', 'noDailyLoginRewards',
+          'durationDays', 'startAtMs', 'endAtMs', 'weeklyPrizeBuddyCoins', 'updatedAtMs'
+        ])
+        && isValidId(data.id)
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 100
+        && data.status in ['draft', 'scheduled', 'active', 'paused', 'completed']
+        && data.published is bool
+        && data.noDailyLoginRewards == true
+        && data.durationDays is number && data.durationDays >= 1 && data.durationDays <= 90
+        && data.startAtMs is number && data.startAtMs >= 0 && data.startAtMs <= 10000000000000
+        && data.endAtMs is number && data.endAtMs > data.startAtMs && data.endAtMs <= 10000000000000
+        && data.weeklyPrizeBuddyCoins == 10
+        && data.updatedAtMs is number && data.updatedAtMs >= 0 && data.updatedAtMs <= 10000000000000;
+    }
+
+    function isValidEventParticipant(data) {
+      return data.keys().hasAll([
+          'uid', 'eventId', 'overallPoints', 'weeklyPointsByWeek', 'weeklyReachedAtByWeek',
+          'overallReachedAtMs', 'claimedMissions', 'claimedQuestSteps', 'claimedMilestones',
+          'claimedWeeklyWins', 'lastActiveAtMs', 'updatedAtMs'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'eventId', 'overallPoints', 'weeklyPointsByWeek', 'weeklyReachedAtByWeek',
+          'overallReachedAtMs', 'claimedMissions', 'claimedQuestSteps', 'claimedMilestones',
+          'claimedWeeklyWins', 'lastActiveAtMs', 'updatedAtMs'
+        ])
+        && isValidId(data.uid)
+        && isValidId(data.eventId)
+        && data.overallPoints is number && data.overallPoints >= 0 && data.overallPoints <= 20000
+        && data.weeklyPointsByWeek is map && data.weeklyPointsByWeek.size() <= 8
+        && data.weeklyReachedAtByWeek is map && data.weeklyReachedAtByWeek.size() <= 8
+        && data.overallReachedAtMs is number && data.overallReachedAtMs >= 0 && data.overallReachedAtMs <= 10000000000000
+        && data.claimedMissions is map && data.claimedMissions.size() <= 60
+        && data.claimedQuestSteps is map && data.claimedQuestSteps.size() <= 80
+        && data.claimedMilestones is map && data.claimedMilestones.size() <= 20
+        && data.claimedWeeklyWins is map && data.claimedWeeklyWins.size() <= 8
+        && data.lastActiveAtMs is number && data.lastActiveAtMs >= 0 && data.lastActiveAtMs <= 10000000000000
+        && data.updatedAtMs is number && data.updatedAtMs >= 0 && data.updatedAtMs <= 10000000000000;
+    }
+
+    function isValidEventLeaderboardEntry(data) {
+      return data.keys().hasAll([
+          'uid', 'username', 'countryCode', 'countryName', 'rank', 'gdp',
+          'overallPoints', 'weeklyPoints', 'reachedWeeklyAtMs', 'reachedOverallAtMs',
+          'weekIndex', 'updatedAtMs'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'username', 'countryCode', 'countryName', 'rank', 'gdp',
+          'cosFrame', 'cosNameFx', 'cosBadge', 'cosLbAnim',
+          'overallPoints', 'weeklyPoints', 'reachedWeeklyAtMs', 'reachedOverallAtMs',
+          'weekIndex', 'restrictedUntilMs', 'updatedAtMs'
+        ])
+        && isValidId(data.uid)
+        && data.username is string && data.username.size() >= 1 && data.username.size() <= 24
+        && data.countryCode is string && data.countryCode.size() >= 2 && data.countryCode.size() <= 3
+        && data.countryName is string && data.countryName.size() >= 1 && data.countryName.size() <= 64
+        && data.rank is number && data.rank >= 0 && data.rank <= 25
+        && data.gdp is number && data.gdp >= 0 && data.gdp <= 10000000000000
+        && (!('cosFrame' in data) || (data.cosFrame is string && data.cosFrame.matches('^[a-z0-9_]{0,36}$')))
+        && (!('cosNameFx' in data) || (data.cosNameFx is string && data.cosNameFx.matches('^[a-z0-9_]{0,36}$')))
+        && (!('cosBadge' in data) || (data.cosBadge is string && data.cosBadge.matches('^[a-z0-9_]{0,36}$')))
+        && (!('cosLbAnim' in data) || (data.cosLbAnim is string && data.cosLbAnim.matches('^[a-z0-9_]{0,36}$')))
+        && data.overallPoints is number && data.overallPoints >= 0 && data.overallPoints <= 20000
+        && data.weeklyPoints is number && data.weeklyPoints >= 0 && data.weeklyPoints <= 20000
+        && data.reachedWeeklyAtMs is number && data.reachedWeeklyAtMs >= 0 && data.reachedWeeklyAtMs <= 10000000000000
+        && data.reachedOverallAtMs is number && data.reachedOverallAtMs >= 0 && data.reachedOverallAtMs <= 10000000000000
+        && data.weekIndex is number && data.weekIndex >= 1 && data.weekIndex <= 4
+        && (!('restrictedUntilMs' in data) || (data.restrictedUntilMs is number && data.restrictedUntilMs >= 0 && data.restrictedUntilMs <= 10000000000000))
+        && data.updatedAtMs is number && data.updatedAtMs >= 0 && data.updatedAtMs <= 10000000000000;
+    }
+
+    function isValidEventWeeklyWinner(data) {
+      return data.keys().hasAll([
+          'eventId', 'weekIndex', 'weekLabel', 'winnerUid', 'winnerUsername',
+          'winnerCountryCode', 'winnerCountryName', 'winningPoints', 'reachedAtMs',
+          'prizeBuddyCoins', 'finalizedAtMs', 'tieBreakApplied'
+        ])
+        && data.keys().hasOnly([
+          'eventId', 'weekIndex', 'weekLabel', 'winnerUid', 'winnerUsername',
+          'winnerCountryCode', 'winnerCountryName', 'winningPoints', 'reachedAtMs',
+          'prizeBuddyCoins', 'finalizedAtMs', 'claimedAtMs', 'claimTxId',
+          'tieBreakApplied', 'runnerUpUid', 'runnerUpPoints'
+        ])
+        && isValidId(data.eventId)
+        && data.weekIndex is number && data.weekIndex >= 1 && data.weekIndex <= 4
+        && data.weekLabel is string && data.weekLabel.size() >= 1 && data.weekLabel.size() <= 32
+        && isValidId(data.winnerUid)
+        && data.winnerUsername is string && data.winnerUsername.size() >= 1 && data.winnerUsername.size() <= 24
+        && data.winnerCountryCode is string && data.winnerCountryCode.size() >= 2 && data.winnerCountryCode.size() <= 3
+        && data.winnerCountryName is string && data.winnerCountryName.size() >= 1 && data.winnerCountryName.size() <= 64
+        && data.winningPoints is number && data.winningPoints >= 0 && data.winningPoints <= 20000
+        && data.reachedAtMs is number && data.reachedAtMs >= 0 && data.reachedAtMs <= 10000000000000
+        && data.prizeBuddyCoins == 10
+        && data.finalizedAtMs is number && data.finalizedAtMs >= 0 && data.finalizedAtMs <= 10000000000000
+        && (!('claimedAtMs' in data) || (data.claimedAtMs is number && data.claimedAtMs >= 0 && data.claimedAtMs <= 10000000000000))
+        && (!('claimTxId' in data) || isValidId(data.claimTxId))
+        && data.tieBreakApplied is bool;
+    }
+
+    function isValidEventPointLedgerEntry(data) {
+      return data.keys().hasAll([
+          'txId', 'eventId', 'uid', 'sourceType', 'sourceId', 'title',
+          'overallPointsDelta', 'weeklyPointsDelta', 'weekIndex',
+          'cashGranted', 'diamondsGranted', 'buddyCoinsGranted', 'createdAtMs'
+        ])
+        && data.keys().hasOnly([
+          'txId', 'eventId', 'uid', 'sourceType', 'sourceId', 'title',
+          'overallPointsDelta', 'weeklyPointsDelta', 'weekIndex',
+          'cashGranted', 'diamondsGranted', 'buddyCoinsGranted',
+          'subscriptionGranted', 'cosmeticsGranted', 'achievementGranted', 'createdAtMs'
+        ])
+        && isValidId(data.txId)
+        && isValidId(data.eventId)
+        && isValidId(data.uid)
+        && data.sourceType in ['mission', 'quest_step', 'milestone', 'weekly_winner', 'admin_adjustment']
+        && data.sourceId is string && data.sourceId.size() >= 1 && data.sourceId.size() <= 128
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.overallPointsDelta is number && data.overallPointsDelta >= 0 && data.overallPointsDelta <= 2000
+        && data.weeklyPointsDelta is number && data.weeklyPointsDelta >= 0 && data.weeklyPointsDelta <= 2000
+        && data.weekIndex is number && data.weekIndex >= 0 && data.weekIndex <= 4
+        && data.cashGranted is number && data.cashGranted >= 0 && data.cashGranted <= 5000000
+        && data.diamondsGranted is number && data.diamondsGranted >= 0 && data.diamondsGranted <= 200
+        && data.buddyCoinsGranted is number && data.buddyCoinsGranted >= 0 && data.buddyCoinsGranted <= 10
+        && data.createdAtMs is number && data.createdAtMs >= 0 && data.createdAtMs <= 10000000000000;
+    }
+
+    function isValidEventAuditLogEntry(data) {
+      return data.keys().hasAll(['id', 'eventId', 'actorUid', 'action', 'summary', 'createdAtMs'])
+        && isValidId(data.id)
+        && isValidId(data.eventId)
+        && isValidId(data.actorUid)
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 48
+        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 280
+        && data.createdAtMs is number && data.createdAtMs >= 0 && data.createdAtMs <= 10000000000000;
+    }
+
+    function isValidEventSuspiciousEntry(data) {
+      return data.keys().hasAll(['id', 'eventId', 'uid', 'code', 'reason', 'createdAtMs', 'resolved'])
+        && data.keys().hasOnly(['id', 'eventId', 'uid', 'code', 'reason', 'createdAtMs', 'resolved'])
+        && isValidId(data.id)
+        && isValidId(data.eventId)
+        && isValidId(data.uid)
+        && data.code is string && data.code.size() >= 1 && data.code.size() <= 64
+        && data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 240
+        && data.createdAtMs is number && data.createdAtMs >= 0 && data.createdAtMs <= 10000000000000
+        && data.resolved is bool;
     }
 
     function isBuddyCoinSameLastClaim() {
@@ -1475,6 +1635,116 @@ service cloud.firestore {
 
     match /appMeta/{docId} {
       allow read, write: if false;
+    }
+
+    match /events/{eventId} {
+      allow get: if isSignedIn()
+        && isValidId(eventId)
+        && (resource.data.published == true || isEventAdmin());
+      allow list: if isSignedIn()
+        && request.query.limit <= 30
+        && (resource.data.published == true || isEventAdmin());
+      allow create, update: if isEventAdmin()
+        && isValidId(eventId)
+        && isValidEventConfig(incoming())
+        && incoming().id == eventId;
+      allow delete: if false;
+
+      match /participants/{uid} {
+        allow get: if (isOwner(uid) || isEventAdmin()) && isValidId(uid);
+        allow list: if isEventAdmin() && request.query.limit <= 100;
+        allow create: if (isOwner(uid) || isEventAdmin())
+          && isValidId(uid)
+          && isValidEventParticipant(incoming())
+          && incoming().uid == uid
+          && incoming().eventId == eventId;
+        allow update: if (isOwner(uid) || isEventAdmin())
+          && isValidId(uid)
+          && isValidEventParticipant(incoming())
+          && incoming().uid == uid
+          && incoming().eventId == eventId
+          && (
+            isEventAdmin()
+            || (
+              incoming().overallPoints >= existing().overallPoints
+              && incoming().overallPoints <= existing().overallPoints + 1000
+            )
+          );
+        allow delete: if false;
+      }
+
+      match /leaderboard/{uid} {
+        allow get: if isSignedIn() && isValidId(uid);
+        allow list: if isSignedIn() && request.query.limit <= 100;
+        allow create, update: if (isOwner(uid) || isEventAdmin())
+          && isValidId(uid)
+          && isValidEventLeaderboardEntry(incoming())
+          && incoming().uid == uid;
+        allow delete: if false;
+      }
+
+      match /weeklyWinners/{weekId} {
+        allow get: if isSignedIn() && weekId in ['week_1', 'week_2', 'week_3', 'week_4'];
+        allow list: if isSignedIn() && request.query.limit <= 10;
+        allow create: if isEventAdmin()
+          && weekId in ['week_1', 'week_2', 'week_3', 'week_4']
+          && isValidEventWeeklyWinner(incoming())
+          && incoming().eventId == eventId;
+        allow update: if weekId in ['week_1', 'week_2', 'week_3', 'week_4']
+          && isValidEventWeeklyWinner(incoming())
+          && incoming().eventId == eventId
+          && (
+            isEventAdmin()
+            || (
+              isSignedIn()
+              && existing().winnerUid == request.auth.uid
+              && !('claimedAtMs' in existing())
+              && affectedOnly(['claimedAtMs', 'claimTxId'])
+            )
+          );
+        allow delete: if false;
+      }
+
+      match /pointLedger/{txId} {
+        allow get: if isSignedIn()
+          && isValidId(txId)
+          && (resource == null || resource.data.uid == request.auth.uid || isEventAdmin());
+        allow list: if isSignedIn()
+          && request.query.limit <= 100
+          && (resource.data.uid == request.auth.uid || isEventAdmin());
+        allow create: if isSignedIn()
+          && isValidId(txId)
+          && isValidEventPointLedgerEntry(incoming())
+          && incoming().txId == txId
+          && incoming().eventId == eventId
+          && (incoming().uid == request.auth.uid || isEventAdmin());
+        allow update, delete: if false;
+      }
+
+      match /auditLog/{logId} {
+        allow get: if isEventAdmin() && isValidId(logId);
+        allow list: if isEventAdmin() && request.query.limit <= 100;
+        allow create: if isEventAdmin()
+          && isValidId(logId)
+          && isValidEventAuditLogEntry(incoming())
+          && incoming().id == logId
+          && incoming().eventId == eventId;
+        allow update, delete: if false;
+      }
+
+      match /suspicious/{entryId} {
+        allow get: if isEventAdmin() && isValidId(entryId);
+        allow list: if isEventAdmin() && request.query.limit <= 100;
+        allow create, update: if (
+            isEventAdmin()
+            || (isSignedIn() && incoming().uid == request.auth.uid)
+          )
+          && isValidId(entryId)
+          && isValidEventSuspiciousEntry(incoming())
+          && incoming().id == entryId
+          && incoming().eventId == eventId;
+        allow delete: if false;
+      }
     }
   }
 }

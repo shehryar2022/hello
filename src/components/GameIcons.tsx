@@ -104,6 +104,7 @@ export {
   SlidersHorizontal,
   Smartphone,
   Smile,
+  Snowflake,
   Sparkles,
   Star,
   Sun,

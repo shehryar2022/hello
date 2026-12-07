@@ -11,7 +11,7 @@ import {
 test('changelog defines current version and truthful non-empty sections', () => {
   const latest = getLatestChangelogEntry();
   assert.equal(latest.version, CURRENT_APP_VERSION);
-  assert.equal(CURRENT_APP_VERSION, '2.10.2');
+  assert.equal(CURRENT_APP_VERSION, '2.11.0');
   assert.equal(latest.releaseDate, 'Dec 7, 2026');
   assert.ok(CHANGELOG_ENTRIES.length >= 2);
   assert.ok(latest.sections.length >= 1);
@@ -27,9 +27,20 @@ test('changelog defines current version and truthful non-empty sections', () => 
     .map((i) => `${i.title} ${i.description}`)
     .join(' ')
     .toLowerCase();
-  assert.match(latestCopy, /recovery/);
-  assert.match(latestCopy, /slowdown/);
-  assert.match(latestCopy, /live citizens/);
+  assert.match(latestCopy, /winter festival/);
+  assert.match(latestCopy, /10 buddy coins/);
+  assert.match(latestCopy, /frozen castle/);
+
+  const v2102 = CHANGELOG_ENTRIES.find((e) => e.version === '2.10.2');
+  assert.ok(v2102);
+  const v2102Copy = v2102.sections
+    .flatMap((s) => s.items)
+    .map((i) => `${i.title} ${i.description}`)
+    .join(' ')
+    .toLowerCase();
+  assert.match(v2102Copy, /recovery/);
+  assert.match(v2102Copy, /slowdown/);
+  assert.match(v2102Copy, /live citizens/);
 
   const v2101 = CHANGELOG_ENTRIES.find((e) => e.version === '2.10.1');
   assert.ok(v2101);

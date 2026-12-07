@@ -9,6 +9,7 @@ export type TabId =
   | 'quest'
   | 'ads'
   | 'shop'
+  | 'events'
   | 'whatsnew';
 
 export type PlayersSubTab = 'lb' | 'friends' | 'dm';
@@ -72,6 +73,7 @@ export interface CosmeticItemDef {
   secondaryColor: string;
   isDefaultFree?: boolean;
   limitedLabel?: string;
+  eventOnly?: boolean;
 }
 
 export interface DiamondAssetDef extends CosmeticItemDef {

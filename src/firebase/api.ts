@@ -39,6 +39,17 @@ import type {
   AiAdTheme,
   AiAdVideoMeta,
 } from '../game/aiAds';
+import type {
+  EventAuditLogEntry,
+  EventConfig,
+  EventEconomySimulationResult,
+  EventLeaderboardRow,
+  EventParticipantState,
+  EventPointLedgerEntry,
+  EventSuspiciousEntry,
+  EventWeekBounds,
+  EventWeeklyWinnerRecord,
+} from '../game/events';
 import { PRESENCE_QUERY_BUFFER_MS } from './presence';
 import {
   calculateGdp,
@@ -2571,4 +2582,237 @@ export async function postAiAdAdminActionOnline(payload: {
     return { ok: false, error: 'Network error performing admin video action.' };
   }
 }
+
+// ==================== SEASONAL EVENTS SYSTEM API ====================
+
+export interface EventsOverviewResponse {
+  ok: boolean;
+  code?: string;
+  error?: string;
+  serverNowMs?: number;
+  isAdmin?: boolean;
+  activeEvents?: EventConfig[];
+  upcomingEvents?: EventConfig[];
+  completedEvents?: EventConfig[];
+  draftEvents?: EventConfig[];
+  selectedEventId?: string | null;
+  participant?: EventParticipantState | null;
+  activeWeekIndex?: 1 | 2 | 3 | 4;
+  weekBounds?: EventWeekBounds[];
+  weeklyWinners?: EventWeeklyWinnerRecord[];
+  restriction?: EconomyRestrictionInfo;
+}
+
+export interface EventMutationResponse {
+  ok: boolean;
+  idempotentReplay?: boolean;
+  code?: string;
+  error?: string;
+  serverNowMs?: number;
+  participant?: EventParticipantState;
+  leaderboardRow?: EventLeaderboardRow;
+  ledgerEntry?: EventPointLedgerEntry;
+  winner?: EventWeeklyWinnerRecord;
+  buddyCoinsAwarded?: number;
+  save?: Partial<GameState>;
+  nextCash?: number;
+  nextGems?: number;
+  nextBuddyCoins?: number;
+  walletRev?: number;
+  restriction?: EconomyRestrictionInfo;
+}
+
+export interface EventLeaderboardResponse {
+  ok: boolean;
+  code?: string;
+  error?: string;
+  serverNowMs?: number;
+  eventId?: string;
+  weekIndex?: 1 | 2 | 3 | 4;
+  activeWeekIndex?: 1 | 2 | 3 | 4;
+  weekBound?: EventWeekBounds;
+  prizeBuddyCoins?: number;
+  rows?: EventLeaderboardRow[];
+  totalParticipants?: number;
+  myStandingRank?: number | null;
+  myStanding?: EventLeaderboardRow | null;
+  weeklyWinners?: EventWeeklyWinnerRecord[];
+}
+
+export interface EventHistoryResponse {
+  ok: boolean;
+  code?: string;
+  error?: string;
+  serverNowMs?: number;
+  eventId?: string;
+  ledger?: EventPointLedgerEntry[];
+  weeklyWinners?: EventWeeklyWinnerRecord[];
+}
+
+export interface EventAdminAuditResponse {
+  ok: boolean;
+  code?: string;
+  error?: string;
+  serverNowMs?: number;
+  events?: EventConfig[];
+  simulation?: EventEconomySimulationResult | null;
+  auditLog?: EventAuditLogEntry[];
+  suspicious?: EventSuspiciousEntry[];
+  recentLedger?: EventPointLedgerEntry[];
+}
+
+async function callEventsApi<T extends { ok: boolean; code?: string; error?: string }>(
+  action: string,
+  method: 'GET' | 'POST',
+  payload?: Record<string, unknown>,
+  query?: string,
+): Promise<T> {
+  const headers = await getBearerAuthHeaders(
+    method === 'POST' ? { 'Content-Type': 'application/json' } : undefined,
+  );
+  if (!headers) {
+    return {
+      ok: false,
+      code: 'UNAUTHENTICATED',
+      error: 'Sign in with your cloud account to participate in live seasonal events.',
+    } as T;
+  }
+  try {
+    const url = `/api/events/${encodeURIComponent(action)}${query ? `?${query}` : ''}`;
+    const res = await fetch(url, {
+      method,
+      headers,
+      ...(method === 'POST' ? { body: JSON.stringify(payload || {}) } : { cache: 'no-store' }),
+    });
+    const isJson = (res.headers.get('content-type') || '').toLowerCase().includes('application/json');
+    const json = isJson ? ((await res.json().catch(() => null)) as T | null) : null;
+    if (!res.ok || !json?.ok) {
+      return {
+        ...(json || {}),
+        ok: false,
+        code: json?.code || `HTTP_${res.status}`,
+        error: json?.error || `Event request failed (${res.status}).`,
+      } as T;
+    }
+    return json;
+  } catch {
+    return {
+      ok: false,
+      code: 'NETWORK_ERROR',
+      error: 'Network error connecting to the CETY Events service.',
+    } as T;
+  }
+}
+
+export function fetchEventsOverviewOnline(eventId?: string): Promise<EventsOverviewResponse> {
+  const q = eventId ? `eventId=${encodeURIComponent(eventId)}` : undefined;
+  return callEventsApi<EventsOverviewResponse>('overview', 'GET', undefined, q);
+}
+
+export function verifyEventMissionOnline(payload: {
+  eventId: string;
+  missionId: string;
+  txId: string;
+  sid: string;
+  clientNowMs?: number;
+}): Promise<EventMutationResponse> {
+  return callEventsApi<EventMutationResponse>('verify-mission', 'POST', payload);
+}
+
+export function verifyEventQuestStepOnline(payload: {
+  eventId: string;
+  questId: string;
+  stepId: string;
+  txId: string;
+  sid: string;
+  clientNowMs?: number;
+}): Promise<EventMutationResponse> {
+  return callEventsApi<EventMutationResponse>('verify-quest-step', 'POST', payload);
+}
+
+export function claimEventMilestoneOnline(payload: {
+  eventId: string;
+  milestoneId: string;
+  txId: string;
+  sid: string;
+  clientNowMs?: number;
+}): Promise<EventMutationResponse> {
+  return callEventsApi<EventMutationResponse>('claim-milestone', 'POST', payload);
+}
+
+export function fetchEventLeaderboardOnline(
+  eventId: string,
+  weekIndex?: 1 | 2 | 3 | 4,
+): Promise<EventLeaderboardResponse> {
+  const q = `eventId=${encodeURIComponent(eventId)}${weekIndex ? `&weekIndex=${weekIndex}` : ''}`;
+  return callEventsApi<EventLeaderboardResponse>('leaderboard', 'GET', undefined, q);
+}
+
+export function claimEventWeeklyWinnerOnline(payload: {
+  eventId: string;
+  weekIndex: 1 | 2 | 3 | 4;
+  txId: string;
+  sid: string;
+  clientNowMs?: number;
+}): Promise<EventMutationResponse> {
+  return callEventsApi<EventMutationResponse>('claim-weekly-winner', 'POST', payload);
+}
+
+export function fetchEventHistoryOnline(eventId: string): Promise<EventHistoryResponse> {
+  return callEventsApi<EventHistoryResponse>(
+    'history',
+    'GET',
+    undefined,
+    `eventId=${encodeURIComponent(eventId)}`,
+  );
+}
+
+export function fetchEventAdminAuditOnline(eventId?: string): Promise<EventAdminAuditResponse> {
+  return callEventsApi<EventAdminAuditResponse>(
+    'admin-audit',
+    'GET',
+    undefined,
+    eventId ? `eventId=${encodeURIComponent(eventId)}` : undefined,
+  );
+}
+
+export function saveEventAdminOnline(event: EventConfig): Promise<{
+  ok: boolean;
+  code?: string;
+  error?: string;
+  event?: EventConfig;
+  simulation?: EventEconomySimulationResult;
+  serverNowMs?: number;
+}> {
+  return callEventsApi('admin-save', 'POST', { event });
+}
+
+export function runEventAdminActionOnline(payload: {
+  eventId: string;
+  action:
+    | 'publish'
+    | 'pause'
+    | 'resume'
+    | 'close'
+    | 'simulate'
+    | 'finalize_week'
+    | 'disqualify_player'
+    | 'resolve_suspicious';
+  weekIndex?: number;
+  forceFinalize?: boolean;
+  entryId?: string;
+  targetUid?: string;
+  reason?: string;
+}): Promise<{
+  ok: boolean;
+  code?: string;
+  error?: string;
+  event?: EventConfig;
+  simulation?: EventEconomySimulationResult;
+  winner?: EventWeeklyWinnerRecord;
+  serverNowMs?: number;
+}> {
+  return callEventsApi('admin-action', 'POST', payload);
+}
+
 

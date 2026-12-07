@@ -475,6 +475,24 @@ export const NavBar = React.memo<NavBarProps>(({
               <button
                 type="button"
                 role="menuitem"
+                className={`nav-more-item${activeTab === 'events' ? ' on' : ''}`}
+                data-testid="nav-events-mobile"
+                onClick={() => {
+                  onSelectTab('events');
+                  setMoreOpen(false);
+                }}
+              >
+                <span className="nav-ic"><TabIcon tab="events" size={18} active={activeTab === 'events'} /></span>
+                <span className="nav-more-text">
+                  <b>Events</b>
+                  <small>Winter Festival &amp; rewards</small>
+                </span>
+                <em className="nb">Live</em>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
                 className={`nav-more-item${activeTab === 'whatsnew' ? ' on' : ''}`}
                 onClick={() => {
                   onSelectTab('whatsnew');
@@ -625,6 +643,18 @@ export const NavBar = React.memo<NavBarProps>(({
       >
         <span className="nav-ic"><TabIcon tab="ads" size={17} active={activeTab === 'ads'} /></span>
         <span className="nav-lbl">Ads</span>
+      </button>
+
+      <button
+        type="button"
+        className={activeTab === 'events' ? 'on' : ''}
+        data-t="events"
+        data-testid="nav-events-desktop"
+        onClick={() => onSelectTab('events')}
+      >
+        <span className="nav-ic"><TabIcon tab="events" size={17} active={activeTab === 'events'} /></span>
+        <span className="nav-lbl">Events</span>
+        <em className="nb">☃️</em>
       </button>
 
       <button

@@ -102,6 +102,9 @@ const StickersTab = lazy(() =>
 const AdsTab = lazy(() =>
   import('./components/tabs/AdsTab').then((m) => ({ default: m.AdsTab })),
 );
+const EventsTab = lazy(() =>
+  import('./components/tabs/EventsTab').then((m) => ({ default: m.EventsTab })),
+);
 import {
   LegalModal,
   LegalPageView,
@@ -182,6 +185,7 @@ import {
   type AdsProgressPayload,
   type AdsStatusPayload,
   type EconomyRestrictionInfo,
+  type EventMutationResponse,
 } from './firebase/api';
 import {
   auth,
@@ -7700,6 +7704,51 @@ export default function App() {
     [addToast, getWriteQueue, refreshAdsProgress, refreshCloudStatus, saveLocal],
   );
 
+  const handleEventServerSynced = useCallback(
+    (
+      res: EventMutationResponse,
+      toastMsg: string,
+      celebration?: UnlockCelebrationInfo,
+    ) => {
+      if (res.restriction?.restricted) {
+        applyEconomyRestrictionFromServer(res.restriction);
+      }
+      if (typeof res.walletRev === 'number') {
+        walletRevRef.current = Math.max(walletRevRef.current, res.walletRev);
+      }
+      const srvNow = res.serverNowMs || Date.now() + serverOffsetMsRef.current;
+      const base = res.save ? migrateState(res.save as Partial<GameState>, srvNow) : stateRef.current;
+      const patched: GameState = {
+        ...base,
+        ...(typeof res.nextCash === 'number' ? { cash: capValue(res.nextCash, 1e13) } : {}),
+        ...(typeof res.nextGems === 'number' ? { gems: capValue(res.nextGems, 1e9) } : {}),
+        ...(typeof res.nextBuddyCoins === 'number'
+          ? { buddyCoins: capBuddyCoins(res.nextBuddyCoins) }
+          : {}),
+      };
+      stateRef.current = patched;
+      saveLocal(patched, uidRef.current || undefined);
+      setState(patched);
+      lastSyncedAtRef.current = Date.now();
+      lastSavedSaveHashRef.current = buildMeaningfulSaveFingerprint(patched, srvNow);
+      lastPubMetricsHashRef.current = buildPublicMetricsFingerprint(
+        patched,
+        pubProfileRef.current?.stats,
+        completedTradesRef.current,
+        srvNow,
+      );
+      pendingDirtyRef.current = false;
+      refreshCloudStatus();
+      playSfx('win', !!patched.set.sfx);
+      triggerBuzz(18, !!patched.set.vib);
+      if (celebration) {
+        setUnlockModal(celebration);
+      }
+      addToast(toastMsg);
+    },
+    [addToast, refreshCloudStatus, saveLocal],
+  );
+
   const handleCheckRestrictionUnlock = useCallback(
     async (options?: { force?: boolean }) => {
       const res = await fetchAiAdsStateOnline({ force: options?.force });
@@ -9160,6 +9209,32 @@ export default function App() {
                     onOpenLogin={handleOpenLoginGate}
                     onOpenLegalDoc={handleOpenLegalDoc}
                     onRestrictionTriggered={handleAiRestrictionTriggered}
+                  />
+                </Suspense>
+              )}
+              {tab === 'events' && (
+                <Suspense
+                  fallback={
+                    <div className="tab-loading" role="status">
+                      <div className="tab-loading-skel" aria-hidden="true">
+                        <span />
+                        <span />
+                        <span />
+                      </div>
+                      <span>Loading Winter Festival Events…</span>
+                    </div>
+                  }
+                >
+                  <EventsTab
+                    state={state}
+                    uid={uid}
+                    sid={sidRef.current}
+                    isOnline={isOnlineRef.current}
+                    serverOffsetMs={serverOffsetMs}
+                    onServerStateSynced={handleEventServerSynced}
+                    onEquipCosmetic={handleEquipCosmetic}
+                    onOpenLogin={handleOpenLoginGate}
+                    onToast={addToast}
                   />
                 </Suspense>
               )}

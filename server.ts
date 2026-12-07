@@ -43,6 +43,19 @@ import {
   handleDeployWebhook,
   handleUpdatePushStatus,
 } from './server/updatePushHandlers.js';
+import {
+  handleAdminAuditView,
+  handleAdminEventAction,
+  handleAdminSaveEvent,
+  handleClaimMilestone,
+  handleClaimWeeklyWinner,
+  handleEventHistory,
+  handleEventsOverview,
+  handleFinalizeWeek,
+  handleVerifyMission,
+  handleVerifyQuestStep,
+  handleWeeklyLeaderboard,
+} from './server/eventHandlers.js';
 import type { ApiRequest, ApiResponse } from './server/httpHelpers.js';
 
 const PORT = 3000;
@@ -185,6 +198,50 @@ async function startServer(): Promise<void> {
 
   app.all('/api/ads/ai-admin', (req, res) => {
     void handleAiAdAdmin(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/events/overview', (req, res) => {
+    void handleEventsOverview(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/events/verify-mission', (req, res) => {
+    void handleVerifyMission(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/events/verify-quest-step', (req, res) => {
+    void handleVerifyQuestStep(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/events/claim-milestone', (req, res) => {
+    void handleClaimMilestone(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/events/leaderboard', (req, res) => {
+    void handleWeeklyLeaderboard(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/events/finalize-week', (req, res) => {
+    void handleFinalizeWeek(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/events/claim-weekly-winner', (req, res) => {
+    void handleClaimWeeklyWinner(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/events/history', (req, res) => {
+    void handleEventHistory(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/events/admin-save', (req, res) => {
+    void handleAdminSaveEvent(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/events/admin-action', (req, res) => {
+    void handleAdminEventAction(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/events/admin-audit', (req, res) => {
+    void handleAdminAuditView(req as unknown as ApiRequest, res as unknown as ApiResponse);
   });
 
   // Never let unknown /api/* routes fall through to SPA index.html

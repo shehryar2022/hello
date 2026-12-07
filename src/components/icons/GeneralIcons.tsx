@@ -30,6 +30,7 @@ import {
   ShoppingBag as LucideShoppingBag,
   ShoppingCart as LucideShoppingCart,
   Siren as LucideSiren,
+  Snowflake as LucideSnowflake,
   Sprout as LucideSprout,
   Stethoscope as LucideStethoscope,
   Store as LucideStore,
@@ -745,6 +746,7 @@ export const Ship = withLiquidGlass(LucideShip);
 export const ShoppingBag = withLiquidGlass(LucideShoppingBag);
 export const ShoppingCart = withLiquidGlass(LucideShoppingCart);
 export const Siren = withLiquidGlass(LucideSiren, { tintOpacity: 0.16 });
+export const Snowflake = withLiquidGlass(LucideSnowflake, { tintOpacity: 0.2 });
 export const Sprout = withLiquidGlass(LucideSprout, { tintOpacity: 0.16 });
 export const Stethoscope = withLiquidGlass(LucideStethoscope);
 export const Store = withLiquidGlass(LucideStore);

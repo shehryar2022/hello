@@ -59,6 +59,13 @@ test('firestore.rules covers every collection declared in firebase-blueprint.jso
     'match /private/economyAbuse',
     'match /economyViolations/{violationId}',
     'match /admins/{uid}',
+    'match /events/{eventId}',
+    'match /participants/{uid}',
+    'match /leaderboard/{uid}',
+    'match /weeklyWinners/{weekId}',
+    'match /pointLedger/{txId}',
+    'match /auditLog/{logId}',
+    'match /suspicious/{entryId}',
   ];
   assert.equal(Object.keys(blueprint.firestore).length, expectedMatchers.length);
   for (const m of expectedMatchers) {
@@ -94,6 +101,13 @@ test('Dirty Dozen security invariants are enforced in firestore.rules', () => {
     'isValidCosmeticReceipt',
     'isValidEconomyReceipt',
     'isValidPushDevice',
+    'isValidEventConfig',
+    'isValidEventParticipant',
+    'isValidEventLeaderboardEntry',
+    'isValidEventWeeklyWinner',
+    'isValidEventPointLedgerEntry',
+    'isValidEventAuditLogEntry',
+    'isValidEventSuspiciousEntry',
   ]) {
     assert.ok(rules.includes(`function ${helper}(`), `Missing helper ${helper}`);
     assert.ok(rules.includes(`${helper}(incoming())`), `Helper ${helper} must validate incoming()`);

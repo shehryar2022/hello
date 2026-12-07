@@ -1521,6 +1521,107 @@ export const DIAMOND_ASSETS: DiamondAssetDef[] = [
   },
 ];
 
+export const EVENT_COSMETIC_ITEMS: CosmeticItemDef[] = [
+  {
+    id: 'frame_frost_crown',
+    name: 'Frost Crown Frame',
+    category: 'profile_effect',
+    rarity: 'Epic',
+    diamondsCost: 0,
+    previewTag: 'Winter Event',
+    icon: '❄️',
+    desc: 'Frosted alpine sapphire rim unlocked through the CETY Winter Festival.',
+    accentColor: '#7dd3fc',
+    secondaryColor: '#e0f2fe',
+    limitedLabel: 'Winter Festival',
+    eventOnly: true,
+  },
+  {
+    id: 'frame_frozen_castle',
+    name: 'Frozen Castle Citadel Frame',
+    category: 'profile_effect',
+    rarity: 'Ultra Exclusive',
+    diamondsCost: 0,
+    previewTag: 'Grand Reward',
+    icon: '🏰',
+    desc: 'Luminous ice-palace sovereign border awarded for conquering the 30-Day Winter Festival.',
+    accentColor: '#bae6fd',
+    secondaryColor: '#38bdf8',
+    limitedLabel: 'Grand Reward',
+    eventOnly: true,
+  },
+  {
+    id: 'nfx_blizzard_ice',
+    name: 'Blizzard Crystal Type',
+    category: 'name_effect',
+    rarity: 'Epic',
+    diamondsCost: 0,
+    previewTag: 'Winter Event',
+    icon: '☃️',
+    desc: 'Glacial ice-and-snowfall gradient lettering earned exclusively in Winter Festival.',
+    accentColor: '#bae6fd',
+    secondaryColor: '#38bdf8',
+    limitedLabel: 'Winter Festival',
+    eventOnly: true,
+  },
+  {
+    id: 'lb_winter_frost',
+    name: 'Glacier Frost Leaderboard FX',
+    category: 'leaderboard_anim',
+    rarity: 'Epic',
+    diamondsCost: 0,
+    previewTag: 'Winter Event',
+    icon: '❄️',
+    desc: 'Icy polar aurora sweep framing your ranking row during Winter Festival.',
+    accentColor: '#7dd3fc',
+    secondaryColor: '#e0f2fe',
+    limitedLabel: 'Winter Festival',
+    eventOnly: true,
+  },
+  {
+    id: 'anim_snowfall_aura',
+    name: 'Alpine Snowfall Aura',
+    category: 'animation',
+    rarity: 'Epic',
+    diamondsCost: 0,
+    previewTag: 'Winter Event',
+    icon: '🌨️',
+    desc: 'Silky frosted glacier shimmer and drifting ice sparkles across your Commander card.',
+    accentColor: '#bae6fd',
+    secondaryColor: '#60a5fa',
+    limitedLabel: 'Winter Festival',
+    eventOnly: true,
+  },
+  {
+    id: 'badge_winter_champion',
+    name: 'Winter Champion',
+    category: 'badge',
+    rarity: 'Legendary',
+    diamondsCost: 0,
+    previewTag: 'Weekly Winner',
+    icon: '🏆',
+    desc: 'Official Winter Festival Weekly Competition Champion insignia.',
+    accentColor: '#7dd3fc',
+    secondaryColor: '#fbbf24',
+    limitedLabel: 'Weekly Winner',
+    eventOnly: true,
+  },
+  {
+    id: 'badge_frozen_sovereign',
+    name: 'Frozen Castle Sovereign',
+    category: 'badge',
+    rarity: 'Ultra Exclusive',
+    diamondsCost: 0,
+    previewTag: 'Grand Reward',
+    icon: '🏰',
+    desc: 'Prestigious Frozen Citadel crest granted upon reaching 3,000 Winter Festival Points.',
+    accentColor: '#bae6fd',
+    secondaryColor: '#7ee8ff',
+    limitedLabel: 'Grand Reward',
+    eventOnly: true,
+  },
+];
+
 export const ALL_COSMETIC_ITEMS: CosmeticItemDef[] = [
   ...PROFILE_FRAMES,
   ...NAME_EFFECTS,
@@ -1533,11 +1634,18 @@ export const ALL_COSMETIC_ITEMS: CosmeticItemDef[] = [
   ...DIAMOND_ASSETS,
 ];
 
+export const ALL_COSMETICS_INCLUDING_EVENTS: CosmeticItemDef[] = [
+  ...ALL_COSMETIC_ITEMS,
+  ...EVENT_COSMETIC_ITEMS,
+];
+
 export const COSMETIC_BY_ID = new Map<string, CosmeticItemDef>(
-  ALL_COSMETIC_ITEMS.map((item) => [item.id, item]),
+  ALL_COSMETICS_INCLUDING_EVENTS.map((item) => [item.id, item]),
 );
 
-export const VALID_COSMETIC_ID_SET = new Set<string>(ALL_COSMETIC_ITEMS.map((i) => i.id));
+export const VALID_COSMETIC_ID_SET = new Set<string>(
+  ALL_COSMETICS_INCLUDING_EVENTS.map((i) => i.id),
+);
 export const VALID_THEME_ID_SET = new Set<GameThemeId>(
   THEME_ITEMS.map((t) => t.themeId!).filter(Boolean),
 );
@@ -1729,6 +1837,14 @@ export function canBuyCosmeticItem(
 ): { ok: boolean; reason?: string; diamondsCost: number; coinsCost: number } {
   const def = COSMETIC_BY_ID.get(itemId);
   if (!def) return { ok: false, reason: 'Unknown exclusive item', diamondsCost: 0, coinsCost: 0 };
+  if (def.eventOnly) {
+    return {
+      ok: false,
+      reason: 'Unlocked exclusively via Seasonal Events',
+      diamondsCost: 0,
+      coinsCost: 0,
+    };
+  }
   if (isCosmeticOwned(s, itemId)) {
     return { ok: false, reason: 'Already owned', diamondsCost: def.diamondsCost, coinsCost: def.coinsCost || 0 };
   }
@@ -2397,6 +2513,7 @@ export function filterAndSortCosmetics(
       return false;
     }
     const owned = isCosmeticOwned(s, item.id);
+    if (item.eventOnly && !owned) return false;
     const rankLocked = Boolean(item.reqRank && rankNow < item.reqRank);
     if (ownershipFilter === 'owned' && !owned) return false;
     if (ownershipFilter === 'unowned' && owned) return false;

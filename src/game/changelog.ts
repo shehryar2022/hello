@@ -19,12 +19,46 @@ export interface ChangelogEntry {
   sections: ChangelogSection[];
 }
 
-export const CURRENT_APP_VERSION = '2.10.2';
+export const CURRENT_APP_VERSION = '2.11.0';
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
-    version: '2.10.2',
+    version: '2.11.0',
     badgeLabel: 'New',
+    title: '30-Day Winter Festival & Seasonal Events System v2.11.0',
+    summary:
+      'Launched a permanent, reusable Seasonal Events System starting with the 30-Day CETY Winter Festival featuring Frost Crown & Frozen Castle cosmetics, multi-step verified Quest Chains, the Weekly 10 Buddy Coins Arena, and strict anti-cheat & inflation safeguards.',
+    releaseDate: 'Dec 7, 2026',
+    sections: [
+      {
+        category: 'features',
+        title: 'Winter Festival & Seasonal Events',
+        items: [
+          {
+            id: 'v2110-winter-festival',
+            title: '30-Day Winter Festival (No Daily Login Handouts)',
+            description:
+              'Added a dedicated Events view with frosted alpine visuals, lightweight snowfall, server-authoritative countdown, 15 missions across 5 categories, 4 multi-step Quest Chains, Frosted Chest milestones, and the 3,000-pt Frozen Castle Grand Reward.',
+          },
+          {
+            id: 'v2110-weekly-arena-buddy-coins',
+            title: 'Weekly Leaderboard Arena (Fixed 10 Buddy Coins Prize)',
+            description:
+              'Separate weekly competition tracking across Weeks 1–4 (Days 1–7, 8–14, 15–21, 22–30) with deterministic earliest-score tie-breaking and a fixed 10 Buddy Coins payout per #1 weekly champion.',
+          },
+          {
+            id: 'v2110-admin-events-studio',
+            title: 'Reusable Events Engine & Economy Safety Simulator',
+            description:
+              'Added server-gated administrator scheduling, pre-publish inflation & budget simulation, automatic event closure, audit logs, and 30-minute temporary restriction protection against exploit or clock tampering.',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    version: '2.10.2',
+    badgeLabel: 'Archive',
     title: 'Streamlined Economy Update v2.10.2',
     summary:
       'Recovery, Slowdown, and Live Citizens have been removed to simplify gameplay, focus the national economy loop, and eliminate related bugs while preserving all player accounts and progress.',

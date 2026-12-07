@@ -90,6 +90,7 @@ import {
   ShoppingBag,
   ShoppingCart,
   Siren,
+  Snowflake,
   Sprout,
   Stethoscope,
   Store,
@@ -126,6 +127,8 @@ export const TabIcon: React.FC<{ tab: TabId; size?: number; active?: boolean }> 
       return <Award size={size} strokeWidth={2.05} active={active} />;
     case 'ads':
       return <Tv size={size} strokeWidth={2.05} active={active} />;
+    case 'events':
+      return <Snowflake size={size} strokeWidth={2.05} active={active} />;
     case 'shop':
       return <Gem size={size} strokeWidth={2.05} active={active} />;
     case 'whatsnew':

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import adsActionHandler from '../api/ads/[action]';
 import economyActionHandler from '../api/economy/[action]';
+import eventsActionHandler from '../api/events/[action]';
 import avatarUpsertHandler from '../api/profile/avatar';
 import avatarGetHandler from '../api/profile/avatar/[uid]';
 import updatesActionHandler from '../api/updates/[action]';
@@ -94,6 +95,7 @@ test('Vercel Hobby Serverless Function count is <= 12 and matches consolidated /
   const expectedFiles = [
     'api/ads/[action].ts',
     'api/economy/[action].ts',
+    'api/events/[action].ts',
     'api/profile/avatar.ts',
     'api/profile/avatar/[uid].ts',
     'api/updates/[action].ts',
@@ -546,9 +548,65 @@ test('Vercel /api and /server modules avoid import.meta, top-level firebase-admi
   );
   assert.equal(resolvedByFile.get('api/ads/[action].ts'), 'api/ads/*.ts');
   assert.equal(resolvedByFile.get('api/economy/[action].ts'), 'api/**/*.ts');
+  assert.equal(resolvedByFile.get('api/events/[action].ts'), 'api/**/*.ts');
   assert.equal(resolvedByFile.get('api/profile/avatar.ts'), 'api/**/*.ts');
   assert.equal(resolvedByFile.get('api/profile/avatar/[uid].ts'), 'api/**/*.ts');
   assert.equal(resolvedByFile.get('api/updates/[action].ts'), 'api/**/*.ts');
+});
+
+test('/api/events/* enforces CORS preflight, 401 authentication, method guards, and 404 for unknown routes', async () => {
+  const routes: Array<{ action: string; method: 'GET' | 'POST'; wrongMethod: 'GET' | 'POST' }> = [
+    { action: 'overview', method: 'GET', wrongMethod: 'GET' },
+    { action: 'verify-mission', method: 'POST', wrongMethod: 'GET' },
+    { action: 'verify-quest-step', method: 'POST', wrongMethod: 'GET' },
+    { action: 'claim-milestone', method: 'POST', wrongMethod: 'GET' },
+    { action: 'leaderboard', method: 'GET', wrongMethod: 'GET' },
+    { action: 'claim-weekly-winner', method: 'POST', wrongMethod: 'GET' },
+    { action: 'history', method: 'GET', wrongMethod: 'GET' },
+    { action: 'admin-save', method: 'POST', wrongMethod: 'GET' },
+    { action: 'admin-action', method: 'POST', wrongMethod: 'GET' },
+    { action: 'admin-audit', method: 'GET', wrongMethod: 'GET' },
+  ];
+
+  for (const r of routes) {
+    const pre = createMockReqRes({
+      method: 'OPTIONS',
+      url: `/api/events/${r.action}`,
+      query: { action: r.action },
+      headers: { origin: 'https://countryeconomysimulator.vercel.app' },
+    });
+    await eventsActionHandler(pre.req, pre.res);
+    assert.equal(pre.out.statusCode, 204);
+
+    const unauth = createMockReqRes({
+      method: r.method,
+      url: `/api/events/${r.action}`,
+      query: { action: r.action },
+      body: {},
+    });
+    await eventsActionHandler(unauth.req, unauth.res);
+    assert.equal(unauth.out.statusCode, 401, `/api/events/${r.action} should require Bearer auth`);
+
+    if (r.method === 'POST') {
+      const wrong = createMockReqRes({
+        method: r.wrongMethod,
+        url: `/api/events/${r.action}`,
+        query: { action: r.action },
+      });
+      await eventsActionHandler(wrong.req, wrong.res);
+      assert.equal(wrong.out.statusCode, 405, `/api/events/${r.action} should reject GET`);
+    }
+  }
+
+  const missing = createMockReqRes({
+    method: 'POST',
+    url: '/api/events/unknown-action',
+    query: { action: 'unknown-action' },
+    body: {},
+  });
+  await eventsActionHandler(missing.req, missing.res);
+  assert.equal(missing.out.statusCode, 404);
+  assert.equal(JSON.parse(missing.out.body).code, 'API_NOT_FOUND');
 });
 
 

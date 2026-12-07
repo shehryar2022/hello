@@ -344,7 +344,7 @@
       "properties": {
         "txId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "kind": { "type": "string", "enum": ["promote_rank", "cosmetic_item", "cosmetic_bundle", "reward_claim", "subscription", "queue_subscription", "booster", "sticker_crate", "sticker_unlock", "ad_milestone", "offline_claim"] },
+        "kind": { "type": "string", "enum": ["promote_rank", "cosmetic_item", "cosmetic_bundle", "reward_claim", "subscription", "queue_subscription", "booster", "sticker_crate", "sticker_unlock", "ad_milestone", "offline_claim", "event_reward"] },
         "targetId": { "type": "string", "minLength": 1, "maxLength": 96 },
         "cashDelta": { "type": "number" },
         "gemsDelta": { "type": "number" },
@@ -615,6 +615,117 @@
         "enabled": { "type": "boolean" }
       },
       "required": ["enabled"]
+    },
+    "SeasonalEventConfig": {
+      "title": "SeasonalEventConfig",
+      "description": "Server-authoritative seasonal event schedule, rules, missions, quests, milestones, and economy budget.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 3, "maxLength": 100 },
+        "status": { "type": "string", "enum": ["draft", "scheduled", "active", "paused", "completed"] },
+        "published": { "type": "boolean" },
+        "noDailyLoginRewards": { "type": "boolean" },
+        "durationDays": { "type": "integer", "minimum": 1, "maximum": 90 },
+        "startAtMs": { "type": "number", "minimum": 0 },
+        "endAtMs": { "type": "number", "minimum": 1 },
+        "weeklyPrizeBuddyCoins": { "type": "integer", "minimum": 10, "maximum": 10 }
+      },
+      "required": ["id", "title", "status", "published", "noDailyLoginRewards", "durationDays", "startAtMs", "endAtMs", "weeklyPrizeBuddyCoins"]
+    },
+    "EventParticipant": {
+      "title": "EventParticipant",
+      "description": "Owner-only seasonal event progression, verified claims, and weekly point buckets.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "eventId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "overallPoints": { "type": "integer", "minimum": 0, "maximum": 20000 },
+        "weeklyPointsByWeek": { "type": "object" },
+        "claimedMissions": { "type": "object" },
+        "claimedQuestSteps": { "type": "object" },
+        "claimedMilestones": { "type": "object" },
+        "claimedWeeklyWins": { "type": "object" },
+        "updatedAtMs": { "type": "number", "minimum": 0 }
+      },
+      "required": ["uid", "eventId", "overallPoints", "updatedAtMs"]
+    },
+    "EventLeaderboardEntry": {
+      "title": "EventLeaderboardEntry",
+      "description": "Public seasonal event weekly and overall standings entry with deterministic tie-breaker timestamp.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "username": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "countryCode": { "type": "string", "minLength": 2, "maxLength": 3 },
+        "countryName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "overallPoints": { "type": "integer", "minimum": 0, "maximum": 20000 },
+        "weeklyPoints": { "type": "integer", "minimum": 0, "maximum": 20000 },
+        "weekIndex": { "type": "integer", "minimum": 1, "maximum": 4 },
+        "reachedWeeklyAtMs": { "type": "number", "minimum": 0 },
+        "updatedAtMs": { "type": "number", "minimum": 0 }
+      },
+      "required": ["uid", "username", "countryCode", "overallPoints", "weeklyPoints", "weekIndex", "reachedWeeklyAtMs", "updatedAtMs"]
+    },
+    "EventWeeklyWinner": {
+      "title": "EventWeeklyWinner",
+      "description": "Finalized weekly competition winner record with fixed 10 Buddy Coins prize.",
+      "type": "object",
+      "properties": {
+        "eventId": { "type": "string" },
+        "weekIndex": { "type": "integer", "minimum": 1, "maximum": 4 },
+        "winnerUid": { "type": "string" },
+        "winningPoints": { "type": "integer", "minimum": 0 },
+        "prizeBuddyCoins": { "type": "integer", "minimum": 10, "maximum": 10 },
+        "finalizedAtMs": { "type": "number" },
+        "claimedAtMs": { "type": "number" }
+      },
+      "required": ["eventId", "weekIndex", "winnerUid", "winningPoints", "prizeBuddyCoins", "finalizedAtMs"]
+    },
+    "EventPointLedgerEntry": {
+      "title": "EventPointLedgerEntry",
+      "description": "Immutable point and reward audit transaction entry for seasonal events.",
+      "type": "object",
+      "properties": {
+        "txId": { "type": "string" },
+        "eventId": { "type": "string" },
+        "uid": { "type": "string" },
+        "sourceType": { "type": "string", "enum": ["mission", "quest_step", "milestone", "weekly_winner", "admin_adjustment"] },
+        "sourceId": { "type": "string" },
+        "overallPointsDelta": { "type": "integer" },
+        "weeklyPointsDelta": { "type": "integer" },
+        "createdAtMs": { "type": "number" }
+      },
+      "required": ["txId", "eventId", "uid", "sourceType", "sourceId", "overallPointsDelta", "weeklyPointsDelta", "createdAtMs"]
+    },
+    "EventAuditLog": {
+      "title": "EventAuditLog",
+      "description": "Admin-only seasonal event configuration, publish, pause, closure, and winner finalization audit trail.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "eventId": { "type": "string" },
+        "actorUid": { "type": "string" },
+        "action": { "type": "string" },
+        "summary": { "type": "string" },
+        "createdAtMs": { "type": "number" }
+      },
+      "required": ["id", "eventId", "actorUid", "action", "summary", "createdAtMs"]
+    },
+    "EventSuspiciousActivity": {
+      "title": "EventSuspiciousActivity",
+      "description": "Admin-only seasonal event anti-cheat alert log.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "eventId": { "type": "string" },
+        "uid": { "type": "string" },
+        "code": { "type": "string" },
+        "reason": { "type": "string" },
+        "createdAtMs": { "type": "number" },
+        "resolved": { "type": "boolean" }
+      },
+      "required": ["id", "eventId", "uid", "code", "reason", "createdAtMs", "resolved"]
     }
   },
   "firestore": {
@@ -785,6 +896,34 @@
     "/admins/{uid}": {
       "schema": { "$ref": "#/entities/AdminRecord" },
       "description": "Server-only admin role assignments."
+    },
+    "/events/{eventId}": {
+      "schema": { "$ref": "#/entities/SeasonalEventConfig" },
+      "description": "Seasonal event definitions and server-authoritative schedules."
+    },
+    "/events/{eventId}/participants/{uid}": {
+      "schema": { "$ref": "#/entities/EventParticipant" },
+      "description": "Owner-only seasonal event progression, points, and verified claim tracking."
+    },
+    "/events/{eventId}/leaderboard/{uid}": {
+      "schema": { "$ref": "#/entities/EventLeaderboardEntry" },
+      "description": "Public seasonal event weekly and overall rankings."
+    },
+    "/events/{eventId}/weeklyWinners/{weekId}": {
+      "schema": { "$ref": "#/entities/EventWeeklyWinner" },
+      "description": "Finalized weekly competition winners (Weeks 1-4, fixed 10 Buddy Coins)."
+    },
+    "/events/{eventId}/pointLedger/{txId}": {
+      "schema": { "$ref": "#/entities/EventPointLedgerEntry" },
+      "description": "Immutable event point and reward claim transaction history."
+    },
+    "/events/{eventId}/auditLog/{logId}": {
+      "schema": { "$ref": "#/entities/EventAuditLog" },
+      "description": "Admin-only event management audit trail."
+    },
+    "/events/{eventId}/suspicious/{entryId}": {
+      "schema": { "$ref": "#/entities/EventSuspiciousActivity" },
+      "description": "Admin-only event anti-cheat and suspicious activity log."
     }
   }
 }

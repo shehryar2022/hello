@@ -127,6 +127,7 @@ export {
   Sliders,
   Smartphone,
   Smile,
+  Snowflake,
   Sprout,
   Star,
   Stethoscope,
