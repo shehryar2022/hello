@@ -19,12 +19,46 @@ export interface ChangelogEntry {
   sections: ChangelogSection[];
 }
 
-export const CURRENT_APP_VERSION = '2.15.0';
+export const CURRENT_APP_VERSION = '2.15.1';
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
-    version: '2.15.0',
+    version: '2.15.1',
     badgeLabel: 'New',
+    title: 'Public Buddy Coins Display & Economy Monitoring v2.15.1',
+    summary:
+      'Public profiles now display Buddy Coins, with improved economy monitoring.',
+    releaseDate: 'Dec 8, 2026',
+    sections: [
+      {
+        category: 'features',
+        title: 'Public Buddy Coins Profile Display & Server Sync',
+        items: [
+          {
+            id: 'v2151-public-buddy-coins',
+            title: 'Live Buddy Coins on Public Profiles & Leaderboard',
+            description:
+              'Public profiles now display Buddy Coins, with improved economy monitoring. Both public player profiles and the global leaderboard read the same server-confirmed Buddy Coins balance so counts remain identical and up to date.',
+          },
+        ],
+      },
+      {
+        category: 'improvements',
+        title: 'Server-Authoritative Ledger & Anti-Cheat Audit',
+        items: [
+          {
+            id: 'v2151-buddy-coin-audit',
+            title: 'Immutable Transaction Ledger & Evidence-Based Anomaly Flagging',
+            description:
+              'Every Buddy Coin earn and spend transaction is now recorded server-side with previous and updated balances, source metadata, and unique transaction IDs, while suspicious increases, duplicate claims, unauthorized client edits, and impossible earning patterns are flagged for admin review without altering existing balances or player progress.',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    version: '2.15.0',
+    badgeLabel: 'Archive',
     title: 'Events PTS Difficulty Rebalance & Pure-PTS Progression v2.15.0',
     summary:
       'Rebalanced the Winter Festival Events system for genuine gameplay effort: raised mission and quest difficulty across all 6 tiers, completely removed all Bonus PTS and automatic mission/quest currency drops, calibrated the 50,000-pt seasonal and Buddy Coin Week progression to 1,600 daily PTS + 10,000 quest PTS, and preserved 100% of existing player accounts, PTS, and claimed rewards.',

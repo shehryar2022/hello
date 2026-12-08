@@ -77,6 +77,9 @@ import {
 const GiftTableModal = lazy(() =>
   import('./components/modals/GiftTableModal').then((m) => ({ default: m.GiftTableModal })),
 );
+const BuddyCoinAdminModal = lazy(() =>
+  import('./components/modals/BuddyCoinAdminModal').then((m) => ({ default: m.BuddyCoinAdminModal })),
+);
 const GiftsTab = lazy(() =>
   import('./components/tabs/GiftsTab').then((m) => ({ default: m.GiftsTab })),
 );
@@ -178,6 +181,7 @@ import {
   sendHeartbeat,
   settleExpiredTrades,
   subscribeActivePeerProfiles,
+  syncBuddyCoinsOnline,
   syncEconomySessionTickOnline,
   syncPublicProfileMetrics,
   syncSaveToCloud,
@@ -597,6 +601,8 @@ export default function App() {
   const [errorLogOpen, setErrorLogOpen] = useState(false);
   const [notifsOpen, setNotifsOpen] = useState(false);
   const [avatarModalOpen, setAvatarModalOpen] = useState(false);
+  const [isBuddyAdmin, setIsBuddyAdmin] = useState(false);
+  const [buddyCoinAdminOpen, setBuddyCoinAdminOpen] = useState(false);
   const [ownAvatarUrl, setOwnAvatarUrl] = useState<string | null | undefined>(undefined);
   const ownAvatarUrlRef = useRef<string | null | undefined>(undefined);
   ownAvatarUrlRef.current = ownAvatarUrl;
@@ -770,6 +776,30 @@ export default function App() {
   const kickedRef = useRef<boolean>(false);
   kickedRef.current = kicked;
   const completedTradesRef = useRef<number>(0);
+  const serverBuddyCoinsRef = useRef<number>(0);
+  const lastBuddyCoinSyncKeyRef = useRef<string>('');
+  const applyAuthoritativeBuddyCoins = useCallback((rawVal: unknown) => {
+    const nextBc = capBuddyCoins(rawVal);
+    serverBuddyCoinsRef.current = nextBc;
+    const activeUid = uidRef.current;
+    if (!activeUid) return;
+    setPubProfile((prev) => {
+      if (!prev || prev.id !== activeUid || prev.buddyCoins === nextBc) return prev;
+      return { ...prev, buddyCoins: nextBc };
+    });
+    setLeaderboard((prev) => {
+      const idx = prev.findIndex((p) => p.id === activeUid);
+      if (idx === -1 || prev[idx].buddyCoins === nextBc) return prev;
+      const next = [...prev];
+      next[idx] = { ...next[idx], buddyCoins: nextBc };
+      leaderboardRawRef.current = next;
+      return next;
+    });
+    setProfileView((prev) => {
+      if (!prev || prev.id !== activeUid || prev.buddyCoins === nextBc) return prev;
+      return { ...prev, buddyCoins: nextBc };
+    });
+  }, []);
   const projBusyRef = useRef<Set<string>>(new Set());
   const projPayBusyRef = useRef<Set<string>>(new Set());
   const projClaimedLocalRef = useRef<Set<string>>(new Set());
@@ -1755,6 +1785,10 @@ export default function App() {
       clearErrorLog();
       setDismissedErrorId(null);
       setErrorLogOpen(false);
+      serverBuddyCoinsRef.current = 0;
+      lastBuddyCoinSyncKeyRef.current = '';
+      setIsBuddyAdmin(false);
+      setBuddyCoinAdminOpen(false);
       setUnlockModal(null);
       setPreviewLoadout({});
       setSelectedBuildingId(null);
@@ -1981,10 +2015,13 @@ export default function App() {
           walletRevRef.current = Number.isFinite(rawRev) ? Math.max(0, Math.floor(rawRev)) : 0;
           loaded.cash = capValue(w.cash, 1e13);
           loaded.gems = capValue(w.gems, 1e9);
-          loaded.buddyCoins = capBuddyCoins(w.buddyCoins);
+          loaded.buddyCoins =
+            w.buddyCoins !== undefined ? capBuddyCoins(w.buddyCoins) : capBuddyCoins(loaded.buddyCoins);
+          serverBuddyCoinsRef.current = loaded.buddyCoins;
           loaded.stk = cleanStickersMap(w.stk);
         } else {
-          loaded.buddyCoins = 0;
+          loaded.buddyCoins = capBuddyCoins(loaded.buddyCoins);
+          serverBuddyCoinsRef.current = loaded.buddyCoins;
           walletRevRef.current = 0;
           pendingDirtyRef.current = true;
         }
@@ -2664,6 +2701,9 @@ export default function App() {
                 stateRef.current = next;
                 saveLocal(next);
                 setState((prev) => ({ ...prev, cash, gems, buddyCoins, stk }));
+                if (w.buddyCoins !== undefined) {
+                  applyAuthoritativeBuddyCoins(buddyCoins);
+                }
               }
             }
           },
@@ -2689,7 +2729,14 @@ export default function App() {
               }
             }
             completedTradesRef.current = d.stats?.completedTrades || 0;
-            const nextProfile: PlayerProfile = { ...d, id: snap.id, seen: seenMs };
+            const serverBc =
+              typeof d.buddyCoins === 'number' && Number.isFinite(d.buddyCoins)
+                ? capBuddyCoins(d.buddyCoins)
+                : serverBuddyCoinsRef.current;
+            if (typeof d.buddyCoins === 'number' && Number.isFinite(d.buddyCoins)) {
+              serverBuddyCoinsRef.current = serverBc;
+            }
+            const nextProfile: PlayerProfile = { ...d, id: snap.id, buddyCoins: serverBc, seen: seenMs };
             setPubProfile(nextProfile);
             if (!snap.metadata.hasPendingWrites) {
               const cloudUrl = typeof d.avatarUrl === 'string' ? d.avatarUrl.trim() : '';
@@ -3410,6 +3457,7 @@ export default function App() {
         }
         if (typeof res.buddyCoins === 'number') {
           const nextBc = capBuddyCoins(res.buddyCoins);
+          applyAuthoritativeBuddyCoins(nextBc);
           if (nextBc !== capBuddyCoins(stateRef.current.buddyCoins)) {
             const patched = { ...stateRef.current, buddyCoins: nextBc };
             stateRef.current = patched;
@@ -3426,7 +3474,62 @@ export default function App() {
           streakCheckInFlightKeyRef.current = '';
         }
       });
-  }, [uid, dayKey, cloudReady, needsOnboarding, kicked, friendships, buddyStreaks, saveLocal, addToast]);
+  }, [uid, dayKey, cloudReady, needsOnboarding, kicked, friendships, buddyStreaks, saveLocal, addToast, applyAuthoritativeBuddyCoins]);
+
+  // Non-destructively reconcile server-authoritative Buddy Coins onto players/{uid} and detect Admin access once per session
+  useEffect(() => {
+    if (!uid || !cloudReady || needsOnboarding || kicked) return;
+    const syncKey = `${uid}:${authSeqRef.current}`;
+    if (lastBuddyCoinSyncKeyRef.current === syncKey) return;
+    lastBuddyCoinSyncKeyRef.current = syncKey;
+    const capturedUid = uid;
+    const capturedSeq = authSeqRef.current;
+    void syncBuddyCoinsOnline().then((res) => {
+      if (!isSessionStillValid(uidRef.current, capturedUid, authSeqRef.current, capturedSeq)) return;
+      if (!res.ok) {
+        if (lastBuddyCoinSyncKeyRef.current === syncKey) {
+          lastBuddyCoinSyncKeyRef.current = '';
+        }
+        return;
+      }
+      setIsBuddyAdmin(Boolean(res.isAdmin));
+      if (typeof res.walletRev === 'number' && Number.isFinite(res.walletRev)) {
+        walletRevRef.current = Math.max(walletRevRef.current, Math.floor(res.walletRev));
+      }
+      if (typeof res.buddyCoins === 'number') {
+        const nextBc = capBuddyCoins(res.buddyCoins);
+        applyAuthoritativeBuddyCoins(nextBc);
+        if (nextBc !== capBuddyCoins(stateRef.current.buddyCoins)) {
+          const patched = { ...stateRef.current, buddyCoins: nextBc };
+          stateRef.current = patched;
+          saveLocal(patched, capturedUid);
+          setState((prev) => ({ ...prev, buddyCoins: nextBc }));
+        }
+      }
+    });
+  }, [uid, cloudReady, needsOnboarding, kicked, applyAuthoritativeBuddyCoins, saveLocal]);
+
+  // Keep an open ProfileModal synchronized with the latest server-confirmed Buddy Coins balance
+  useEffect(() => {
+    if (!profileView || profileView.id === 'offline') return;
+    if (uid && profileView.id === uid && pubProfile) {
+      const targetBc =
+        typeof pubProfile.buddyCoins === 'number'
+          ? capBuddyCoins(pubProfile.buddyCoins)
+          : serverBuddyCoinsRef.current;
+      if (capBuddyCoins(profileView.buddyCoins) !== targetBc) {
+        setProfileView((prev) => (prev && prev.id === uid ? { ...prev, buddyCoins: targetBc } : prev));
+      }
+      return;
+    }
+    const lbMatch = leaderboard.find((p) => p.id === profileView.id);
+    if (lbMatch && typeof lbMatch.buddyCoins === 'number') {
+      const targetBc = capBuddyCoins(lbMatch.buddyCoins);
+      if (capBuddyCoins(profileView.buddyCoins) !== targetBc) {
+        setProfileView((prev) => (prev && prev.id === lbMatch.id ? { ...prev, buddyCoins: targetBc } : prev));
+      }
+    }
+  }, [profileView, pubProfile, leaderboard, uid]);
 
   const tradeTier = useMemo(
     () => tierOfCompletedTrades(pubProfile?.stats?.completedTrades),
@@ -6652,6 +6755,9 @@ export default function App() {
                           : {}),
                         ...(srv.nextSub ? { sub: srv.nextSub } : {}),
                       }));
+                      if (typeof srv.nextBuddyCoins === 'number') {
+                        applyAuthoritativeBuddyCoins(srv.nextBuddyCoins);
+                      }
                       const nowAfter = Date.now() + serverOffsetMsRef.current;
                       lastSyncedAtRef.current = Date.now();
                       lastSavedSaveHashRef.current = buildMeaningfulSaveFingerprint(stateRef.current, nowAfter);
@@ -7371,6 +7477,10 @@ export default function App() {
         gdp: calculateGdp(cur),
         cash: cur.cash,
         gems: cur.gems,
+        buddyCoins:
+          typeof pubProfileRef.current.buddyCoins === 'number'
+            ? capBuddyCoins(pubProfileRef.current.buddyCoins)
+            : serverBuddyCoinsRef.current,
         rank: cur.rank,
         level: boundedLevel,
         eqStk: cur.eqStk || '',
@@ -7406,6 +7516,7 @@ export default function App() {
         gdp: calculateGdp(cur),
         cash: cur.cash,
         gems: cur.gems,
+        buddyCoins: capBuddyCoins(cur.buddyCoins),
         level: boundedLevel,
         rank: cur.rank,
         eqStk: cur.eqStk || '',
@@ -7689,6 +7800,9 @@ export default function App() {
             ...(res.nextSub ? { sub: res.nextSub } : {}),
             ...(res.nextQueueSub ? { queueSub: res.nextQueueSub } : {}),
           }));
+          if (typeof res.nextBuddyCoins === 'number') {
+            applyAuthoritativeBuddyCoins(res.nextBuddyCoins);
+          }
           const nowAfter = Date.now() + serverOffsetMsRef.current;
           lastSyncedAtRef.current = Date.now();
           lastSavedSaveHashRef.current = buildMeaningfulSaveFingerprint(patched, nowAfter);
@@ -7776,6 +7890,9 @@ export default function App() {
               ? { buddyCoins: capBuddyCoins(res.nextBuddyCoins) }
               : {}),
           }));
+          if (typeof res.nextBuddyCoins === 'number') {
+            applyAuthoritativeBuddyCoins(res.nextBuddyCoins);
+          }
           const nowAfter = Date.now() + serverOffsetMsRef.current;
           lastSyncedAtRef.current = Date.now();
           lastSavedSaveHashRef.current = buildMeaningfulSaveFingerprint(patched, nowAfter);
@@ -7839,6 +7956,9 @@ export default function App() {
       stateRef.current = patched;
       saveLocal(patched, uidRef.current || undefined);
       setState(patched);
+      if (typeof res.nextBuddyCoins === 'number') {
+        applyAuthoritativeBuddyCoins(res.nextBuddyCoins);
+      }
       lastSyncedAtRef.current = Date.now();
       lastSavedSaveHashRef.current = buildMeaningfulSaveFingerprint(patched, srvNow);
       lastPubMetricsHashRef.current = buildPublicMetricsFingerprint(
@@ -8210,6 +8330,7 @@ export default function App() {
         }
         if (typeof res.nextBuddyCoins === 'number') {
           const nextBc = capBuddyCoins(res.nextBuddyCoins);
+          applyAuthoritativeBuddyCoins(nextBc);
           const patched = { ...stateRef.current, buddyCoins: nextBc };
           stateRef.current = patched;
           saveLocal(patched, currentUid);
@@ -9496,10 +9617,25 @@ export default function App() {
         onOpenErrorLog={handleOpenErrorLogFromSettings}
         onOpenLegalDoc={handleOpenLegalDoc}
         onRequestReset={handleResetGame}
+        isAdmin={isBuddyAdmin}
+        onOpenBuddyCoinAdmin={() => {
+          setSettingsOpen(false);
+          setBuddyCoinAdminOpen(true);
+        }}
         signingOut={isSigningOut}
         onSignOut={handleSignOutCb}
         onClose={handleCloseSettings}
       />
+
+      {buddyCoinAdminOpen && (
+        <Suspense fallback={null}>
+          <BuddyCoinAdminModal
+            open={buddyCoinAdminOpen}
+            onClose={() => setBuddyCoinAdminOpen(false)}
+            onToast={addToast}
+          />
+        </Suspense>
+      )}
 
       <AvatarCropModal
         open={avatarModalOpen}

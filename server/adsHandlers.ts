@@ -48,6 +48,13 @@ import {
   type ApiRequest,
   type ApiResponse,
 } from './httpHelpers.js';
+import {
+  evaluateBuddyCoinAnomalies,
+  makeBuddyCoinTxId,
+  readRecentBuddyCoinTxsSafe,
+  recordBuddyCoinTxInTx,
+  writeBuddyCoinFlagsSafe,
+} from './buddyCoinService.js';
 
 export interface AdsHandlerDeps {
   verifyAuth?: (authHeader: string | undefined) => Promise<VerifiedBearerAuth | null>;
@@ -494,6 +501,9 @@ export async function handleClaimAdMilestone(
     return;
   }
 
+  const createDb = deps?.createDb || getServerFirestoreAdapter;
+  const db = createDb(auth.idToken);
+
   try {
     const milestoneIdRaw = String(body.milestoneId ?? '').trim();
     if (!isValidAdMilestoneId(milestoneIdRaw)) {
@@ -510,8 +520,6 @@ export async function handleClaimAdMilestone(
 
     const txId = sanitizeOptionalTxId(body.txId);
     const sid = sanitizeSid(body.sid);
-    const createDb = deps?.createDb || getServerFirestoreAdapter;
-    const db = createDb(auth.idToken);
     const legacyDocId = LEGACY_EQUIVALENT_CLAIM_DOC_MAP[milestoneIdRaw];
 
     const out = await db.runTransaction(async (tx) => {
@@ -686,6 +694,7 @@ export async function handleClaimAdMilestone(
           gdp,
           cash: nextCash,
           gems: nextGems,
+          buddyCoins: nextBuddyCoins,
           level,
           rank,
           subTier: activeSub ? activeSub.def.id : '',
@@ -701,6 +710,25 @@ export async function handleClaimAdMilestone(
         { serverTimestampFields: ['lastSeen'] },
       );
 
+      if (Math.abs(nextBuddyCoins - walletBuddyCoins) >= 0.05) {
+        recordBuddyCoinTxInTx({
+          tx,
+          uid: auth.uid,
+          txId: txId ? `bc_${txId}` : `ad_${milestoneIdRaw}_${Math.floor(nowMs)}`,
+          source: 'ad_milestone',
+          sourceLabel: `Ad Milestone (${milestoneIdRaw})`,
+          targetId: milestoneIdRaw,
+          previousBalance: walletBuddyCoins,
+          updatedBalance: nextBuddyCoins,
+          nowMs,
+          meta: {
+            milestoneId: milestoneIdRaw,
+            cumulativeVerifiedAds,
+            buddyCoinsAdded: rewardRes.buddyCoinsAdded,
+          },
+        });
+      }
+
       return {
         ok: true,
         milestoneId: milestoneIdRaw,
@@ -714,11 +742,64 @@ export async function handleClaimAdMilestone(
         nextQueueSub: nextState.queueSub,
         walletRev: nextRev,
         gdp,
+        _auditDelta: nextBuddyCoins - walletBuddyCoins,
+        _auditUsername: String(playerSnap.data?.username || ''),
+        _auditSaveBc: rawSave.buddyCoins !== undefined ? capBuddyCoins(rawSave.buddyCoins) : null,
+        _auditPlayerBc: playerSnap.data?.buddyCoins !== undefined ? capBuddyCoins(playerSnap.data.buddyCoins) : null,
       };
     });
 
-    sendJson(res, 200, out);
+    if ((out as Record<string, unknown>)._auditDelta && Number((out as Record<string, unknown>)._auditDelta) > 0) {
+      const recentTxs = await readRecentBuddyCoinTxsSafe(db, auth.uid, 20);
+      const findings = evaluateBuddyCoinAnomalies({
+        uid: auth.uid,
+        nowMs,
+        walletBalance: Number((out as Record<string, unknown>).nextBuddyCoins ?? 0),
+        saveBalance: ((out as Record<string, unknown>)._auditSaveBc as number | null) ?? null,
+        playerBalance: ((out as Record<string, unknown>)._auditPlayerBc as number | null) ?? null,
+        newDelta: Number((out as Record<string, unknown>)._auditDelta),
+        source: 'ad_milestone',
+        recentTxs: recentTxs.filter((t) => t.targetId !== milestoneIdRaw),
+      });
+      await writeBuddyCoinFlagsSafe({
+        db,
+        uid: auth.uid,
+        username: String((out as Record<string, unknown>)._auditUsername || ''),
+        findings,
+        nowMs,
+        canWriteServerDocs: status.adminConfigured,
+      });
+    }
+
+    const cleanOut = { ...out } as Record<string, unknown>;
+    delete cleanOut._auditDelta;
+    delete cleanOut._auditUsername;
+    delete cleanOut._auditSaveBc;
+    delete cleanOut._auditPlayerBc;
+
+    sendJson(res, 200, cleanOut);
   } catch (err) {
+    if (err instanceof AdsError && err.code === 'AD_MILESTONE_ALREADY_CLAIMED') {
+      const findings = evaluateBuddyCoinAnomalies({
+        uid: auth.uid,
+        nowMs,
+        walletBalance: null,
+        saveBalance: null,
+        playerBalance: null,
+        duplicateAttempt: {
+          source: 'ad_milestone',
+          targetId: String(body.milestoneId || 'milestone'),
+          reason: `Repeated claim attempt on already-claimed ad milestone '${String(body.milestoneId || '')}'.`,
+        },
+      });
+      await writeBuddyCoinFlagsSafe({
+        db,
+        uid: auth.uid,
+        findings,
+        nowMs,
+        canWriteServerDocs: status.adminConfigured,
+      });
+    }
     handleAdsFailure(res, err, 'AD_MILESTONE_CLAIM_FAILED', deps);
   }
 }
@@ -1072,6 +1153,7 @@ export async function handleReconcileAdRewards(
               gdp,
               cash: nextCash,
               gems: nextGems,
+              buddyCoins: nextBuddyCoins,
               level,
               rank,
               subTier: activeSub ? activeSub.def.id : '',
@@ -1086,6 +1168,21 @@ export async function handleReconcileAdRewards(
             },
             { serverTimestampFields: ['lastSeen'] },
           );
+
+          if (Math.abs(nextBuddyCoins - walletBuddyCoins) >= 0.05) {
+            recordBuddyCoinTxInTx({
+              tx,
+              uid: auth.uid,
+              txId: txId ? `bc_${txId}` : makeBuddyCoinTxId('ad_reconcile', nowMs),
+              source: 'ad_reconcile',
+              sourceLabel: `Ad Milestone Reconcile (${grantedMilestones.join(', ')})`,
+              targetId: grantedMilestones.join(',').slice(0, 96),
+              previousBalance: walletBuddyCoins,
+              updatedBalance: nextBuddyCoins,
+              nowMs,
+              meta: { grantedMilestones: grantedMilestones.join(','), buddyCoinsAdded: totalBuddyCoinsAdded },
+            });
+          }
         }
       }
 

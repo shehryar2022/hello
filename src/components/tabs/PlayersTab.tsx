@@ -11,7 +11,9 @@ import { isPlayerOnline } from '../../firebase/presence';
 import {
   calculateGdp,
   computeLeaderboardMetrics,
+  formatBuddyCoins,
   formatNumber,
+  getAuthoritativeBuddyCoins,
   isProfileSubActive,
   sortLeaderboardProfiles,
 } from '../../game/rules';
@@ -29,6 +31,7 @@ import type {
 import {
   ArrowLeft,
   Ban,
+  BuddyCoinIcon,
   Check,
   CheckCheck,
   ChevronLeft,
@@ -260,6 +263,15 @@ const LeaderboardRow: React.FC<LeaderboardRowProps> = memo(({
                   lbMode === 'megaProjects'
                 ? formatNumber(metricVal)
                 : `₨ ${formatNumber(metricVal)}`}
+          {' · '}
+          <span
+            className="inline-flex items-center gap-1 align-middle"
+            data-testid={`lb-buddy-coins-${p.id}`}
+            title="Buddy Coins (Server Verified)"
+          >
+            <BuddyCoinIcon size={12} />
+            <span>{formatBuddyCoins(getAuthoritativeBuddyCoins(p))}</span>
+          </span>
           {me ? ' · you' : ''}
         </p>
       </div>
@@ -769,6 +781,13 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
                         <small className="lb-pod-name">
                           <CountryFlag code={p.countryCode} className="flagimg-inline" />
                           <span>{p.username}</span>
+                        </small>
+                        <small
+                          className="inline-flex items-center justify-center gap-1 text-[11px] font-semibold opacity-85"
+                          title="Buddy Coins (Server Verified)"
+                        >
+                          <BuddyCoinIcon size={11} />
+                          <span>{formatBuddyCoins(getAuthoritativeBuddyCoins(p))}</span>
                         </small>
                       </button>
                     );

@@ -218,6 +218,12 @@ export function formatBuddyCoins(n: number): string {
   return Number.isInteger(safe) ? safe.toLocaleString('en-US') : safe.toFixed(1);
 }
 
+export function getAuthoritativeBuddyCoins(profile?: { buddyCoins?: unknown } | null): number {
+  const raw = Number(profile?.buddyCoins);
+  if (!Number.isFinite(raw) || raw <= 0) return 0;
+  return Math.min(1_000_000, Math.round(raw * 10) / 10);
+}
+
 export function sanitizeCountryCode(c: unknown): string {
   return String(c == null ? '' : c).replace(/[^A-Za-z]/g, '').slice(0, 3);
 }

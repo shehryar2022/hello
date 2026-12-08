@@ -7,7 +7,13 @@ import {
   resolveViewedChangelogVersion,
 } from '../../game/changelog';
 import { COUNTRIES, MAX_RANK, RANKS, SUBSCRIPTIONS } from '../../game/constants';
-import { formatNumber, isProfileSubActive, MAX_PLAYER_LEVEL } from '../../game/rules';
+import {
+  formatBuddyCoins,
+  formatNumber,
+  getAuthoritativeBuddyCoins,
+  isProfileSubActive,
+  MAX_PLAYER_LEVEL,
+} from '../../game/rules';
 import type { EquippedCosmetics, GameState, GraphicsSettings, NotificationItem, PlayerProfile, RuntimePerfStats } from '../../game/types';
 import { CosmeticBadgeChip, CosmeticCardWrap, CosmeticName } from '../CosmeticIdentity';
 import { GraphicsSettingsPanel } from '../GraphicsSettingsPanel';
@@ -21,6 +27,7 @@ import {
   BadgeCheck,
   Ban,
   Bell,
+  BuddyCoinIcon,
   Camera,
   ChevronRight,
   Cloud,
@@ -39,6 +46,7 @@ import {
   NotifIcon,
   RankEmblem,
   RefreshCw,
+  ShieldAlert,
   SlidersHorizontal,
   Smartphone,
   Sparkles,
@@ -210,6 +218,12 @@ export const ProfileModal: React.FC<ProfileModalProps> = memo(({
             </b>
           </div>
           <div>
+            <span>Buddy Coins</span>
+            <b data-testid="profile-buddy-coins">
+              <BuddyCoinIcon size={14} /> {formatBuddyCoins(getAuthoritativeBuddyCoins(profile))}
+            </b>
+          </div>
+          <div>
             <span>Level</span>
             <b>Lv {clampedLevel}</b>
           </div>
@@ -314,6 +328,8 @@ interface SettingsModalProps {
   onOpenErrorLog: () => void;
   onOpenLegalDoc?: (docId: LegalDocId) => void;
   onRequestReset: () => void;
+  isAdmin?: boolean;
+  onOpenBuddyCoinAdmin?: () => void;
   signingOut?: boolean;
   onSignOut: () => void;
   onClose: () => void;
@@ -341,6 +357,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = memo(({
   onOpenErrorLog,
   onOpenLegalDoc,
   onRequestReset,
+  isAdmin = false,
+  onOpenBuddyCoinAdmin,
   signingOut = false,
   onSignOut,
   onClose,
@@ -525,6 +543,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = memo(({
               </button>
 
               {pwa && <PwaInstallSection pwa={pwa} />}
+
+              {isAdmin && onOpenBuddyCoinAdmin && (
+                <button
+                  type="button"
+                  className="settings-row-btn"
+                  data-testid="settings-buddy-coin-admin-btn"
+                  onClick={onOpenBuddyCoinAdmin}
+                >
+                  <span className="settings-row-ic settings-row-ic--amber"><ShieldAlert size={16} /></span>
+                  <span className="settings-row-copy">
+                    <b>Buddy Coins &amp; Anti-Cheat Monitor</b>
+                    <small>Inspect balances, transactions, and flagged activity</small>
+                  </span>
+                  <ChevronRight size={16} color="var(--mu)" />
+                </button>
+              )}
 
               <button
                 type="button"

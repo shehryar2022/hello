@@ -30,6 +30,7 @@ import {
   type ApiRequest,
   type ApiResponse,
 } from './httpHelpers.js';
+import { recordBuddyCoinTxInTx } from './buddyCoinService.js';
 
 export interface SocialHandlerDeps {
   verifyAuth?: (authHeader: string | undefined) => Promise<VerifiedBearerAuth | null>;
@@ -770,6 +771,7 @@ export async function handleSendDm(
           : undefined;
 
       if (evalRes.senderEligibleForCoin && senderWalletSnap.exists) {
+        const prevSenderCoins = nextSenderBuddyCoins;
         nextSenderBuddyCoins = Math.min(1_000_000, Number((nextSenderBuddyCoins + 1).toFixed(1)));
         const prevRev = nextSenderWalletRev ?? 1;
         const nextRev = Math.min(1e9, prevRev + 1);
@@ -797,6 +799,19 @@ export async function handleSendDm(
         if (senderSaveSnap.exists) {
           tx.update(`saves/${auth.uid}`, { 'save.buddyCoins': nextSenderBuddyCoins });
         }
+        tx.update(`players/${auth.uid}`, { buddyCoins: nextSenderBuddyCoins });
+        recordBuddyCoinTxInTx({
+          tx,
+          uid: auth.uid,
+          txId: `streak_${todayKey}_${auth.uid.slice(0, 12)}`,
+          source: 'buddy_streak',
+          sourceLabel: `Mutual Buddy Streak (${todayKey})`,
+          targetId: pairId,
+          previousBalance: prevSenderCoins,
+          updatedBalance: nextSenderBuddyCoins,
+          nowMs,
+          meta: { dayKey: todayKey, pairId },
+        });
         nextSenderWalletRev = nextRev;
         buddyCoinAwardedToSender = true;
       }
@@ -852,6 +867,19 @@ export async function handleSendDm(
           if (recipientSaveSnap.exists) {
             tx.update(`saves/${toUid}`, { 'save.buddyCoins': nextRecCoins });
           }
+          tx.update(`players/${toUid}`, { buddyCoins: nextRecCoins });
+          recordBuddyCoinTxInTx({
+            tx,
+            uid: toUid,
+            txId: `streak_${todayKey}_${toUid.slice(0, 12)}`,
+            source: 'buddy_streak',
+            sourceLabel: `Mutual Buddy Streak (${todayKey})`,
+            targetId: pairId,
+            previousBalance: prevRecCoins,
+            updatedBalance: nextRecCoins,
+            nowMs,
+            meta: { dayKey: todayKey, pairId },
+          });
         }
       }
 
@@ -939,10 +967,11 @@ export async function handleCheckStreaks(
     }
 
     const out = await db.runTransaction(async (tx) => {
-      const [claimSnap, walletSnap, saveSnap] = await Promise.all([
+      const [claimSnap, walletSnap, saveSnap, playerSnap] = await Promise.all([
         tx.get(`players/${auth.uid}/buddyCoinClaims/${todayKey}`),
         tx.get(`players/${auth.uid}/private/wallet`),
         tx.get(`saves/${auth.uid}`),
+        tx.get(`players/${auth.uid}`),
       ]);
 
       const pairList = Array.from(candidatePairIds).slice(0, 50);
@@ -989,6 +1018,7 @@ export async function handleCheckStreaks(
       let awardedToday = false;
 
       if (eligiblePairId && !claimSnap.exists && walletSnap.exists) {
+        const prevBc = buddyCoins;
         buddyCoins = Math.min(1_000_000, Number((buddyCoins + 1).toFixed(1)));
         const prevRev = walletRev ?? 1;
         const nextRev = Math.min(1e9, prevRev + 1);
@@ -1016,6 +1046,21 @@ export async function handleCheckStreaks(
         if (saveSnap.exists) {
           tx.update(`saves/${auth.uid}`, { 'save.buddyCoins': buddyCoins });
         }
+        if (playerSnap.exists) {
+          tx.update(`players/${auth.uid}`, { buddyCoins });
+        }
+        recordBuddyCoinTxInTx({
+          tx,
+          uid: auth.uid,
+          txId: `streak_${todayKey}_${auth.uid.slice(0, 12)}`,
+          source: 'buddy_streak',
+          sourceLabel: `Mutual Buddy Streak (${todayKey})`,
+          targetId: eligiblePairId,
+          previousBalance: prevBc,
+          updatedBalance: buddyCoins,
+          nowMs,
+          meta: { dayKey: todayKey, pairId: eligiblePairId },
+        });
         walletRev = nextRev;
         awardedToday = true;
       }

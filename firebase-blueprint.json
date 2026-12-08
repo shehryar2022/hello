@@ -21,6 +21,7 @@
         "gdp": { "type": "number" },
         "cash": { "type": "number" },
         "gems": { "type": "number" },
+        "buddyCoins": { "type": "number", "minimum": 0 },
         "level": { "type": "integer", "minimum": 1 },
         "rank": { "type": "integer", "minimum": 0, "maximum": 25 },
         "lastSeen": { "type": "string", "format": "date-time" },
@@ -738,6 +739,49 @@
       },
       "required": ["id", "eventId", "uid", "code", "reason", "createdAtMs", "resolved"]
     },
+    "BuddyCoinTx": {
+      "title": "BuddyCoinTx",
+      "description": "Immutable server-recorded Buddy Coins earn/spend transaction audit ledger.",
+      "type": "object",
+      "properties": {
+        "txId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "direction": { "type": "string", "enum": ["earn", "spend", "reconcile"] },
+        "amount": { "type": "number", "minimum": 0 },
+        "signedDelta": { "type": "number" },
+        "source": { "type": "string", "maxLength": 64 },
+        "sourceLabel": { "type": "string", "maxLength": 140 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "previousBalance": { "type": "number", "minimum": 0 },
+        "updatedBalance": { "type": "number", "minimum": 0 },
+        "walletRev": { "type": "integer", "minimum": 0 },
+        "createdAtMs": { "type": "number", "minimum": 0 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["txId", "uid", "direction", "amount", "signedDelta", "source", "previousBalance", "updatedBalance", "createdAtMs", "createdAt"]
+    },
+    "BuddyCoinFlag": {
+      "title": "BuddyCoinFlag",
+      "description": "Server-only evidence-based Buddy Coins anti-cheat review flag (never auto-declares cheating).",
+      "type": "object",
+      "properties": {
+        "flagId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "type": { "type": "string", "enum": ["SUSPICIOUS_BALANCE_INCREASE", "DUPLICATE_REWARD_ATTEMPT", "UNAUTHORIZED_CLIENT_CHANGE", "IMPOSSIBLE_EARNING_PATTERN"] },
+        "severity": { "type": "string", "enum": ["low", "medium", "high"] },
+        "status": { "type": "string", "enum": ["flagged_for_review", "reviewed_cleared", "reviewed_monitoring", "resolved"] },
+        "source": { "type": "string", "maxLength": 64 },
+        "reason": { "type": "string", "maxLength": 240 },
+        "txId": { "type": "string", "maxLength": 128 },
+        "previousBalance": { "type": "number", "minimum": 0 },
+        "updatedBalance": { "type": "number", "minimum": 0 },
+        "delta": { "type": "number" },
+        "evidence": { "type": "object" },
+        "createdAtMs": { "type": "number", "minimum": 0 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["flagId", "uid", "type", "severity", "status", "source", "reason", "createdAtMs", "createdAt"]
+    },
     "AppMeta": {
       "title": "AppMeta",
       "description": "Server-only production release version metadata for push notification announcements.",
@@ -801,7 +845,11 @@
     },
     "/players/{uid}/buddyCoinClaims/{dayKey}": {
       "schema": { "$ref": "#/entities/BuddyCoinClaim" },
-      "description": "Immutable daily +1 Buddy Coin reward claim ledger."
+      "description": "Server-only immutable daily +1 Buddy Coin reward claim ledger (owner read-only)."
+    },
+    "/players/{uid}/buddyCoinTxs/{txId}": {
+      "schema": { "$ref": "#/entities/BuddyCoinTx" },
+      "description": "Server-only immutable Buddy Coins transaction audit log (owner read-only)."
     },
     "/saves/{uid}": {
       "schema": { "$ref": "#/entities/PlayerSave" },
@@ -922,6 +970,10 @@
     "/appMeta/{docId}": {
       "schema": { "$ref": "#/entities/AppMeta" },
       "description": "Server-only release metadata for PWA push update broadcasts."
+    },
+    "/buddyCoinFlags/{flagId}": {
+      "schema": { "$ref": "#/entities/BuddyCoinFlag" },
+      "description": "Server-only evidence-based Buddy Coins anti-cheat investigation flags."
     },
     "/events/{eventId}": {
       "schema": { "$ref": "#/entities/SeasonalEventConfig" },

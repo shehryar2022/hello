@@ -17,6 +17,11 @@ import {
   handleSyncSessionTick,
 } from './server/economyHandlers.js';
 import {
+  handleBuddyCoinAdmin,
+  handleClaimBuddyStreak,
+  handleSyncBuddyCoins,
+} from './server/buddyCoinService.js';
+import {
   handleBlockPlayer,
   handleCheckStreaks,
   handleFriendRequest,
@@ -126,6 +131,18 @@ async function startServer(): Promise<void> {
 
   app.all('/api/economy/claim-offline', (req, res) => {
     void handleClaimOfflineEarnings(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/economy/claim-buddy-streak', (req, res) => {
+    void handleClaimBuddyStreak(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/economy/sync-buddy-coins', (req, res) => {
+    void handleSyncBuddyCoins(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/economy/buddy-coin-admin', (req, res) => {
+    void handleBuddyCoinAdmin(req as unknown as ApiRequest, res as unknown as ApiResponse);
   });
 
   app.all('/api/social/friend-request', (req, res) => {

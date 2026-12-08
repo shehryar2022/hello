@@ -163,3 +163,15 @@ test('5. mergeLeaderboardProfiles preserves avatarVer and detects avatarVer upda
   assert.equal(areLeaderboardListsEqual(prev, updatedVer), false);
 });
 
+test('6. mergeLeaderboardProfiles preserves server-authoritative buddyCoins across partial snapshots and detects updates', () => {
+  const now = 1_000_000;
+  const prev = [makePlayer({ id: 'u1', gdp: 5000, buddyCoins: 14, seen: now - 1000 })];
+  const partial = [makePlayer({ id: 'u1', gdp: 5000, seen: now })];
+  const merged = mergeLeaderboardProfiles(prev, partial, 'u1', now);
+  assert.equal(merged[0].buddyCoins, 14);
+  assert.equal(areLeaderboardListsEqual(prev, merged), true);
+
+  const updatedBc = [makePlayer({ id: 'u1', gdp: 5000, buddyCoins: 15, seen: now })];
+  assert.equal(areLeaderboardListsEqual(prev, updatedBc), false);
+});
+

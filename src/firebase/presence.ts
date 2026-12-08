@@ -62,6 +62,10 @@ function mergeProfileFields(prev: PlayerProfile | undefined, next: PlayerProfile
     countryName: incomingHasCountry ? next.countryName : prev.countryName,
     rank: next.rank > 0 ? next.rank : prev.rank,
     level: next.level > 0 ? next.level : prev.level,
+    buddyCoins:
+      typeof next.buddyCoins === 'number' && Number.isFinite(next.buddyCoins)
+        ? Math.min(1_000_000, Math.max(0, Math.round(next.buddyCoins * 10) / 10))
+        : prev.buddyCoins,
     subTier: incomingSubValid ? next.subTier : next.subTier === '' ? '' : prev.subTier,
     subExp: incomingSubValid ? next.subExp : next.subExp ?? prev.subExp,
     cosFrame: resolveCos(next.cosFrame, prev.cosFrame),
@@ -167,6 +171,7 @@ export function areLeaderboardListsEqual(a: PlayerProfile[], b: PlayerProfile[])
       x.gdp !== y.gdp ||
       x.cash !== y.cash ||
       x.gems !== y.gems ||
+      (x.buddyCoins || 0) !== (y.buddyCoins || 0) ||
       x.rank !== y.rank ||
       x.level !== y.level ||
       (x.subTier || '') !== (y.subTier || '') ||

@@ -795,7 +795,7 @@ export async function createGiftOffer(params: {
     tx.set(wRef, {
       cash: wCash - oc,
       gems: wGems - og,
-      buddyCoins: capBuddyCoins(wd.buddyCoins),
+      buddyCoins: echoExistingBuddyCoins(wd.buddyCoins),
       ...(typeof wd.lastBuddyClaimDay === 'string' && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(wd.lastBuddyClaimDay)
         ? { lastBuddyClaimDay: wd.lastBuddyClaimDay }
         : {}),
@@ -897,7 +897,7 @@ export async function acceptGiftOffer(
       tx.set(wRef, {
         cash: newCash,
         gems: newGems,
-        buddyCoins: capBuddyCoins(w.buddyCoins),
+        buddyCoins: echoExistingBuddyCoins(w.buddyCoins),
         ...(typeof w.lastBuddyClaimDay === 'string' && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(w.lastBuddyClaimDay)
           ? { lastBuddyClaimDay: w.lastBuddyClaimDay }
           : {}),
@@ -1004,7 +1004,7 @@ export async function endSenderOffer(
     tx.set(wRef, {
       cash: Math.min(1e13, capValue(w.cash, 1e13) + capValue(t.offerCash, 1e12)),
       gems: Math.min(1e9, capValue(w.gems, 1e9) + capValue(t.offerGems, 1e9)),
-      buddyCoins: capBuddyCoins(w.buddyCoins),
+      buddyCoins: echoExistingBuddyCoins(w.buddyCoins),
       ...(typeof w.lastBuddyClaimDay === 'string' && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(w.lastBuddyClaimDay)
         ? { lastBuddyClaimDay: w.lastBuddyClaimDay }
         : {}),
@@ -1060,7 +1060,7 @@ export async function reclaimUnrefundedOffer(
     tx.set(wRef, {
       cash: Math.min(1e13, capValue(w.cash, 1e13) + capValue(t.offerCash, 1e12)),
       gems: Math.min(1e9, capValue(w.gems, 1e9) + capValue(t.offerGems, 1e9)),
-      buddyCoins: capBuddyCoins(w.buddyCoins),
+      buddyCoins: echoExistingBuddyCoins(w.buddyCoins),
       ...(typeof w.lastBuddyClaimDay === 'string' && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(w.lastBuddyClaimDay)
         ? { lastBuddyClaimDay: w.lastBuddyClaimDay }
         : {}),
@@ -2029,13 +2029,219 @@ export async function reportPlayerOnline(params: {
   return reportPlayerSpark(params);
 }
 
+export async function claimBuddyStreakOnline(params: {
+  pairId?: string;
+  friendUids?: string[];
+  explicitClaim?: boolean;
+  txId?: string;
+} = {}): Promise<{
+  ok: boolean;
+  code?: string;
+  error?: string;
+  todayKey?: string;
+  buddyCoins?: number;
+  nextBuddyCoins?: number;
+  awardedToday?: boolean;
+  alreadyClaimedToday?: boolean;
+  eligiblePairId?: string;
+  walletRev?: number;
+}> {
+  const headers = await getBearerAuthHeaders({ 'Content-Type': 'application/json' });
+  if (!headers) return { ok: false, code: 'UNAUTHENTICATED', error: 'Sign in required.' };
+  try {
+    const res = await fetch('/api/economy/claim-buddy-streak', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(params),
+    });
+    const isJson = (res.headers.get('content-type') || '').toLowerCase().includes('application/json');
+    const data = isJson ? ((await res.json().catch(() => null)) as Record<string, unknown> | null) : null;
+    if (!res.ok || !data?.ok) {
+      return {
+        ok: false,
+        code: typeof data?.code === 'string' ? data.code : `HTTP_${res.status}`,
+        error: typeof data?.error === 'string' ? data.error : 'Unable to verify Buddy Streak reward.',
+      };
+    }
+    return data as {
+      ok: boolean;
+      todayKey?: string;
+      buddyCoins?: number;
+      nextBuddyCoins?: number;
+      awardedToday?: boolean;
+      alreadyClaimedToday?: boolean;
+      eligiblePairId?: string;
+      walletRev?: number;
+    };
+  } catch {
+    return { ok: false, code: 'NETWORK_ERROR', error: 'Network error verifying Buddy Streak reward.' };
+  }
+}
+
+export async function syncBuddyCoinsOnline(): Promise<{
+  ok: boolean;
+  buddyCoins?: number;
+  walletRev?: number;
+  reconciled?: boolean;
+  isAdmin?: boolean;
+}> {
+  const headers = await getBearerAuthHeaders({ 'Content-Type': 'application/json' });
+  if (!headers) return { ok: false };
+  try {
+    const res = await fetch('/api/economy/sync-buddy-coins', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({}),
+    });
+    const isJson = (res.headers.get('content-type') || '').toLowerCase().includes('application/json');
+    const data = isJson ? ((await res.json().catch(() => null)) as Record<string, unknown> | null) : null;
+    if (!res.ok || !data?.ok) return { ok: false };
+    return data as {
+      ok: boolean;
+      buddyCoins?: number;
+      walletRev?: number;
+      reconciled?: boolean;
+      isAdmin?: boolean;
+    };
+  } catch {
+    return { ok: false };
+  }
+}
+
+export type BuddyCoinFlagStatus =
+  | 'flagged_for_review'
+  | 'reviewed_cleared'
+  | 'reviewed_monitoring'
+  | 'resolved';
+
+export interface BuddyCoinFlagEntry {
+  flagId: string;
+  uid: string;
+  username?: string;
+  code: string;
+  severity: 'low' | 'medium' | 'high';
+  status: BuddyCoinFlagStatus;
+  reason: string;
+  evidence?: Record<string, unknown>;
+  createdAtMs: number;
+  updatedAtMs: number;
+  reviewedByUid?: string;
+  reviewedByEmail?: string;
+  adminNote?: string;
+}
+
+export interface BuddyCoinTxEntry {
+  txId: string;
+  uid: string;
+  direction: 'earn' | 'spend';
+  amount: number;
+  signedDelta: number;
+  source: string;
+  sourceLabel: string;
+  targetId: string;
+  previousBalance: number;
+  updatedBalance: number;
+  createdAtMs: number;
+  meta?: Record<string, unknown>;
+}
+
+export interface BuddyCoinAdminInspection {
+  uid: string;
+  found: boolean;
+  username?: string;
+  countryName?: string;
+  authoritativeBuddyCoins?: number;
+  walletBuddyCoins?: number | null;
+  publicProfileBuddyCoins?: number | null;
+  saveBuddyCoins?: number | null;
+  inSync?: boolean;
+  transactions: BuddyCoinTxEntry[];
+  flags: BuddyCoinFlagEntry[];
+}
+
+export interface BuddyCoinAdminResponse {
+  ok: boolean;
+  code?: string;
+  error?: string;
+  serverNowMs?: number;
+  flags?: BuddyCoinFlagEntry[];
+  playerInspection?: BuddyCoinAdminInspection | null;
+}
+
+export async function fetchBuddyCoinAdminOnline(lookup?: string): Promise<BuddyCoinAdminResponse> {
+  const headers = await getBearerAuthHeaders();
+  if (!headers) return { ok: false, code: 'UNAUTHENTICATED', error: 'Sign in required.' };
+  try {
+    const qs = lookup?.trim() ? `?lookup=${encodeURIComponent(lookup.trim())}` : '';
+    const res = await fetch(`/api/economy/buddy-coin-admin${qs}`, {
+      method: 'GET',
+      headers,
+      cache: 'no-store',
+    });
+    const isJson = (res.headers.get('content-type') || '').toLowerCase().includes('application/json');
+    const data = isJson ? ((await res.json().catch(() => null)) as BuddyCoinAdminResponse | null) : null;
+    if (!res.ok || !data?.ok) {
+      return {
+        ok: false,
+        code: data?.code || `HTTP_${res.status}`,
+        error: data?.error || `Inspector unavailable (${res.status}).`,
+      };
+    }
+    return data;
+  } catch {
+    return { ok: false, code: 'NETWORK_ERROR', error: 'Network error loading Buddy Coins inspector.' };
+  }
+}
+
+export async function reviewBuddyCoinFlagOnline(params: {
+  flagId: string;
+  status: BuddyCoinFlagStatus;
+  adminNote?: string;
+}): Promise<{ ok: boolean; error?: string; flag?: BuddyCoinFlagEntry }> {
+  const headers = await getBearerAuthHeaders({ 'Content-Type': 'application/json' });
+  if (!headers) return { ok: false, error: 'Sign in required.' };
+  try {
+    const res = await fetch('/api/economy/buddy-coin-admin', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(params),
+    });
+    const isJson = (res.headers.get('content-type') || '').toLowerCase().includes('application/json');
+    const data = isJson
+      ? ((await res.json().catch(() => null)) as { ok?: boolean; error?: string; flag?: BuddyCoinFlagEntry } | null)
+      : null;
+    if (!res.ok || !data?.ok) {
+      return { ok: false, error: data?.error || `Failed to update flag (${res.status}).` };
+    }
+    return { ok: true, flag: data.flag };
+  } catch {
+    return { ok: false, error: 'Network error updating review status.' };
+  }
+}
+
 export async function sendDirectMessageOnline(params: {
   toUid: string;
   text: string;
   clientMsgId?: string;
   serverOffsetMs?: number;
 }) {
-  return sendDirectMessageSpark(params);
+  const res = await sendDirectMessageSpark(params);
+  if (!res.rejected && res.streakCompletedToday && res.pairId) {
+    const claim = await claimBuddyStreakOnline({
+      pairId: res.pairId,
+      explicitClaim: false,
+    });
+    if (claim.ok) {
+      return {
+        ...res,
+        buddyCoinAwardedToSender: Boolean(claim.awardedToday),
+        nextBuddyCoins:
+          typeof claim.buddyCoins === 'number' ? claim.buddyCoins : res.nextBuddyCoins,
+        walletRev: typeof claim.walletRev === 'number' ? claim.walletRev : res.walletRev,
+      };
+    }
+  }
+  return res;
 }
 
 export async function markDmThreadReadOnline(
@@ -2049,6 +2255,21 @@ export async function checkBuddyStreaksOnline(
   friendUids: string[] = [],
   options: { sid?: string; serverOffsetMs?: number } = {},
 ) {
+  const serverRes = await claimBuddyStreakOnline({
+    friendUids,
+    explicitClaim: false,
+  });
+  if (serverRes.ok) {
+    return {
+      usedServer: true as const,
+      todayKey: serverRes.todayKey,
+      buddyCoins: serverRes.buddyCoins,
+      walletRev: serverRes.walletRev,
+      awardedToday: serverRes.awardedToday,
+      alreadyClaimedToday: serverRes.alreadyClaimedToday,
+      eligiblePairId: serverRes.eligiblePairId,
+    };
+  }
   return checkBuddyStreaksSpark({
     friendUids,
     sid: options.sid,

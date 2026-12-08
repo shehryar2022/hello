@@ -12,6 +12,11 @@ import {
   handleSyncSessionTick,
 } from '../../server/economyHandlers.js';
 import {
+  handleBuddyCoinAdmin,
+  handleClaimBuddyStreak,
+  handleSyncBuddyCoins,
+} from '../../server/buddyCoinService.js';
+import {
   applyCorsHeaders,
   getQueryParam,
   sendEmpty,
@@ -24,6 +29,8 @@ const ECONOMY_ACTION_HANDLERS: Record<
   string,
   (req: ApiRequest, res: ApiResponse) => Promise<void>
 > = {
+  'buddy-coin-admin': handleBuddyCoinAdmin,
+  'claim-buddy-streak': handleClaimBuddyStreak,
   'claim-offline': handleClaimOfflineEarnings,
   'claim-reward': handleClaimReward,
   'promote-rank': handlePromoteRank,
@@ -34,6 +41,7 @@ const ECONOMY_ACTION_HANDLERS: Record<
   'purchase-sticker': handlePurchaseSticker,
   'purchase-subscription': handlePurchaseSubscription,
   'restriction-status': handleGetEconomyRestrictionStatus,
+  'sync-buddy-coins': handleSyncBuddyCoins,
   'sync-session-tick': handleSyncSessionTick,
 };
 

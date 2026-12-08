@@ -11,7 +11,7 @@ import {
 test('changelog defines current version and truthful non-empty sections', () => {
   const latest = getLatestChangelogEntry();
   assert.equal(latest.version, CURRENT_APP_VERSION);
-  assert.equal(CURRENT_APP_VERSION, '2.15.0');
+  assert.equal(CURRENT_APP_VERSION, '2.15.1');
   assert.equal(latest.releaseDate, 'Dec 8, 2026');
   assert.ok(CHANGELOG_ENTRIES.length >= 2);
   assert.ok(latest.sections.length >= 1);
@@ -25,13 +25,26 @@ test('changelog defines current version and truthful non-empty sections', () => 
   const latestCopy = latest.sections
     .flatMap((s) => s.items)
     .map((i) => `${i.title} ${i.description}`)
+    .join(' ');
+  assert.match(
+    latestCopy,
+    /Public profiles now display Buddy Coins, with improved economy monitoring\./,
+  );
+  assert.match(latestCopy.toLowerCase(), /transaction/);
+  assert.match(latestCopy.toLowerCase(), /leaderboard/);
+
+  const v2150 = CHANGELOG_ENTRIES.find((e) => e.version === '2.15.0');
+  assert.ok(v2150);
+  const v2150Copy = v2150.sections
+    .flatMap((s) => s.items)
+    .map((i) => `${i.title} ${i.description}`)
     .join(' ')
     .toLowerCase();
-  assert.match(latestCopy, /bonus pts/);
-  assert.match(latestCopy, /1,600/);
-  assert.match(latestCopy, /10,000/);
-  assert.match(latestCopy, /50,000/);
-  assert.match(latestCopy, /preserved/);
+  assert.match(v2150Copy, /bonus pts/);
+  assert.match(v2150Copy, /1,600/);
+  assert.match(v2150Copy, /10,000/);
+  assert.match(v2150Copy, /50,000/);
+  assert.match(v2150Copy, /preserved/);
 
   const v2142 = CHANGELOG_ENTRIES.find((e) => e.version === '2.14.2');
   assert.ok(v2142);

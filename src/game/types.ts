@@ -797,6 +797,7 @@ export interface PlayerProfile {
   gdp: number;
   cash: number;
   gems: number;
+  buddyCoins?: number;
   level: number;
   rank: number;
   subTier?: SubscriptionTierId | '';

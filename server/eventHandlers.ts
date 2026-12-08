@@ -98,6 +98,7 @@ import {
   type ApiRequest,
   type ApiResponse,
 } from './httpHelpers.js';
+import { makeBuddyCoinTxId, recordBuddyCoinTxInTx } from './buddyCoinService.js';
 
 export const EVENT_RESTRICTION_DURATION_MS = 30 * 60 * 1000;
 export const CLIENT_CLOCK_MAX_SKEW_MS = 300 * 1000;
@@ -2055,6 +2056,7 @@ function commitWalletAndSaveInTx(params: {
       gdp,
       cash: nextCash,
       gems: nextGems,
+      buddyCoins: nextBuddyCoins,
       level,
       rank,
       subTier: activeSub ? activeSub.def.id : '',
@@ -2069,6 +2071,21 @@ function commitWalletAndSaveInTx(params: {
     },
     { serverTimestampFields: ['lastSeen'] },
   );
+
+  if (Math.abs(nextBuddyCoins - hydrated.walletBuddyCoins) >= 0.05) {
+    recordBuddyCoinTxInTx({
+      tx,
+      uid,
+      txId: txId ? `bc_${txId}` : makeBuddyCoinTxId('event_win', nowMs),
+      source: 'event_weekly_winner',
+      sourceLabel: `Winter Event Weekly Top #${String(meta.rank ?? 1)} (Week ${String(meta.weekIndex ?? 1)})`,
+      targetId,
+      previousBalance: hydrated.walletBuddyCoins,
+      updatedBalance: nextBuddyCoins,
+      nowMs,
+      meta,
+    });
+  }
 
   return { nextCash, nextGems, nextBuddyCoins, walletRev: nextRev, cleanedSave };
 }

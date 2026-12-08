@@ -65,6 +65,13 @@ import {
   type ApiRequest,
   type ApiResponse,
 } from './httpHelpers.js';
+import {
+  evaluateBuddyCoinAnomalies,
+  makeBuddyCoinTxId,
+  readRecentBuddyCoinTxsSafe,
+  recordBuddyCoinTxInTx,
+  writeBuddyCoinFlagsSafe,
+} from './buddyCoinService.js';
 
 export interface EconomyHandlerDeps {
   verifyAuth?: (authHeader: string | undefined) => Promise<VerifiedBearerAuth | null>;
@@ -553,6 +560,7 @@ function commitAuthoritativeMutation(params: {
       gdp,
       cash: nextCash,
       gems: nextGems,
+      buddyCoins: nextBuddyCoins,
       level,
       rank,
       subTier: activeSub ? activeSub.def.id : '',
@@ -567,6 +575,27 @@ function commitAuthoritativeMutation(params: {
     },
     { serverTimestampFields: ['lastSeen'] },
   );
+
+  if (Math.abs(nextBuddyCoins - ctx.walletBuddyCoins) >= 0.05) {
+    const bcTxId = txId ? `bc_${txId}` : makeBuddyCoinTxId(receiptKind, nowMs);
+    const bcSource = receiptKind === 'subscription' ? 'subscription_purchase' : 'admin_sync';
+    const bcLabel =
+      receiptKind === 'subscription'
+        ? `Subscription Purchase (${targetId})`
+        : `Economy Adjustment (${receiptKind})`;
+    recordBuddyCoinTxInTx({
+      tx,
+      uid,
+      txId: bcTxId,
+      source: bcSource,
+      sourceLabel: bcLabel,
+      targetId,
+      previousBalance: ctx.walletBuddyCoins,
+      updatedBalance: nextBuddyCoins,
+      nowMs,
+      meta: { receiptKind, ...(meta || {}) },
+    });
+  }
 
   return { nextCash, nextGems, nextBuddyCoins, nextStk, walletRev: nextRev, gdp };
 }
@@ -1112,6 +1141,13 @@ export async function handlePurchaseSubscription(
       throw new EconomyError('INVALID_SUB_TIER', 'Unknown subscription tier.', 400);
     }
     const txId = sanitizeOptionalTxId(body.txId);
+    const canWriteServerDocs = hasServerAdminPrivileges(deps);
+    const recentTxs = await readRecentBuddyCoinTxsSafe(db, auth.uid, 20);
+    let auditUsername = '';
+    let preWalletBc: number | null = null;
+    let preSaveBc: number | null = null;
+    let prePlayerBc: number | null = null;
+    let postWalletBc = 0;
 
     const out = await db.runTransaction(async (tx) => {
       const replay = await checkIdempotentReplay(tx, auth.uid, txId, 'subscription', subDef.id);
@@ -1125,6 +1161,17 @@ export async function handlePurchaseSubscription(
       if (!saveSnap.exists || !walletSnap.exists || !playerSnap.exists) {
         throw new EconomyError('PLAYER_NOT_READY', 'Player save or wallet not initialized.', 409);
       }
+
+      auditUsername = String(playerSnap.data?.username || '').slice(0, 24);
+      const rawSaveObj =
+        saveSnap.data?.save && typeof saveSnap.data.save === 'object'
+          ? (saveSnap.data.save as Record<string, unknown>)
+          : undefined;
+      preWalletBc =
+        walletSnap.data?.buddyCoins !== undefined ? capBuddyCoins(walletSnap.data.buddyCoins) : null;
+      preSaveBc = rawSaveObj?.buddyCoins !== undefined ? capBuddyCoins(rawSaveObj.buddyCoins) : null;
+      prePlayerBc =
+        playerSnap.data?.buddyCoins !== undefined ? capBuddyCoins(playerSnap.data.buddyCoins) : null;
 
       const ctx = hydrateAuthoritativeState(saveSnap.data, walletSnap.data, nowMs);
       const subRes = applyBuySubscription(ctx.state, subDef, nowMs);
@@ -1148,6 +1195,7 @@ export async function handlePurchaseSubscription(
           exp: subRes.exp || 0,
         },
       });
+      postWalletBc = committed.nextBuddyCoins;
 
       return {
         ok: true,
@@ -1159,6 +1207,27 @@ export async function handlePurchaseSubscription(
         ...committed,
       };
     });
+
+    if (preWalletBc !== null) {
+      const findings = evaluateBuddyCoinAnomalies({
+        uid: auth.uid,
+        nowMs,
+        walletBalance: preWalletBc,
+        saveBalance: preSaveBc,
+        playerBalance: prePlayerBc,
+        newDelta: postWalletBc - preWalletBc,
+        source: 'subscription_purchase',
+        recentTxs,
+      });
+      await writeBuddyCoinFlagsSafe({
+        db,
+        uid: auth.uid,
+        username: auditUsername,
+        findings,
+        nowMs,
+        canWriteServerDocs,
+      });
+    }
 
     sendJson(res, 200, out);
   } catch (err) {
