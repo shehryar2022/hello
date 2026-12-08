@@ -167,7 +167,12 @@ function capBuddyCoins(v: unknown): number {
   return Math.max(0, Math.min(1_000_000, Math.round(n * 10) / 10));
 }
 
-function handleAdsFailure(res: ApiResponse, err: unknown, fallbackCode: string): void {
+function handleAdsFailure(
+  res: ApiResponse,
+  err: unknown,
+  fallbackCode: string,
+  deps?: AdsHandlerDeps,
+): void {
   if (err instanceof AdsError) {
     sendJson(res, err.status, {
       ok: false,
@@ -185,6 +190,19 @@ function handleAdsFailure(res: ApiResponse, err: unknown, fallbackCode: string):
     return;
   }
   if (isFirestorePermissionDenied(err)) {
+    const adminConfigured = deps?.isAdminConfigured
+      ? Boolean(deps.isAdminConfigured())
+      : isServiceAccountConfigured();
+    if (!adminConfigured) {
+      const diag = getAdminConfigDiagnostic();
+      sendJson(res, 503, {
+        ok: false,
+        code: 'ADMIN_NOT_CONFIGURED',
+        error: diag.issue || 'Firebase Admin SDK service account is not configured on the server.',
+        adminConfigIssue: diag.issue,
+      });
+      return;
+    }
     sendJson(res, 403, {
       ok: false,
       code: 'FIRESTORE_PERMISSION_DENIED',
@@ -250,7 +268,7 @@ export async function handleAdsStatus(
       ...status,
     });
   } catch (err) {
-    handleAdsFailure(res, err, 'ADS_STATUS_FAILED');
+    handleAdsFailure(res, err, 'ADS_STATUS_FAILED', deps);
   }
 }
 
@@ -319,7 +337,7 @@ export async function handleGetAdProgress(
 
     // Never convert genuine database, permission, credential, or network errors into fake 0 progress.
     if (firstFatal) {
-      handleAdsFailure(res, firstFatal, 'AD_PROGRESS_READ_FAILED');
+      handleAdsFailure(res, firstFatal, 'AD_PROGRESS_READ_FAILED', deps);
       return;
     }
 
@@ -382,7 +400,7 @@ export async function handleGetAdProgress(
       status,
     });
   } catch (err) {
-    handleAdsFailure(res, err, 'AD_PROGRESS_READ_FAILED');
+    handleAdsFailure(res, err, 'AD_PROGRESS_READ_FAILED', deps);
   }
 }
 
@@ -699,7 +717,7 @@ export async function handleClaimAdMilestone(
 
     sendJson(res, 200, out);
   } catch (err) {
-    handleAdsFailure(res, err, 'AD_MILESTONE_CLAIM_FAILED');
+    handleAdsFailure(res, err, 'AD_MILESTONE_CLAIM_FAILED', deps);
   }
 }
 
@@ -1120,6 +1138,6 @@ export async function handleReconcileAdRewards(
 
     sendJson(res, 200, out);
   } catch (err) {
-    handleAdsFailure(res, err, 'AD_RECONCILE_FAILED');
+    handleAdsFailure(res, err, 'AD_RECONCILE_FAILED', deps);
   }
 }

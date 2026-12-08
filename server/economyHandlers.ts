@@ -42,6 +42,9 @@ import {
 } from '../src/game/rules.js';
 import type { GameState } from '../src/game/types.js';
 import {
+  getAdminConfigDiagnostic,
+  isFirebaseAdminCredentialError,
+  isFirestoreAuthTokenError,
   isServiceAccountConfigured,
   verifyBearerAuth,
   type VerifiedBearerAuth,
@@ -154,6 +157,7 @@ async function prepareAuthorizedRequest(
   req: ApiRequest,
   res: ApiResponse,
   deps?: EconomyHandlerDeps,
+  opts?: { requireAdmin?: boolean },
 ): Promise<{ auth: VerifiedBearerAuth; body: Record<string, unknown>; db: DbAdapter } | null> {
   const corsAllowed = applyCorsHeaders(req, res);
   if (req.method === 'OPTIONS') {
@@ -188,13 +192,26 @@ async function prepareAuthorizedRequest(
     return null;
   }
 
+  if (opts?.requireAdmin !== false && !hasServerAdminPrivileges(deps)) {
+    const diag = getAdminConfigDiagnostic();
+    sendJson(res, 503, {
+      ok: false,
+      code: 'ADMIN_NOT_CONFIGURED',
+      error:
+        diag.issue ||
+        'Server Firebase Admin credentials are missing. Configure FIREBASE_PROJECT_ID=pakora-tab and FIREBASE_SERVICE_ACCOUNT_JSON (or FIREBASE_CLIENT_EMAIL + FIREBASE_PRIVATE_KEY) in Vercel Environment Variables and redeploy.',
+      adminConfigIssue: diag.issue,
+    });
+    return null;
+  }
+
   const createDb = deps?.createDb || getServerFirestoreAdapter;
   return { auth, body, db: createDb(auth.idToken) };
 }
 
 function hasServerAdminPrivileges(deps?: EconomyHandlerDeps): boolean {
-  if (deps?.createDb) return true;
   if (deps?.isAdminConfigured) return Boolean(deps.isAdminConfigured());
+  if (deps?.createDb) return true;
   try {
     return isServiceAccountConfigured();
   } catch {
@@ -348,7 +365,12 @@ async function readEconomyRestrictionSafe(
   return status;
 }
 
-function handleEconomyFailure(res: ApiResponse, err: unknown, fallbackCode: string): void {
+function handleEconomyFailure(
+  res: ApiResponse,
+  err: unknown,
+  fallbackCode: string,
+  deps?: EconomyHandlerDeps,
+): void {
   if (err instanceof EconomyError) {
     sendJson(res, err.status, {
       ok: false,
@@ -358,9 +380,36 @@ function handleEconomyFailure(res: ApiResponse, err: unknown, fallbackCode: stri
     });
     return;
   }
+  if (isFirestoreAuthTokenError(err)) {
+    sendJson(res, 401, {
+      ok: false,
+      code: 'UNAUTHENTICATED',
+      error: 'Your authentication session expired or was rejected. Please refresh or sign in again.',
+    });
+    return;
+  }
+  if (isFirebaseAdminCredentialError(err)) {
+    const diag = getAdminConfigDiagnostic();
+    sendJson(res, 503, {
+      ok: false,
+      code: 'ADMIN_NOT_CONFIGURED',
+      error: diag.issue || 'Firebase Admin SDK credentials are missing or invalid on the server.',
+      adminConfigIssue: diag.issue,
+    });
+    return;
+  }
   const msg = err instanceof Error ? err.message : fallbackCode;
-  const code = (err as { code?: string })?.code || fallbackCode;
-  if (/PERMISSION_DENIED|Missing or insufficient permissions/i.test(`${code} ${msg}`)) {
+  if (isFirestorePermissionDenied(err)) {
+    if (!hasServerAdminPrivileges(deps)) {
+      const diag = getAdminConfigDiagnostic();
+      sendJson(res, 503, {
+        ok: false,
+        code: 'ADMIN_NOT_CONFIGURED',
+        error: diag.issue || 'Firebase Admin SDK service account is not configured on the server.',
+        adminConfigIssue: diag.issue,
+      });
+      return;
+    }
     sendJson(res, 403, { ok: false, code: 'FIRESTORE_PERMISSION_DENIED', error: msg });
     return;
   }
@@ -634,7 +683,7 @@ export async function handlePromoteRank(
 
     sendJson(res, 200, out);
   } catch (err) {
-    handleEconomyFailure(res, err, 'RANK_PROMOTION_FAILED');
+    handleEconomyFailure(res, err, 'RANK_PROMOTION_FAILED', deps);
   }
 }
 
@@ -722,7 +771,7 @@ export async function handlePurchaseCosmetic(
 
     sendJson(res, 200, out);
   } catch (err) {
-    handleEconomyFailure(res, err, 'COSMETIC_PURCHASE_FAILED');
+    handleEconomyFailure(res, err, 'COSMETIC_PURCHASE_FAILED', deps);
   }
 }
 
@@ -812,7 +861,7 @@ export async function handlePurchaseBundle(
 
     sendJson(res, 200, out);
   } catch (err) {
-    handleEconomyFailure(res, err, 'BUNDLE_PURCHASE_FAILED');
+    handleEconomyFailure(res, err, 'BUNDLE_PURCHASE_FAILED', deps);
   }
 }
 
@@ -1038,7 +1087,7 @@ export async function handleClaimReward(
 
     sendJson(res, 200, out);
   } catch (err) {
-    handleEconomyFailure(res, err, 'REWARD_CLAIM_FAILED');
+    handleEconomyFailure(res, err, 'REWARD_CLAIM_FAILED', deps);
   }
 }
 
@@ -1111,7 +1160,7 @@ export async function handlePurchaseSubscription(
 
     sendJson(res, 200, out);
   } catch (err) {
-    handleEconomyFailure(res, err, 'SUBSCRIPTION_FAILED');
+    handleEconomyFailure(res, err, 'SUBSCRIPTION_FAILED', deps);
   }
 }
 
@@ -1186,7 +1235,7 @@ export async function handlePurchaseQueueSubscription(
 
     sendJson(res, 200, out);
   } catch (err) {
-    handleEconomyFailure(res, err, 'QUEUE_SUBSCRIPTION_FAILED');
+    handleEconomyFailure(res, err, 'QUEUE_SUBSCRIPTION_FAILED', deps);
   }
 }
 
@@ -1263,7 +1312,7 @@ export async function handlePurchaseBooster(
 
     sendJson(res, 200, out);
   } catch (err) {
-    handleEconomyFailure(res, err, 'BOOSTER_FAILED');
+    handleEconomyFailure(res, err, 'BOOSTER_FAILED', deps);
   }
 }
 
@@ -1362,7 +1411,7 @@ export async function handlePurchaseSticker(
 
     sendJson(res, 200, out);
   } catch (err) {
-    handleEconomyFailure(res, err, 'STICKER_PURCHASE_FAILED');
+    handleEconomyFailure(res, err, 'STICKER_PURCHASE_FAILED', deps);
   }
 }
 
@@ -1373,7 +1422,7 @@ export async function handleGetEconomyRestrictionStatus(
   res: ApiResponse,
   deps?: EconomyHandlerDeps,
 ): Promise<void> {
-  const prep = await prepareAuthorizedRequest(req, res, deps);
+  const prep = await prepareAuthorizedRequest(req, res, deps, { requireAdmin: false });
   if (!prep) return;
   const { auth, db } = prep;
   const nowMs = Math.floor((deps?.nowFn || Date.now)());
@@ -1406,7 +1455,7 @@ export async function handleGetEconomyRestrictionStatus(
       balanceAudit,
     });
   } catch (err) {
-    handleEconomyFailure(res, err, 'RESTRICTION_STATUS_FAILED');
+    handleEconomyFailure(res, err, 'RESTRICTION_STATUS_FAILED', deps);
   }
 }
 
@@ -1498,12 +1547,15 @@ export async function handleSyncSessionTick(
       const sessionData = sessionSnap.exists && sessionSnap.data ? sessionSnap.data : {};
       const prevTickMs = capNum(sessionData.lastActiveTickMs, 1e14);
       const prevTaxPool = Math.max(0, safeFinite(sessionData.lastTaxPool, 0));
+      const prevTickHidden = Boolean(sessionData.lastTickHidden);
       const serverElapsedSec = prevTickMs > 0 ? Math.max(0, (nowMs - prevTickMs) / 1000) : 60;
       const reportedTaxPool = clampCurrency(rawTaxPool, 1e13, 0);
       const taxPoolDelta = sessionSnap.exists ? Math.max(0, reportedTaxPool - prevTaxPool) : 0;
 
-      // 2. Background mining exploit detection: hidden tab attempting to accumulate production
-      if (documentHidden && (rawDeltaSec > 2 || taxPoolDelta > 100)) {
+      // 2. Background mining exploit detection: hidden tab attempting to accumulate production.
+      // Allow the initial visible -> hidden transition flush tick (when active delta <= 2s and taxPool reflects
+      // legitimate prior visible seconds), while blocking active deltas > 2s or repeated hidden tax growth.
+      if (documentHidden && (rawDeltaSec > 2 || (prevTickHidden && taxPoolDelta > 100))) {
         const triggered = applyEconomyViolationRestrictionInTx({
           tx,
           uid: auth.uid,
@@ -1511,7 +1563,7 @@ export async function handleSyncSessionTick(
           nowMs,
           code: 'BACKGROUND_MINING_BYPASS',
           reason: 'Background tab attempted to accumulate mining production while inactive.',
-          evidence: { documentHidden, rawDeltaSec, taxPoolDelta },
+          evidence: { documentHidden, prevTickHidden, rawDeltaSec, taxPoolDelta },
           canWriteServerDocs,
         });
         return { rejectedRestriction: triggered };
@@ -1578,6 +1630,7 @@ export async function handleSyncSessionTick(
           activeSecToday: Math.min(86_400, nextActiveSecToday),
           lastActiveTickMs: nowMs,
           lastTaxPool: reportedTaxPool,
+          lastTickHidden: documentHidden,
           updatedAtMs: nowMs,
         });
       }
@@ -1602,7 +1655,7 @@ export async function handleSyncSessionTick(
 
     sendJson(res, 200, out);
   } catch (err) {
-    handleEconomyFailure(res, err, 'SESSION_TICK_FAILED');
+    handleEconomyFailure(res, err, 'SESSION_TICK_FAILED', deps);
   }
 }
 
@@ -1765,6 +1818,6 @@ export async function handleClaimOfflineEarnings(
 
     sendJson(res, 200, out);
   } catch (err) {
-    handleEconomyFailure(res, err, 'OFFLINE_CLAIM_FAILED');
+    handleEconomyFailure(res, err, 'OFFLINE_CLAIM_FAILED', deps);
   }
 }

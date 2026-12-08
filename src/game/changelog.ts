@@ -19,12 +19,40 @@ export interface ChangelogEntry {
   sections: ChangelogSection[];
 }
 
-export const CURRENT_APP_VERSION = '2.14.0';
+export const CURRENT_APP_VERSION = '2.14.1';
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
-    version: '2.14.0',
+    version: '2.14.1',
     badgeLabel: 'New',
+    title: 'Economy & Winter Event API 403 Fix, Admin SDK Diagnostics & Tab-Switch Stability v2.14.1',
+    summary:
+      'Fixed HTTP 403 errors affecting Economy session ticks, Daily/Weekly/Offline reward claims, Sticker Shop, Construction Queue Subscriptions, and Winter Event mission verification by guarding Firebase Admin SDK server operations with clear diagnostics and eliminating a false-positive background-mining trigger on browser tab switching.',
+    releaseDate: 'Dec 8, 2026',
+    sections: [
+      {
+        category: 'fixes',
+        title: 'Economy, Shop, Offline Earnings & Winter Event 403 Resolution',
+        items: [
+          {
+            id: 'v2141-admin-sdk-guard-and-diagnostics',
+            title: 'Firebase Admin SDK Environment Diagnostics & Origin Normalization',
+            description:
+              'Prevented Economy, Events, Ads, and Social mutations from falling back silently to player-token REST writes when server Firebase Admin SDK credentials are missing—returning clear HTTP 503 ADMIN_NOT_CONFIGURED guidance instead of misleading 403 permission errors, while hardening JSON/PEM env parsing, project ID matching, token rejection handling, and CORS origin normalization.',
+          },
+          {
+            id: 'v2141-tab-switch-session-tick-fix',
+            title: 'Normal Tab-Switch Fix for Economy Session Sync & Event Missions',
+            description:
+              'Fixed a false-positive BACKGROUND_MINING_BYPASS restriction in /api/economy/sync-session-tick triggered when switching browser tabs immediately after visible tax accrual—keeping unauthenticated requests, speed-hacks, clock tampering, and active background mining blocked while unblocking legitimate reward claims, offline claims, sticker purchases, queue passes, and Winter Event mission verification.',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    version: '2.14.0',
+    badgeLabel: 'Archive',
     title: 'Buddy Coin Week Top 3 Podium, Admin Ads Sync Fix & Responsive UI v2.14.0',
     summary:
       'Upgraded Weekly Leaderboard Rewards with Top 3 automated payouts (Rank #1: 10 Buddy Coins, Rank #2: 150 Diamonds, Rank #3: 500,000 Sovereign Coins) and a 3D Top 3 Podium, hardened Firebase Admin SDK Ads Progress synchronization, and fixed mobile, tablet, and desktop layouts across all tabs.',

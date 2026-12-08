@@ -73,6 +73,9 @@ import {
 } from '../src/game/rules.js';
 import type { GameState } from '../src/game/types.js';
 import {
+  getAdminConfigDiagnostic,
+  isFirebaseAdminCredentialError,
+  isFirestoreAuthTokenError,
   isServiceAccountConfigured,
   verifyBearerAuth,
   type VerifiedBearerAuth,
@@ -169,8 +172,8 @@ function capBuddyCoins(v: unknown): number {
 }
 
 function hasServerAdminPrivileges(deps?: EventHandlerDeps): boolean {
-  if (deps?.createDb) return true;
   if (deps?.isAdminConfigured) return Boolean(deps.isAdminConfigured());
+  if (deps?.createDb) return true;
   try {
     return isServiceAccountConfigured();
   } catch {
@@ -240,6 +243,7 @@ async function prepareRequest(
   res: ApiResponse,
   deps: EventHandlerDeps | undefined,
   allowedMethods: Array<'GET' | 'POST'>,
+  opts?: { requireAdmin?: boolean },
 ): Promise<{
   auth: VerifiedBearerAuth;
   body: Record<string, unknown>;
@@ -284,6 +288,20 @@ async function prepareRequest(
     }
   }
 
+  const canWriteServerDocs = hasServerAdminPrivileges(deps);
+  if (opts?.requireAdmin && !canWriteServerDocs) {
+    const diag = getAdminConfigDiagnostic();
+    sendJson(res, 503, {
+      ok: false,
+      code: 'ADMIN_NOT_CONFIGURED',
+      error:
+        diag.issue ||
+        'Server Firebase Admin credentials are missing. Configure FIREBASE_PROJECT_ID=pakora-tab and FIREBASE_SERVICE_ACCOUNT_JSON (or FIREBASE_CLIENT_EMAIL + FIREBASE_PRIVATE_KEY) in Vercel Environment Variables and redeploy.',
+      adminConfigIssue: diag.issue,
+    });
+    return null;
+  }
+
   const createDb = deps?.createDb || getServerFirestoreAdapter;
   const nowMs = (deps?.nowFn || Date.now)();
   return {
@@ -291,12 +309,17 @@ async function prepareRequest(
     body,
     db: createDb(auth.idToken),
     nowMs,
-    canWriteServerDocs: hasServerAdminPrivileges(deps),
+    canWriteServerDocs,
     env: getEnvMap(deps),
   };
 }
 
-function handleFailure(res: ApiResponse, err: unknown, fallbackCode: string): void {
+function handleFailure(
+  res: ApiResponse,
+  err: unknown,
+  fallbackCode: string,
+  deps?: EventHandlerDeps,
+): void {
   if (err instanceof EventServiceError) {
     sendJson(res, err.status, {
       ok: false,
@@ -306,9 +329,36 @@ function handleFailure(res: ApiResponse, err: unknown, fallbackCode: string): vo
     });
     return;
   }
+  if (isFirestoreAuthTokenError(err)) {
+    sendJson(res, 401, {
+      ok: false,
+      code: 'UNAUTHENTICATED',
+      error: 'Your authentication session expired or was rejected. Please refresh or sign in again.',
+    });
+    return;
+  }
+  if (isFirebaseAdminCredentialError(err)) {
+    const diag = getAdminConfigDiagnostic();
+    sendJson(res, 503, {
+      ok: false,
+      code: 'ADMIN_NOT_CONFIGURED',
+      error: diag.issue || 'Firebase Admin SDK credentials are missing or invalid on the server.',
+      adminConfigIssue: diag.issue,
+    });
+    return;
+  }
   const msg = err instanceof Error ? err.message : fallbackCode;
-  const code = (err as { code?: string })?.code || fallbackCode;
-  if (/PERMISSION_DENIED|Missing or insufficient permissions/i.test(`${code} ${msg}`)) {
+  if (isFirestorePermissionDenied(err)) {
+    if (!hasServerAdminPrivileges(deps)) {
+      const diag = getAdminConfigDiagnostic();
+      sendJson(res, 503, {
+        ok: false,
+        code: 'ADMIN_NOT_CONFIGURED',
+        error: diag.issue || 'Firebase Admin SDK service account is not configured on the server.',
+        adminConfigIssue: diag.issue,
+      });
+      return;
+    }
     sendJson(res, 403, { ok: false, code: 'FIRESTORE_PERMISSION_DENIED', error: msg });
     return;
   }
@@ -2256,7 +2306,7 @@ export async function handleEventsOverview(
       eligibleSubscriptions: getEligibleSevenDaySubscriptionOptions(),
     });
   } catch (err) {
-    handleFailure(res, err, 'EVENTS_OVERVIEW_ERROR');
+    handleFailure(res, err, 'EVENTS_OVERVIEW_ERROR', deps);
   }
 }
 
@@ -2267,7 +2317,7 @@ export async function handleAcceptMission(
   res: ApiResponse,
   deps?: EventHandlerDeps,
 ): Promise<void> {
-  const prep = await prepareRequest(req, res, deps, ['POST']);
+  const prep = await prepareRequest(req, res, deps, ['POST'], { requireAdmin: true });
   if (!prep) return;
   const { auth, body, db, nowMs, canWriteServerDocs, env } = prep;
 
@@ -2398,7 +2448,7 @@ export async function handleAcceptMission(
 
     sendJson(res, 200, result);
   } catch (err) {
-    handleFailure(res, err, 'ACCEPT_MISSION_ERROR');
+    handleFailure(res, err, 'ACCEPT_MISSION_ERROR', deps);
   }
 }
 
@@ -2409,7 +2459,7 @@ export async function handleVerifyMission(
   res: ApiResponse,
   deps?: EventHandlerDeps,
 ): Promise<void> {
-  const prep = await prepareRequest(req, res, deps, ['POST']);
+  const prep = await prepareRequest(req, res, deps, ['POST'], { requireAdmin: true });
   if (!prep) return;
   const { auth, body, db, nowMs, canWriteServerDocs, env } = prep;
 
@@ -2710,7 +2760,7 @@ export async function handleVerifyMission(
         : {}),
     });
   } catch (err) {
-    handleFailure(res, err, 'VERIFY_MISSION_ERROR');
+    handleFailure(res, err, 'VERIFY_MISSION_ERROR', deps);
   }
 }
 
@@ -2721,7 +2771,7 @@ export async function handleVerifyQuestStep(
   res: ApiResponse,
   deps?: EventHandlerDeps,
 ): Promise<void> {
-  const prep = await prepareRequest(req, res, deps, ['POST']);
+  const prep = await prepareRequest(req, res, deps, ['POST'], { requireAdmin: true });
   if (!prep) return;
   const { auth, body, db, nowMs, canWriteServerDocs, env } = prep;
 
@@ -3012,7 +3062,7 @@ export async function handleVerifyQuestStep(
         : {}),
     });
   } catch (err) {
-    handleFailure(res, err, 'VERIFY_QUEST_STEP_ERROR');
+    handleFailure(res, err, 'VERIFY_QUEST_STEP_ERROR', deps);
   }
 }
 
@@ -3023,7 +3073,7 @@ export async function handleClaimMilestone(
   res: ApiResponse,
   deps?: EventHandlerDeps,
 ): Promise<void> {
-  const prep = await prepareRequest(req, res, deps, ['POST']);
+  const prep = await prepareRequest(req, res, deps, ['POST'], { requireAdmin: true });
   if (!prep) return;
   const { auth, body, db, nowMs, canWriteServerDocs, env } = prep;
 
@@ -3219,7 +3269,7 @@ export async function handleClaimMilestone(
 
     sendJson(res, 200, result);
   } catch (err) {
-    handleFailure(res, err, 'CLAIM_MILESTONE_ERROR');
+    handleFailure(res, err, 'CLAIM_MILESTONE_ERROR', deps);
   }
 }
 
@@ -3230,7 +3280,7 @@ export async function handleOpenCrate(
   res: ApiResponse,
   deps?: EventHandlerDeps,
 ): Promise<void> {
-  const prep = await prepareRequest(req, res, deps, ['POST']);
+  const prep = await prepareRequest(req, res, deps, ['POST'], { requireAdmin: true });
   if (!prep) return;
   const { auth, body, db, nowMs, canWriteServerDocs, env } = prep;
 
@@ -3404,7 +3454,7 @@ export async function handleOpenCrate(
 
     sendJson(res, 200, result);
   } catch (err) {
-    handleFailure(res, err, 'OPEN_CRATE_ERROR');
+    handleFailure(res, err, 'OPEN_CRATE_ERROR', deps);
   }
 }
 
@@ -3415,7 +3465,7 @@ export async function handleUseEventItem(
   res: ApiResponse,
   deps?: EventHandlerDeps,
 ): Promise<void> {
-  const prep = await prepareRequest(req, res, deps, ['POST']);
+  const prep = await prepareRequest(req, res, deps, ['POST'], { requireAdmin: true });
   if (!prep) return;
   const { auth, body, db, nowMs, canWriteServerDocs, env } = prep;
 
@@ -3527,7 +3577,7 @@ export async function handleUseEventItem(
 
     sendJson(res, 200, result);
   } catch (err) {
-    handleFailure(res, err, 'USE_EVENT_ITEM_ERROR');
+    handleFailure(res, err, 'USE_EVENT_ITEM_ERROR', deps);
   }
 }
 
@@ -3591,7 +3641,7 @@ export async function handleWeeklyLeaderboard(
       weeklyWinners,
     });
   } catch (err) {
-    handleFailure(res, err, 'WEEKLY_LEADERBOARD_ERROR');
+    handleFailure(res, err, 'WEEKLY_LEADERBOARD_ERROR', deps);
   }
 }
 
@@ -3602,7 +3652,7 @@ export async function handleFinalizeWeek(
   res: ApiResponse,
   deps?: EventHandlerDeps,
 ): Promise<void> {
-  const prep = await prepareRequest(req, res, deps, ['POST']);
+  const prep = await prepareRequest(req, res, deps, ['POST'], { requireAdmin: true });
   if (!prep) return;
   const { auth, body, db, nowMs, canWriteServerDocs, env } = prep;
 
@@ -3707,7 +3757,7 @@ export async function handleFinalizeWeek(
 
     sendJson(res, 200, { ok: true, ...(alreadyFinalized ? { alreadyFinalized: true } : {}), winner });
   } catch (err) {
-    handleFailure(res, err, 'FINALIZE_WEEK_ERROR');
+    handleFailure(res, err, 'FINALIZE_WEEK_ERROR', deps);
   }
 }
 
@@ -3716,7 +3766,7 @@ export async function handleClaimWeeklyWinner(
   res: ApiResponse,
   deps?: EventHandlerDeps,
 ): Promise<void> {
-  const prep = await prepareRequest(req, res, deps, ['POST']);
+  const prep = await prepareRequest(req, res, deps, ['POST'], { requireAdmin: true });
   if (!prep) return;
   const { auth, body, db, nowMs, canWriteServerDocs, env } = prep;
 
@@ -3761,7 +3811,7 @@ export async function handleClaimWeeklyWinner(
 
     sendJson(res, 200, distributed);
   } catch (err) {
-    handleFailure(res, err, 'CLAIM_WEEKLY_WINNER_ERROR');
+    handleFailure(res, err, 'CLAIM_WEEKLY_WINNER_ERROR', deps);
   }
 }
 
@@ -3814,7 +3864,7 @@ export async function handleEventHistory(
       weeklyWinners,
     });
   } catch (err) {
-    handleFailure(res, err, 'EVENT_HISTORY_ERROR');
+    handleFailure(res, err, 'EVENT_HISTORY_ERROR', deps);
   }
 }
 
@@ -3825,7 +3875,7 @@ export async function handleAdminSaveEvent(
   res: ApiResponse,
   deps?: EventHandlerDeps,
 ): Promise<void> {
-  const prep = await prepareRequest(req, res, deps, ['POST']);
+  const prep = await prepareRequest(req, res, deps, ['POST'], { requireAdmin: true });
   if (!prep) return;
   const { auth, body, db, nowMs, canWriteServerDocs, env } = prep;
 
@@ -3901,7 +3951,7 @@ export async function handleAdminSaveEvent(
       serverNowMs: Math.floor(nowMs),
     });
   } catch (err) {
-    handleFailure(res, err, 'ADMIN_SAVE_EVENT_ERROR');
+    handleFailure(res, err, 'ADMIN_SAVE_EVENT_ERROR', deps);
   }
 }
 
@@ -3910,7 +3960,7 @@ export async function handleAdminEventAction(
   res: ApiResponse,
   deps?: EventHandlerDeps,
 ): Promise<void> {
-  const prep = await prepareRequest(req, res, deps, ['POST']);
+  const prep = await prepareRequest(req, res, deps, ['POST'], { requireAdmin: true });
   if (!prep) return;
   const { auth, body, db, nowMs, canWriteServerDocs, env } = prep;
 
@@ -4029,7 +4079,7 @@ export async function handleAdminEventAction(
 
     throw new EventServiceError('UNKNOWN_ADMIN_ACTION', `Unsupported admin action '${action}'.`, 400);
   } catch (err) {
-    handleFailure(res, err, 'ADMIN_EVENT_ACTION_ERROR');
+    handleFailure(res, err, 'ADMIN_EVENT_ACTION_ERROR', deps);
   }
 }
 
@@ -4093,6 +4143,6 @@ export async function handleAdminAuditView(
       recentLedger: ledgerRows.map((r) => r.data),
     });
   } catch (err) {
-    handleFailure(res, err, 'ADMIN_AUDIT_VIEW_ERROR');
+    handleFailure(res, err, 'ADMIN_AUDIT_VIEW_ERROR', deps);
   }
 }

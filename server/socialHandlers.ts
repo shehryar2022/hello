@@ -9,12 +9,16 @@ import {
 } from '../src/game/buddyStreak.js';
 import type { BuddyStreakInfo } from '../src/game/types.js';
 import {
+  getAdminConfigDiagnostic,
+  isFirebaseAdminCredentialError,
+  isFirestoreAuthTokenError,
   isServiceAccountConfigured,
   verifyBearerAuth,
   type VerifiedBearerAuth,
 } from './firebaseAdmin.js';
 import {
   getServerFirestoreAdapter,
+  isFirestorePermissionDenied,
   type DbAdapter,
 } from './firestoreClient.js';
 import {
@@ -134,14 +138,47 @@ async function prepareSocialRequest(
   return { auth, body, db: createDb(auth.idToken) };
 }
 
-function handleSocialFailure(res: ApiResponse, err: unknown, fallbackCode: string): void {
+function handleSocialFailure(
+  res: ApiResponse,
+  err: unknown,
+  fallbackCode: string,
+  deps?: SocialHandlerDeps,
+): void {
   if (err instanceof SocialError) {
     sendJson(res, err.status, { ok: false, code: err.code, error: err.message });
     return;
   }
+  if (isFirestoreAuthTokenError(err)) {
+    sendJson(res, 401, {
+      ok: false,
+      code: 'UNAUTHENTICATED',
+      error: 'Your authentication session expired or was rejected. Please refresh or sign in again.',
+    });
+    return;
+  }
+  if (isFirebaseAdminCredentialError(err)) {
+    const diag = getAdminConfigDiagnostic();
+    sendJson(res, 503, {
+      ok: false,
+      code: 'ADMIN_NOT_CONFIGURED',
+      error: diag.issue || 'Firebase Admin SDK credentials are missing or invalid on the server.',
+      adminConfigIssue: diag.issue,
+    });
+    return;
+  }
   const msg = err instanceof Error ? err.message : fallbackCode;
-  const code = (err as { code?: string })?.code || fallbackCode;
-  if (/PERMISSION_DENIED|Missing or insufficient permissions/i.test(`${code} ${msg}`)) {
+  if (isFirestorePermissionDenied(err)) {
+    const adminConfigured = deps?.adminMode !== undefined ? Boolean(deps.adminMode) : isServiceAccountConfigured();
+    if (!adminConfigured) {
+      const diag = getAdminConfigDiagnostic();
+      sendJson(res, 503, {
+        ok: false,
+        code: 'ADMIN_NOT_CONFIGURED',
+        error: diag.issue || 'Firebase Admin SDK service account is not configured on the server.',
+        adminConfigIssue: diag.issue,
+      });
+      return;
+    }
     sendJson(res, 403, { ok: false, code: 'FIRESTORE_PERMISSION_DENIED', error: msg });
     return;
   }
@@ -409,7 +446,7 @@ export async function handleFriendRequest(
 
     sendJson(res, 200, out);
   } catch (err) {
-    handleSocialFailure(res, err, 'FRIEND_REQUEST_FAILED');
+    handleSocialFailure(res, err, 'FRIEND_REQUEST_FAILED', deps);
   }
 }
 
@@ -447,7 +484,7 @@ export async function handleRemoveFriend(
 
     sendJson(res, 200, { ok: true, removed: true, pairId });
   } catch (err) {
-    handleSocialFailure(res, err, 'REMOVE_FRIEND_FAILED');
+    handleSocialFailure(res, err, 'REMOVE_FRIEND_FAILED', deps);
   }
 }
 
@@ -501,7 +538,7 @@ export async function handleBlockPlayer(
 
     sendJson(res, 200, { ok: true, action, targetUid });
   } catch (err) {
-    handleSocialFailure(res, err, 'BLOCK_ACTION_FAILED');
+    handleSocialFailure(res, err, 'BLOCK_ACTION_FAILED', deps);
   }
 }
 
@@ -542,7 +579,7 @@ export async function handleReportPlayer(
 
     sendJson(res, 200, { ok: true, reportId });
   } catch (err) {
-    handleSocialFailure(res, err, 'REPORT_FAILED');
+    handleSocialFailure(res, err, 'REPORT_FAILED', deps);
   }
 }
 
@@ -831,7 +868,7 @@ export async function handleSendDm(
 
     sendJson(res, 200, out);
   } catch (err) {
-    handleSocialFailure(res, err, 'SEND_DM_FAILED');
+    handleSocialFailure(res, err, 'SEND_DM_FAILED', deps);
   }
 }
 
@@ -862,7 +899,7 @@ export async function handleMarkDmRead(
     }
     sendJson(res, 200, { ok: true, pairId });
   } catch (err) {
-    handleSocialFailure(res, err, 'MARK_DM_READ_FAILED');
+    handleSocialFailure(res, err, 'MARK_DM_READ_FAILED', deps);
   }
 }
 
@@ -996,6 +1033,6 @@ export async function handleCheckStreaks(
 
     sendJson(res, 200, out);
   } catch (err) {
-    handleSocialFailure(res, err, 'CHECK_STREAKS_FAILED');
+    handleSocialFailure(res, err, 'CHECK_STREAKS_FAILED', deps);
   }
 }

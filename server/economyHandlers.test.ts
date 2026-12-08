@@ -756,3 +756,241 @@ test('economy mutations preserve lastBuddyClaimDay, reject cross-endpoint txId r
   assert.equal(blockedBoost.result().status, 403);
   assert.equal(blockedBoost.result().json?.code, 'ECONOMY_RESTRICTED');
 });
+
+test('403 fix: affected economy routes return 503 ADMIN_NOT_CONFIGURED (not 403) when Admin SDK is missing, while blocking unauthenticated 401 and bad origins 403', async () => {
+  const uid = 'u_no_admin_env';
+  const nowMs = 1_782_000_000_000;
+  const store = seedPlayerStore(uid, { cash: 5_000_000, gems: 500, buildings: 30, hap: 80 });
+  const permDeniedDb: DbAdapter = {
+    ...makeMockDb(store),
+    async getDoc() {
+      throw Object.assign(new Error('PERMISSION_DENIED: Missing or insufficient permissions.'), {
+        code: 'PERMISSION_DENIED',
+        httpStatus: 403,
+      });
+    },
+    async runTransaction() {
+      throw Object.assign(new Error('PERMISSION_DENIED: Missing or insufficient permissions.'), {
+        code: 'PERMISSION_DENIED',
+        httpStatus: 403,
+      });
+    },
+  };
+  const noAdminDeps: EconomyHandlerDeps = {
+    verifyAuth: async (hdr) => (hdr === 'Bearer valid-token' ? { uid, idToken: 'valid-token' } : null),
+    createDb: () => permDeniedDb,
+    isAdminConfigured: () => false,
+    nowFn: () => nowMs,
+  };
+
+  const affectedCalls: Array<{
+    name: string;
+    run: (req: ApiRequest, res: ApiResponse, d: EconomyHandlerDeps) => Promise<void>;
+    body: Record<string, unknown>;
+  }> = [
+    {
+      name: 'sync-session-tick',
+      run: handleSyncSessionTick,
+      body: { sid: 's1', documentHidden: false, clientActiveDeltaSec: 15, clientTaxPool: 120, clientNowMs: nowMs },
+    },
+    {
+      name: 'claim-reward',
+      run: handleClaimReward,
+      body: { kind: 'daily_slot', rewardId: 'day_1', txId: 'no_admin_claim_01' },
+    },
+    {
+      name: 'claim-offline',
+      run: handleClaimOfflineEarnings,
+      body: { txId: 'no_admin_offline_01', sid: 's1', clientNowMs: nowMs },
+    },
+    {
+      name: 'purchase-sticker',
+      run: handlePurchaseSticker,
+      body: { mode: 'crate_gems', txId: 'no_admin_sticker_01' },
+    },
+    {
+      name: 'purchase-queue-subscription',
+      run: handlePurchaseQueueSubscription,
+      body: { tierId: QUEUE_SUBSCRIPTIONS[0].id, txId: 'no_admin_qsub_01' },
+    },
+  ];
+
+  for (const entry of affectedCalls) {
+    // 1. Unauthenticated must still fail with 401
+    const unauth = makeMockReqRes({ body: entry.body });
+    await entry.run(unauth.req, unauth.res, noAdminDeps);
+    assert.equal(unauth.result().status, 401, `${entry.name} unauthenticated must be 401`);
+
+    // 2. Disallowed origin must still fail with 403 ORIGIN_NOT_ALLOWED
+    const badOrigin = makeMockReqRes({
+      origin: 'https://evil-attacker.example',
+      authHeader: 'Bearer valid-token',
+      body: entry.body,
+    });
+    await entry.run(badOrigin.req, badOrigin.res, noAdminDeps);
+    assert.equal(badOrigin.result().status, 403, `${entry.name} disallowed origin must be 403`);
+    assert.equal(badOrigin.result().json?.code, 'ORIGIN_NOT_ALLOWED');
+
+    // 3. Authenticated with missing Admin SDK must return 503 ADMIN_NOT_CONFIGURED (never 403)
+    const noAdmin = makeMockReqRes({
+      authHeader: 'Bearer valid-token',
+      body: entry.body,
+    });
+    await entry.run(noAdmin.req, noAdmin.res, noAdminDeps);
+    assert.equal(noAdmin.result().status, 503, `${entry.name} without Admin SDK must be 503`);
+    assert.equal(noAdmin.result().json?.code, 'ADMIN_NOT_CONFIGURED');
+    assert.ok(typeof noAdmin.result().json?.adminConfigIssue === 'string');
+  }
+
+  // Read-only restriction-status degrades cleanly to 200 without throwing 403
+  const st = makeMockReqRes({ authHeader: 'Bearer valid-token', body: {} });
+  await handleGetEconomyRestrictionStatus(st.req, st.res, noAdminDeps);
+  assert.equal(st.result().status, 200);
+});
+
+test('403 fix: syncSessionTick allows visible-to-hidden tab-switch tax flush without false BACKGROUND_MINING_BYPASS while still blocking real hidden mining', async () => {
+  const uid = 'u_tab_switch';
+  let nowMs = 1_782_500_000_000;
+  const store = seedPlayerStore(uid, { cash: 500_000, buildings: 30, hap: 85 });
+  const deps = (): EconomyHandlerDeps => makeDeps(uid, store, nowMs);
+
+  // 1. Visible active tick establishes session baseline
+  const t1 = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { sid: 's1', documentHidden: false, clientActiveDeltaSec: 20, clientTaxPool: 100, clientNowMs: nowMs },
+  });
+  await handleSyncSessionTick(t1.req, t1.res, deps());
+  assert.equal(t1.result().status, 200);
+  assert.equal(store.docs.get(`players/${uid}/private/economySession`)?.lastTickHidden, false);
+
+  // 2. User switches tabs 10s later: client flushes documentHidden:true, clientActiveDeltaSec:0,
+  //    carrying taxPool (+800 coins > 100) legitimately accrued during those visible 10 seconds
+  nowMs += 10_000;
+  const tabHideFlush = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { sid: 's1', documentHidden: true, clientActiveDeltaSec: 0, clientTaxPool: 900, clientNowMs: nowMs },
+  });
+  await handleSyncSessionTick(tabHideFlush.req, tabHideFlush.res, deps());
+  assert.equal(tabHideFlush.result().status, 200);
+  assert.equal(tabHideFlush.result().json?.allowed, true);
+  assert.equal(store.docs.get(`players/${uid}/private/economySession`)?.lastTickHidden, true);
+
+  // 3. Consecutive hidden tick where taxPool STILL grows > 100 (actual background mining) MUST still block with 403!
+  nowMs += 15_000;
+  const hiddenMining = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { sid: 's1', documentHidden: true, clientActiveDeltaSec: 0, clientTaxPool: 1_500, clientNowMs: nowMs },
+  });
+  await handleSyncSessionTick(hiddenMining.req, hiddenMining.res, deps());
+  assert.equal(hiddenMining.result().status, 403);
+  assert.equal(hiddenMining.result().json?.code, 'ECONOMY_RESTRICTED');
+  assert.equal(
+    (hiddenMining.result().json?.restriction as { violationCode: string }).violationCode,
+    'BACKGROUND_MINING_BYPASS',
+  );
+});
+
+test('Live HTTP server test: authenticated 200 OK and unauthenticated 401 across all 5 affected economy endpoints', async () => {
+  const http = await import('node:http');
+  const uid = 'u_http_ok';
+  const nowMs = 1_783_000_000_000;
+  const store = seedPlayerStore(uid, { cash: 5_000_000, gems: 1_500, buddyCoins: 50, buildings: 100, hap: 85, rank: 6 });
+  const saveDoc = store.docs.get(`saves/${uid}`) as { save: Record<string, unknown> };
+  saveDoc.save.t = nowMs - 3_600_000;
+  saveDoc.save.offClaimT = 0;
+
+  const deps: EconomyHandlerDeps = {
+    verifyAuth: async (hdr) => (hdr === 'Bearer http-valid-tok' ? { uid, idToken: 'http-valid-tok' } : null),
+    createDb: () => makeMockDb(store),
+    isAdminConfigured: () => true,
+    nowFn: () => nowMs,
+    rng: () => 0.25,
+  };
+
+  const server = http.createServer(async (nodeReq, nodeRes) => {
+    const chunks: Buffer[] = [];
+    for await (const c of nodeReq) chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c));
+    const raw = Buffer.concat(chunks).toString('utf8');
+    const req = Object.assign(nodeReq, {
+      body: raw ? JSON.parse(raw) : {},
+      query: {},
+    }) as unknown as ApiRequest;
+    const res = Object.assign(nodeRes, {
+      status(code: number) {
+        nodeRes.statusCode = code;
+        return res;
+      },
+      json(payload: unknown) {
+        if (!nodeRes.getHeader('content-type')) nodeRes.setHeader('Content-Type', 'application/json');
+        nodeRes.end(JSON.stringify(payload));
+      },
+      send(txt: string | Buffer) {
+        nodeRes.end(txt);
+      },
+    }) as unknown as ApiResponse;
+
+    const url = (nodeReq.url || '').split('?')[0];
+    if (url === '/api/economy/sync-session-tick') return handleSyncSessionTick(req, res, deps);
+    if (url === '/api/economy/claim-reward') return handleClaimReward(req, res, deps);
+    if (url === '/api/economy/claim-offline') return handleClaimOfflineEarnings(req, res, deps);
+    if (url === '/api/economy/purchase-sticker') return handlePurchaseSticker(req, res, deps);
+    if (url === '/api/economy/purchase-queue-subscription') return handlePurchaseQueueSubscription(req, res, deps);
+    nodeRes.statusCode = 404;
+    nodeRes.end();
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const addr = server.address() as { port: number };
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    const cases: Array<{ path: string; body: Record<string, unknown> }> = [
+      {
+        path: '/api/economy/sync-session-tick',
+        body: { sid: 's_http', documentHidden: false, clientActiveDeltaSec: 15, clientTaxPool: 120, clientNowMs: nowMs },
+      },
+      {
+        path: '/api/economy/claim-reward',
+        body: { kind: 'daily_slot', rewardId: 'day_1', txId: 'http_rew_01', sid: 's_http' },
+      },
+      {
+        path: '/api/economy/claim-offline',
+        body: { txId: 'http_off_01', sid: 's_http', clientNowMs: nowMs },
+      },
+      {
+        path: '/api/economy/purchase-sticker',
+        body: { mode: 'crate_gems', txId: 'http_stk_01', sid: 's_http' },
+      },
+      {
+        path: '/api/economy/purchase-queue-subscription',
+        body: { tierId: QUEUE_SUBSCRIPTIONS[0].id, txId: 'http_qsub_01', sid: 's_http' },
+      },
+    ];
+
+    for (const c of cases) {
+      const rUnauth = await fetch(`${baseUrl}${c.path}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: 'https://countryeconomysimulator.vercel.app' },
+        body: JSON.stringify(c.body),
+      });
+      assert.equal(rUnauth.status, 401, `${c.path} unauthenticated must be 401`);
+
+      const rOk = await fetch(`${baseUrl}${c.path}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://countryeconomysimulator.vercel.app',
+          Authorization: 'Bearer http-valid-tok',
+        },
+        body: JSON.stringify(c.body),
+      });
+      assert.equal(rOk.status, 200, `${c.path} authenticated must return 200`);
+      const json = (await rOk.json()) as { ok?: boolean };
+      assert.equal(json.ok, true);
+    }
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+

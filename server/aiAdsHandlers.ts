@@ -623,7 +623,12 @@ async function fetchUrlMetadataSafe(
   };
 }
 
-function handleAiAdsFailure(res: ApiResponse, err: unknown, fallbackCode: string): void {
+function handleAiAdsFailure(
+  res: ApiResponse,
+  err: unknown,
+  fallbackCode: string,
+  deps?: AiAdsHandlerDeps,
+): void {
   const msg = err instanceof Error ? err.message : fallbackCode;
   const code = (err as { code?: string })?.code || fallbackCode;
   if (isFirestoreAuthTokenError(err)) {
@@ -635,6 +640,19 @@ function handleAiAdsFailure(res: ApiResponse, err: unknown, fallbackCode: string
     return;
   }
   if (isFirestorePermissionDenied(err)) {
+    const adminConfigured = deps?.isAdminConfigured
+      ? Boolean(deps.isAdminConfigured())
+      : isServiceAccountConfigured();
+    if (!adminConfigured) {
+      const diag = getAdminConfigDiagnostic();
+      sendJson(res, 503, {
+        ok: false,
+        code: 'ADMIN_NOT_CONFIGURED',
+        error: diag.issue || 'Firebase Admin SDK service account is not configured on the server.',
+        adminConfigIssue: diag.issue,
+      });
+      return;
+    }
     sendJson(res, 403, {
       ok: false,
       code: 'FIRESTORE_PERMISSION_DENIED',
@@ -1006,7 +1024,7 @@ export async function handleGetAiAdsState(
     };
     sendJson(res, 200, payload);
   } catch (err) {
-    handleAiAdsFailure(res, err, 'AI_ADS_STATE_FAILED');
+    handleAiAdsFailure(res, err, 'AI_ADS_STATE_FAILED', deps);
   }
 }
 
@@ -1304,7 +1322,7 @@ export async function handleReserveAiAdSlot(
 
     sendJson(res, 200, out);
   } catch (err) {
-    handleAiAdsFailure(res, err, 'AI_AD_RESERVE_FAILED');
+    handleAiAdsFailure(res, err, 'AI_AD_RESERVE_FAILED', deps);
   }
 }
 
@@ -1538,7 +1556,7 @@ export async function handleReportAiAdProgress(
 
     sendJson(res, 200, out);
   } catch (err) {
-    handleAiAdsFailure(res, err, 'AI_AD_PROGRESS_FAILED');
+    handleAiAdsFailure(res, err, 'AI_AD_PROGRESS_FAILED', deps);
   }
 }
 
@@ -1986,7 +2004,7 @@ export async function handleCompleteAiAdSession(
 
     sendJson(res, 200, out);
   } catch (err) {
-    handleAiAdsFailure(res, err, 'AI_AD_COMPLETE_FAILED');
+    handleAiAdsFailure(res, err, 'AI_AD_COMPLETE_FAILED', deps);
   }
 }
 
@@ -2150,7 +2168,7 @@ export async function handleEndAiAdSession(
 
     sendJson(res, 200, out);
   } catch (err) {
-    handleAiAdsFailure(res, err, 'AI_AD_END_FAILED');
+    handleAiAdsFailure(res, err, 'AI_AD_END_FAILED', deps);
   }
 }
 
@@ -2305,7 +2323,7 @@ export async function handleAiAdAppeal(
 
     sendJson(res, 200, out);
   } catch (err) {
-    handleAiAdsFailure(res, err, 'AI_AD_APPEAL_FAILED');
+    handleAiAdsFailure(res, err, 'AI_AD_APPEAL_FAILED', deps);
   }
 }
 
@@ -2661,6 +2679,6 @@ export async function handleAiAdAdmin(
 
     sendJson(res, 400, { ok: false, code: 'UNKNOWN_ADMIN_ACTION', error: `Unsupported admin action "${action}".` });
   } catch (err) {
-    handleAiAdsFailure(res, err, 'AI_AD_ADMIN_ACTION_FAILED');
+    handleAiAdsFailure(res, err, 'AI_AD_ADMIN_ACTION_FAILED', deps);
   }
 }

@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import adsActionHandler from '../api/ads/[action]';
@@ -10,11 +12,14 @@ import avatarUpsertHandler from '../api/profile/avatar';
 import avatarGetHandler from '../api/profile/avatar/[uid]';
 import updatesActionHandler from '../api/updates/[action]';
 import {
+  getAdminConfigDiagnostic,
   isServiceAccountConfigured,
+  loadFirebasePublicConfig,
   normalizePrivateKeyPem,
   parseServiceAccountFromEnvDetailed,
+  resetFirebaseAdminCacheForTests,
 } from './firebaseAdmin';
-import { readJsonBody, type ApiRequest, type ApiResponse } from './httpHelpers';
+import { applyCorsHeaders, readJsonBody, type ApiRequest, type ApiResponse } from './httpHelpers';
 
 interface MockResponseState {
   statusCode: number;
@@ -612,5 +617,237 @@ test('/api/events/* enforces CORS preflight, 401 authentication, method guards, 
   assert.equal(missing.out.statusCode, 404);
   assert.equal(JSON.parse(missing.out.body).code, 'API_NOT_FOUND');
 });
+
+test('firebaseAdmin handles double-encoded JSON, base64 JSON, pakora-tab project_id mismatch checks, and ALLOWED_ORIGINS normalization', () => {
+  const { privateKey } = crypto.generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+  });
+  const syntheticSa = {
+    type: 'service_account',
+    project_id: 'pakora-tab',
+    client_email: 'firebase-adminsdk-synthetic@pakora-tab.iam.gserviceaccount.com',
+    private_key: privateKey,
+  };
+
+  const prevVars = {
+    FIREBASE_PROJECT_ID: process.env.FIREBASE_PROJECT_ID,
+    FIREBASE_SERVICE_ACCOUNT_JSON: process.env.FIREBASE_SERVICE_ACCOUNT_JSON,
+    FIREBASE_CLIENT_EMAIL: process.env.FIREBASE_CLIENT_EMAIL,
+    FIREBASE_PRIVATE_KEY: process.env.FIREBASE_PRIVATE_KEY,
+    ALLOWED_ORIGINS: process.env.ALLOWED_ORIGINS,
+  };
+
+  try {
+    resetFirebaseAdminCacheForTests();
+    process.env.FIREBASE_PROJECT_ID = '"pakora-tab"';
+    delete process.env.FIREBASE_CLIENT_EMAIL;
+    delete process.env.FIREBASE_PRIVATE_KEY;
+
+    // 1. Double-JSON-encoded FIREBASE_SERVICE_ACCOUNT_JSON
+    process.env.FIREBASE_SERVICE_ACCOUNT_JSON = JSON.stringify(JSON.stringify(syntheticSa));
+    assert.equal(loadFirebasePublicConfig().projectId, 'pakora-tab');
+    assert.equal(isServiceAccountConfigured(), true);
+    assert.equal(getAdminConfigDiagnostic().configured, true);
+
+    // 2. Base64-encoded FIREBASE_SERVICE_ACCOUNT_JSON
+    process.env.FIREBASE_SERVICE_ACCOUNT_JSON = Buffer.from(JSON.stringify(syntheticSa), 'utf8').toString('base64');
+    const b64Parsed = parseServiceAccountFromEnvDetailed();
+    assert.equal(b64Parsed.issue, null);
+    assert.equal(b64Parsed.account?.projectId, 'pakora-tab');
+
+    // 3. Mismatch between FIREBASE_PROJECT_ID and service account project_id yields explicit diagnostic
+    process.env.FIREBASE_PROJECT_ID = 'pakora-tab';
+    process.env.FIREBASE_SERVICE_ACCOUNT_JSON = JSON.stringify({ ...syntheticSa, project_id: 'wrong-project' });
+    const mismatchParsed = parseServiceAccountFromEnvDetailed();
+    assert.equal(mismatchParsed.account, null);
+    assert.match(mismatchParsed.issue || '', /does not match FIREBASE_PROJECT_ID/i);
+
+    // 4. CORS origin normalization allows trailing slashes and custom ALLOWED_ORIGINS casing, blocks evil origins
+    process.env.ALLOWED_ORIGINS = 'https://Custom-Preview.Vercel.App/';
+    const okCors = createMockReqRes({
+      method: 'POST',
+      url: '/api/economy/claim-reward',
+      headers: { origin: 'https://custom-preview.vercel.app' },
+    });
+    assert.equal(applyCorsHeaders(okCors.req, okCors.res), true);
+    assert.equal(okCors.out.headers['access-control-allow-origin'], 'https://custom-preview.vercel.app');
+
+    const badCors = createMockReqRes({
+      method: 'POST',
+      url: '/api/economy/claim-reward',
+      headers: { origin: 'https://malicious.example' },
+    });
+    assert.equal(applyCorsHeaders(badCors.req, badCors.res), false);
+  } finally {
+    resetFirebaseAdminCacheForTests();
+    for (const [k, v] of Object.entries(prevVars)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+});
+
+test('Live HTTP server test across all 6 affected Vercel endpoints (unauthenticated 401, disallowed origin 403, authenticated missing-admin 503)', async () => {
+  const affectedEndpoints = [
+    '/api/events/verify-mission',
+    '/api/economy/sync-session-tick',
+    '/api/economy/claim-reward',
+    '/api/economy/claim-offline',
+    '/api/economy/purchase-sticker',
+    '/api/economy/purchase-queue-subscription',
+  ];
+
+  const prevVars = {
+    FIREBASE_PROJECT_ID: process.env.FIREBASE_PROJECT_ID,
+    FIREBASE_SERVICE_ACCOUNT_JSON: process.env.FIREBASE_SERVICE_ACCOUNT_JSON,
+    FIREBASE_CLIENT_EMAIL: process.env.FIREBASE_CLIENT_EMAIL,
+    FIREBASE_PRIVATE_KEY: process.env.FIREBASE_PRIVATE_KEY,
+    GOOGLE_APPLICATION_CREDENTIALS: process.env.GOOGLE_APPLICATION_CREDENTIALS,
+    FIREBASE_WEB_API_KEY: process.env.FIREBASE_WEB_API_KEY,
+  };
+  const origFetch = globalThis.fetch;
+
+  const server = http.createServer(async (nodeReq, nodeRes) => {
+    const req = nodeReq as unknown as ApiRequest;
+    const chunks: Buffer[] = [];
+    for await (const chunk of nodeReq) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    }
+    const raw = Buffer.concat(chunks).toString('utf8');
+    req.body = raw ? JSON.parse(raw) : {};
+    req.query = {};
+
+    const res = Object.assign(nodeRes, {
+      status(code: number) {
+        nodeRes.statusCode = code;
+        return res;
+      },
+      json(payload: unknown) {
+        if (!nodeRes.getHeader('content-type')) {
+          nodeRes.setHeader('Content-Type', 'application/json; charset=utf-8');
+        }
+        nodeRes.end(JSON.stringify(payload));
+      },
+      send(chunk: string | Buffer) {
+        nodeRes.end(chunk);
+      },
+    }) as unknown as ApiResponse;
+
+    const urlPath = (nodeReq.url || '').split('?')[0];
+    if (urlPath.startsWith('/api/events/')) {
+      await eventsActionHandler(req, res);
+      return;
+    }
+    if (urlPath.startsWith('/api/economy/')) {
+      await economyActionHandler(req, res);
+      return;
+    }
+    nodeRes.statusCode = 404;
+    nodeRes.end();
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const baseUrl = `http://127.0.0.1:${address.port}`;
+
+  try {
+    resetFirebaseAdminCacheForTests();
+    process.env.FIREBASE_PROJECT_ID = 'pakora-tab';
+    process.env.FIREBASE_WEB_API_KEY = 'synthetic-public-web-key';
+    delete process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+    delete process.env.FIREBASE_CLIENT_EMAIL;
+    delete process.env.FIREBASE_PRIVATE_KEY;
+    delete process.env.GOOGLE_APPLICATION_CREDENTIALS;
+
+    // Intercept only Identity Toolkit token verification so HTTP server runs real Vercel router end-to-end
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.startsWith('https://identitytoolkit.googleapis.com/v1/accounts:lookup')) {
+        const parsed = JSON.parse(String(init?.body || '{}')) as { idToken?: string };
+        if (parsed.idToken === 'valid-player-id-token') {
+          return new Response(
+            JSON.stringify({
+              users: [{ localId: 'player_http_test', email: 'player@example.com', emailVerified: true }],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response(JSON.stringify({ error: { message: 'INVALID_ID_TOKEN' } }), {
+          status: 400,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return origFetch(input, init);
+    }) as typeof fetch;
+
+    for (const endpoint of affectedEndpoints) {
+      // 1. Unauthenticated request -> 401 UNAUTHENTICATED
+      const rUnauth = await origFetch(`${baseUrl}${endpoint}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://countryeconomysimulator.vercel.app',
+        },
+        body: JSON.stringify({ sid: 'http_test' }),
+      });
+      assert.equal(rUnauth.status, 401, `${endpoint} without token must return 401`);
+      const jUnauth = (await rUnauth.json()) as { code?: string };
+      assert.equal(jUnauth.code, 'UNAUTHENTICATED');
+
+      // 2. Disallowed Origin -> 403 ORIGIN_NOT_ALLOWED
+      const rEvilOrigin = await origFetch(`${baseUrl}${endpoint}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://evil-site.example',
+          Authorization: 'Bearer valid-player-id-token',
+        },
+        body: JSON.stringify({ sid: 'http_test' }),
+      });
+      assert.equal(rEvilOrigin.status, 403, `${endpoint} evil origin must return 403`);
+      const jEvil = (await rEvilOrigin.json()) as { code?: string };
+      assert.equal(jEvil.code, 'ORIGIN_NOT_ALLOWED');
+
+      // 3. Authenticated request with missing Admin SDK credentials -> 503 ADMIN_NOT_CONFIGURED (never 403)
+      const rAuthedMissingAdmin = await origFetch(`${baseUrl}${endpoint}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://countryeconomysimulator.vercel.app',
+          Authorization: 'Bearer valid-player-id-token',
+        },
+        body: JSON.stringify({
+          sid: 'http_test',
+          missionId: 'wf_eco_revenue',
+          kind: 'daily_slot',
+          rewardId: 'day_1',
+          mode: 'crate_gems',
+          tierId: 'q_2h',
+          txId: 'http_tx_123456',
+        }),
+      });
+      assert.equal(
+        rAuthedMissingAdmin.status,
+        503,
+        `${endpoint} authenticated without Admin SDK env vars must return 503 (got ${rAuthedMissingAdmin.status})`,
+      );
+      const jNoAdmin = (await rAuthedMissingAdmin.json()) as { code?: string; adminConfigIssue?: string };
+      assert.equal(jNoAdmin.code, 'ADMIN_NOT_CONFIGURED');
+      assert.match(jNoAdmin.adminConfigIssue || '', /pakora-tab/);
+    }
+  } finally {
+    globalThis.fetch = origFetch;
+    resetFirebaseAdminCacheForTests();
+    for (const [k, v] of Object.entries(prevVars)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
 
 

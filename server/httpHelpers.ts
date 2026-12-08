@@ -25,16 +25,17 @@ export function isOriginAllowed(req: ApiRequest): { allowed: boolean; origin: st
   if (!rawOrigin) {
     return { allowed: true, origin: '' };
   }
+  const normalizedOrigin = rawOrigin.replace(/\/+$/, '').toLowerCase();
 
-  if (STATIC_ALLOWED_ORIGINS.has(rawOrigin)) {
+  if (STATIC_ALLOWED_ORIGINS.has(normalizedOrigin)) {
     return { allowed: true, origin: rawOrigin };
   }
 
   const extra = (process.env.ALLOWED_ORIGINS || '')
     .split(',')
-    .map((s) => s.trim())
+    .map((s) => s.trim().replace(/\/+$/, '').toLowerCase())
     .filter(Boolean);
-  if (extra.includes(rawOrigin)) {
+  if (extra.includes(normalizedOrigin)) {
     return { allowed: true, origin: rawOrigin };
   }
 

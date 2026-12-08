@@ -1252,3 +1252,198 @@ test('Automatic Buddy Coin Week Leaderboard Entry: auto-registration, zero-point
   }
 });
 
+test('403 fix: verify-mission and event mutations return 503 ADMIN_NOT_CONFIGURED without Admin SDK, keep 401/403 guards intact, and block genuine restrictions', async () => {
+  const store: MemStore = { docs: new Map() };
+  seedHighAchievementPlayer(store, 'u_evt_guard', 'EventGuardNation');
+  const nowMs = DEFAULT_WINTER_START_MS + 3_600_000;
+
+  // 1. Seed event config and ensure unauthenticated & bad-origin fail properly
+  const unauthReq = makeReqRes('POST', '/api/events/verify-mission', {
+    eventId: WINTER_FESTIVAL_ID,
+    missionId: 'wf_eco_revenue',
+    txId: 'tx_evt_unauth_01',
+    clientNowMs: nowMs,
+  });
+  unauthReq.req.headers.authorization = '';
+  await handleVerifyMission(unauthReq.req, unauthReq.res, {
+    verifyAuth: async () => null,
+    createDb: () => makeMemDb(store),
+    isAdminConfigured: () => false,
+    nowFn: () => nowMs,
+  });
+  assert.equal(unauthReq.out.status, 401);
+
+  const evilOriginReq = makeReqRes('POST', '/api/events/verify-mission', {
+    eventId: WINTER_FESTIVAL_ID,
+    missionId: 'wf_eco_revenue',
+    txId: 'tx_evt_origin_01',
+    clientNowMs: nowMs,
+  });
+  evilOriginReq.req.headers.origin = 'https://evil-attacker.example';
+  await handleVerifyMission(evilOriginReq.req, evilOriginReq.res, makeDeps(store, { uid: 'u_evt_guard', nowMs }));
+  assert.equal(evilOriginReq.out.status, 403);
+  assert.equal(evilOriginReq.out.json.code, 'ORIGIN_NOT_ALLOWED');
+
+  // 2. When Admin SDK is NOT configured, verify-mission & sibling mutations must return 503 ADMIN_NOT_CONFIGURED (never 403)
+  const noAdminDeps: EventHandlerDeps = {
+    verifyAuth: async () => ({ uid: 'u_evt_guard', email: 'player@example.com', emailVerified: true, idToken: 'tok' }),
+    createDb: () => makeMemDb(store),
+    isAdminConfigured: () => false,
+    nowFn: () => nowMs,
+  };
+  const mutations = [
+    {
+      name: 'verify-mission',
+      fn: handleVerifyMission,
+      url: '/api/events/verify-mission',
+      body: { eventId: WINTER_FESTIVAL_ID, missionId: 'wf_eco_revenue', txId: 'tx_no_admin_01', clientNowMs: nowMs },
+    },
+    {
+      name: 'accept-mission',
+      fn: handleAcceptMission,
+      url: '/api/events/accept-mission',
+      body: { eventId: WINTER_FESTIVAL_ID, missionId: 'adp_1', clientNowMs: nowMs },
+    },
+    {
+      name: 'verify-quest-step',
+      fn: handleVerifyQuestStep,
+      url: '/api/events/verify-quest-step',
+      body: { eventId: WINTER_FESTIVAL_ID, questId: 'q_infra', stepId: 'step_1', txId: 'tx_no_admin_02', clientNowMs: nowMs },
+    },
+    {
+      name: 'claim-milestone',
+      fn: handleClaimMilestone,
+      url: '/api/events/claim-milestone',
+      body: { eventId: WINTER_FESTIVAL_ID, milestoneId: 'ms_500', txId: 'tx_no_admin_03', clientNowMs: nowMs },
+    },
+    {
+      name: 'open-crate',
+      fn: handleOpenCrate,
+      url: '/api/events/open-crate',
+      body: { eventId: WINTER_FESTIVAL_ID, crateId: 'crate_normal', txId: 'tx_no_admin_04', clientNowMs: nowMs },
+    },
+  ];
+  for (const m of mutations) {
+    const r = makeReqRes('POST', m.url, m.body);
+    await m.fn(r.req, r.res, noAdminDeps);
+    assert.equal(r.out.status, 503, `${m.name} should return 503 when Admin SDK is missing`);
+    assert.equal(r.out.json.code, 'ADMIN_NOT_CONFIGURED');
+    assert.ok(typeof r.out.json.adminConfigIssue === 'string');
+  }
+
+  // Overview remains readable at 200 without Admin SDK
+  const ovNoAdmin = makeReqRes('GET', '/api/events/overview');
+  await handleEventsOverview(ovNoAdmin.req, ovNoAdmin.res, noAdminDeps);
+  assert.equal(ovNoAdmin.out.status, 200);
+
+  // 3. With Admin SDK configured + active economyRestriction -> 403 ECONOMY_RESTRICTED; once cleared -> 200
+  store.docs.set('players/u_evt_guard/private/economyRestriction', {
+    uid: 'u_evt_guard',
+    active: true,
+    violationCode: 'BACKGROUND_MINING_BYPASS',
+    reason: 'Confirmed economy restriction active.',
+    restrictedAtMs: nowMs - 1_000,
+    restrictedUntilMs: nowMs + 600_000,
+  });
+  const blockedByRestr = makeReqRes('POST', '/api/events/verify-mission', {
+    eventId: WINTER_FESTIVAL_ID,
+    missionId: 'wf_eco_revenue',
+    txId: 'tx_evt_restr_01',
+    clientNowMs: nowMs,
+  });
+  await handleVerifyMission(blockedByRestr.req, blockedByRestr.res, makeDeps(store, { uid: 'u_evt_guard', nowMs }));
+  assert.equal(blockedByRestr.out.status, 403);
+  assert.equal(blockedByRestr.out.json.code, 'ECONOMY_RESTRICTED');
+
+  // Clear restriction -> verify-mission succeeds cleanly with 200
+  store.docs.delete('players/u_evt_guard/private/economyRestriction');
+  const okMission = makeReqRes('POST', '/api/events/verify-mission', {
+    eventId: WINTER_FESTIVAL_ID,
+    missionId: 'wf_eco_revenue',
+    txId: 'tx_evt_ok_01',
+    clientNowMs: nowMs,
+  });
+  await handleVerifyMission(okMission.req, okMission.res, makeDeps(store, { uid: 'u_evt_guard', nowMs }));
+  assert.equal(okMission.out.status, 200);
+  assert.equal(okMission.out.json.ok, true);
+});
+
+test('Live HTTP server test: /api/events/verify-mission blocks unauthenticated 401 and returns 200 OK for legitimate authenticated player', async () => {
+  const http = await import('node:http');
+  const store: MemStore = { docs: new Map() };
+  seedHighAchievementPlayer(store, 'u_evt_http', 'EventHttpNation');
+  const nowMs = DEFAULT_WINTER_START_MS + 3_600_000;
+  const deps = makeDeps(store, { uid: 'u_evt_http', nowMs });
+
+  const server = http.createServer(async (nodeReq, nodeRes) => {
+    const chunks: Buffer[] = [];
+    for await (const c of nodeReq) chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c));
+    const raw = Buffer.concat(chunks).toString('utf8');
+    const req = Object.assign(nodeReq, {
+      body: raw ? JSON.parse(raw) : {},
+      query: {},
+    }) as unknown as ApiRequest;
+    const res = Object.assign(nodeRes, {
+      status(code: number) {
+        nodeRes.statusCode = code;
+        return res;
+      },
+      json(payload: unknown) {
+        if (!nodeRes.getHeader('content-type')) nodeRes.setHeader('Content-Type', 'application/json');
+        nodeRes.end(JSON.stringify(payload));
+      },
+      send(txt: string | Buffer) {
+        nodeRes.end(txt);
+      },
+    }) as unknown as ApiResponse;
+
+    if ((nodeReq.url || '').split('?')[0] === '/api/events/verify-mission') {
+      return handleVerifyMission(req, res, {
+        ...deps,
+        verifyAuth: async (hdr) =>
+          hdr === 'Bearer evt-valid-tok'
+            ? { uid: 'u_evt_http', email: 'player@example.com', emailVerified: true, idToken: 'evt-valid-tok' }
+            : null,
+      });
+    }
+    nodeRes.statusCode = 404;
+    nodeRes.end();
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const addr = server.address() as { port: number };
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    const rUnauth = await fetch(`${baseUrl}/api/events/verify-mission`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: 'https://countryeconomysimulator.vercel.app' },
+      body: JSON.stringify({ eventId: WINTER_FESTIVAL_ID, missionId: 'wf_eco_revenue', txId: 'evt_http_01' }),
+    });
+    assert.equal(rUnauth.status, 401);
+
+    const rOk = await fetch(`${baseUrl}/api/events/verify-mission`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: 'https://countryeconomysimulator.vercel.app',
+        Authorization: 'Bearer evt-valid-tok',
+      },
+      body: JSON.stringify({
+        eventId: WINTER_FESTIVAL_ID,
+        missionId: 'wf_eco_revenue',
+        txId: 'evt_http_01',
+        clientNowMs: nowMs,
+      }),
+    });
+    assert.equal(rOk.status, 200);
+    const json = (await rOk.json()) as { ok?: boolean; activeWeekIndex?: number };
+    assert.equal(json.ok, true);
+    assert.equal(json.activeWeekIndex, 1);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+
+

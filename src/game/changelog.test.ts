@@ -11,8 +11,8 @@ import {
 test('changelog defines current version and truthful non-empty sections', () => {
   const latest = getLatestChangelogEntry();
   assert.equal(latest.version, CURRENT_APP_VERSION);
-  assert.equal(CURRENT_APP_VERSION, '2.14.0');
-  assert.equal(latest.releaseDate, 'Dec 7, 2026');
+  assert.equal(CURRENT_APP_VERSION, '2.14.1');
+  assert.equal(latest.releaseDate, 'Dec 8, 2026');
   assert.ok(CHANGELOG_ENTRIES.length >= 2);
   assert.ok(latest.sections.length >= 1);
   const validCategories = new Set(['features', 'improvements', 'fixes', 'removed', 'notices']);
@@ -27,12 +27,24 @@ test('changelog defines current version and truthful non-empty sections', () => 
     .map((i) => `${i.title} ${i.description}`)
     .join(' ')
     .toLowerCase();
-  assert.match(latestCopy, /10 buddy coins/);
-  assert.match(latestCopy, /150 diamonds/);
-  assert.match(latestCopy, /500,000 sovereign coins/);
   assert.match(latestCopy, /firebase admin/);
-  assert.match(latestCopy, /automatically registers/);
-  assert.match(latestCopy, /automatic buddy coin week leaderboard entry/);
+  assert.match(latestCopy, /admin_not_configured/);
+  assert.match(latestCopy, /sync-session-tick/);
+  assert.match(latestCopy, /winter event/);
+
+  const v2140 = CHANGELOG_ENTRIES.find((e) => e.version === '2.14.0');
+  assert.ok(v2140);
+  const v2140Copy = v2140.sections
+    .flatMap((s) => s.items)
+    .map((i) => `${i.title} ${i.description}`)
+    .join(' ')
+    .toLowerCase();
+  assert.match(v2140Copy, /10 buddy coins/);
+  assert.match(v2140Copy, /150 diamonds/);
+  assert.match(v2140Copy, /500,000 sovereign coins/);
+  assert.match(v2140Copy, /firebase admin/);
+  assert.match(v2140Copy, /automatically registers/);
+  assert.match(v2140Copy, /automatic buddy coin week leaderboard entry/);
 
   const v2130 = CHANGELOG_ENTRIES.find((e) => e.version === '2.13.0');
   assert.ok(v2130);

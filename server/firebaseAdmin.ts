@@ -47,16 +47,16 @@ export function loadFirebasePublicConfig(): FirebasePublicConfig {
   const fileApiKey = fileCfg?.apiKey ? String(fileCfg.apiKey).trim() : '';
 
   const projectId = (
-    process.env.FIREBASE_PROJECT_ID ||
-    process.env.VITE_FIREBASE_PROJECT_ID ||
+    stripOuterQuotes(process.env.FIREBASE_PROJECT_ID || '') ||
+    stripOuterQuotes(process.env.VITE_FIREBASE_PROJECT_ID || '') ||
     fileProjectId ||
     'pakora-tab'
   ).trim();
 
   const apiKey = (
-    process.env.FIREBASE_WEB_API_KEY ||
-    process.env.FIREBASE_API_KEY ||
-    process.env.VITE_FIREBASE_API_KEY ||
+    stripOuterQuotes(process.env.FIREBASE_WEB_API_KEY || '') ||
+    stripOuterQuotes(process.env.FIREBASE_API_KEY || '') ||
+    stripOuterQuotes(process.env.VITE_FIREBASE_API_KEY || '') ||
     fileApiKey ||
     ''
   ).trim();
@@ -105,13 +105,29 @@ function parseServiceAccountJsonString(
   rawValue: string,
   envVarName: string,
 ): { account: ParsedServiceAccountResult['account']; issue: string | null } {
-  const rawJson = stripOuterQuotes(rawValue);
-  if (!rawJson) return { account: null, issue: null };
+  const trimmed = rawValue.trim();
+  const stripped = stripOuterQuotes(rawValue);
+  if (!trimmed || !stripped) return { account: null, issue: null };
   try {
-    const decoded = rawJson.startsWith('{')
-      ? rawJson
-      : Buffer.from(rawJson, 'base64').toString('utf8');
-    const parsed = JSON.parse(decoded) as {
+    let parsedUnknown: unknown;
+    try {
+      parsedUnknown = JSON.parse(trimmed);
+    } catch {
+      const decoded = stripped.startsWith('{')
+        ? stripped
+        : Buffer.from(stripped, 'base64').toString('utf8');
+      parsedUnknown = JSON.parse(decoded);
+    }
+    if (typeof parsedUnknown === 'string') {
+      parsedUnknown = JSON.parse(parsedUnknown);
+    }
+    if (!parsedUnknown || typeof parsedUnknown !== 'object' || Array.isArray(parsedUnknown)) {
+      return {
+        account: null,
+        issue: `${envVarName} must be a Firebase service account JSON object.`,
+      };
+    }
+    const parsed = parsedUnknown as {
       project_id?: string;
       projectId?: string;
       client_email?: string;
@@ -119,7 +135,15 @@ function parseServiceAccountJsonString(
       private_key?: string;
       privateKey?: string;
     };
-    const projectId = (parsed.project_id || parsed.projectId || loadFallbackProjectId()).trim();
+    const explicitEnvProjectId = stripOuterQuotes(process.env.FIREBASE_PROJECT_ID || '');
+    const jsonProjectId = String(parsed.project_id || parsed.projectId || '').trim();
+    if (explicitEnvProjectId && jsonProjectId && explicitEnvProjectId !== jsonProjectId) {
+      return {
+        account: null,
+        issue: `${envVarName} project_id (${jsonProjectId}) does not match FIREBASE_PROJECT_ID (${explicitEnvProjectId}).`,
+      };
+    }
+    const projectId = (jsonProjectId || loadFallbackProjectId()).trim();
     const clientEmail = (parsed.client_email || parsed.clientEmail || '').trim();
     const privateKey = normalizePrivateKeyPem(parsed.private_key || parsed.privateKey || '');
     if (
@@ -392,6 +416,13 @@ export async function verifyBearerAuth(authHeader: string | undefined): Promise<
           };
         }
         return null;
+      }
+      if (resp.status === 400) {
+        const errPayload = (await resp.json().catch(() => null)) as { error?: { message?: string } } | null;
+        const errCode = String(errPayload?.error?.message || '');
+        if (/INVALID_ID_TOKEN|TOKEN_EXPIRED|USER_NOT_FOUND|USER_DISABLED/i.test(errCode)) {
+          return null;
+        }
       }
     } catch {
       // Fallback to Admin SDK public cert verification below
