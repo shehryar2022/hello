@@ -106,6 +106,8 @@ interface EventsTabProps {
   sid: string;
   isOnline: boolean;
   serverOffsetMs: number;
+  serverTimeVerified?: boolean;
+  onServerTimeSync?: (serverNowMs: number) => void;
   onServerStateSynced: (res: EventMutationResponse, toastMsg: string, celebration?: UnlockCelebrationInfo) => void;
   onEquipCosmetic: (slot: keyof EquippedCosmetics, itemId: string) => void;
   onOpenLogin: () => void;
@@ -203,6 +205,8 @@ export const EventsTab: React.FC<EventsTabProps> = ({
   sid,
   isOnline,
   serverOffsetMs,
+  serverTimeVerified = false,
+  onServerTimeSync,
   onServerStateSynced,
   onEquipCosmetic,
   onOpenLogin,
@@ -219,6 +223,34 @@ export const EventsTab: React.FC<EventsTabProps> = ({
     perfMs: Date.now(),
   }));
   const [tickNowMs, setTickNowMs] = useState(() => Date.now() + serverOffsetMs);
+  const serverSyncedRef = useRef<boolean>(Boolean(serverTimeVerified));
+
+  useEffect(() => {
+    if (serverTimeVerified) {
+      serverSyncedRef.current = true;
+      const now = Date.now();
+      setServerAnchor({ serverMs: now + serverOffsetMs, perfMs: now });
+    }
+  }, [serverTimeVerified, serverOffsetMs]);
+
+  const syncAnchorFromServer = useCallback(
+    (srvMs?: number) => {
+      if (typeof srvMs === 'number' && srvMs > 0 && Number.isFinite(srvMs)) {
+        serverSyncedRef.current = true;
+        setServerAnchor({ serverMs: srvMs, perfMs: Date.now() });
+        setTickNowMs(srvMs);
+        onServerTimeSync?.(srvMs);
+      }
+    },
+    [onServerTimeSync],
+  );
+
+  const getCalibratedClientNowMs = useCallback((): number | undefined => {
+    if (!serverSyncedRef.current && !serverTimeVerified) {
+      return undefined;
+    }
+    return Math.floor(serverAnchor.serverMs + (Date.now() - serverAnchor.perfMs));
+  }, [serverAnchor, serverTimeVerified]);
 
   const fallbackWinter = useMemo(
     () => createDefaultWinterFestivalConfig(DEFAULT_WINTER_START_MS),
@@ -351,10 +383,7 @@ export const EventsTab: React.FC<EventsTabProps> = ({
         return;
       }
       lastAutoSyncAtRef.current = Date.now();
-      if (typeof res.serverNowMs === 'number' && res.serverNowMs > 0) {
-        setServerAnchor({ serverMs: res.serverNowMs, perfMs: Date.now() });
-        setTickNowMs(res.serverNowMs);
-      }
+      syncAnchorFromServer(res.serverNowMs);
       setIsAdmin(Boolean(res.isAdmin));
       if (res.activeEvents) setActiveEvents(res.activeEvents);
       if (res.upcomingEvents) setUpcomingEvents(res.upcomingEvents);
@@ -378,7 +407,7 @@ export const EventsTab: React.FC<EventsTabProps> = ({
       if (res.eligibleSubscriptions?.length) setEligibleSubs(res.eligibleSubscriptions);
       setRestrictionReason(res.restriction?.restricted ? res.restriction.reason : '');
     },
-    [uid, isOnline, selectedEventId, onToast],
+    [uid, isOnline, selectedEventId, onToast, syncAnchorFromServer],
   );
 
   const loadLeaderboard = useCallback(
@@ -495,14 +524,16 @@ export const EventsTab: React.FC<EventsTabProps> = ({
       : `acc_q_${params.questId}_${params.stepId}`;
     if (actionBusyId) return;
     setActionBusyId(busyKey);
+    const calibratedNow = getCalibratedClientNowMs();
     const res = await acceptEventMissionOnline({
       eventId: selectedEvent.id,
       ...(params.missionId ? { missionId: params.missionId } : {}),
       ...(params.questId ? { questId: params.questId } : {}),
       ...(params.stepId ? { stepId: params.stepId } : {}),
-      clientNowMs: Date.now() + serverOffsetMs,
+      ...(calibratedNow !== undefined ? { clientNowMs: calibratedNow } : {}),
     });
     setActionBusyId(null);
+    syncAnchorFromServer(res.serverNowMs);
     if (!res.ok) {
       if (res.restriction?.restricted) setRestrictionReason(res.restriction.reason);
       onToast(res.error || 'Could not accept mission.');
@@ -539,15 +570,17 @@ export const EventsTab: React.FC<EventsTabProps> = ({
     }
     if (actionBusyId) return;
     setActionBusyId(`m_${missionId}`);
+    const calibratedNow = getCalibratedClientNowMs();
     const res = await verifyEventMissionOnline({
       eventId: selectedEvent.id,
       missionId,
       weekIndex: activeWeekIndex,
       txId: makeClientTxId('ev_mis'),
       sid,
-      clientNowMs: Date.now() + serverOffsetMs,
+      ...(calibratedNow !== undefined ? { clientNowMs: calibratedNow } : {}),
     });
     setActionBusyId(null);
+    syncAnchorFromServer(res.serverNowMs);
     if (!res.ok) {
       if (res.restriction?.restricted) setRestrictionReason(res.restriction.reason);
       if (res.code === 'EXPIRED_WEEK_CLAIM' || res.code === 'EXPIRED_WEEK_MISSION') {
@@ -583,6 +616,7 @@ export const EventsTab: React.FC<EventsTabProps> = ({
     }
     if (actionBusyId) return;
     setActionBusyId(`q_${questId}_${stepId}`);
+    const calibratedNow = getCalibratedClientNowMs();
     const res = await verifyEventQuestStepOnline({
       eventId: selectedEvent.id,
       questId,
@@ -590,9 +624,10 @@ export const EventsTab: React.FC<EventsTabProps> = ({
       weekIndex: activeWeekIndex,
       txId: makeClientTxId('ev_qst'),
       sid,
-      clientNowMs: Date.now() + serverOffsetMs,
+      ...(calibratedNow !== undefined ? { clientNowMs: calibratedNow } : {}),
     });
     setActionBusyId(null);
+    syncAnchorFromServer(res.serverNowMs);
     if (!res.ok) {
       if (res.restriction?.restricted) setRestrictionReason(res.restriction.reason);
       if (res.code === 'EXPIRED_WEEK_CLAIM' || res.code === 'EXPIRED_WEEK_MISSION') {
@@ -630,15 +665,17 @@ export const EventsTab: React.FC<EventsTabProps> = ({
     }
 
     setActionBusyId(`ms_${milestoneId}`);
+    const calibratedNow = getCalibratedClientNowMs();
     const res = await claimEventMilestoneOnline({
       eventId: selectedEvent.id,
       milestoneId,
       ...(subscriptionChoice ? { subscriptionChoice } : {}),
       txId: makeClientTxId('ev_ms'),
       sid,
-      clientNowMs: Date.now() + serverOffsetMs,
+      ...(calibratedNow !== undefined ? { clientNowMs: calibratedNow } : {}),
     });
     setActionBusyId(null);
+    syncAnchorFromServer(res.serverNowMs);
     if (!res.ok) {
       if (res.restriction?.restricted) setRestrictionReason(res.restriction.reason);
       onToast(res.error || 'Unable to claim milestone.');
@@ -689,14 +726,16 @@ export const EventsTab: React.FC<EventsTabProps> = ({
     }
     if (actionBusyId) return null;
     setActionBusyId(`crate_${crateId}`);
+    const calibratedNow = getCalibratedClientNowMs();
     const res = await openEventCrateOnline({
       eventId: selectedEvent.id,
       crateId,
       txId: makeClientTxId('ev_crate'),
       sid,
-      clientNowMs: Date.now() + serverOffsetMs,
+      ...(calibratedNow !== undefined ? { clientNowMs: calibratedNow } : {}),
     });
     setActionBusyId(null);
+    syncAnchorFromServer(res.serverNowMs);
     if (!res.ok) {
       if (res.restriction?.restricted) setRestrictionReason(res.restriction.reason);
       onToast(res.error || 'Could not open crate.');
@@ -719,14 +758,16 @@ export const EventsTab: React.FC<EventsTabProps> = ({
     }
     if (actionBusyId) return;
     setActionBusyId(`use_${itemId}`);
+    const calibratedNow = getCalibratedClientNowMs();
     const res = await useEventItemOnline({
       eventId: selectedEvent.id,
       itemId,
       txId: makeClientTxId('ev_use'),
       sid,
-      clientNowMs: Date.now() + serverOffsetMs,
+      ...(calibratedNow !== undefined ? { clientNowMs: calibratedNow } : {}),
     });
     setActionBusyId(null);
+    syncAnchorFromServer(res.serverNowMs);
     if (!res.ok) {
       if (res.restriction?.restricted) setRestrictionReason(res.restriction.reason);
       onToast(res.error || 'Cannot use this item right now.');
@@ -747,14 +788,16 @@ export const EventsTab: React.FC<EventsTabProps> = ({
     }
     if (actionBusyId) return;
     setActionBusyId(`win_${wkIdx}`);
+    const calibratedNow = getCalibratedClientNowMs();
     const res = await claimEventWeeklyWinnerOnline({
       eventId: selectedEvent.id,
       weekIndex: wkIdx,
       txId: makeClientTxId('ev_win'),
       sid,
-      clientNowMs: Date.now() + serverOffsetMs,
+      ...(calibratedNow !== undefined ? { clientNowMs: calibratedNow } : {}),
     });
     setActionBusyId(null);
+    syncAnchorFromServer(res.serverNowMs);
     if (!res.ok) {
       if (res.restriction?.restricted) setRestrictionReason(res.restriction.reason);
       onToast(res.error || 'Could not sync weekly reward.');

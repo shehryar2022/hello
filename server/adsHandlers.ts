@@ -29,6 +29,7 @@ import {
   isFirestoreAuthTokenError,
   isServiceAccountConfigured,
   loadFirebasePublicConfig,
+  recordAdminCredentialFailure,
   verifyBearerAuth,
   type VerifiedBearerAuth,
 } from './firebaseAdmin.js';
@@ -211,6 +212,7 @@ function handleAdsFailure(
     return;
   }
   if (isFirebaseAdminCredentialError(err)) {
+    recordAdminCredentialFailure(err);
     const diag = getAdminConfigDiagnostic();
     sendJson(res, 503, {
       ok: false,

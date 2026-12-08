@@ -46,6 +46,7 @@ import {
   isFirebaseAdminCredentialError,
   isFirestoreAuthTokenError,
   isServiceAccountConfigured,
+  recordAdminCredentialFailure,
   verifyBearerAuth,
   type VerifiedBearerAuth,
 } from './firebaseAdmin.js';
@@ -389,6 +390,7 @@ function handleEconomyFailure(
     return;
   }
   if (isFirebaseAdminCredentialError(err)) {
+    recordAdminCredentialFailure(err);
     const diag = getAdminConfigDiagnostic();
     sendJson(res, 503, {
       ok: false,
@@ -1529,8 +1531,8 @@ export async function handleSyncSessionTick(
         throw new EconomyError('PLAYER_NOT_READY', 'Player save or wallet not initialized.', 409);
       }
 
-      // 1. Detect forward client clock manipulation (> 2 minutes ahead of server time)
-      if (Number.isFinite(rawClientNowMs) && rawClientNowMs > nowMs + 120_000) {
+      // 1. Detect forward client clock manipulation (> 5 minutes ahead of server time)
+      if (Number.isFinite(rawClientNowMs) && rawClientNowMs > nowMs + 300_000) {
         const triggered = applyEconomyViolationRestrictionInTx({
           tx,
           uid: auth.uid,
@@ -1553,9 +1555,9 @@ export async function handleSyncSessionTick(
       const taxPoolDelta = sessionSnap.exists ? Math.max(0, reportedTaxPool - prevTaxPool) : 0;
 
       // 2. Background mining exploit detection: hidden tab attempting to accumulate production.
-      // Allow the initial visible -> hidden transition flush tick (when active delta <= 2s and taxPool reflects
-      // legitimate prior visible seconds), while blocking active deltas > 2s or repeated hidden tax growth.
-      if (documentHidden && (rawDeltaSec > 2 || (prevTickHidden && taxPoolDelta > 100))) {
+      // Allow the initial visible -> hidden transition flush tick and <3s duplicate bounce flushes,
+      // while blocking active deltas > 2s or sustained hidden tax growth.
+      if (documentHidden && (rawDeltaSec > 2 || (prevTickHidden && serverElapsedSec >= 3 && taxPoolDelta > 100))) {
         const triggered = applyEconomyViolationRestrictionInTx({
           tx,
           uid: auth.uid,
@@ -1563,14 +1565,14 @@ export async function handleSyncSessionTick(
           nowMs,
           code: 'BACKGROUND_MINING_BYPASS',
           reason: 'Background tab attempted to accumulate mining production while inactive.',
-          evidence: { documentHidden, prevTickHidden, rawDeltaSec, taxPoolDelta },
+          evidence: { documentHidden, prevTickHidden, rawDeltaSec, taxPoolDelta, serverElapsedSec },
           canWriteServerDocs,
         });
         return { rejectedRestriction: triggered };
       }
 
       // 3. Speed-hack / impossible active time delta compared to wall clock
-      if (prevTickMs > 0 && rawDeltaSec > Math.max(25, serverElapsedSec + 25)) {
+      if (prevTickMs > 0 && rawDeltaSec > Math.max(45, serverElapsedSec + 30)) {
         const triggered = applyEconomyViolationRestrictionInTx({
           tx,
           uid: auth.uid,
@@ -1584,12 +1586,16 @@ export async function handleSyncSessionTick(
         return { rejectedRestriction: triggered };
       }
 
-      // 4. Multi-tab / multiplier tamper check on tax pool growth
+      // 4. Multi-tab / impossible multiplier tamper check on unsaved tax pool growth
       const ctx = hydrateAuthoritativeState(saveSnap.data, walletSnap.data, nowMs);
       const inc = calculateIncome(ctx.state, { nowMs });
-      const theoreticalMaxTaxGain =
-        Math.max(1, inc.gross) * Math.max(15, serverElapsedSec + 8) * 2.8 + 500;
-      if (sessionSnap.exists && taxPoolDelta > theoreticalMaxTaxGain) {
+      const savedTaxPool = Math.max(0, safeFinite(ctx.state.taxPool, 0));
+      const baselineTaxPool = Math.max(prevTaxPool, savedTaxPool);
+      const unsavedTaxDelta = sessionSnap.exists ? Math.max(0, reportedTaxPool - baselineTaxPool) : 0;
+      const decreeAndBoosterHeadroom = Math.max(10_000, Math.max(1, inc.gross) * 160);
+      const timeWindowLimit = Math.max(1, inc.gross) * Math.max(25, serverElapsedSec + 15) * 4.0;
+      const theoreticalMaxTaxGain = Math.max(50_000, timeWindowLimit + decreeAndBoosterHeadroom);
+      if (sessionSnap.exists && unsavedTaxDelta > theoreticalMaxTaxGain) {
         const triggered = applyEconomyViolationRestrictionInTx({
           tx,
           uid: auth.uid,
@@ -1597,7 +1603,7 @@ export async function handleSyncSessionTick(
           nowMs,
           code: 'MULTIPLIER_OR_MULTI_TAB_EXPLOIT',
           reason: 'Tax pool growth exceeded the maximum server-authoritative production limit.',
-          evidence: { taxPoolDelta, theoreticalMaxTaxGain, serverElapsedSec },
+          evidence: { taxPoolDelta, unsavedTaxDelta, theoreticalMaxTaxGain, serverElapsedSec },
           canWriteServerDocs,
         });
         return { rejectedRestriction: triggered };
@@ -1703,7 +1709,7 @@ export async function handleClaimOfflineEarnings(
         throw new EconomyError('PLAYER_NOT_READY', 'Player save or wallet not initialized.', 409);
       }
 
-      if (suspiciousClientOverride || (Number.isFinite(rawClientNowMs) && rawClientNowMs > nowMs + 120_000)) {
+      if (suspiciousClientOverride || (Number.isFinite(rawClientNowMs) && rawClientNowMs > nowMs + 300_000)) {
         const triggered = applyEconomyViolationRestrictionInTx({
           tx,
           uid: auth.uid,
@@ -1741,6 +1747,7 @@ export async function handleClaimOfflineEarnings(
         }
         return {
           ok: true,
+          serverNowMs: nowMs,
           credited: 0,
           awaySec: off.awaySec,
           wasCapped: false,
@@ -1793,6 +1800,7 @@ export async function handleClaimOfflineEarnings(
 
       return {
         ok: true,
+        serverNowMs: nowMs,
         credited: off.credited,
         awaySec: off.awaySec,
         wasCapped: off.wasCapped,

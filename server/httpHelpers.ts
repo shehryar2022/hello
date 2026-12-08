@@ -20,6 +20,17 @@ const STATIC_ALLOWED_ORIGINS = new Set([
   'http://localhost:5173',
 ]);
 
+function cleanEnvOriginToken(raw: string): string {
+  let s = raw.replace(/^\uFEFF/, '').trim();
+  while (
+    s.length >= 2 &&
+    ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'")))
+  ) {
+    s = s.slice(1, -1).trim();
+  }
+  return s.replace(/\/+$/, '');
+}
+
 export function isOriginAllowed(req: ApiRequest): { allowed: boolean; origin: string } {
   const rawOrigin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
   if (!rawOrigin) {
@@ -31,9 +42,9 @@ export function isOriginAllowed(req: ApiRequest): { allowed: boolean; origin: st
     return { allowed: true, origin: rawOrigin };
   }
 
-  const extra = (process.env.ALLOWED_ORIGINS || '')
+  const extra = cleanEnvOriginToken(process.env.ALLOWED_ORIGINS || '')
     .split(',')
-    .map((s) => s.trim().replace(/\/+$/, '').toLowerCase())
+    .map((s) => cleanEnvOriginToken(s).toLowerCase())
     .filter(Boolean);
   if (extra.includes(normalizedOrigin)) {
     return { allowed: true, origin: rawOrigin };
@@ -46,10 +57,10 @@ export function isOriginAllowed(req: ApiRequest): { allowed: boolean; origin: st
     process.env.VERCEL_PROJECT_PRODUCTION_URL,
     process.env.VERCEL_BRANCH_URL,
   ]) {
-    const raw = String(envOriginCandidate || '').trim().replace(/\/+$/, '');
+    const raw = cleanEnvOriginToken(String(envOriginCandidate || ''));
     if (!raw) continue;
-    const normalized = raw.startsWith('http://') || raw.startsWith('https://') ? raw : `https://${raw}`;
-    if (normalized.toLowerCase() === rawOrigin.toLowerCase()) {
+    const normalized = (raw.startsWith('http://') || raw.startsWith('https://') ? raw : `https://${raw}`).toLowerCase();
+    if (normalized === normalizedOrigin) {
       return { allowed: true, origin: rawOrigin };
     }
   }

@@ -1966,6 +1966,7 @@ export async function claimOfflineEarningsOnline(params: {
   error?: string;
   code?: string;
   restriction?: EconomyRestrictionInfo;
+  serverNowMs?: number;
   credited?: number;
   awaySec?: number;
   wasCapped?: boolean;
@@ -1978,6 +1979,7 @@ export async function claimOfflineEarningsOnline(params: {
   walletRev?: number;
 }> {
   return postEconomyEndpoint<{
+    serverNowMs?: number;
     credited?: number;
     awaySec?: number;
     wasCapped?: boolean;

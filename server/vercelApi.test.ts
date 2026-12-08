@@ -849,5 +849,107 @@ test('Live HTTP server test across all 6 affected Vercel endpoints (unauthentica
   }
 });
 
+test('firebaseAdmin replaces stale credential-less default app, repairs BOM/literal-newline JSON & space-separated PEM, and normalizes quoted origins', async () => {
+  const { getApps, deleteApp, initializeApp } = await import('firebase-admin/app');
+  const { getFirebaseAdminApp, verifyBearerAuth, recordAdminCredentialFailure } = await import('./firebaseAdmin');
+
+  const { privateKey } = crypto.generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+  });
+  const syntheticSa = {
+    type: 'service_account',
+    project_id: 'pakora-tab',
+    client_email: 'firebase-adminsdk-upgrade@pakora-tab.iam.gserviceaccount.com',
+    private_key: privateKey,
+  };
+
+  const prevVars = {
+    FIREBASE_PROJECT_ID: process.env.FIREBASE_PROJECT_ID,
+    FIREBASE_SERVICE_ACCOUNT_JSON: process.env.FIREBASE_SERVICE_ACCOUNT_JSON,
+    FIREBASE_CLIENT_EMAIL: process.env.FIREBASE_CLIENT_EMAIL,
+    FIREBASE_PRIVATE_KEY: process.env.FIREBASE_PRIVATE_KEY,
+    FIREBASE_WEB_API_KEY: process.env.FIREBASE_WEB_API_KEY,
+    ALLOWED_ORIGINS: process.env.ALLOWED_ORIGINS,
+    APP_PUBLIC_ORIGIN: process.env.APP_PUBLIC_ORIGIN,
+  };
+  const origFetch = globalThis.fetch;
+
+  try {
+    for (const app of getApps()) {
+      await deleteApp(app).catch(() => null);
+    }
+    resetFirebaseAdminCacheForTests();
+
+    // 1. Seed a stale credential-less default app (as left behind when env vars were initially absent)
+    initializeApp({ projectId: 'wrong-stale-project' });
+    process.env.FIREBASE_PROJECT_ID = 'pakora-tab';
+    process.env.FIREBASE_SERVICE_ACCOUNT_JSON = JSON.stringify(syntheticSa);
+
+    const upgradedApp = await getFirebaseAdminApp();
+    assert.equal(upgradedApp.options.projectId, 'pakora-tab');
+    assert.ok(upgradedApp.options.credential, 'Upgraded Firebase Admin app must carry cert() credential');
+    assert.equal(isServiceAccountConfigured(), true);
+
+    // 2. BOM + literal unescaped newlines inside JSON private_key string value
+    const rawMultilineJson = `\uFEFF{"type":"service_account","project_id":"pakora-tab","client_email":"firebase-adminsdk-raw@pakora-tab.iam.gserviceaccount.com","private_key":"${privateKey}"}`;
+    process.env.FIREBASE_SERVICE_ACCOUNT_JSON = rawMultilineJson;
+    const rawParsed = parseServiceAccountFromEnvDetailed();
+    assert.equal(rawParsed.issue, null);
+    assert.equal(rawParsed.account?.clientEmail, 'firebase-adminsdk-raw@pakora-tab.iam.gserviceaccount.com');
+
+    // 3. Space-separated single-line PEM in FIREBASE_PRIVATE_KEY
+    delete process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+    process.env.FIREBASE_CLIENT_EMAIL = 'firebase-adminsdk-pem@pakora-tab.iam.gserviceaccount.com';
+    process.env.FIREBASE_PRIVATE_KEY = privateKey.replace(/\r?\n/g, ' ').trim();
+    const spacePemParsed = parseServiceAccountFromEnvDetailed();
+    assert.equal(spacePemParsed.issue, null);
+    assert.ok(spacePemParsed.account?.privateKey.includes('\n'));
+
+    // 4. Quoted ALLOWED_ORIGINS / APP_PUBLIC_ORIGIN still allow valid origin & block attacker origin
+    process.env.ALLOWED_ORIGINS = '"https://my-custom-cety.vercel.app/"';
+    process.env.APP_PUBLIC_ORIGIN = "'https://cety-live.example.com/'";
+    const quotedOk = createMockReqRes({
+      method: 'POST',
+      url: '/api/economy/purchase-sticker',
+      headers: { origin: 'https://my-custom-cety.vercel.app' },
+    });
+    assert.equal(applyCorsHeaders(quotedOk.req, quotedOk.res), true);
+
+    const pubOk = createMockReqRes({
+      method: 'POST',
+      url: '/api/economy/purchase-queue-subscription',
+      headers: { origin: 'https://cety-live.example.com' },
+    });
+    assert.equal(applyCorsHeaders(pubOk.req, pubOk.res), true);
+
+    // 5. Runtime credential failure flips isServiceAccountConfigured() -> false & verifyBearerAuth still validates via Identity Toolkit
+    recordAdminCredentialFailure(new Error('error:1E08010C:DECODER routines::unsupported'));
+    assert.equal(isServiceAccountConfigured(), false);
+    assert.match(getAdminConfigDiagnostic().issue || '', /pakora-tab/);
+
+    process.env.FIREBASE_WEB_API_KEY = 'synthetic-public-web-key';
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({ users: [{ localId: 'u_fallback_auth', email: 'test@example.com', emailVerified: true }] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )) as typeof fetch;
+    const verified = await verifyBearerAuth('Bearer valid-user-jwt');
+    assert.equal(verified?.uid, 'u_fallback_auth');
+  } finally {
+    globalThis.fetch = origFetch;
+    for (const app of getApps()) {
+      await deleteApp(app).catch(() => null);
+    }
+    resetFirebaseAdminCacheForTests();
+    for (const [k, v] of Object.entries(prevVars)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+});
+
+
 
 

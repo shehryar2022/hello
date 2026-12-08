@@ -2012,9 +2012,10 @@ export default function App() {
           } else if (isOnlineRef.current) {
             const offRes = await claimOfflineEarningsOnline({
               sid: sidRef.current,
-              clientNowMs: nowForClaim,
+              ...(serverTimeVerifiedRef.current ? { clientNowMs: nowForClaim } : {}),
             }).catch(() => null);
             if (!isSessionStillValid(uidRef.current, u.uid, authSeqRef.current, seq)) return;
+            if (offRes?.serverNowMs) updateServerOffset(offRes.serverNowMs);
             if (offRes?.code === 'ECONOMY_RESTRICTED' && offRes.restriction) {
               applyEconomyRestrictionFromServer(offRes.restriction);
               inputForDaily = {
@@ -2022,6 +2023,8 @@ export default function App() {
                 offClaimT: Math.max(loaded.offClaimT || 0, nowForClaim),
               };
             } else if (offRes?.usedServer && !offRes.rejected) {
+              activeDeltaSecAccRef.current = 0;
+              lastServerSessionTickAtRef.current = Date.now();
               if (typeof offRes.walletRev === 'number') {
                 walletRevRef.current = Math.max(walletRevRef.current, offRes.walletRev);
               }
@@ -2222,6 +2225,7 @@ export default function App() {
       if (document.visibilityState === 'hidden') {
         activeDeltaSecAccRef.current = 0;
         lastTickAtRef.current = 0;
+        lastServerSessionTickAtRef.current = Date.now();
         flushStateOnBackground();
         if (
           isOnlineRef.current &&
@@ -2235,8 +2239,14 @@ export default function App() {
             documentHidden: true,
             clientActiveDeltaSec: 0,
             clientTaxPool: stateRef.current.taxPool,
-            clientNowMs: Date.now() + serverOffsetMsRef.current,
-          }).catch(() => null);
+            ...(serverTimeVerifiedRef.current
+              ? { clientNowMs: Date.now() + serverOffsetMsRef.current }
+              : {}),
+          })
+            .then((tickRes) => {
+              if (tickRes.serverNowMs) updateServerOffset(tickRes.serverNowMs);
+            })
+            .catch(() => null);
         }
       } else if (
         document.visibilityState === 'visible' &&
@@ -2245,7 +2255,9 @@ export default function App() {
         !kickedRef.current &&
         !needsOnboardingRef.current
       ) {
+        activeDeltaSecAccRef.current = 0;
         lastTickAtRef.current = Date.now();
+        lastServerSessionTickAtRef.current = Date.now();
         if (pendingDirtyRef.current && isOnlineRef.current && !cloudSyncQuotaPausedRef.current) {
           void performCloudSync(false);
         } else if (
@@ -2259,7 +2271,9 @@ export default function App() {
             documentHidden: false,
             clientActiveDeltaSec: 0,
             clientTaxPool: stateRef.current.taxPool,
-            clientNowMs: Date.now() + serverOffsetMsRef.current,
+            ...(serverTimeVerifiedRef.current
+              ? { clientNowMs: Date.now() + serverOffsetMsRef.current }
+              : {}),
           })
             .then((tickRes) => {
               if (tickRes.serverNowMs) updateServerOffset(tickRes.serverNowMs);
@@ -2274,6 +2288,7 @@ export default function App() {
     const onPageHide = () => {
       activeDeltaSecAccRef.current = 0;
       lastTickAtRef.current = 0;
+      lastServerSessionTickAtRef.current = Date.now();
       flushStateOnBackground();
     };
     window.addEventListener('offline', onOffline);
@@ -2287,7 +2302,7 @@ export default function App() {
       window.removeEventListener('pagehide', onPageHide);
       document.removeEventListener('visibilitychange', onVisChange);
     };
-  }, [loadCloudSession, performCloudSync, refreshCloudStatus, saveLocal, triggerHeartbeat]);
+  }, [loadCloudSession, performCloudSync, refreshCloudStatus, saveLocal, triggerHeartbeat, updateServerOffset]);
 
   // Firebase bootstrap & auth listener
   useEffect(() => {
@@ -3496,7 +3511,7 @@ export default function App() {
           documentHidden: isHidden,
           clientActiveDeltaSec: delta,
           clientTaxPool: stateRef.current.taxPool,
-          clientNowMs: nowSrv,
+          ...(serverTimeVerifiedRef.current ? { clientNowMs: nowSrv } : {}),
         })
           .then((tickRes) => {
             if (tickRes.serverNowMs) updateServerOffset(tickRes.serverNowMs);
@@ -3531,15 +3546,18 @@ export default function App() {
             const claimAt = Date.now() + serverOffsetMsRef.current;
             void claimOfflineEarningsOnline({
               sid: sidRef.current,
-              clientNowMs: claimAt,
+              ...(serverTimeVerifiedRef.current ? { clientNowMs: claimAt } : {}),
             })
               .then(async (srvRes) => {
                 if (!isSessionStillValid(uidRef.current, wakeUid, authSeqRef.current, wakeSeq)) return;
+                if (srvRes.serverNowMs) updateServerOffset(srvRes.serverNowMs);
                 if (srvRes.code === 'ECONOMY_RESTRICTED' && srvRes.restriction) {
                   applyEconomyRestrictionFromServer(srvRes.restriction);
                   return;
                 }
                 if (srvRes.usedServer && !srvRes.rejected) {
+                  activeDeltaSecAccRef.current = 0;
+                  lastServerSessionTickAtRef.current = Date.now();
                   if (typeof srvRes.walletRev === 'number') {
                     walletRevRef.current = Math.max(walletRevRef.current, srvRes.walletRev);
                   }
@@ -7795,6 +7813,9 @@ export default function App() {
       toastMsg: string,
       celebration?: UnlockCelebrationInfo,
     ) => {
+      if (typeof res.serverNowMs === 'number' && res.serverNowMs > 0) {
+        updateServerOffset(res.serverNowMs);
+      }
       if (res.restriction?.restricted) {
         applyEconomyRestrictionFromServer(res.restriction);
       }
@@ -7835,7 +7856,7 @@ export default function App() {
       }
       addToast(toastMsg);
     },
-    [addToast, refreshCloudStatus, saveLocal],
+    [addToast, refreshCloudStatus, saveLocal, updateServerOffset],
   );
 
   const handleCheckRestrictionUnlock = useCallback(
@@ -9321,6 +9342,8 @@ export default function App() {
                     sid={sidRef.current}
                     isOnline={isOnlineRef.current}
                     serverOffsetMs={serverOffsetMs}
+                    serverTimeVerified={serverTimeVerified}
+                    onServerTimeSync={updateServerOffset}
                     onServerStateSynced={handleEventServerSynced}
                     onEquipCosmetic={handleEquipCosmetic}
                     onOpenLogin={handleOpenLoginGate}

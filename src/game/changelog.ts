@@ -19,12 +19,46 @@ export interface ChangelogEntry {
   sections: ChangelogSection[];
 }
 
-export const CURRENT_APP_VERSION = '2.14.1';
+export const CURRENT_APP_VERSION = '2.14.2';
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
-    version: '2.14.1',
+    version: '2.14.2',
     badgeLabel: 'New',
+    title: 'Firebase Admin Init Hardening & Economy/Events 403 Fix v2.14.2',
+    summary:
+      'Hardened Firebase Admin SDK initialization and credential parsing on Vercel serverless routes and resolved remaining false-positive HTTP 403 blocks across /api/economy/sync-session-tick, claim-reward, claim-offline, purchase-sticker, purchase-queue-subscription, and /api/events/verify-mission.',
+    releaseDate: 'Dec 8, 2026',
+    sections: [
+      {
+        category: 'fixes',
+        title: 'Firebase Admin Credentials & Progress Sync Reliability',
+        items: [
+          {
+            id: 'v2142-firebase-admin-init-hardening',
+            title: 'Stale App Replacement, BOM/PEM/JSON Repair & Token Fallback',
+            description:
+              'Replaced stale credential-less or wrong-project Firebase Admin app instances during warm serverless invocations, hardened BOM, space-separated PEM, and literal-newline JSON service account parsing for pakora-tab, and prevented Admin credential initialization errors from masking valid Bearer tokens as 401/403.',
+          },
+        ],
+      },
+      {
+        category: 'fixes',
+        title: 'Economy, Rewards, Subscriptions & Events 403 Prevention',
+        items: [
+          {
+            id: 'v2142-economy-events-403-hardening',
+            title: 'False-Positive Anti-Cheat, Clock Sync & Origin Fixes',
+            description:
+              'Eliminated false-positive 30-minute economy restrictions triggered during /api/economy/sync-session-tick by Cabinet Decrees, Green Bonds, local upgrades between 15s cloud syncs, visibility/offline-claim timer resets, or minor OS clock skew—plus calibrated EventsTab server clock sync and quoted origin env parsing across all 6 endpoints.',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    version: '2.14.1',
+    badgeLabel: 'Archive',
     title: 'Economy & Winter Event API 403 Fix, Admin SDK Diagnostics & Tab-Switch Stability v2.14.1',
     summary:
       'Fixed HTTP 403 errors affecting Economy session ticks, Daily/Weekly/Offline reward claims, Sticker Shop, Construction Queue Subscriptions, and Winter Event mission verification by guarding Firebase Admin SDK server operations with clear diagnostics and eliminating a false-positive background-mining trigger on browser tab switching.',

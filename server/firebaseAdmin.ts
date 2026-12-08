@@ -69,18 +69,19 @@ function loadFallbackProjectId(): string {
 }
 
 function stripOuterQuotes(raw: string): string {
-  let s = raw.trim();
+  let s = raw.replace(/^\uFEFF/, '').trim();
   while (
     s.length >= 2 &&
     ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'")))
   ) {
-    s = s.slice(1, -1).trim();
+    s = s.slice(1, -1).replace(/^\uFEFF/, '').trim();
   }
   return s;
 }
 
 export function normalizePrivateKeyPem(rawKey: string): string {
   let key = stripOuterQuotes(rawKey);
+  if (!key) return '';
   // Handle CRLF, double-escaped \\r\\n / \\n, and single-escaped \r\n / \n from Vercel UI / .env pastes
   key = key
     .replace(/\\\\r\\\\n/g, '\n')
@@ -88,8 +89,65 @@ export function normalizePrivateKeyPem(rawKey: string): string {
     .replace(/\r\n/g, '\n')
     .replace(/\\\\n/g, '\n')
     .replace(/\\n/g, '\n')
+    .replace(/\r/g, '\n')
     .trim();
+
+  // Support base64-encoded PEM strings pasted into FIREBASE_PRIVATE_KEY
+  if (!key.includes('BEGIN') && !key.includes('PRIVATE KEY') && /^[A-Za-z0-9+/=_\n-]+$/.test(key)) {
+    try {
+      const decoded = Buffer.from(key, 'base64').toString('utf8').replace(/\\n/g, '\n').trim();
+      if (decoded.includes('BEGIN') && decoded.includes('PRIVATE KEY')) {
+        key = decoded;
+      }
+    } catch {
+      // Keep original key string
+    }
+  }
+
+  // Reformat single-line space-separated PEM headers/body/footer (common in Vercel dashboard pastes)
+  const singleLineMatch = key.match(
+    /^(-----BEGIN [A-Z0-9 ]+-----)\s+([\s\S]+?)\s+(-----END [A-Z0-9 ]+-----)$/,
+  );
+  if (singleLineMatch && !singleLineMatch[2].includes('\n')) {
+    const compactBody = singleLineMatch[2].replace(/\s+/g, '');
+    const wrappedBody = compactBody.match(/.{1,64}/g)?.join('\n') || compactBody;
+    key = `${singleLineMatch[1]}\n${wrappedBody}\n${singleLineMatch[3]}`;
+  }
+
   return key;
+}
+
+function repairJsonStringLiteralNewlines(input: string): string {
+  let out = '';
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input[i];
+    if (escaped) {
+      out += ch;
+      escaped = false;
+      continue;
+    }
+    if (ch === '\\' && inString) {
+      out += ch;
+      escaped = true;
+      continue;
+    }
+    if (ch === '"') {
+      inString = !inString;
+      out += ch;
+      continue;
+    }
+    if (inString && (ch === '\n' || ch === '\r')) {
+      if (ch === '\r' && input[i + 1] === '\n') {
+        i += 1;
+      }
+      out += '\\n';
+      continue;
+    }
+    out += ch;
+  }
+  return out;
 }
 
 export interface ParsedServiceAccountResult {
@@ -105,7 +163,7 @@ function parseServiceAccountJsonString(
   rawValue: string,
   envVarName: string,
 ): { account: ParsedServiceAccountResult['account']; issue: string | null } {
-  const trimmed = rawValue.trim();
+  const trimmed = rawValue.replace(/^\uFEFF/, '').trim();
   const stripped = stripOuterQuotes(rawValue);
   if (!trimmed || !stripped) return { account: null, issue: null };
   try {
@@ -113,13 +171,22 @@ function parseServiceAccountJsonString(
     try {
       parsedUnknown = JSON.parse(trimmed);
     } catch {
-      const decoded = stripped.startsWith('{')
+      const candidate = stripped.startsWith('{')
         ? stripped
-        : Buffer.from(stripped, 'base64').toString('utf8');
-      parsedUnknown = JSON.parse(decoded);
+        : Buffer.from(stripped, 'base64').toString('utf8').replace(/^\uFEFF/, '').trim();
+      try {
+        parsedUnknown = JSON.parse(candidate);
+      } catch {
+        parsedUnknown = JSON.parse(repairJsonStringLiteralNewlines(candidate));
+      }
     }
     if (typeof parsedUnknown === 'string') {
-      parsedUnknown = JSON.parse(parsedUnknown);
+      const innerRaw = parsedUnknown;
+      try {
+        parsedUnknown = JSON.parse(innerRaw);
+      } catch {
+        parsedUnknown = JSON.parse(repairJsonStringLiteralNewlines(innerRaw));
+      }
     }
     if (!parsedUnknown || typeof parsedUnknown !== 'object' || Array.isArray(parsedUnknown)) {
       return {
@@ -250,31 +317,67 @@ export function resetFirebaseAdminCacheForTests(): void {
   failedCertFingerprint = null;
 }
 
+export function recordAdminCredentialFailure(err: unknown): void {
+  hasExplicitCertCredential = false;
+  const parsed = parseServiceAccountFromEnvDetailed();
+  if (parsed.account) {
+    failedCertFingerprint = fingerprintAccount(parsed.account);
+  }
+  const msg = err instanceof Error && err.message ? err.message.slice(0, 220) : '';
+  lastAdminConfigIssue =
+    msg
+      ? `Firebase Admin credentials failed runtime validation (${msg}). Verify FIREBASE_PROJECT_ID=pakora-tab and FIREBASE_SERVICE_ACCOUNT_JSON (or FIREBASE_CLIENT_EMAIL + FIREBASE_PRIVATE_KEY) in Vercel.`
+      : 'Firebase Admin credentials failed runtime validation. Verify FIREBASE_PROJECT_ID=pakora-tab and FIREBASE_SERVICE_ACCOUNT_JSON (or FIREBASE_CLIENT_EMAIL + FIREBASE_PRIVATE_KEY) in Vercel.';
+}
+
 export async function getFirebaseAdminApp(): Promise<App> {
-  if (cachedApp) return cachedApp;
+  const parsedQuick = parseServiceAccountFromEnvDetailed();
+  const desiredProjectId = parsedQuick.account?.projectId || loadFallbackProjectId();
+  const hasUsableParsedCred =
+    Boolean(parsedQuick.account) &&
+    failedCertFingerprint !== fingerprintAccount(parsedQuick.account!);
+
+  if (cachedApp) {
+    const cachedMatchesProject = !cachedApp.options?.projectId || cachedApp.options.projectId === desiredProjectId;
+    if (cachedMatchesProject && (hasExplicitCertCredential || !hasUsableParsedCred)) {
+      return cachedApp;
+    }
+    cachedApp = null;
+  }
   if (pendingAppInit) return pendingAppInit;
 
   pendingAppInit = (async (): Promise<App> => {
-    const { cert, getApp, getApps, initializeApp } = await import('firebase-admin/app');
+    const { cert, deleteApp, getApp, getApps, initializeApp } = await import('firebase-admin/app');
     const parsed = parseServiceAccountFromEnvDetailed();
+    const fallbackProjectId = loadFallbackProjectId();
+    const targetProjectId = parsed.account?.projectId || fallbackProjectId;
+    const certPreviouslyFailed =
+      Boolean(parsed.account) && failedCertFingerprint === fingerprintAccount(parsed.account!);
+    const parsedCertValid = Boolean(parsed.account) && !certPreviouslyFailed;
+
     if (getApps().length > 0) {
-      cachedApp = getApp();
-      const credName = cachedApp.options?.credential?.constructor?.name || '';
-      const certPreviouslyFailed =
-        Boolean(parsed.account) && failedCertFingerprint === fingerprintAccount(parsed.account!);
-      hasExplicitCertCredential =
-        (Boolean(parsed.account) && !certPreviouslyFailed) ||
-        hasAdcCredentialsFile() ||
-        (Boolean(cachedApp.options?.credential) && credName !== 'ApplicationDefaultCredential');
-      if (!hasExplicitCertCredential) {
-        lastAdminConfigIssue = parsed.issue || lastAdminConfigIssue;
+      const existing = getApp();
+      const credName = existing.options?.credential?.constructor?.name || '';
+      const existingHasCert =
+        Boolean(existing.options?.credential) && credName !== 'ApplicationDefaultCredential';
+      const existingProjectId = existing.options?.projectId || '';
+      const projectMismatch = Boolean(targetProjectId && existingProjectId !== targetProjectId);
+
+      // Never let a credential-less or wrong-project default app poison a container when real credentials exist
+      if ((!existingHasCert && parsedCertValid) || projectMismatch) {
+        await deleteApp(existing).catch(() => null);
+      } else {
+        cachedApp = existing;
+        hasExplicitCertCredential = existingHasCert || hasAdcCredentialsFile();
+        if (!hasExplicitCertCredential) {
+          lastAdminConfigIssue = parsed.issue || lastAdminConfigIssue;
+        }
+        return cachedApp;
       }
-      return cachedApp;
     }
 
-    const projectId = loadFallbackProjectId();
     lastAdminConfigIssue = parsed.issue;
-    if (parsed.account) {
+    if (parsed.account && !certPreviouslyFailed) {
       const fp = fingerprintAccount(parsed.account);
       try {
         cachedApp = initializeApp({
@@ -304,7 +407,7 @@ export async function getFirebaseAdminApp(): Promise<App> {
     }
 
     hasExplicitCertCredential = hasAdcCredentialsFile();
-    cachedApp = initializeApp({ projectId });
+    cachedApp = initializeApp({ projectId: fallbackProjectId });
     return cachedApp;
   })();
 
@@ -380,6 +483,67 @@ export interface VerifiedBearerAuth {
   emailVerified?: boolean;
 }
 
+async function verifyViaIdentityToolkit(
+  token: string,
+  apiKey: string,
+): Promise<{ auth: VerifiedBearerAuth | null; rejected: boolean }> {
+  try {
+    const resp = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken: token }),
+      },
+    );
+    if (resp.ok) {
+      const data = (await resp.json()) as {
+        users?: Array<{
+          localId?: string;
+          disabled?: boolean;
+          email?: string;
+          emailVerified?: boolean;
+        }>;
+      };
+      const user = data.users?.[0];
+      if (user?.localId && !user.disabled) {
+        return {
+          auth: {
+            uid: user.localId,
+            idToken: token,
+            email: typeof user.email === 'string' ? user.email.trim().toLowerCase() : undefined,
+            emailVerified: Boolean(user.emailVerified),
+          },
+          rejected: false,
+        };
+      }
+      return { auth: null, rejected: true };
+    }
+    if (resp.status === 400) {
+      const errPayload = (await resp.json().catch(() => null)) as { error?: { message?: string } } | null;
+      const errCode = String(errPayload?.error?.message || '');
+      if (/INVALID_ID_TOKEN|TOKEN_EXPIRED|USER_NOT_FOUND|USER_DISABLED/i.test(errCode)) {
+        return { auth: null, rejected: true };
+      }
+    }
+  } catch {
+    // Transient network error
+  }
+  return { auth: null, rejected: false };
+}
+
+function isExplicitFirebaseIdTokenRejection(err: unknown): boolean {
+  const code = String((err as { code?: string } | null)?.code || '');
+  return (
+    code === 'auth/id-token-expired' ||
+    code === 'auth/id-token-revoked' ||
+    code === 'auth/user-disabled' ||
+    code === 'auth/user-not-found' ||
+    code === 'auth/argument-error' ||
+    code === 'auth/invalid-id-token'
+  );
+}
+
 export async function verifyBearerAuth(authHeader: string | undefined): Promise<VerifiedBearerAuth | null> {
   if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
   const token = authHeader.slice(7).trim();
@@ -388,45 +552,9 @@ export async function verifyBearerAuth(authHeader: string | undefined): Promise<
   // Prefer Identity Toolkit lookup when Admin SDK service account is not configured
   const { apiKey } = loadFirebasePublicConfig();
   if (!isServiceAccountConfigured() && apiKey) {
-    try {
-      const resp = await fetch(
-        `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ idToken: token }),
-        },
-      );
-      if (resp.ok) {
-        const data = (await resp.json()) as {
-          users?: Array<{
-            localId?: string;
-            disabled?: boolean;
-            email?: string;
-            emailVerified?: boolean;
-          }>;
-        };
-        const user = data.users?.[0];
-        if (user?.localId && !user.disabled) {
-          return {
-            uid: user.localId,
-            idToken: token,
-            email: typeof user.email === 'string' ? user.email.trim().toLowerCase() : undefined,
-            emailVerified: Boolean(user.emailVerified),
-          };
-        }
-        return null;
-      }
-      if (resp.status === 400) {
-        const errPayload = (await resp.json().catch(() => null)) as { error?: { message?: string } } | null;
-        const errCode = String(errPayload?.error?.message || '');
-        if (/INVALID_ID_TOKEN|TOKEN_EXPIRED|USER_NOT_FOUND|USER_DISABLED/i.test(errCode)) {
-          return null;
-        }
-      }
-    } catch {
-      // Fallback to Admin SDK public cert verification below
-    }
+    const idRes = await verifyViaIdentityToolkit(token, apiKey);
+    if (idRes.auth) return idRes.auth;
+    if (idRes.rejected) return null;
   }
 
   try {
@@ -440,7 +568,19 @@ export async function verifyBearerAuth(authHeader: string | undefined): Promise<
           emailVerified: Boolean(decoded.email_verified),
         }
       : null;
-  } catch {
+  } catch (err) {
+    if (isExplicitFirebaseIdTokenRejection(err)) {
+      return null;
+    }
+    if (isFirebaseAdminCredentialError(err)) {
+      recordAdminCredentialFailure(err);
+    }
+    // If Admin SDK init/cert failed on a valid user token, still verify via Identity Toolkit so
+    // downstream handlers return 503 ADMIN_NOT_CONFIGURED instead of false 401 UNAUTHENTICATED.
+    if (apiKey) {
+      const fallbackRes = await verifyViaIdentityToolkit(token, apiKey);
+      if (fallbackRes.auth) return fallbackRes.auth;
+    }
     return null;
   }
 }
@@ -452,7 +592,7 @@ export async function verifyBearerUid(authHeader: string | undefined): Promise<s
 
 export function isFirebaseAdminCredentialError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err || '');
-  return /Could not load the default credentials|default credentials|service account|invalid_grant|ENOTFOUND metadata|DECODER routines|private key|Failed to parse private key|invalid-credential|Getting metadata from plugin failed|Could not refresh access token/i.test(
+  return /Could not load the default credentials|default credentials|service account|invalid_grant|ENOTFOUND metadata|DECODER routines|PEM routines|private key|Failed to parse private key|invalid-credential|Getting metadata from plugin failed|Could not refresh access token/i.test(
     msg,
   );
 }

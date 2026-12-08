@@ -1445,5 +1445,46 @@ test('Live HTTP server test: /api/events/verify-mission blocks unauthenticated 4
   }
 });
 
+test('verify-mission tolerates minor device clock skew (<5m) and uncalibrated omitted clientNowMs while blocking clock tampering', async () => {
+  const store: MemStore = { docs: new Map() };
+  seedHighAchievementPlayer(store, 'u_skew_ok', 'SkewGov');
+  const nowMs = DEFAULT_WINTER_START_MS + 7_200_000;
+
+  // 1. Omitted clientNowMs (client not yet server-time-calibrated) -> 200 OK + returns serverNowMs
+  const noClockReq = makeReqRes('POST', '/api/events/verify-mission', {
+    eventId: WINTER_FESTIVAL_ID,
+    missionId: 'wf_eco_revenue',
+    txId: 'tx_skew_noclk_01',
+    sid: 's_skew',
+  });
+  await handleVerifyMission(noClockReq.req, noClockReq.res, makeDeps(store, { uid: 'u_skew_ok', nowMs }));
+  assert.equal(noClockReq.out.status, 200);
+  assert.equal(noClockReq.out.json.serverNowMs, nowMs);
+
+  // 2. Minor 4-minute OS clock drift (+240s, within 300s skew allowance) -> 200 OK (no false 403)
+  const mildDriftReq = makeReqRes('POST', '/api/events/verify-mission', {
+    eventId: WINTER_FESTIVAL_ID,
+    missionId: 'wf_con_urban',
+    txId: 'tx_skew_mild_02',
+    sid: 's_skew',
+    clientNowMs: nowMs + 240_000,
+  });
+  await handleVerifyMission(mildDriftReq.req, mildDriftReq.res, makeDeps(store, { uid: 'u_skew_ok', nowMs }));
+  assert.equal(mildDriftReq.out.status, 200);
+
+  // 3. Forward clock tampering (+10m) STILL triggers 403 CLIENT_CLOCK_TAMPERED
+  const tamperReq = makeReqRes('POST', '/api/events/verify-mission', {
+    eventId: WINTER_FESTIVAL_ID,
+    missionId: 'wf_eco_gdp',
+    txId: 'tx_skew_tamper_03',
+    sid: 's_skew',
+    clientNowMs: nowMs + 600_000,
+  });
+  await handleVerifyMission(tamperReq.req, tamperReq.res, makeDeps(store, { uid: 'u_skew_ok', nowMs }));
+  assert.equal(tamperReq.out.status, 403);
+  assert.equal(tamperReq.out.json.code, 'CLIENT_CLOCK_TAMPERED');
+});
+
+
 
 

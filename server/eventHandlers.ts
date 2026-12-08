@@ -77,6 +77,7 @@ import {
   isFirebaseAdminCredentialError,
   isFirestoreAuthTokenError,
   isServiceAccountConfigured,
+  recordAdminCredentialFailure,
   verifyBearerAuth,
   type VerifiedBearerAuth,
 } from './firebaseAdmin.js';
@@ -98,7 +99,7 @@ import {
 } from './httpHelpers.js';
 
 export const EVENT_RESTRICTION_DURATION_MS = 30 * 60 * 1000;
-export const CLIENT_CLOCK_MAX_SKEW_MS = 180 * 1000;
+export const CLIENT_CLOCK_MAX_SKEW_MS = 300 * 1000;
 
 const DEFAULT_EVENT_ADMIN_EMAILS = [
   'syedmuhammad2027@gmail.com',
@@ -338,6 +339,7 @@ function handleFailure(
     return;
   }
   if (isFirebaseAdminCredentialError(err)) {
+    recordAdminCredentialFailure(err);
     const diag = getAdminConfigDiagnostic();
     sendJson(res, 503, {
       ok: false,

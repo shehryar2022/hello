@@ -993,4 +993,60 @@ test('Live HTTP server test: authenticated 200 OK and unauthenticated 401 across
   }
 });
 
+test('syncSessionTick avoids false-positive 403 on unsaved upgrades/decrees and rapid visibility bounces while blocking real multiplier cheats', async () => {
+  const uid = 'u_no_false_403';
+  let nowMs = 1_784_000_000_000;
+  const store = seedPlayerStore(uid, { cash: 5_000_000, buildings: 10, hap: 80 });
+  const deps = (): EconomyHandlerDeps => makeDeps(uid, store, nowMs);
+
+  // 1. Initial visible baseline tick
+  const t1 = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { sid: 's_nf', documentHidden: false, clientActiveDeltaSec: 15, clientTaxPool: 1_000, clientNowMs: nowMs },
+  });
+  await handleSyncSessionTick(t1.req, t1.res, deps());
+  assert.equal(t1.result().status, 200);
+
+  // 2. Legitimate Cabinet Decree / local building upgrades before 15s cloud sync raises taxPool by +25,000 -> must NOT false ban!
+  nowMs += 20_000;
+  const tDecree = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { sid: 's_nf', documentHidden: false, clientActiveDeltaSec: 20, clientTaxPool: 26_000, clientNowMs: nowMs },
+  });
+  await handleSyncSessionTick(tDecree.req, tDecree.res, deps());
+  assert.equal(tDecree.result().status, 200);
+
+  // 3. Hidden flush followed by a rapid <2s duplicate hidden bounce must NOT false-trigger BACKGROUND_MINING_BYPASS
+  nowMs += 5_000;
+  const hide1 = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { sid: 's_nf', documentHidden: true, clientActiveDeltaSec: 0, clientTaxPool: 26_400, clientNowMs: nowMs },
+  });
+  await handleSyncSessionTick(hide1.req, hide1.res, deps());
+  assert.equal(hide1.result().status, 200);
+
+  nowMs += 1_000;
+  const hideBounce = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { sid: 's_nf', documentHidden: true, clientActiveDeltaSec: 0, clientTaxPool: 26_650, clientNowMs: nowMs },
+  });
+  await handleSyncSessionTick(hideBounce.req, hideBounce.res, deps());
+  assert.equal(hideBounce.result().status, 200);
+
+  // 4. Impossible memory-tampered taxPool jump (+50,000,000 in 25s on small account) STILL blocks with 403 ECONOMY_RESTRICTED
+  nowMs += 25_000;
+  const cheatMult = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { sid: 's_nf', documentHidden: false, clientActiveDeltaSec: 25, clientTaxPool: 50_026_650, clientNowMs: nowMs },
+  });
+  await handleSyncSessionTick(cheatMult.req, cheatMult.res, deps());
+  assert.equal(cheatMult.result().status, 403);
+  assert.equal(cheatMult.result().json?.code, 'ECONOMY_RESTRICTED');
+  assert.equal(
+    (cheatMult.result().json?.restriction as { violationCode: string }).violationCode,
+    'MULTIPLIER_OR_MULTI_TAB_EXPLOIT',
+  );
+});
+
+
 
