@@ -15,11 +15,14 @@ import {
 } from '../../firebase/api';
 import { COSMETIC_BY_ID } from '../../game/cosmetics';
 import {
+  ADAPTIVE_DAILY_MAX_POINTS,
+  ADAPTIVE_QUEST_CHAIN_TOTAL_POINTS,
   analyzePlayerProgression,
   buildAdaptiveQuestChains,
   buildDailyAdaptiveMissions,
   evaluateAdaptiveMetric,
   getKarachiEventDayKey,
+  LOCKABLE_ADAPTIVE_METRICS,
   type AdaptiveDifficultyTier,
   type AdaptiveMissionDef,
   type AdaptiveQuestDef,
@@ -36,7 +39,6 @@ import {
 import {
   createDefaultWinterFestivalConfig,
   DEFAULT_WINTER_START_MS,
-  evaluateEventMetric,
   formatEventCountdown,
   getActiveEventWeekIndex,
   getEventWeekBounds,
@@ -140,12 +142,6 @@ const TIER_ORDER_MAP: Record<AdaptiveDifficultyTier, 1 | 2 | 3 | 4 | 5 | 6> = {
   Elite: 5,
   'Trillion-tier': 6,
 };
-
-const DELTA_ADAPTIVE_METRICS = new Set([
-  'buildings_delta',
-  'upgrades_delta',
-  'resource_stock_delta',
-]);
 
 function makeClientTxId(prefix: string): string {
   const rand =
@@ -286,7 +282,6 @@ export const EventsTab: React.FC<EventsTabProps> = ({
   );
   const [inspectCrate, setInspectCrate] = useState<EventCrateDef | null>(null);
   const [subChoiceModalMilestoneId, setSubChoiceModalMilestoneId] = useState<string | null>(null);
-  const [showLegacyChallenges, setShowLegacyChallenges] = useState(false);
 
   const [reducedMotionPref, setReducedMotionPref] = useState<boolean>(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -593,9 +588,10 @@ export const EventsTab: React.FC<EventsTabProps> = ({
     if (res.ledgerEntry) setLedgerHistory((prev) => [res.ledgerEntry!, ...prev]);
     applyStandingsFromMutation(res);
     const rankSuffix = res.myStandingRank ? ` · Week ${activeWeekIndex} Rank #${res.myStandingRank}` : '';
+    const awardedPts = res.ledgerEntry?.overallPointsDelta ?? points;
     onServerStateSynced(
       res,
-      `Mission verified: ${title} (+${points.toLocaleString('en-US')} pts${rankSuffix})!`,
+      `Mission verified: ${title} (+${awardedPts.toLocaleString('en-US')} pts${rankSuffix})!`,
     );
     void loadLeaderboard(selectedEvent.id, selectedWeek);
   };
@@ -640,9 +636,10 @@ export const EventsTab: React.FC<EventsTabProps> = ({
     if (res.ledgerEntry) setLedgerHistory((prev) => [res.ledgerEntry!, ...prev]);
     applyStandingsFromMutation(res);
     const rankSuffix = res.myStandingRank ? ` · Week ${activeWeekIndex} Rank #${res.myStandingRank}` : '';
+    const awardedPts = res.ledgerEntry?.overallPointsDelta ?? points;
     onServerStateSynced(
       res,
-      `Quest step verified: ${stepTitle} (+${points.toLocaleString('en-US')} pts${rankSuffix})!`,
+      `Quest step verified: ${stepTitle} (+${awardedPts.toLocaleString('en-US')} pts${rankSuffix})!`,
     );
     void loadLeaderboard(selectedEvent.id, selectedWeek);
   };
@@ -839,11 +836,6 @@ export const EventsTab: React.FC<EventsTabProps> = ({
   const filteredAdaptiveMissions = useMemo(
     () => adaptiveMissions.filter((m) => missionCategory === 'all' || m.category === missionCategory),
     [adaptiveMissions, missionCategory],
-  );
-
-  const filteredLegacyMissions = useMemo(
-    () => selectedEvent.missions.filter((m) => missionCategory === 'all' || m.category === missionCategory),
-    [selectedEvent.missions, missionCategory],
   );
 
   const directoryEvents =
@@ -1103,7 +1095,7 @@ export const EventsTab: React.FC<EventsTabProps> = ({
                   50,000-Point Crate Ladder &amp; 7-Day Plan Finale
                 </h3>
                 <p style={{ margin: 0, fontSize: 13, color: '#cfe9ff', lineHeight: 1.5 }}>
-                  Complete your adaptive <b>{currentAnalysis.tier}</b> missions (~5,200 pts/day) and 4 adaptive quest chains (16,000 pts) to unlock all <b>10 distinct 3D Crates</b> from 500 to 40,000 points, then choose ONE genuine 7-day subscription (<b>Ultimate Plan</b> or <b>Weekly Mega Queue</b>) at 50,000 points.
+                  Complete your challenging adaptive <b>{currentAnalysis.tier}</b> missions ({ADAPTIVE_DAILY_MAX_POINTS.toLocaleString('en-US')} pts/day) and 4 adaptive quest chains ({ADAPTIVE_QUEST_CHAIN_TOTAL_POINTS.toLocaleString('en-US')} pts total) — Event PTS only, zero Bonus PTS — to unlock all <b>10 distinct 3D Crates</b> from 500 to 40,000 points, then choose ONE genuine 7-day subscription (<b>Ultimate Plan</b> or <b>Weekly Mega Queue</b>) at 50,000 points.
                 </p>
                 <div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 5 }}>
@@ -1217,10 +1209,10 @@ export const EventsTab: React.FC<EventsTabProps> = ({
                     Daily Adaptive Missions · {currentAnalysis.tier} Tier
                   </div>
                   <div style={{ fontSize: 12, color: '#bae6fd', marginTop: 2 }}>
-                    Day {getKarachiEventDayKey(tickNowMs)} · Up to 5,200 pts/day tailored to Level {currentAnalysis.level}, ${Math.round(currentAnalysis.realGdp).toLocaleString('en-US')} GDP &amp; {currentAnalysis.totalBuildings} buildings.
+                    Day {getKarachiEventDayKey(tickNowMs)} · Up to {ADAPTIVE_DAILY_MAX_POINTS.toLocaleString('en-US')} pts/day tailored to Level {currentAnalysis.level}, ${Math.round(currentAnalysis.realGdp).toLocaleString('en-US')} GDP &amp; {currentAnalysis.totalBuildings} buildings.
                   </div>
                 </div>
-                <span className="winter-ev-badge">Delta objectives lock starting baseline</span>
+                <span className="winter-ev-badge">PTS Only · Lockable Baselines</span>
               </div>
             </div>
 
@@ -1241,20 +1233,23 @@ export const EventsTab: React.FC<EventsTabProps> = ({
               {filteredAdaptiveMissions.map((m) => {
                 const claimedAt = participant?.claimedMissions?.[m.id];
                 const locked = participant?.acceptedMissions?.[m.id];
-                const isDelta = DELTA_ADAPTIVE_METRICS.has(m.metric);
-                const needsAccept = isDelta && !locked && !claimedAt;
+                const metric = locked?.metric || m.metric;
+                const isLockable = LOCKABLE_ADAPTIVE_METRICS.has(metric);
+                const needsAccept = isLockable && !locked && !claimedAt;
                 const evalRes = evaluateAdaptiveMetric({
                   state,
-                  metric: locked?.metric || m.metric,
+                  metric,
                   tierOrder: TIER_ORDER_MAP[locked?.tier || m.tier] || currentAnalysis.tierOrder,
                   baselineValue: locked?.baselineValue ?? m.baselineSnapshot ?? 0,
                   nowMs: tickNowMs,
                 });
                 const target = locked?.target || m.target;
+                const displayPoints = locked ? Math.min(locked.points, m.points) : m.points;
                 const pct = Math.min(100, Math.round((evalRes.current / Math.max(1, target)) * 100));
                 const ready = !needsAccept && evalRes.current >= target;
                 const busyVerify = actionBusyId === `m_${m.id}`;
                 const busyAccept = actionBusyId === `acc_m_${m.id}`;
+                const isCurrencyTarget = metric === 'net_income_scaled' || metric === 'real_gdp_scaled';
 
                 return (
                   <div key={m.id} className="winter-ev-glass-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -1267,7 +1262,7 @@ export const EventsTab: React.FC<EventsTabProps> = ({
                         <p style={{ margin: 0, fontSize: 12, color: '#cfe9ff', lineHeight: 1.45 }}>{m.description}</p>
                       </div>
                       <span className="winter-ev-badge" style={{ flexShrink: 0 }}>
-                        +{(locked?.points || m.points).toLocaleString('en-US')} pts
+                        +{displayPoints.toLocaleString('en-US')} pts
                       </span>
                     </div>
 
@@ -1275,7 +1270,9 @@ export const EventsTab: React.FC<EventsTabProps> = ({
                       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, marginBottom: 4 }}>
                         <span style={{ color: '#93c5fd' }}>{locked?.objectiveLabel || m.objectiveLabel}</span>
                         <b>
-                          {needsAccept ? `Locked Target: +${target.toLocaleString('en-US')}` : `${evalRes.displayValue} / ${target.toLocaleString('en-US')} (${pct}%)`}
+                          {needsAccept
+                            ? `Locked Target: ${isCurrencyTarget ? `$${target.toLocaleString('en-US')}` : `+${target.toLocaleString('en-US')}`}`
+                            : `${evalRes.displayValue} / ${target.toLocaleString('en-US')} (${pct}%)`}
                         </b>
                       </div>
                       <div className="winter-ev-progress-track">
@@ -1285,9 +1282,7 @@ export const EventsTab: React.FC<EventsTabProps> = ({
 
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginTop: 'auto' }}>
                       <span style={{ fontSize: 11.5, color: '#bae6fd' }}>
-                        {m.rewardCash || m.rewardDiamonds
-                          ? `Bonus: ${m.rewardCash ? `+$${m.rewardCash.toLocaleString('en-US')}` : ''}${m.rewardDiamonds ? ` +${m.rewardDiamonds} Diamonds` : ''}`
-                          : 'Cumulative + Weekly Points'}
+                        Verified Event PTS Only
                       </span>
                       {claimedAt ? (
                         <button type="button" disabled className="winter-ev-btn winter-ev-btn--claimed">
@@ -1309,7 +1304,7 @@ export const EventsTab: React.FC<EventsTabProps> = ({
                           className="winter-ev-btn"
                           data-testid={`verify-mission-${m.id}`}
                           disabled={busyVerify || !ready || effectiveStatus !== 'active'}
-                          onClick={() => void handleVerifyMission(m.id, m.title, locked?.points || m.points)}
+                          onClick={() => void handleVerifyMission(m.id, m.title, displayPoints)}
                         >
                           {busyVerify ? 'Verifying…' : ready ? 'Verify & Claim' : 'In Progress'}
                         </button>
@@ -1319,66 +1314,6 @@ export const EventsTab: React.FC<EventsTabProps> = ({
                 );
               })}
             </div>
-
-            {/* Optional Seasonal Citadel Challenges */}
-            <div className="winter-ev-glass-card">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                <div>
-                  <strong style={{ fontSize: 14 }}>Season Milestone Challenges ({selectedEvent.missions.length})</strong>
-                  <div style={{ fontSize: 11.5, color: '#bae6fd' }}>
-                    One-time seasonal objectives for extra points &amp; milestone acceleration.
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  className="winter-ev-btn winter-ev-btn--ghost"
-                  onClick={() => setShowLegacyChallenges((v) => !v)}
-                >
-                  {showLegacyChallenges ? 'Hide Bonus Challenges' : 'Show Bonus Challenges'}
-                </button>
-              </div>
-              {showLegacyChallenges && (
-                <div className="winter-ev-grid-2" style={{ marginTop: 12 }}>
-                  {filteredLegacyMissions.map((m) => {
-                    const claimedAt = participant?.claimedMissions?.[m.id];
-                    const evalRes = evaluateEventMetric(state, m.metric, tickNowMs);
-                    const pct = Math.min(100, Math.round((evalRes.current / Math.max(1, m.target)) * 100));
-                    const ready = evalRes.current >= m.target;
-                    const busy = actionBusyId === `m_${m.id}`;
-                    return (
-                      <div key={m.id} className="winter-ev-table-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-                          <div>
-                            <div style={{ fontWeight: 800, fontSize: 13.5 }}>{m.title}</div>
-                            <div style={{ fontSize: 11.5, color: '#cfe9ff' }}>{m.description}</div>
-                          </div>
-                          <span className="winter-ev-badge" style={{ flexShrink: 0 }}>+{m.points} pts</span>
-                        </div>
-                        <div style={{ fontSize: 11, color: '#93c5fd' }}>
-                          {m.objectiveLabel}: <b>{evalRes.displayValue} ({pct}%)</b>
-                        </div>
-                        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                          {claimedAt ? (
-                            <button type="button" disabled className="winter-ev-btn winter-ev-btn--claimed">
-                              <CheckCircle2 size={13} /> Claimed
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              className="winter-ev-btn"
-                              disabled={busy || !ready || effectiveStatus !== 'active'}
-                              onClick={() => void handleVerifyMission(m.id, m.title, m.points)}
-                            >
-                              {busy ? 'Verifying…' : ready ? 'Verify & Claim' : 'In Progress'}
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
           </div>
         )}
 
@@ -1386,9 +1321,11 @@ export const EventsTab: React.FC<EventsTabProps> = ({
         {subTab === 'quests' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div className="winter-ev-glass-card">
-              <strong style={{ fontSize: 14.5 }}>Adaptive Event Quest Chains · 16,000 Total Points</strong>
+              <strong style={{ fontSize: 14.5 }}>
+                Adaptive Event Quest Chains · {ADAPTIVE_QUEST_CHAIN_TOTAL_POINTS.toLocaleString('en-US')} Total Points
+              </strong>
               <div style={{ fontSize: 12, color: '#bae6fd', marginTop: 2 }}>
-                4 multi-step progression chains scaled to your {currentAnalysis.tier} economy. Start &amp; lock delta steps when ready so targets stay fixed once accepted.
+                4 challenging multi-step progression chains scaled to your {currentAnalysis.tier} economy (Event PTS only). Start &amp; lock objectives when ready so targets stay fixed once accepted.
               </div>
             </div>
 
@@ -1418,41 +1355,40 @@ export const EventsTab: React.FC<EventsTabProps> = ({
                         idx === 0 ||
                         Boolean(participant?.claimedQuestSteps?.[`${q.id}__${sortedSteps[idx - 1].stepId}`]);
                       const locked = participant?.acceptedMissions?.[claimKey];
-                      const isDelta = DELTA_ADAPTIVE_METRICS.has(step.metric);
-                      const needsAccept = prevDone && !claimedAt && isDelta && !locked;
+                      const metric = locked?.metric || step.metric;
+                      const isLockable = LOCKABLE_ADAPTIVE_METRICS.has(metric);
+                      const needsAccept = prevDone && !claimedAt && isLockable && !locked;
                       const evalRes = evaluateAdaptiveMetric({
                         state,
-                        metric: locked?.metric || step.metric,
+                        metric,
                         tierOrder: TIER_ORDER_MAP[locked?.tier || q.difficulty] || currentAnalysis.tierOrder,
                         baselineValue: locked?.baselineValue ?? 0,
                         nowMs: tickNowMs,
                       });
                       const target = locked?.target || step.target;
+                      const displayPoints = locked ? Math.min(locked.points, step.points) : step.points;
                       const ready = prevDone && !needsAccept && evalRes.current >= target;
                       const busyVerify = actionBusyId === `q_${q.id}_${step.stepId}`;
                       const busyAccept = actionBusyId === `acc_q_${q.id}_${step.stepId}`;
+                      const isCurrencyTarget = metric === 'net_income_scaled' || metric === 'real_gdp_scaled';
                       return (
                         <div key={step.stepId} className="winter-ev-table-row" style={{ flexWrap: 'wrap' }}>
                           <div style={{ flex: '1 1 260px' }}>
                             <div style={{ fontSize: 13, fontWeight: 800 }}>
-                              Step {step.order}: {step.title} (+{(locked?.points || step.points).toLocaleString('en-US')} pts)
+                              Step {step.order}: {step.title} (+{displayPoints.toLocaleString('en-US')} pts)
                             </div>
                             <div style={{ fontSize: 11.5, color: '#cfe9ff', marginTop: 2 }}>
                               {step.description} ·{' '}
                               {needsAccept ? (
-                                <b>Target: +{target.toLocaleString('en-US')} (Lock to begin)</b>
+                                <b>
+                                  Target: {isCurrencyTarget ? `$${target.toLocaleString('en-US')}` : `+${target.toLocaleString('en-US')}`} (Lock to begin)
+                                </b>
                               ) : (
                                 <>
                                   Progress: <b>{evalRes.displayValue} / {target.toLocaleString('en-US')}</b>
                                 </>
                               )}
                             </div>
-                            {(step.rewardCash || step.rewardDiamonds) && (
-                              <div style={{ fontSize: 11, color: '#7dd3fc', marginTop: 2 }}>
-                                Bonus: {step.rewardCash ? `+$${step.rewardCash.toLocaleString('en-US')}` : ''}
-                                {step.rewardDiamonds ? ` +${step.rewardDiamonds} Diamonds` : ''}
-                              </div>
-                            )}
                           </div>
                           {claimedAt ? (
                             <button type="button" disabled className="winter-ev-btn winter-ev-btn--claimed">
@@ -1489,7 +1425,7 @@ export const EventsTab: React.FC<EventsTabProps> = ({
                                   q.id,
                                   step.stepId,
                                   step.title,
-                                  locked?.points || step.points,
+                                  displayPoints,
                                 )
                               }
                             >
@@ -2330,7 +2266,7 @@ export const EventsTab: React.FC<EventsTabProps> = ({
                 <li key={idx}>{rule}</li>
               ))}
               <li>
-                <b>Adaptive Progression &amp; 7-Day Pacing:</b> Daily missions (5,200 pts/day) and 4 adaptive quest chains (16,000 pts) adapt to your actual progression tier (Beginner → Trillion-tier). Accepting a delta mission locks your starting baseline so mid-task growth never shifts your target.
+                <b>Adaptive Progression &amp; Balanced Seasonal Pacing:</b> Daily missions ({ADAPTIVE_DAILY_MAX_POINTS.toLocaleString('en-US')} pts/day) and 4 adaptive quest chains ({ADAPTIVE_QUEST_CHAIN_TOTAL_POINTS.toLocaleString('en-US')} pts total) adapt to your actual progression tier (Beginner → Trillion-tier) with zero Bonus PTS and zero automatic mission/quest currency payouts. Accepting a lockable objective freezes your starting baseline and target so mid-task growth never shifts your requirement.
               </li>
               <li>
                 <b>Buddy Coin Week Top 3 Rewards &amp; Currencies:</b> Weekly rewards distribute automatically and idempotently at week close: Rank #1 earns <b>{WEEKLY_WINNER_BUDDY_COINS} Buddy Coins</b>, Rank #2 earns <b>{WEEKLY_RANK2_DIAMONDS} Diamonds</b>, and Rank #3 earns <b>{WEEKLY_RANK3_SOVEREIGN_COINS.toLocaleString('en-US')} Sovereign Coins</b>. Rank #4+ earn cumulative seasonal Event Points only. All payouts, 3D Crate drops, consumable items, and the 50,000-pt 7-day subscription choice are verified server-side.

@@ -25,9 +25,11 @@ import {
   EVENT_ITEMS_BY_ID,
   type EventCrateId,
 } from './eventCrates.js';
-import type {
-  AdaptiveDifficultyTier,
-  LockedMissionRecord,
+import {
+  ADAPTIVE_DAILY_MAX_POINTS,
+  ADAPTIVE_QUEST_CHAIN_TOTAL_POINTS,
+  type AdaptiveDifficultyTier,
+  type LockedMissionRecord,
 } from './eventAdaptive.js';
 
 export * from './eventCrates.js';
@@ -453,376 +455,14 @@ export function createDefaultWinterFestivalConfig(
     weeklyPrizeBuddyCoins: WEEKLY_WINNER_BUDDY_COINS,
     rulesSummary: [
       'Exactly 30 days on the server-authoritative clock for every nation worldwide.',
-      'Zero daily login rewards — Event Points come strictly from verified Adaptive Daily Missions and Multi-Step Quest Chains tailored to your real economy.',
-      'Cumulative Overall Event Points progress from 500 to 50,000 across 10 functional 3D Crate milestones and the final 50,000-pt 7-Day Subscription choice.',
+      `Zero daily login rewards and zero Bonus PTS — Event Points come strictly from verified Adaptive Daily Missions (${ADAPTIVE_DAILY_MAX_POINTS.toLocaleString('en-US')} pts/day) and Multi-Step Quest Chains (${ADAPTIVE_QUEST_CHAIN_TOTAL_POINTS.toLocaleString('en-US')} pts total) with no bonus currency or extra point multipliers.`,
+      'Cumulative Overall Event Points progress from 500 to 50,000 across 10 functional 3D Crate milestones and the final 50,000-pt 7-Day Subscription choice (~25+ active days of consistent effort).',
       'Weekly Competition Points reset every week across 4 rounds (Days 1–7, 8–14, 15–21, 22–30) and never erase your 30-day Overall Points.',
       'Buddy Coin Week Top 3 Rewards (auto-distributed at week end): #1 = 10 Buddy Coins, #2 = 150 Diamonds, #3 = 500,000 Sovereign Coins (Rank #4+ receive seasonal points only). Deterministic tie-break: earliest score timestamp, then UID.',
       'Crate openings and mission verifications execute authoritatively on the server; tampering triggers the 30-minute restriction.',
     ],
-    missions: [
-      // A. Economy Missions
-      {
-        id: 'wf_eco_revenue',
-        category: 'economy',
-        title: 'Winter Treasury Cashflow',
-        description: 'Build a resilient winter budget generating at least $180/sec in real net income.',
-        difficulty: 'Medium',
-        objectiveLabel: 'Reach $180/s Net National Income',
-        metric: 'net_income_per_sec',
-        target: 180,
-        points: 180,
-        reward: { cash: 25_000 },
-      },
-      {
-        id: 'wf_eco_gdp',
-        category: 'economy',
-        title: 'Snowbelt Sovereign GDP',
-        description: 'Expand total economic output across buildings and productivity to $2.5M Real GDP.',
-        difficulty: 'Hard',
-        objectiveLabel: 'Reach $2.5M Real GDP',
-        metric: 'real_gdp',
-        target: 2_500_000,
-        points: 260,
-        reward: { diamonds: 5 },
-      },
-      {
-        id: 'wf_eco_profit_eff',
-        category: 'economy',
-        title: 'Balanced Winter Prosperity',
-        description: 'Maintain 68%+ citizen happiness while keeping positive net income and inflation at or below 6%.',
-        difficulty: 'Hard',
-        objectiveLabel: '68%+ Happiness, Positive Net & <= 6% Inflation',
-        metric: 'fiscal_surplus_balanced',
-        target: 1,
-        points: 240,
-        reward: { cash: 60_000 },
-      },
-
-      // B. Construction Missions
-      {
-        id: 'wf_con_urban',
-        category: 'construction',
-        title: 'Frost-Proof Capital',
-        description: 'Expand your national skyline with 24 completed buildings across sectors.',
-        difficulty: 'Medium',
-        objectiveLabel: 'Own 24 Total Buildings',
-        metric: 'total_buildings',
-        target: 24,
-        points: 160,
-        reward: { cash: 20_000 },
-      },
-      {
-        id: 'wf_con_upgrades',
-        category: 'construction',
-        title: 'Winter Retrofit Program',
-        description: 'Reinforce infrastructure durability by completing 8 cumulative building level upgrades.',
-        difficulty: 'Hard',
-        objectiveLabel: 'Accumulate 8 Building Upgrades',
-        metric: 'total_building_upgrades',
-        target: 8,
-        points: 240,
-        reward: { diamonds: 4 },
-      },
-      {
-        id: 'wf_con_energy',
-        category: 'construction',
-        title: 'Sub-Zero Power Grid',
-        description: 'Operate at least 6 energy facilities with 100%+ grid supply coverage.',
-        difficulty: 'Hard',
-        objectiveLabel: '6 Power Plants & >= 100% Grid Coverage',
-        metric: 'energy_buildings_with_grid',
-        target: 6,
-        points: 230,
-        reward: { cash: 45_000 },
-      },
-
-      // C. Production Missions
-      {
-        id: 'wf_pro_stock',
-        category: 'production',
-        title: 'Strategic Winter Reserve',
-        description: 'Build an active domestic stockpile holding at least 120 combined resource units.',
-        difficulty: 'Medium',
-        objectiveLabel: 'Hold 120 Total Resource Units',
-        metric: 'resource_stock_total',
-        target: 120,
-        points: 180,
-        reward: { cash: 30_000 },
-      },
-      {
-        id: 'wf_pro_chains',
-        category: 'production',
-        title: 'Alpine Supply Chains',
-        description: 'Keep 2 industrial resource production chains operating simultaneously.',
-        difficulty: 'Hard',
-        objectiveLabel: 'Activate 2 Production Chains',
-        metric: 'active_production_chains',
-        target: 2,
-        points: 250,
-        reward: { diamonds: 5 },
-      },
-      {
-        id: 'wf_pro_heavy',
-        category: 'production',
-        title: 'Winter Foundry Efficiency',
-        description: 'Operate at least 6 industrial plants (Factories / Steel / Heavy Machinery) at >= 75% utilization.',
-        difficulty: 'Hard',
-        objectiveLabel: '6 Heavy Industry Plants at >= 75% Util',
-        metric: 'heavy_industry_utilized',
-        target: 6,
-        points: 240,
-        reward: { cash: 55_000 },
-      },
-
-      // D. Progression Missions
-      {
-        id: 'wf_prg_tech',
-        category: 'progression',
-        title: 'Arctic Research Directive',
-        description: 'Advance your scientific base by unlocking 4 national technologies.',
-        difficulty: 'Medium',
-        objectiveLabel: 'Unlock 4 Research Technologies',
-        metric: 'tech_unlocked_count',
-        target: 4,
-        points: 190,
-        reward: { diamonds: 4 },
-      },
-      {
-        id: 'wf_prg_mega',
-        category: 'progression',
-        title: 'Grand Civic Monument',
-        description: 'Finish and claim at least 1 national Mega Project.',
-        difficulty: 'Hard',
-        objectiveLabel: 'Complete 1 Mega Project',
-        metric: 'completed_mega_projects',
-        target: 1,
-        points: 270,
-        reward: { cash: 75_000 },
-      },
-      {
-        id: 'wf_prg_rank',
-        category: 'progression',
-        title: 'Sovereign Charter',
-        description: 'Advance your national standing to Rank 4 (Entrepreneur) or higher.',
-        difficulty: 'Medium',
-        objectiveLabel: 'Reach National Rank 4',
-        metric: 'national_rank',
-        target: 4,
-        points: 200,
-        reward: { diamonds: 4 },
-      },
-
-      // E. Special Winter Missions
-      {
-        id: 'wf_win_green_warmth',
-        category: 'special_winter',
-        title: 'Aurora Clean Warmth',
-        description: 'Fund >= 8% Green Subsidies, sustain 72%+ Happiness, and keep pollution at or below 35.',
-        difficulty: 'Hard',
-        objectiveLabel: 'Green >= 8%, Hap >= 72%, Pollution <= 35',
-        metric: 'green_aurora_efficiency',
-        target: 1,
-        points: 260,
-        reward: { diamonds: 6 },
-      },
-      {
-        id: 'wf_win_trade_convoy',
-        category: 'special_winter',
-        title: 'Polar Freight & Emblems',
-        description: 'Operate >= 3 Freight/Logistics Hubs and collect at least 8 unique Stickers.',
-        difficulty: 'Hard',
-        objectiveLabel: '3 Freight Hubs & 8 Unique Stickers',
-        metric: 'polar_logistics_and_stickers',
-        target: 1,
-        points: 240,
-        reward: { cash: 50_000 },
-      },
-      {
-        id: 'wf_win_citadel_ready',
-        category: 'special_winter',
-        title: 'Frozen Sovereign Readiness',
-        description: 'Reach Player Level 8, maintain 40+ buildings, and enact stances in 3+ Policy categories.',
-        difficulty: 'Expert',
-        objectiveLabel: 'Level 8, 40 Buildings & 3 Policy Stances',
-        metric: 'winter_sovereign_readiness',
-        target: 1,
-        points: 320,
-        reward: { diamonds: 8 },
-      },
-    ],
-    quests: [
-      {
-        id: 'q_winter_industrial',
-        title: 'Winter Industrial Expansion',
-        category: 'production',
-        description: 'Scale raw material supply, modernize factories, and lock in high-margin industrial revenue.',
-        difficulty: 'Hard',
-        steps: [
-          {
-            stepId: 'step_1_supply',
-            order: 1,
-            title: 'Raw Material & Cashflow Base',
-            description: 'Generate $100/s gross revenue and accumulate 60 resource units in stock.',
-            objectiveLabel: 'Gross >= $100/s & 60 Resource Stock',
-            metric: 'industrial_supply_step',
-            target: 1,
-            points: 90,
-          },
-          {
-            stepId: 'step_2_upgrade_factories',
-            order: 2,
-            title: 'Factory Modernization',
-            description: 'Own 4+ Factories/Steel Plants with at least +4 total industrial upgrade levels.',
-            objectiveLabel: '4 Industrial Plants & +4 Factory Upgrade Lvls',
-            metric: 'factory_modernization_step',
-            target: 1,
-            points: 110,
-            reward: { cash: 40_000 },
-          },
-          {
-            stepId: 'step_3_business_revenue',
-            order: 3,
-            title: 'Sovereign Revenue Scale',
-            description: 'Achieve $250/s verified net national income.',
-            objectiveLabel: 'Net Income >= $250/s',
-            metric: 'net_income_per_sec',
-            target: 250,
-            points: 130,
-          },
-          {
-            stepId: 'step_4_industrial_apex',
-            order: 4,
-            title: 'Final Production Mastery',
-            description: 'Run 2 active production chains with 200+ resource reserve units.',
-            objectiveLabel: '2 Active Chains & 200 Resource Stock',
-            metric: 'active_production_chains',
-            target: 2,
-            points: 170,
-            reward: { diamonds: 6, achievementId: 'ach_winter_industrial' },
-          },
-        ],
-      },
-      {
-        id: 'q_polar_clean_grid',
-        title: 'Polar Clean Energy Grid',
-        category: 'construction',
-        description: 'Engineer a surplus winter electricity grid powered by renewables and Smart Grid doctrine.',
-        difficulty: 'Medium',
-        steps: [
-          {
-            stepId: 'step_1_grid_plants',
-            order: 1,
-            title: 'Power Expansion',
-            description: 'Operate at least 4 power facilities covering 100% of national demand.',
-            objectiveLabel: '4 Power Facilities & Balanced Grid',
-            metric: 'energy_buildings_with_grid',
-            target: 4,
-            points: 80,
-          },
-          {
-            stepId: 'step_2_surplus',
-            order: 2,
-            title: 'Winter Reserve Margin',
-            description: 'Raise grid supply capacity to 110%+ of demand.',
-            objectiveLabel: 'Grid Coverage >= 110%',
-            metric: 'energy_ratio_pct',
-            target: 110,
-            points: 100,
-          },
-          {
-            stepId: 'step_3_smart_grid',
-            order: 3,
-            title: 'Smart Grid Accord',
-            description: 'Research Smart Power Grid and enact Clean Grid Mandate (Energy Policy).',
-            objectiveLabel: 'Smart Grid Tech & Clean Grid Policy',
-            metric: 'smart_grid_green_doctrine',
-            target: 1,
-            points: 140,
-            reward: { cash: 45_000, diamonds: 4 },
-          },
-        ],
-      },
-      {
-        id: 'q_arctic_diplomacy',
-        title: 'Arctic Trade & Civic Accord',
-        category: 'special_winter',
-        description: 'Unite citizen morale, trade emblems, and monumental civic construction.',
-        difficulty: 'Hard',
-        steps: [
-          {
-            stepId: 'step_1_morale',
-            order: 1,
-            title: 'Civic Morale Stability',
-            description: 'Sustain 70%+ Happiness and 55%+ Government Approval.',
-            objectiveLabel: '70% Hap & 55% Approval',
-            metric: 'civic_morale_pair',
-            target: 1,
-            points: 80,
-          },
-          {
-            stepId: 'step_2_trade',
-            order: 2,
-            title: 'Trade & Emblems Network',
-            description: 'Own 5+ Commercial/Trade structures and 6+ unique Stickers.',
-            objectiveLabel: '5 Commercial/Trade & 6 Stickers',
-            metric: 'trade_hubs_and_stickers',
-            target: 1,
-            points: 110,
-          },
-          {
-            stepId: 'step_3_accord',
-            order: 3,
-            title: 'Sovereign Accord',
-            description: 'Fuse 2 Stickers and complete 1 Mega Project.',
-            objectiveLabel: '2 Fused Stickers & 1 Mega Project',
-            metric: 'fused_and_megaproject',
-            target: 1,
-            points: 150,
-            reward: { diamonds: 6 },
-          },
-        ],
-      },
-      {
-        id: 'q_sovereign_citadel',
-        title: 'Frozen Citadel Foundations',
-        category: 'progression',
-        description: 'Prove multi-sector readiness to claim the Frozen Castle architectural crown.',
-        difficulty: 'Expert',
-        steps: [
-          {
-            stepId: 'step_1_gdp',
-            order: 1,
-            title: 'Treasury Foundations',
-            description: 'Grow your economy to at least $1.5M Real GDP.',
-            objectiveLabel: 'Real GDP >= $1.5M',
-            metric: 'real_gdp',
-            target: 1_500_000,
-            points: 100,
-          },
-          {
-            stepId: 'step_2_tech',
-            order: 2,
-            title: 'Scientific Vanguard',
-            description: 'Complete 5 Research Technologies across national doctrines.',
-            objectiveLabel: '5 Unlocked Technologies',
-            metric: 'tech_unlocked_count',
-            target: 5,
-            points: 120,
-          },
-          {
-            stepId: 'step_3_citadel',
-            order: 3,
-            title: 'Frozen Citadel Readiness',
-            description: 'Operate 45+ buildings across your nation.',
-            objectiveLabel: 'Own 45 Total Buildings',
-            metric: 'total_buildings',
-            target: 45,
-            points: 160,
-            reward: { diamonds: 8, cash: 80_000 },
-          },
-        ],
-      },
-    ],
+    missions: [],
+    quests: [],
     milestones: [
       ...EVENT_CRATES.map((crate) => ({
         id: `ms_wf_${crate.pointsRequired}`,
@@ -853,8 +493,8 @@ export function createDefaultWinterFestivalConfig(
       },
     ],
     economyBudget: {
-      maxCoinsPerPlayer: 4_500_000,
-      maxDiamondsPerPlayer: 500,
+      maxCoinsPerPlayer: 2_500_000,
+      maxDiamondsPerPlayer: 400,
       maxBuddyCoinsFromMilestonesPerPlayer: 0,
       maxWeeklyWinnerBuddyCoins: WEEKLY_WINNER_BUDDY_COINS,
       maxSubscriptionDaysPerPlayer: 7,
@@ -1243,6 +883,17 @@ export function simulateEventEconomyImpact(
     if (m.points <= 0 || m.points > 2000) {
       errors.push(`Mission '${m.id}' points (${m.points}) out of safe bounds (1..2000).`);
     }
+    const mGrantTotals = computeRewardGrantTotals(m.reward);
+    if (
+      mGrantTotals.cash > 0 ||
+      mGrantTotals.diamonds > 0 ||
+      mGrantTotals.buddyCoins > 0 ||
+      mGrantTotals.subscriptionDays > 0 ||
+      m.reward?.crateId ||
+      m.reward?.requiresSubscriptionChoice
+    ) {
+      errors.push(`Mission '${m.id}' cannot grant bonus currency, crates, or subscription rewards (Event PTS only).`);
+    }
     maxMissionPoints += Math.max(0, m.points);
     inspectGrant(m.reward, `Mission '${m.id}'`);
   }
@@ -1251,6 +902,17 @@ export function simulateEventEconomyImpact(
     for (const s of q.steps) {
       if (s.points <= 0 || s.points > 2000) {
         errors.push(`Quest step '${q.id}/${s.stepId}' points out of safe bounds.`);
+      }
+      const sGrantTotals = computeRewardGrantTotals(s.reward);
+      if (
+        sGrantTotals.cash > 0 ||
+        sGrantTotals.diamonds > 0 ||
+        sGrantTotals.buddyCoins > 0 ||
+        sGrantTotals.subscriptionDays > 0 ||
+        s.reward?.crateId ||
+        s.reward?.requiresSubscriptionChoice
+      ) {
+        errors.push(`Quest step '${q.id}/${s.stepId}' cannot grant bonus currency, crates, or subscription rewards (Event PTS only).`);
       }
       maxQuestPoints += Math.max(0, s.points);
       inspectGrant(s.reward, `Quest step '${q.id}/${s.stepId}'`);
@@ -1265,9 +927,9 @@ export function simulateEventEconomyImpact(
     inspectGrant(ms.reward, `Milestone '${ms.id}'`);
   }
 
-  // Account for the adaptive mission & quest pool across the event period (5,200/day + 16,000 quests)
-  const adaptiveDailyTotal = Math.max(1, config.durationDays) * 5_200;
-  const adaptiveQuestTotal = 16_000;
+  // Account for the adaptive mission & quest pool across the event period (1,600/day + 10,000 quests)
+  const adaptiveDailyTotal = Math.max(1, config.durationDays) * ADAPTIVE_DAILY_MAX_POINTS;
+  const adaptiveQuestTotal = ADAPTIVE_QUEST_CHAIN_TOTAL_POINTS;
   const totalPossiblePoints = Math.max(
     maxMissionPoints + maxQuestPoints,
     adaptiveDailyTotal + adaptiveQuestTotal,

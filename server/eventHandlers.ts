@@ -29,6 +29,7 @@ import {
   getEventWeekBounds,
   getKarachiEventDayKey,
   getWeeklyTop3RewardForRank,
+  LOCKABLE_ADAPTIVE_METRICS,
   MAX_EVENT_MILESTONE_POINTS,
   pickWeightedCrateDrop,
   resolveEffectiveEventStatus,
@@ -626,7 +627,7 @@ function sanitizeAcceptedMissionsMap(raw: unknown): Record<string, LockedMission
       metric: sanitizeDocId(rec.metric, 48) as LockedMissionRecord['metric'],
       target: Math.max(1, Number(rec.target) || 1),
       baselineValue: Math.max(0, Math.floor(Number(rec.baselineValue) || 0)),
-      points: Math.max(1, Math.min(2000, capNum(rec.points, 2000))),
+      points: Math.max(1, Math.min(1000, capNum(rec.points, 1000))),
       title: sanitizeText(rec.title, 90) || 'Mission',
       objectiveLabel: sanitizeText(rec.objectiveLabel, 110) || 'Objective',
       lockedAtMs: capNum(rec.lockedAtMs, 1e14),
@@ -802,66 +803,70 @@ function normalizeEventConfig(
     return Object.keys(out).length > 0 ? out : undefined;
   };
 
-  const missions: EventMissionDef[] = Array.isArray(raw.missions)
-    ? raw.missions
-        .filter((m): m is Record<string, unknown> => Boolean(m && typeof m === 'object'))
-        .slice(0, 30)
-        .map((m) => ({
-          id: sanitizeDocId(m.id, 64),
-          category: (['economy', 'construction', 'production', 'progression', 'special_winter'].includes(
-            String(m.category),
-          )
-            ? String(m.category)
-            : 'economy') as EventMissionDef['category'],
-          title: sanitizeText(m.title, 80) || 'Mission',
-          description: sanitizeText(m.description, 220) || 'Complete verified objective.',
-          difficulty: (['Medium', 'Hard', 'Expert'].includes(String(m.difficulty))
-            ? String(m.difficulty)
-            : 'Medium') as EventMissionDef['difficulty'],
-          objectiveLabel: sanitizeText(m.objectiveLabel, 90) || 'Target',
-          metric: String(m.metric || 'net_income_per_sec') as EventMissionDef['metric'],
-          target: Math.max(1, Number(m.target) || 1),
-          points: Math.max(1, Math.min(2000, capNum(m.points, 2000))),
-          ...(sanitizeGrant(m.reward) ? { reward: sanitizeGrant(m.reward) } : {}),
-        }))
-        .filter((m) => Boolean(m.id))
-    : base.missions;
+  const missions: EventMissionDef[] =
+    id === WINTER_FESTIVAL_ID
+      ? []
+      : Array.isArray(raw.missions)
+        ? raw.missions
+            .filter((m): m is Record<string, unknown> => Boolean(m && typeof m === 'object'))
+            .slice(0, 30)
+            .map((m) => ({
+              id: sanitizeDocId(m.id, 64),
+              category: (['economy', 'construction', 'production', 'progression', 'special_winter'].includes(
+                String(m.category),
+              )
+                ? String(m.category)
+                : 'economy') as EventMissionDef['category'],
+              title: sanitizeText(m.title, 80) || 'Mission',
+              description: sanitizeText(m.description, 220) || 'Complete verified objective.',
+              difficulty: (['Medium', 'Hard', 'Expert'].includes(String(m.difficulty))
+                ? String(m.difficulty)
+                : 'Medium') as EventMissionDef['difficulty'],
+              objectiveLabel: sanitizeText(m.objectiveLabel, 90) || 'Target',
+              metric: String(m.metric || 'net_income_per_sec') as EventMissionDef['metric'],
+              target: Math.max(1, Number(m.target) || 1),
+              points: Math.max(1, Math.min(2000, capNum(m.points, 2000))),
+            }))
+            .filter((m) => Boolean(m.id))
+        : base.missions;
 
-  const quests: EventQuestDef[] = Array.isArray(raw.quests)
-    ? raw.quests
-        .filter((q): q is Record<string, unknown> => Boolean(q && typeof q === 'object'))
-        .slice(0, 12)
-        .map((q) => ({
-          id: sanitizeDocId(q.id, 64),
-          title: sanitizeText(q.title, 80) || 'Quest',
-          category: (['economy', 'construction', 'production', 'progression', 'special_winter'].includes(
-            String(q.category),
-          )
-            ? String(q.category)
-            : 'progression') as EventQuestDef['category'],
-          description: sanitizeText(q.description, 220) || 'Complete quest chain.',
-          difficulty: (['Medium', 'Hard', 'Expert'].includes(String(q.difficulty))
-            ? String(q.difficulty)
-            : 'Hard') as EventQuestDef['difficulty'],
-          steps: Array.isArray(q.steps)
-            ? q.steps
-                .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === 'object'))
-                .slice(0, 10)
-                .map((s, idx) => ({
-                  stepId: sanitizeDocId(s.stepId, 64) || `step_${idx + 1}`,
-                  order: Math.max(1, capNum(s.order, 10) || idx + 1),
-                  title: sanitizeText(s.title, 80) || `Step ${idx + 1}`,
-                  description: sanitizeText(s.description, 220) || 'Complete step.',
-                  objectiveLabel: sanitizeText(s.objectiveLabel, 90) || 'Target',
-                  metric: String(s.metric || 'total_buildings') as EventMissionDef['metric'],
-                  target: Math.max(1, Number(s.target) || 1),
-                  points: Math.max(1, Math.min(2000, capNum(s.points, 2000))),
-                  ...(sanitizeGrant(s.reward) ? { reward: sanitizeGrant(s.reward) } : {}),
-                }))
-            : [],
-        }))
-        .filter((q) => Boolean(q.id) && q.steps.length > 0)
-    : base.quests;
+  const quests: EventQuestDef[] =
+    id === WINTER_FESTIVAL_ID
+      ? []
+      : Array.isArray(raw.quests)
+        ? raw.quests
+            .filter((q): q is Record<string, unknown> => Boolean(q && typeof q === 'object'))
+            .slice(0, 12)
+            .map((q) => ({
+              id: sanitizeDocId(q.id, 64),
+              title: sanitizeText(q.title, 80) || 'Quest',
+              category: (['economy', 'construction', 'production', 'progression', 'special_winter'].includes(
+                String(q.category),
+              )
+                ? String(q.category)
+                : 'progression') as EventQuestDef['category'],
+              description: sanitizeText(q.description, 220) || 'Complete quest chain.',
+              difficulty: (['Medium', 'Hard', 'Expert'].includes(String(q.difficulty))
+                ? String(q.difficulty)
+                : 'Hard') as EventQuestDef['difficulty'],
+              steps: Array.isArray(q.steps)
+                ? q.steps
+                    .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === 'object'))
+                    .slice(0, 10)
+                    .map((s, idx) => ({
+                      stepId: sanitizeDocId(s.stepId, 64) || `step_${idx + 1}`,
+                      order: Math.max(1, capNum(s.order, 10) || idx + 1),
+                      title: sanitizeText(s.title, 80) || `Step ${idx + 1}`,
+                      description: sanitizeText(s.description, 220) || 'Complete step.',
+                      objectiveLabel: sanitizeText(s.objectiveLabel, 90) || 'Target',
+                      metric: String(s.metric || 'total_buildings') as EventMissionDef['metric'],
+                      target: Math.max(1, Number(s.target) || 1),
+                      points: Math.max(1, Math.min(2000, capNum(s.points, 2000))),
+                    }))
+                : [],
+            }))
+            .filter((q) => Boolean(q.id) && q.steps.length > 0)
+        : base.quests;
 
   const rawMilestones: EventMilestoneDef[] = Array.isArray(raw.milestones)
     ? raw.milestones
@@ -895,10 +900,17 @@ function normalizeEventConfig(
         })
     : base.milestones;
 
-  // Seamless upgrade of legacy 3,000-pt Winter Festival Firestore doc to the 10-crate + 50,000-pt milestone system
+  const rawRules = Array.isArray(raw.rulesSummary)
+    ? raw.rulesSummary.map((r) => sanitizeText(r, 240)).filter(Boolean).slice(0, 12)
+    : [];
+
+  // Seamless upgrade of pre-rebalance Winter Festival Firestore config without touching any player progress/claims
   const isLegacyWinterDoc =
     id === WINTER_FESTIVAL_ID &&
-    !rawMilestones.some((m) => m.pointsRequired === MAX_EVENT_MILESTONE_POINTS);
+    (!rawMilestones.some((m) => m.pointsRequired === MAX_EVENT_MILESTONE_POINTS) ||
+      (Array.isArray(raw.missions) && raw.missions.length > 0) ||
+      (Array.isArray(raw.quests) && raw.quests.length > 0) ||
+      !rawRules.some((r) => /zero Bonus PTS/i.test(r)));
   const milestones = isLegacyWinterDoc ? base.milestones : rawMilestones;
 
   const rawBudget = (raw.economyBudget && typeof raw.economyBudget === 'object'
@@ -921,11 +933,11 @@ function normalizeEventConfig(
     weeklyResetDays: [7, 7, 7, 9],
     weeklyPrizeBuddyCoins: WEEKLY_WINNER_BUDDY_COINS,
     rulesSummary:
-      isLegacyWinterDoc || !Array.isArray(raw.rulesSummary)
+      isLegacyWinterDoc || rawRules.length === 0
         ? base.rulesSummary
-        : raw.rulesSummary.map((r) => sanitizeText(r, 200)).filter(Boolean).slice(0, 12),
-    missions: missions.length > 0 ? missions : base.missions,
-    quests: quests.length > 0 ? quests : base.quests,
+        : rawRules,
+    missions,
+    quests,
     milestones: milestones.length > 0 ? milestones : base.milestones,
     economyBudget: isLegacyWinterDoc
       ? base.economyBudget
@@ -2555,7 +2567,7 @@ export async function handleVerifyMission(
         }
         missionPoints = staticMission.points;
         missionTitle = staticMission.title;
-        grant = staticMission.reward || {};
+        grant = {};
       } else {
         const locked = participant.acceptedMissions?.[missionId];
         if (
@@ -2585,14 +2597,12 @@ export async function handleVerifyMission(
         }
         const metric = locked?.metric || adpMission!.metric;
         const target = locked?.target || adpMission!.target;
-        const points = locked?.points || adpMission!.points;
         const title = locked?.title || adpMission!.title;
         const tier = locked?.tier || adpDaily.analysis.tier;
         detectedTier = tier;
-        const isDeltaMetric =
-          metric === 'buildings_delta' || metric === 'upgrades_delta' || metric === 'resource_stock_delta';
+        const needsLock = LOCKABLE_ADAPTIVE_METRICS.has(metric);
 
-        if (isDeltaMetric && !locked) {
+        if (needsLock && !locked) {
           throw new EventServiceError(
             'MISSION_NOT_ACCEPTED',
             'Accept and lock this adaptive mission first to record your starting baseline.',
@@ -2623,14 +2633,11 @@ export async function handleVerifyMission(
             { current: evalRes.current, target },
           );
         }
-        missionPoints = points;
+        missionPoints = adpMission
+          ? Math.min(locked?.points ?? adpMission.points, adpMission.points)
+          : Math.min(locked!.points, 300);
         missionTitle = title;
-        if (adpMission) {
-          grant = {
-            ...(adpMission.rewardCash > 0 ? { cash: adpMission.rewardCash } : {}),
-            ...(adpMission.rewardDiamonds > 0 ? { diamonds: adpMission.rewardDiamonds } : {}),
-          };
-        }
+        grant = {};
       }
 
       if (!Number.isFinite(missionPoints) || missionPoints <= 0) {
@@ -2876,7 +2883,7 @@ export async function handleVerifyQuestStep(
         }
         stepPoints = step.points;
         ledgerTitle = `${staticQuest.title} — ${step.title}`;
-        grant = step.reward || {};
+        grant = {};
       } else {
         const adpQuests = buildAdaptiveQuestChains(hydrated.state, nowMs, participant.acceptedMissions);
         const adpQuest = adpQuests.find((q) => q.id === questId);
@@ -2899,9 +2906,8 @@ export async function handleVerifyQuestStep(
         const locked = participant.acceptedMissions?.[claimKey];
         const metric = locked?.metric || step.metric;
         const target = locked?.target || step.target;
-        const isDeltaMetric =
-          metric === 'buildings_delta' || metric === 'upgrades_delta' || metric === 'resource_stock_delta';
-        if (isDeltaMetric && !locked) {
+        const needsLock = LOCKABLE_ADAPTIVE_METRICS.has(metric);
+        if (needsLock && !locked) {
           throw new EventServiceError(
             'MISSION_NOT_ACCEPTED',
             'Start & lock this quest step first so your starting baseline is recorded.',
@@ -2933,12 +2939,9 @@ export async function handleVerifyQuestStep(
             { current: evalRes.current, target },
           );
         }
-        stepPoints = locked?.points || step.points;
+        stepPoints = locked ? Math.min(locked.points, step.points) : step.points;
         ledgerTitle = `${adpQuest.title} — ${step.title}`;
-        grant = {
-          ...(step.rewardCash ? { cash: step.rewardCash } : {}),
-          ...(step.rewardDiamonds ? { diamonds: step.rewardDiamonds } : {}),
-        };
+        grant = {};
       }
 
       if (!Number.isFinite(stepPoints) || stepPoints <= 0) {

@@ -115,6 +115,17 @@ export interface LockedMissionRecord {
   lockedAtMs: number;
 }
 
+export const ADAPTIVE_DAILY_MAX_POINTS = 1_600;
+export const ADAPTIVE_QUEST_CHAIN_TOTAL_POINTS = 10_000;
+
+export const LOCKABLE_ADAPTIVE_METRICS = new Set<AdaptiveMissionMetricKey>([
+  'buildings_delta',
+  'upgrades_delta',
+  'resource_stock_delta',
+  'net_income_scaled',
+  'real_gdp_scaled',
+]);
+
 export function getKarachiEventDayKey(nowMs: number): string {
   const karachiMs = Math.floor(nowMs) + 5 * 3_600_000;
   return new Date(karachiMs).toISOString().slice(0, 10);
@@ -239,111 +250,99 @@ function getTierScaleFactors(tierOrder: 1 | 2 | 3 | 4 | 5 | 6) {
   switch (tierOrder) {
     case 1: // Beginner
       return {
-        buildDelta: 3,
-        upgradeDelta: 2,
-        stockDelta: 35,
-        minMarginPct: 12,
-        minEmpPct: 68,
-        netMult: 1.15,
-        minNetFloor: 45,
-        gdpMult: 1.15,
-        minGdpFloor: 65_000,
-        minChains: 1,
-        maxPollution: 55,
-        minGridPct: 100,
-        minHap: 62,
-        rewardCash: 14_000,
-        rewardDiamonds: 2,
+        buildDelta: 5,
+        upgradeDelta: 4,
+        stockDelta: 70,
+        minMarginPct: 18,
+        minEmpPct: 75,
+        netMult: 1.3,
+        minNetFloor: 90,
+        gdpMult: 1.35,
+        minGdpFloor: 140_000,
+        minChains: 2,
+        maxPollution: 42,
+        minGridPct: 105,
+        minHap: 70,
       };
     case 2: // Intermediate
       return {
-        buildDelta: 5,
-        upgradeDelta: 4,
-        stockDelta: 75,
-        minMarginPct: 16,
-        minEmpPct: 74,
-        netMult: 1.18,
-        minNetFloor: 240,
-        gdpMult: 1.14,
-        minGdpFloor: 750_000,
-        minChains: 2,
-        maxPollution: 48,
-        minGridPct: 103,
-        minHap: 68,
-        rewardCash: 28_000,
-        rewardDiamonds: 3,
+        buildDelta: 8,
+        upgradeDelta: 7,
+        stockDelta: 130,
+        minMarginPct: 22,
+        minEmpPct: 80,
+        netMult: 1.32,
+        minNetFloor: 500,
+        gdpMult: 1.3,
+        minGdpFloor: 1_250_000,
+        minChains: 3,
+        maxPollution: 38,
+        minGridPct: 108,
+        minHap: 74,
       };
     case 3: // Advanced
       return {
-        buildDelta: 7,
-        upgradeDelta: 6,
-        stockDelta: 120,
-        minMarginPct: 20,
-        minEmpPct: 78,
-        netMult: 1.2,
-        minNetFloor: 2_500,
-        gdpMult: 1.12,
-        minGdpFloor: 12_000_000,
-        minChains: 3,
-        maxPollution: 42,
-        minGridPct: 106,
-        minHap: 72,
-        rewardCash: 45_000,
-        rewardDiamonds: 4,
+        buildDelta: 11,
+        upgradeDelta: 10,
+        stockDelta: 200,
+        minMarginPct: 25,
+        minEmpPct: 84,
+        netMult: 1.35,
+        minNetFloor: 5_000,
+        gdpMult: 1.28,
+        minGdpFloor: 18_000_000,
+        minChains: 4,
+        maxPollution: 34,
+        minGridPct: 110,
+        minHap: 78,
       };
     case 4: // Expert
       return {
-        buildDelta: 9,
-        upgradeDelta: 8,
-        stockDelta: 180,
-        minMarginPct: 22,
-        minEmpPct: 82,
-        netMult: 1.22,
-        minNetFloor: 25_000,
-        gdpMult: 1.1,
-        minGdpFloor: 300_000_000,
-        minChains: 4,
-        maxPollution: 38,
-        minGridPct: 108,
-        minHap: 75,
-        rewardCash: 70_000,
-        rewardDiamonds: 5,
+        buildDelta: 14,
+        upgradeDelta: 13,
+        stockDelta: 280,
+        minMarginPct: 28,
+        minEmpPct: 87,
+        netMult: 1.38,
+        minNetFloor: 48_000,
+        gdpMult: 1.24,
+        minGdpFloor: 420_000_000,
+        minChains: 5,
+        maxPollution: 30,
+        minGridPct: 112,
+        minHap: 80,
       };
     case 5: // Elite
       return {
-        buildDelta: 12,
-        upgradeDelta: 11,
-        stockDelta: 260,
-        minMarginPct: 25,
-        minEmpPct: 85,
-        netMult: 1.25,
-        minNetFloor: 450_000,
-        gdpMult: 1.08,
-        minGdpFloor: 9_000_000_000,
-        minChains: 5,
-        maxPollution: 35,
-        minGridPct: 110,
-        minHap: 78,
-        rewardCash: 95_000,
-        rewardDiamonds: 6,
+        buildDelta: 18,
+        upgradeDelta: 16,
+        stockDelta: 380,
+        minMarginPct: 30,
+        minEmpPct: 90,
+        netMult: 1.4,
+        minNetFloor: 800_000,
+        gdpMult: 1.2,
+        minGdpFloor: 12_000_000_000,
+        minChains: 6,
+        maxPollution: 28,
+        minGridPct: 115,
+        minHap: 82,
       };
     case 6: // Trillion-tier
       return {
-        buildDelta: 15,
-        upgradeDelta: 14,
-        stockDelta: 340,
-        minMarginPct: 28,
-        minEmpPct: 88,
-        netMult: 1.28,
-        minNetFloor: 8_000_000,
-        gdpMult: 1.06,
-        minGdpFloor: 750_000_000_000,
-        minChains: 6,
-        maxPollution: 32,
-        minGridPct: 112,
-        minHap: 80,
-        rewardCash: 120_000,
-        rewardDiamonds: 7,
+        buildDelta: 22,
+        upgradeDelta: 20,
+        stockDelta: 480,
+        minMarginPct: 32,
+        minEmpPct: 92,
+        netMult: 1.42,
+        minNetFloor: 14_000_000,
+        gdpMult: 1.16,
+        minGdpFloor: 950_000_000_000,
+        minChains: 7,
+        maxPollution: 25,
+        minGridPct: 118,
+        minHap: 84,
       };
   }
 }
@@ -369,8 +368,12 @@ export function buildDailyAdaptiveMissions(params: {
   });
   const base = captureAdaptiveBaseline(state, nowMs);
   const sc = getTierScaleFactors(analysis.tierOrder);
+  const scaledNetTarget = Math.max(
+    sc.minNetFloor,
+    Math.round(Math.max(10, analysis.netPerSec) * sc.netMult),
+  );
 
-  // Calibrated 6 daily missions = 5,200 pts/day -> ~7 days to 50,000 pts combined with quest chains!
+  // Calibrated 6 daily missions = 1,600 pts/day -> ~25+ active days to 50,000 pts combined with 10,000-pt quest chains (no bonus PTS/rewards).
   const templates: Array<Omit<AdaptiveMissionDef, 'isLocked' | 'baselineSnapshot'>> = [
     {
       id: `adp_${dayKey}_con_expand`,
@@ -378,13 +381,13 @@ export function buildDailyAdaptiveMissions(params: {
       category: 'construction',
       tier: analysis.tier,
       title: `${analysis.tier} Urban Expansion`,
-      description: `Construct +${sc.buildDelta} new buildings above your mission baseline to prove active growth.`,
+      description: `Construct +${sc.buildDelta} new buildings above your locked mission baseline.`,
       objectiveLabel: `Build +${sc.buildDelta} New Buildings (from baseline ${base.buildings})`,
       metric: 'buildings_delta',
       target: sc.buildDelta,
-      points: 850,
+      points: 250,
       dayKey,
-      rewardCash: sc.rewardCash,
+      rewardCash: 0,
       rewardDiamonds: 0,
     },
     {
@@ -393,14 +396,14 @@ export function buildDailyAdaptiveMissions(params: {
       category: 'progression',
       tier: analysis.tier,
       title: `${analysis.tier} Infrastructure Retrofit`,
-      description: `Complete +${sc.upgradeDelta} building level upgrades above your mission baseline.`,
+      description: `Complete +${sc.upgradeDelta} building level upgrades above your locked mission baseline.`,
       objectiveLabel: `Complete +${sc.upgradeDelta} Building Upgrades`,
       metric: 'upgrades_delta',
       target: sc.upgradeDelta,
-      points: 900,
+      points: 275,
       dayKey,
       rewardCash: 0,
-      rewardDiamonds: sc.rewardDiamonds,
+      rewardDiamonds: 0,
     },
     {
       id: `adp_${dayKey}_pro_stock`,
@@ -412,9 +415,9 @@ export function buildDailyAdaptiveMissions(params: {
       objectiveLabel: `+${sc.stockDelta} Stockpile Units & ${sc.minChains} Chains`,
       metric: 'resource_stock_delta',
       target: sc.stockDelta,
-      points: 850,
+      points: 260,
       dayKey,
-      rewardCash: sc.rewardCash,
+      rewardCash: 0,
       rewardDiamonds: 0,
     },
     {
@@ -427,9 +430,9 @@ export function buildDailyAdaptiveMissions(params: {
       objectiveLabel: `Margin >= ${sc.minMarginPct}% & Employment >= ${sc.minEmpPct}%`,
       metric: 'operating_margin_and_emp',
       target: 1,
-      points: 800,
+      points: 240,
       dayKey,
-      rewardCash: Math.round(sc.rewardCash * 1.2),
+      rewardCash: 0,
       rewardDiamonds: 0,
     },
     {
@@ -442,10 +445,10 @@ export function buildDailyAdaptiveMissions(params: {
       objectiveLabel: `Grid >= ${sc.minGridPct}% & Pollution <= ${sc.maxPollution}`,
       metric: 'grid_efficiency_and_pollution',
       target: 1,
-      points: 900,
+      points: 275,
       dayKey,
       rewardCash: 0,
-      rewardDiamonds: sc.rewardDiamonds,
+      rewardDiamonds: 0,
     },
     {
       id: `adp_${dayKey}_eco_net_scale`,
@@ -453,14 +456,14 @@ export function buildDailyAdaptiveMissions(params: {
       category: 'economy',
       tier: analysis.tier,
       title: `${analysis.tier} Sovereign Net Output`,
-      description: `Maintain ${sc.minHap}%+ Happiness while scaling real Net Income to $${Math.max(sc.minNetFloor, Math.round(Math.max(10, analysis.netPerSec) * sc.netMult)).toLocaleString('en-US')}/s.`,
-      objectiveLabel: `Reach Scaled Net Income & ${sc.minHap}%+ Hap`,
+      description: `Lock and scale your real Net Income to $${scaledNetTarget.toLocaleString('en-US')}/s while maintaining ${sc.minHap}%+ Happiness.`,
+      objectiveLabel: `Reach $${scaledNetTarget.toLocaleString('en-US')}/s & ${sc.minHap}%+ Hap`,
       metric: 'net_income_scaled',
-      target: Math.max(sc.minNetFloor, Math.round(Math.max(10, analysis.netPerSec) * sc.netMult)),
-      points: 900,
+      target: scaledNetTarget,
+      points: 300,
       dayKey,
-      rewardCash: sc.rewardCash,
-      rewardDiamonds: Math.max(1, Math.floor(sc.rewardDiamonds / 2)),
+      rewardCash: 0,
+      rewardDiamonds: 0,
     },
   ];
 
@@ -471,7 +474,7 @@ export function buildDailyAdaptiveMissions(params: {
         ...tpl,
         tier: locked.tier,
         target: locked.target,
-        points: locked.points,
+        points: Math.min(locked.points, tpl.points),
         objectiveLabel: locked.objectiveLabel,
         isLocked: true,
         baselineSnapshot: locked.baselineValue,
@@ -504,33 +507,41 @@ export function buildAdaptiveQuestChains(
   const sc = getTierScaleFactors(analysis.tierOrder);
   const bNow = totalBuildings(state);
   const upgNow = analysis.totalUpgradeLevels;
+  const stockNow = Math.floor(
+    Object.values(state.resources?.stock || {}).reduce(
+      (acc, v) => acc + Math.max(0, Number(v) || 0),
+      0,
+    ),
+  );
+  const requiredTechs = Math.min(24, analysis.tierOrder * 3 + 3);
+  const requiredUpgrades = Math.max(8, analysis.tierOrder * 6);
 
   const lockOrDefault = (key: string, defaultTarget: number, defaultBaseline = 0) => {
     const rec = lockedQuests?.[key];
     return rec ? { target: rec.target, baseline: rec.baselineValue } : { target: defaultTarget, baseline: defaultBaseline };
   };
 
-  const q1s1 = lockOrDefault('aq_industrial__step_1', sc.buildDelta, bNow);
-  const q1s2 = lockOrDefault('aq_industrial__step_2', Math.max(20, Math.round(sc.stockDelta * 1.4)), analysis.productionCapacityMW);
-  const q1s3 = lockOrDefault('aq_industrial__step_3', sc.upgradeDelta + 2, upgNow);
+  const q1s1 = lockOrDefault('aq_industrial__step_1', sc.buildDelta + 1, bNow);
+  const q1s2 = lockOrDefault('aq_industrial__step_2', Math.max(80, Math.round(sc.stockDelta * 1.5)), stockNow);
+  const q1s3 = lockOrDefault('aq_industrial__step_3', sc.upgradeDelta + 3, upgNow);
   const q1s4 = lockOrDefault('aq_industrial__step_4', 1, 0);
 
   const q2s1 = lockOrDefault('aq_grid__step_1', 1, 0);
-  const q2s2 = lockOrDefault('aq_grid__step_2', sc.buildDelta + 2, bNow);
+  const q2s2 = lockOrDefault('aq_grid__step_2', sc.buildDelta + 3, bNow);
   const q2s3 = lockOrDefault('aq_grid__step_3', 1, 0);
   const q2s4 = lockOrDefault('aq_grid__step_4', 1, 0);
 
   const q3s1 = lockOrDefault('aq_fiscal__step_1', 1, 0);
-  const q3s2 = lockOrDefault('aq_fiscal__step_2', sc.upgradeDelta + 3, upgNow);
+  const q3s2 = lockOrDefault('aq_fiscal__step_2', sc.upgradeDelta + 4, upgNow);
   const q3s3 = lockOrDefault('aq_fiscal__step_3', 1, 0);
   const q3s4 = lockOrDefault('aq_fiscal__step_4', Math.max(sc.minGdpFloor, Math.round(analysis.realGdp * sc.gdpMult)), 0);
 
   const q4s1 = lockOrDefault('aq_sovereign__step_1', 1, 0);
-  const q4s2 = lockOrDefault('aq_sovereign__step_2', sc.buildDelta + 4, bNow);
-  const q4s3 = lockOrDefault('aq_sovereign__step_3', sc.upgradeDelta + 5, upgNow);
+  const q4s2 = lockOrDefault('aq_sovereign__step_2', sc.buildDelta + 5, bNow);
+  const q4s3 = lockOrDefault('aq_sovereign__step_3', sc.upgradeDelta + 6, upgNow);
   const q4s4 = lockOrDefault('aq_sovereign__step_4', 1, 0);
 
-  // Sum of 4 adaptive quest chains = 16,000 points (complementing 7 days of daily missions -> 50,000 pts!)
+  // Sum of 4 adaptive quest chains = 10,000 points (400 + 550 + 700 + 850 = 2,500 per chain), zero bonus rewards.
   return [
     {
       id: 'aq_industrial',
@@ -547,18 +558,17 @@ export function buildAdaptiveQuestChains(
           objectiveLabel: `Build +${q1s1.target} Buildings`,
           metric: 'buildings_delta',
           target: q1s1.target,
-          points: 700,
+          points: 400,
         },
         {
           stepId: 'step_2',
           order: 2,
           title: 'Supply Reserve Expansion',
-          description: `Accumulate +${q1s2.target} additional resource stockpile units.`,
+          description: `Accumulate +${q1s2.target} additional resource stockpile units with ${sc.minChains}+ chains.`,
           objectiveLabel: `+${q1s2.target} Resource Stockpile`,
           metric: 'resource_stock_delta',
           target: q1s2.target,
-          points: 900,
-          rewardCash: sc.rewardCash,
+          points: 550,
         },
         {
           stepId: 'step_3',
@@ -568,7 +578,7 @@ export function buildAdaptiveQuestChains(
           objectiveLabel: `+${q1s3.target} Building Upgrades`,
           metric: 'upgrades_delta',
           target: q1s3.target,
-          points: 1100,
+          points: 700,
         },
         {
           stepId: 'step_4',
@@ -578,8 +588,7 @@ export function buildAdaptiveQuestChains(
           objectiveLabel: `${sc.minChains + 1} Active Chains & ${sc.minEmpPct}% Emp`,
           metric: 'production_chains_and_stock',
           target: q1s4.target,
-          points: 1300,
-          rewardDiamonds: sc.rewardDiamonds + 2,
+          points: 850,
         },
       ],
     },
@@ -598,7 +607,7 @@ export function buildAdaptiveQuestChains(
           objectiveLabel: `Grid >= ${sc.minGridPct}% & Pollution <= ${sc.maxPollution}`,
           metric: 'grid_efficiency_and_pollution',
           target: q2s1.target,
-          points: 700,
+          points: 400,
         },
         {
           stepId: 'step_2',
@@ -608,8 +617,7 @@ export function buildAdaptiveQuestChains(
           objectiveLabel: `Build +${q2s2.target} Buildings`,
           metric: 'buildings_delta',
           target: q2s2.target,
-          points: 900,
-          rewardCash: sc.rewardCash,
+          points: 550,
         },
         {
           stepId: 'step_3',
@@ -619,18 +627,17 @@ export function buildAdaptiveQuestChains(
           objectiveLabel: `${sc.minHap}% Hap & >= ${sc.minMarginPct}% Margin`,
           metric: 'construction_volume_and_hap',
           target: q2s3.target,
-          points: 1100,
+          points: 700,
         },
         {
           stepId: 'step_4',
           order: 4,
           title: 'Research & Modernization',
-          description: 'Advance national technology or maintain 12+ upgraded structures.',
-          objectiveLabel: 'Science & Upgrade Mastery',
+          description: `Unlock ${requiredTechs} technologies, +${requiredUpgrades} upgrades, and a Lv.${Math.min(5, analysis.tierOrder + 1)}+ building.`,
+          objectiveLabel: `${requiredTechs} Techs & +${requiredUpgrades} Upgrades`,
           metric: 'tech_or_upgrade_mastery',
           target: q2s4.target,
-          points: 1300,
-          rewardDiamonds: sc.rewardDiamonds + 2,
+          points: 850,
         },
       ],
     },
@@ -649,7 +656,7 @@ export function buildAdaptiveQuestChains(
           objectiveLabel: `Margin >= ${sc.minMarginPct}% & Emp >= ${sc.minEmpPct}%`,
           metric: 'operating_margin_and_emp',
           target: q3s1.target,
-          points: 700,
+          points: 400,
         },
         {
           stepId: 'step_2',
@@ -659,8 +666,7 @@ export function buildAdaptiveQuestChains(
           objectiveLabel: `+${q3s2.target} Building Upgrades`,
           metric: 'upgrades_delta',
           target: q3s2.target,
-          points: 900,
-          rewardCash: sc.rewardCash,
+          points: 550,
         },
         {
           stepId: 'step_3',
@@ -670,18 +676,17 @@ export function buildAdaptiveQuestChains(
           objectiveLabel: `Grid >= ${sc.minGridPct}% & Low Pollution`,
           metric: 'grid_efficiency_and_pollution',
           target: q3s3.target,
-          points: 1100,
+          points: 700,
         },
         {
           stepId: 'step_4',
           order: 4,
           title: 'Sovereign GDP Expansion',
-          description: `Reach $${q3s4.target.toLocaleString('en-US')} Real GDP.`,
+          description: `Lock and grow Real GDP to $${q3s4.target.toLocaleString('en-US')}.`,
           objectiveLabel: `Real GDP >= $${q3s4.target.toLocaleString('en-US')}`,
           metric: 'real_gdp_scaled',
           target: q3s4.target,
-          points: 1300,
-          rewardDiamonds: sc.rewardDiamonds + 3,
+          points: 850,
         },
       ],
     },
@@ -696,11 +701,11 @@ export function buildAdaptiveQuestChains(
           stepId: 'step_1',
           order: 1,
           title: 'Active Supply Summit',
-          description: `Sustain ${sc.minChains + 1} production chains and strong employment.`,
-          objectiveLabel: `${sc.minChains + 1} Chains & Employment`,
+          description: `Sustain ${sc.minChains + 1} production chains and ${sc.minEmpPct}%+ employment.`,
+          objectiveLabel: `${sc.minChains + 1} Chains & ${sc.minEmpPct}% Emp`,
           metric: 'production_chains_and_stock',
           target: q4s1.target,
-          points: 700,
+          points: 400,
         },
         {
           stepId: 'step_2',
@@ -710,8 +715,7 @@ export function buildAdaptiveQuestChains(
           objectiveLabel: `Build +${q4s2.target} Buildings`,
           metric: 'buildings_delta',
           target: q4s2.target,
-          points: 900,
-          rewardCash: sc.rewardCash * 2,
+          points: 550,
         },
         {
           stepId: 'step_3',
@@ -721,7 +725,7 @@ export function buildAdaptiveQuestChains(
           objectiveLabel: `+${q4s3.target} Building Upgrades`,
           metric: 'upgrades_delta',
           target: q4s3.target,
-          points: 1100,
+          points: 700,
         },
         {
           stepId: 'step_4',
@@ -731,8 +735,7 @@ export function buildAdaptiveQuestChains(
           objectiveLabel: `${sc.minHap}% Hap & ${sc.minMarginPct}% Margin`,
           metric: 'construction_volume_and_hap',
           target: q4s4.target,
-          points: 1300,
-          rewardDiamonds: sc.rewardDiamonds + 4,
+          points: 850,
         },
       ],
     },
@@ -826,10 +829,12 @@ export function evaluateAdaptiveMetric(params: {
     }
     case 'tech_or_upgrade_mastery': {
       const hasHighBld = BUILDINGS.some((b) => (state.gx?.lvl?.[b.id] || 1) >= Math.min(5, tierOrder + 1));
-      const ok = (techCount >= Math.min(18, tierOrder * 2 + 2) || upgradeSum >= 12) && (hasHighBld || tierOrder <= 2) ? 1 : 0;
+      const reqTechs = Math.min(24, tierOrder * 3 + 3);
+      const reqUpgrades = Math.max(8, tierOrder * 6);
+      const ok = techCount >= reqTechs && upgradeSum >= reqUpgrades && hasHighBld ? 1 : 0;
       return {
         current: ok,
-        displayValue: `${techCount} techs · +${upgradeSum} upg`,
+        displayValue: `${techCount}/${reqTechs} techs · +${upgradeSum}/${reqUpgrades} upg`,
       };
     }
     case 'construction_volume_and_hap': {

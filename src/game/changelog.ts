@@ -19,12 +19,64 @@ export interface ChangelogEntry {
   sections: ChangelogSection[];
 }
 
-export const CURRENT_APP_VERSION = '2.14.2';
+export const CURRENT_APP_VERSION = '2.15.0';
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
-    version: '2.14.2',
+    version: '2.15.0',
     badgeLabel: 'New',
+    title: 'Events PTS Difficulty Rebalance & Pure-PTS Progression v2.15.0',
+    summary:
+      'Rebalanced the Winter Festival Events system for genuine gameplay effort: raised mission and quest difficulty across all 6 tiers, completely removed all Bonus PTS and automatic mission/quest currency drops, calibrated the 50,000-pt seasonal and Buddy Coin Week progression to 1,600 daily PTS + 10,000 quest PTS, and preserved 100% of existing player accounts, PTS, and claimed rewards.',
+    releaseDate: 'Dec 8, 2026',
+    sections: [
+      {
+        category: 'improvements',
+        title: 'Challenging Events Balance & Pure Event PTS Progression',
+        items: [
+          {
+            id: 'v2150-adaptive-difficulty-rebalance',
+            title: 'Higher Mission & Quest Difficulty Across All 6 Economic Tiers',
+            description:
+              'Raised building expansion, upgrade delta, stockpile reserve, operating margin, employment, power grid surplus, Real GDP, and research mastery requirements from Beginner through Trillion-tier so every Event objective demands active strategic play while staying fair and achievable.',
+          },
+          {
+            id: 'v2150-pure-pts-progression',
+            title: '1,600 Daily PTS + 10,000 Quest PTS Pacing to 50,000 PTS',
+            description:
+              'Rebalanced the 6 adaptive daily missions to 1,600 PTS/day and the 4 multi-step adaptive quest chains to 10,000 PTS total (58,000 PTS ceiling across 30 days), pacing the 50,000-pt 7-day subscription grand milestone across ~25+ active days and tightening Buddy Coin Week Top 3 leaderboard competition.',
+          },
+        ],
+      },
+      {
+        category: 'removed',
+        title: 'Bonus PTS & Automatic Bonus Currency Removed',
+        items: [
+          {
+            id: 'v2150-no-bonus-pts',
+            title: 'Zero Bonus PTS, Bonus Challenges, or Automatic Currency Drops',
+            description:
+              'Completely removed legacy Bonus Challenges and all Bonus PTS or automatic Cash/Diamond drops on daily missions and quest steps. Event Points are now earned strictly through verified normal daily missions and defined adaptive quest objectives, while material rewards come solely from milestone 3D Crates, the 50,000-pt Grand Plan, and Weekly Top 3 placements.',
+          },
+        ],
+      },
+      {
+        category: 'fixes',
+        title: 'Server Anti-Cheat Enforcement & Account Preservation',
+        items: [
+          {
+            id: 'v2150-anti-cheat-and-preservation',
+            title: 'Baseline Target Locking & Zero-Reset Progress Preservation',
+            description:
+              'Extended mandatory Accept & Lock server baseline verification to scaled Net Income and Real GDP objectives alongside building, upgrade, and stockpile deltas, preserved existing player accounts, earned PTS, claimed milestones, 3D Crates, and consumables with zero resets, and maintained Firebase Spark FREE and Vercel Hobby FREE query budgets.',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    version: '2.14.2',
+    badgeLabel: 'Archive',
     title: 'Firebase Admin Init Hardening & Economy/Events 403 Fix v2.14.2',
     summary:
       'Hardened Firebase Admin SDK initialization and credential parsing on Vercel serverless routes and resolved remaining false-positive HTTP 403 blocks across /api/economy/sync-session-tick, claim-reward, claim-offline, purchase-sticker, purchase-queue-subscription, and /api/events/verify-mission.',

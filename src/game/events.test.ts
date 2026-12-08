@@ -22,23 +22,33 @@ import { COSMETIC_BY_ID } from './cosmetics';
 import { SUBSCRIPTIONS } from './constants';
 import { cleanSavePayload, freshState, migrateState } from './rules';
 
-test('Winter Festival configuration spans exact 30 days, blocks daily login rewards, and covers all 5 categories', () => {
+test('Winter Festival configuration spans exact 30 days, blocks daily login rewards/bonus PTS, and adaptive missions cover all 5 categories', () => {
   const cfg = createDefaultWinterFestivalConfig(DEFAULT_WINTER_START_MS);
   assert.equal(cfg.durationDays, 30);
   assert.equal(cfg.endAtMs - cfg.startAtMs, WINTER_FESTIVAL_DURATION_MS);
   assert.equal(cfg.endAtMs, DEFAULT_WINTER_END_MS);
   assert.equal(cfg.noDailyLoginRewards, true);
   assert.equal(cfg.weeklyPrizeBuddyCoins, 10);
+  assert.equal(cfg.missions.length, 0);
+  assert.equal(cfg.quests.length, 0);
 
-  const cats = new Set(cfg.missions.map((m) => m.category));
+  const s = freshState();
+  const daily = buildDailyAdaptiveMissions({
+    state: s,
+    nowMs: DEFAULT_WINTER_START_MS + 3_600_000,
+    dayKey: '2026-12-01',
+  });
+  const cats = new Set(daily.missions.map((m) => m.category));
   assert.deepEqual(
     ['economy', 'construction', 'production', 'progression', 'special_winter'].every((c) =>
       cats.has(c as never),
     ),
     true,
   );
-  for (const m of cfg.missions) {
-    assert.equal(/login|streak|open the game|attendance/i.test(`${m.title} ${m.description}`), false);
+  for (const m of daily.missions) {
+    assert.equal(/login|streak|open the game|attendance|bonus pts/i.test(`${m.title} ${m.description}`), false);
+    assert.equal(m.rewardCash, 0);
+    assert.equal(m.rewardDiamonds, 0);
   }
 });
 
@@ -93,22 +103,44 @@ test('Deterministic tie-breaker sorts by weeklyPoints DESC, reachedWeeklyAtMs AS
   );
 });
 
-test('Economy safety simulator approves default Winter Festival and blocks inflationary or login-reward configs', () => {
+test('Economy safety simulator approves default Winter Festival (58,000 max PTS) and blocks bonus mission rewards or budget caps', () => {
   const cfg = createDefaultWinterFestivalConfig(DEFAULT_WINTER_START_MS);
   const okSim = simulateEventEconomyImpact(cfg);
   assert.notEqual(okSim.status, 'blocked');
   assert.equal(okSim.errors.length, 0);
+  assert.equal(okSim.totalPossiblePoints, 58_000);
   assert.ok(okSim.totalPossiblePoints >= okSim.grandRewardPointsRequired);
 
   const overBudget = {
     ...cfg,
-    missions: cfg.missions.map((m, idx) =>
-      idx === 0 ? { ...m, reward: { cash: 5_000_000, diamonds: 200 } } : m,
+    milestones: cfg.milestones.map((ms, idx) =>
+      idx === 0 ? { ...ms, reward: { cash: 5_000_000, diamonds: 200 } } : ms,
     ),
   };
   const blockedSim = simulateEventEconomyImpact(overBudget);
   assert.equal(blockedSim.status, 'blocked');
   assert.ok(blockedSim.errors.some((e) => /budget cap/i.test(e)));
+
+  const withBonusMission = {
+    ...cfg,
+    missions: [
+      {
+        id: 'bonus_bad',
+        category: 'economy' as const,
+        title: 'Bonus Cash',
+        description: 'Should be blocked.',
+        difficulty: 'Medium' as const,
+        objectiveLabel: 'Target',
+        metric: 'net_income_per_sec' as const,
+        target: 100,
+        points: 100,
+        reward: { cash: 10_000, diamonds: 5 },
+      },
+    ],
+  };
+  const blockedBonus = simulateEventEconomyImpact(withBonusMission);
+  assert.equal(blockedBonus.status, 'blocked');
+  assert.ok(blockedBonus.errors.some((e) => /cannot grant bonus currency/i.test(e)));
 });
 
 test('Subscription & cosmetic event rewards use existing SUBSCRIPTIONS, stay non-permanent, and survive legacy save migration', () => {
@@ -264,7 +296,7 @@ test('Part 2 & 3: All 11 consumable items execute real gameplay effects and pers
   );
 });
 
-test('Part 4, 5 & 6: Adaptive difficulty differentiates Beginner vs Trillion-tier, locks delta baselines, and paces to 50,000 pts in ~7 days', () => {
+test('Part 4, 5 & 6: Adaptive difficulty differentiates Beginner vs Trillion-tier, locks delta baselines, removes bonus rewards, and paces to 50,000 pts across ~25+ days', () => {
   const nowMs = DEFAULT_WINTER_START_MS + 3_600_000;
   const beginner = freshState();
   const billionaire = freshState();
@@ -298,17 +330,31 @@ test('Part 4, 5 & 6: Adaptive difficulty differentiates Beginner vs Trillion-tie
   assert.equal(bDaily.missions.length, 6);
   assert.equal(tDaily.missions.length, 6);
 
-  // Daily pool = 5,200 pts/day + 4 adaptive quest chains = 16,000 pts => 7 days = 52,400 pts >= 50,000 pts
+  // Daily pool = 1,600 pts/day + 4 adaptive quest chains = 10,000 pts => ~25 active days to 50,000 pts (30 days = 58,000 pts)
   const dailyTotalPts = bDaily.missions.reduce((s, m) => s + m.points, 0);
-  assert.equal(dailyTotalPts, 5_200);
+  assert.equal(dailyTotalPts, 1_600);
   const chains = buildAdaptiveQuestChains(billionaire, nowMs);
   const chainsTotalPts = chains.reduce((s, q) => s + q.steps.reduce((ss, st) => ss + st.points, 0), 0);
-  assert.equal(chainsTotalPts, 16_000);
-  assert.ok(dailyTotalPts * 7 + chainsTotalPts >= 50_000);
+  assert.equal(chainsTotalPts, 10_000);
+  assert.ok(dailyTotalPts * 7 + chainsTotalPts < 50_000);
+  assert.equal(dailyTotalPts * 25 + chainsTotalPts, 50_000);
+  assert.ok(dailyTotalPts * 30 + chainsTotalPts >= 50_000);
+
+  for (const m of [...bDaily.missions, ...tDaily.missions]) {
+    assert.equal(m.rewardCash, 0);
+    assert.equal(m.rewardDiamonds, 0);
+  }
+  for (const q of chains) {
+    for (const st of q.steps) {
+      assert.equal(st.rewardCash || 0, 0);
+      assert.equal(st.rewardDiamonds || 0, 0);
+    }
+  }
 
   // Adaptive targets scale steeply between Beginner & Trillion-tier
   const bBuildMission = bDaily.missions.find((m) => m.metric === 'buildings_delta')!;
   const tBuildMission = tDaily.missions.find((m) => m.metric === 'buildings_delta')!;
+  assert.equal(bBuildMission.target, 5);
   assert.ok(tBuildMission.target > bBuildMission.target);
 
   // Baseline locking keeps progress delta exact

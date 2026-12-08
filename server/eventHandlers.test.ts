@@ -238,6 +238,7 @@ test('Authoritative Events backend covers full 30-day Winter Festival lifecycle,
   seedHighAchievementPlayer(store, 'u_bob', 'BobGov');
 
   let clock = DEFAULT_WINTER_START_MS + 3_600_000; // Day 1 Week 1
+  const day1Key = getKarachiEventDayKey(clock);
 
   // 1. Overview seeds default 30-day Winter Festival and hides admin controls from regular player
   {
@@ -280,24 +281,28 @@ test('Authoritative Events backend covers full 30-day Winter Festival lifecycle,
     assert.ok(auditCall.out.json.simulation);
   }
 
-  // 4. Verify Economy mission for Alice and confirm idempotent txId retry (lag protection without penalty)
+  // 4. Verify adaptive Economy mission for Alice (zero bonus currency) and confirm idempotent txId retry
   {
     const deps = makeDeps(store, { uid: 'u_alice', nowMs: clock });
     const c1 = makeReqRes('POST', '/api/events/verify-mission', {
       eventId: WINTER_FESTIVAL_ID,
-      missionId: 'wf_eco_revenue',
+      missionId: `adp_${day1Key}_eco_margin`,
       txId: 'tx_alice_mis_1',
       sid: 's1',
       clientNowMs: clock,
     });
     await handleVerifyMission(c1.req, c1.res, deps);
     assert.equal(c1.out.status, 200);
-    assert.equal((c1.out.json.participant as { overallPoints: number }).overallPoints, 180);
+    assert.equal((c1.out.json.participant as { overallPoints: number }).overallPoints, 240);
+    const ledger = c1.out.json.ledgerEntry as { cashGranted: number; diamondsGranted: number; buddyCoinsGranted: number };
+    assert.equal(ledger.cashGranted, 0);
+    assert.equal(ledger.diamondsGranted, 0);
+    assert.equal(ledger.buddyCoinsGranted, 0);
 
     // Network lag retry with exact same txId returns idempotentReplay cleanly without duplicate points
     const c1Retry = makeReqRes('POST', '/api/events/verify-mission', {
       eventId: WINTER_FESTIVAL_ID,
-      missionId: 'wf_eco_revenue',
+      missionId: `adp_${day1Key}_eco_margin`,
       txId: 'tx_alice_mis_1',
       sid: 's1',
       clientNowMs: clock,
@@ -309,7 +314,7 @@ test('Authoritative Events backend covers full 30-day Winter Festival lifecycle,
     // Duplicate claim with a different txId is rejected
     const c1Dup = makeReqRes('POST', '/api/events/verify-mission', {
       eventId: WINTER_FESTIVAL_ID,
-      missionId: 'wf_eco_revenue',
+      missionId: `adp_${day1Key}_eco_margin`,
       txId: 'tx_alice_mis_1_dup',
       sid: 's1',
       clientNowMs: clock,
@@ -319,13 +324,13 @@ test('Authoritative Events backend covers full 30-day Winter Festival lifecycle,
     assert.equal(c1Dup.out.json.code, 'ALREADY_CLAIMED');
   }
 
-  // 5. Quest Chain: sequential enforcement (cannot jump straight to step 2 without step 1)
+  // 5. Adaptive Quest Chain: sequential enforcement (cannot jump straight to step_2 without step_1)
   {
     const deps = makeDeps(store, { uid: 'u_alice', nowMs: clock });
     const skipStep = makeReqRes('POST', '/api/events/verify-quest-step', {
       eventId: WINTER_FESTIVAL_ID,
-      questId: 'q_winter_industrial',
-      stepId: 'step_2_upgrade_factories',
+      questId: 'aq_fiscal',
+      stepId: 'step_2',
       txId: 'tx_alice_q_skip',
       sid: 's1',
       clientNowMs: clock,
@@ -334,28 +339,26 @@ test('Authoritative Events backend covers full 30-day Winter Festival lifecycle,
     assert.equal(skipStep.out.status, 409);
     assert.equal(skipStep.out.json.code, 'PREVIOUS_STEP_REQUIRED');
 
-    // Claim step 1, then step 2, step 3, step 4 (490 points total across chain + missions)
-    for (const [stepId, idx] of [
-      ['step_1_supply', 1],
-      ['step_2_upgrade_factories', 2],
-      ['step_3_business_revenue', 3],
-      ['step_4_industrial_apex', 4],
-    ] as const) {
-      const okStep = makeReqRes('POST', '/api/events/verify-quest-step', {
-        eventId: WINTER_FESTIVAL_ID,
-        questId: 'q_winter_industrial',
-        stepId,
-        txId: `tx_alice_q_${idx}`,
-        sid: 's1',
-        clientNowMs: clock,
-      });
-      await handleVerifyQuestStep(okStep.req, okStep.res, deps);
-      assert.equal(okStep.out.status, 200);
-    }
+    // Claim step_1 (400 pts, zero bonus currency) -> 240 + 400 = 640 pts
+    const okStep = makeReqRes('POST', '/api/events/verify-quest-step', {
+      eventId: WINTER_FESTIVAL_ID,
+      questId: 'aq_fiscal',
+      stepId: 'step_1',
+      txId: 'tx_alice_q_1',
+      sid: 's1',
+      clientNowMs: clock,
+    });
+    await handleVerifyQuestStep(okStep.req, okStep.res, deps);
+    assert.equal(okStep.out.status, 200);
+    const qLedger = okStep.out.json.ledgerEntry as { cashGranted: number; diamondsGranted: number; buddyCoinsGranted: number };
+    assert.equal(qLedger.cashGranted, 0);
+    assert.equal(qLedger.diamondsGranted, 0);
+    assert.equal(qLedger.buddyCoinsGranted, 0);
+
     const alicePart = store.docs.get(`events/${WINTER_FESTIVAL_ID}/participants/u_alice`) as {
       overallPoints: number;
     };
-    assert.equal(alicePart.overallPoints, 180 + 90 + 110 + 130 + 170); // 680 pts
+    assert.equal(alicePart.overallPoints, 640);
   }
 
   // 6. Claim 500-pt milestone (Normal Crate -> granted to vault & persisted in save)
@@ -374,7 +377,7 @@ test('Authoritative Events backend covers full 30-day Winter Festival lifecycle,
     const restoredSave = migrateState(msClaim.out.json.save as never, clock);
     assert.equal(restoredSave.eventCrates?.crate_normal, 1);
 
-    // 1,000-pt Epic Crate milestone requires 1,000 points -> blocked cleanly at 680 pts
+    // 1,000-pt Epic Crate milestone requires 1,000 points -> blocked cleanly at 640 pts
     const msEarly = makeReqRes('POST', '/api/events/claim-milestone', {
       eventId: WINTER_FESTIVAL_ID,
       milestoneId: 'ms_wf_1000',
@@ -393,30 +396,23 @@ test('Authoritative Events backend covers full 30-day Winter Festival lifecycle,
     const bobDeps = makeDeps(store, { uid: 'u_bob', nowMs: bobTime });
     const bMis = makeReqRes('POST', '/api/events/verify-mission', {
       eventId: WINTER_FESTIVAL_ID,
-      missionId: 'wf_eco_revenue',
+      missionId: `adp_${day1Key}_eco_margin`,
       txId: 'tx_bob_mis_1',
       sid: 's2',
       clientNowMs: bobTime,
     });
     await handleVerifyMission(bMis.req, bMis.res, bobDeps);
     assert.equal(bMis.out.status, 200);
-    for (const [stepId, idx] of [
-      ['step_1_supply', 1],
-      ['step_2_upgrade_factories', 2],
-      ['step_3_business_revenue', 3],
-      ['step_4_industrial_apex', 4],
-    ] as const) {
-      const bStep = makeReqRes('POST', '/api/events/verify-quest-step', {
-        eventId: WINTER_FESTIVAL_ID,
-        questId: 'q_winter_industrial',
-        stepId,
-        txId: `tx_bob_q_${idx}`,
-        sid: 's2',
-        clientNowMs: bobTime,
-      });
-      await handleVerifyQuestStep(bStep.req, bStep.res, bobDeps);
-      assert.equal(bStep.out.status, 200);
-    }
+    const bStep = makeReqRes('POST', '/api/events/verify-quest-step', {
+      eventId: WINTER_FESTIVAL_ID,
+      questId: 'aq_fiscal',
+      stepId: 'step_1',
+      txId: 'tx_bob_q_1',
+      sid: 's2',
+      clientNowMs: bobTime,
+    });
+    await handleVerifyQuestStep(bStep.req, bStep.res, bobDeps);
+    assert.equal(bStep.out.status, 200);
 
     const lbCall = makeReqRes('GET', '/api/events/leaderboard', undefined, {
       eventId: WINTER_FESTIVAL_ID,
@@ -426,9 +422,9 @@ test('Authoritative Events backend covers full 30-day Winter Festival lifecycle,
     assert.equal(lbCall.out.status, 200);
     const rows = lbCall.out.json.rows as Array<{ uid: string; weeklyPoints: number }>;
     assert.equal(rows[0].uid, 'u_alice');
-    assert.equal(rows[0].weeklyPoints, 680);
+    assert.equal(rows[0].weeklyPoints, 640);
     assert.equal(rows[1].uid, 'u_bob');
-    assert.equal(rows[1].weeklyPoints, 680);
+    assert.equal(rows[1].weeklyPoints, 640);
   }
 
   // 8. Seed Rank #3 (Carol) and Rank #4 (Dave), advance to Week 2 -> Week 1 auto-distributes Top 3 (#1: +10 BC, #2: +150 Diamonds, #3: +500,000 Cash, #4: none)!
@@ -437,19 +433,20 @@ test('Authoritative Events backend covers full 30-day Winter Festival lifecycle,
     seedHighAchievementPlayer(store, 'u_dave', 'DaveGov');
     const carolTime = clock + 60_000;
     const daveTime = clock + 70_000;
-    const carolMis = makeReqRes('POST', '/api/events/verify-mission', {
+    const carolMis = makeReqRes('POST', '/api/events/verify-quest-step', {
       eventId: WINTER_FESTIVAL_ID,
-      missionId: 'wf_eco_revenue',
-      txId: 'tx_carol_mis_1',
+      questId: 'aq_fiscal',
+      stepId: 'step_1',
+      txId: 'tx_carol_q_1',
       sid: 's3',
       clientNowMs: carolTime,
     });
-    await handleVerifyMission(carolMis.req, carolMis.res, makeDeps(store, { uid: 'u_carol', nowMs: carolTime }));
+    await handleVerifyQuestStep(carolMis.req, carolMis.res, makeDeps(store, { uid: 'u_carol', nowMs: carolTime }));
     assert.equal(carolMis.out.status, 200);
 
     const daveMis = makeReqRes('POST', '/api/events/verify-mission', {
       eventId: WINTER_FESTIVAL_ID,
-      missionId: 'wf_con_urban',
+      missionId: `adp_${day1Key}_eco_margin`,
       txId: 'tx_dave_mis_1',
       sid: 's4',
       clientNowMs: daveTime,
@@ -463,6 +460,7 @@ test('Authoritative Events backend covers full 30-day Winter Festival lifecycle,
     const daveBefore = { ...(store.docs.get('players/u_dave/private/wallet') as { buddyCoins: number; gems: number; cash: number }) };
 
     clock = DEFAULT_WINTER_START_MS + 7 * 86_400_000 + 60_000; // Week 2
+    const w2DayKey = getKarachiEventDayKey(clock);
     const aliceDeps = makeDeps(store, { uid: 'u_alice', nowMs: clock });
 
     // Fetching overview triggers automatic Week 1 finalization & atomic Top 3 distribution
@@ -528,7 +526,7 @@ test('Authoritative Events backend covers full 30-day Winter Festival lifecycle,
     // Alice earns a Week 2 mission: weekly points reset cleanly to new week score while overall points continue climbing!
     const w2Mis = makeReqRes('POST', '/api/events/verify-mission', {
       eventId: WINTER_FESTIVAL_ID,
-      missionId: 'wf_con_urban',
+      missionId: `adp_${w2DayKey}_eco_margin`,
       txId: 'tx_alice_w2_mis',
       sid: 's1',
       clientNowMs: clock,
@@ -539,9 +537,9 @@ test('Authoritative Events backend covers full 30-day Winter Festival lifecycle,
       overallPoints: number;
       weeklyPointsByWeek: Record<string, number>;
     };
-    assert.equal(p.overallPoints, 680 + 160);
-    assert.equal(p.weeklyPointsByWeek['1'], 680);
-    assert.equal(p.weeklyPointsByWeek['2'], 160);
+    assert.equal(p.overallPoints, 640 + 240);
+    assert.equal(p.weeklyPointsByWeek['1'], 640);
+    assert.equal(p.weeklyPointsByWeek['2'], 240);
 
     // Week 2 winner finalized later grants another 10 BC for winning a separate week
     clock = DEFAULT_WINTER_START_MS + 14 * 86_400_000 + 60_000; // Week 3
@@ -567,14 +565,15 @@ test('Authoritative Events backend covers full 30-day Winter Festival lifecycle,
     const hist = makeReqRes('GET', '/api/events/history', undefined, { eventId: WINTER_FESTIVAL_ID });
     await handleEventHistory(hist.req, hist.res, makeDeps(store, { uid: 'u_alice', nowMs: clock }));
     assert.equal(hist.out.status, 200);
-    assert.ok((hist.out.json.ledger as unknown[]).length >= 8);
+    assert.ok((hist.out.json.ledger as unknown[]).length >= 5);
   }
 
   // 10. Clock tamper triggers 30m restriction and blocks subsequent actions
   {
+    const w3DayKey = getKarachiEventDayKey(clock);
     const bobTamper = makeReqRes('POST', '/api/events/verify-mission', {
       eventId: WINTER_FESTIVAL_ID,
-      missionId: 'wf_con_urban',
+      missionId: `adp_${w3DayKey}_eco_margin`,
       txId: 'tx_bob_tamper',
       sid: 's2',
       clientNowMs: clock + 600_000, // 10 mins ahead!
@@ -589,7 +588,7 @@ test('Authoritative Events backend covers full 30-day Winter Festival lifecycle,
 
     const bobBlockedAfter = makeReqRes('POST', '/api/events/verify-mission', {
       eventId: WINTER_FESTIVAL_ID,
-      missionId: 'wf_con_urban',
+      missionId: `adp_${w3DayKey}_eco_margin`,
       txId: 'tx_bob_retry',
       sid: 's2',
       clientNowMs: clock,
@@ -606,9 +605,10 @@ test('Authoritative Events backend covers full 30-day Winter Festival lifecycle,
   // 11. Automatic event closure at exact Day 30 end timestamp rejects new claims cleanly
   {
     const afterEnd = DEFAULT_WINTER_END_MS + 1000;
+    const afterDayKey = getKarachiEventDayKey(afterEnd);
     const lateClaim = makeReqRes('POST', '/api/events/verify-mission', {
       eventId: WINTER_FESTIVAL_ID,
-      missionId: 'wf_eco_gdp',
+      missionId: `adp_${afterDayKey}_eco_margin`,
       txId: 'tx_alice_after_end',
       sid: 's1',
       clientNowMs: afterEnd,
@@ -740,7 +740,9 @@ test('Adaptive mission baseline locking, server-authoritative 3D crate opening, 
   });
   await handleVerifyMission(acceptedVerify.req, acceptedVerify.res, begDeps);
   assert.equal(acceptedVerify.out.status, 200);
-  assert.equal((acceptedVerify.out.json.participant as { overallPoints: number }).overallPoints, 850);
+  assert.equal((acceptedVerify.out.json.participant as { overallPoints: number }).overallPoints, 250);
+  const begPartPreClaim = store.docs.get(`events/${WINTER_FESTIVAL_ID}/participants/u_beginner`) as Record<string, unknown>;
+  store.docs.set(`events/${WINTER_FESTIVAL_ID}/participants/u_beginner`, { ...begPartPreClaim, overallPoints: 500 });
 
   // 3. Claim 500-pt Normal Crate -> Open Crate via server RNG -> Verify drop + history + zero-crate guard
   const claim500 = makeReqRes('POST', '/api/events/claim-milestone', {
@@ -1026,10 +1028,11 @@ test('Automatic Buddy Coin Week Leaderboard Entry: auto-registration, zero-point
   }
 
   // 2. Unauthorized claim rejected cleanly (401)
+  const w1DayKey = getKarachiEventDayKey(clock);
   {
     const unauthReq = makeReqRes('POST', '/api/events/verify-mission', {
       eventId: WINTER_FESTIVAL_ID,
-      missionId: 'wf_eco_revenue',
+      missionId: `adp_${w1DayKey}_eco_margin`,
       txId: 'tx_unauth_1',
       sid: 's_unauth',
       clientNowMs: clock,
@@ -1047,9 +1050,21 @@ test('Automatic Buddy Coin Week Leaderboard Entry: auto-registration, zero-point
   // 3. First-time automatic entry on eligible claim + ignores client-submitted fabricated scores/ranks
   {
     const p1Deps = makeDeps(store, { uid: 'u_p1', nowMs: clock });
+    // u_p1 accepts con_expand, builds +11 farms, and claims 250 pts
+    const p1Accept = makeReqRes('POST', '/api/events/accept-mission', {
+      eventId: WINTER_FESTIVAL_ID,
+      missionId: `adp_${w1DayKey}_con_expand`,
+      clientNowMs: clock,
+    });
+    await handleAcceptMission(p1Accept.req, p1Accept.res, p1Deps);
+    assert.equal(p1Accept.out.status, 200);
+    const p1Save = migrateState((store.docs.get('saves/u_p1') as { save: never }).save, clock);
+    p1Save.b.farms += 11;
+    store.docs.set('saves/u_p1', { save: cleanSavePayload(p1Save, clock) });
+
     const claimP1 = makeReqRes('POST', '/api/events/verify-mission', {
       eventId: WINTER_FESTIVAL_ID,
-      missionId: 'wf_eco_revenue', // 180 pts
+      missionId: `adp_${w1DayKey}_con_expand`, // 250 pts
       points: 999999,
       weeklyPoints: 999999,
       overallPoints: 999999,
@@ -1062,14 +1077,14 @@ test('Automatic Buddy Coin Week Leaderboard Entry: auto-registration, zero-point
     await handleVerifyMission(claimP1.req, claimP1.res, p1Deps);
     assert.equal(claimP1.out.status, 200);
     assert.equal(claimP1.out.json.myStandingRank, 1);
-    assert.equal((claimP1.out.json.myStanding as { weeklyPoints: number }).weeklyPoints, 180);
+    assert.equal((claimP1.out.json.myStanding as { weeklyPoints: number }).weeklyPoints, 250);
     assert.equal((claimP1.out.json.leaderboardRows as unknown[]).length, 1);
     assert.equal(store.docs.has(`events/${WINTER_FESTIVAL_ID}/weeks/week_1/leaderboard/u_p1`), true);
 
     // Replayed txId by another user (cross-user replay) is rejected with 409 TX_ID_MISMATCH
     const crossReplay = makeReqRes('POST', '/api/events/verify-mission', {
       eventId: WINTER_FESTIVAL_ID,
-      missionId: 'wf_eco_revenue',
+      missionId: `adp_${w1DayKey}_eco_margin`,
       weekIndex: 1,
       txId: 'tx_p1_first_claim',
       sid: 'dev_attacker',
@@ -1082,7 +1097,7 @@ test('Automatic Buddy Coin Week Leaderboard Entry: auto-registration, zero-point
     // Replayed txId for a different mission by same user also rejected with 409 TX_ID_MISMATCH
     const wrongTargetReplay = makeReqRes('POST', '/api/events/verify-mission', {
       eventId: WINTER_FESTIVAL_ID,
-      missionId: 'wf_con_urban',
+      missionId: `adp_${w1DayKey}_eco_margin`,
       weekIndex: 1,
       txId: 'tx_p1_first_claim',
       sid: 'dev_mobile',
@@ -1095,12 +1110,12 @@ test('Automatic Buddy Coin Week Leaderboard Entry: auto-registration, zero-point
 
   // 4. Multiple claims across 4 players update scores & dynamic ranks immediately
   {
-    // p2 claims wf_con_urban (+160 pts -> Rank #2 behind p1's 180), then step_1_supply (+90 = 250 pts -> overtakes p1 to #1!)
+    // p2 claims eco_margin (+240 pts -> Rank #2 behind p1's 250), then aq_fiscal/step_1 (+400 = 640 pts -> overtakes p1 to #1!)
     const t2 = clock + 10_000;
     const p2Deps = makeDeps(store, { uid: 'u_p2', nowMs: t2 });
     const p2m = makeReqRes('POST', '/api/events/verify-mission', {
       eventId: WINTER_FESTIVAL_ID,
-      missionId: 'wf_con_urban',
+      missionId: `adp_${w1DayKey}_eco_margin`,
       weekIndex: 1,
       txId: 'tx_p2_m1',
       sid: 's_p2',
@@ -1112,8 +1127,8 @@ test('Automatic Buddy Coin Week Leaderboard Entry: auto-registration, zero-point
 
     const p2q = makeReqRes('POST', '/api/events/verify-quest-step', {
       eventId: WINTER_FESTIVAL_ID,
-      questId: 'q_winter_industrial',
-      stepId: 'step_1_supply',
+      questId: 'aq_fiscal',
+      stepId: 'step_1',
       weekIndex: 1,
       txId: 'tx_p2_q1',
       sid: 's_p2',
@@ -1122,49 +1137,50 @@ test('Automatic Buddy Coin Week Leaderboard Entry: auto-registration, zero-point
     await handleVerifyQuestStep(p2q.req, p2q.res, makeDeps(store, { uid: 'u_p2', nowMs: t2 + 1000 }));
     assert.equal(p2q.out.status, 200);
     assert.equal(p2q.out.json.myStandingRank, 1);
-    assert.equal((p2q.out.json.myStanding as { weeklyPoints: number }).weeklyPoints, 250);
+    assert.equal((p2q.out.json.myStanding as { weeklyPoints: number }).weeklyPoints, 640);
 
-    // p3 claims wf_con_upgrades (+240 pts), p4 claims step_1_supply (+90 pts) -> standings: p2(250) #1, p3(240) #2, p1(180) #3, p4(90) #4
+    // p3 claims aq_fiscal/step_1 (+400 pts), p4 claims eco_margin (+240 pts) -> standings: p2(640) #1, p3(400) #2, p1(250) #3, p4(240) #4
     const t3 = clock + 20_000;
-    const p3m = makeReqRes('POST', '/api/events/verify-mission', {
+    const p3m = makeReqRes('POST', '/api/events/verify-quest-step', {
       eventId: WINTER_FESTIVAL_ID,
-      missionId: 'wf_con_upgrades',
+      questId: 'aq_fiscal',
+      stepId: 'step_1',
       weekIndex: 1,
       txId: 'tx_p3_m1',
       sid: 's_p3',
       clientNowMs: t3,
     });
-    await handleVerifyMission(p3m.req, p3m.res, makeDeps(store, { uid: 'u_p3', nowMs: t3 }));
+    await handleVerifyQuestStep(p3m.req, p3m.res, makeDeps(store, { uid: 'u_p3', nowMs: t3 }));
     assert.equal(p3m.out.status, 200);
     assert.equal(p3m.out.json.myStandingRank, 2);
 
     const t4 = clock + 30_000;
-    const p4q = makeReqRes('POST', '/api/events/verify-quest-step', {
+    const p4m = makeReqRes('POST', '/api/events/verify-mission', {
       eventId: WINTER_FESTIVAL_ID,
-      questId: 'q_winter_industrial',
-      stepId: 'step_1_supply',
+      missionId: `adp_${w1DayKey}_eco_margin`,
       weekIndex: 1,
-      txId: 'tx_p4_q1',
+      txId: 'tx_p4_m1',
       sid: 's_p4',
       clientNowMs: t4,
     });
-    await handleVerifyQuestStep(p4q.req, p4q.res, makeDeps(store, { uid: 'u_p4', nowMs: t4 }));
-    assert.equal(p4q.out.status, 200);
-    assert.equal(p4q.out.json.myStandingRank, 4);
-    assert.equal(p4q.out.json.totalParticipants, 4);
+    await handleVerifyMission(p4m.req, p4m.res, makeDeps(store, { uid: 'u_p4', nowMs: t4 }));
+    assert.equal(p4m.out.status, 200);
+    assert.equal(p4m.out.json.myStandingRank, 4);
+    assert.equal(p4m.out.json.totalParticipants, 4);
 
-    // 5. Cross-device synchronization: u_p1 opens Overview from a brand-new device and immediately sees Rank #3 / 180 pts
+    // 5. Cross-device synchronization: u_p1 opens Overview from a brand-new device and immediately sees Rank #3 / 250 pts
     const dev2Ov = makeReqRes('GET', '/api/events/overview', undefined, { eventId: WINTER_FESTIVAL_ID });
     await handleEventsOverview(dev2Ov.req, dev2Ov.res, makeDeps(store, { uid: 'u_p1', nowMs: t4 + 2000 }));
     assert.equal(dev2Ov.out.status, 200);
     assert.equal(dev2Ov.out.json.myStandingRank, 3);
-    assert.equal((dev2Ov.out.json.myStanding as { weeklyPoints: number }).weeklyPoints, 180);
+    assert.equal((dev2Ov.out.json.myStanding as { weeklyPoints: number }).weeklyPoints, 250);
     assert.equal(dev2Ov.out.json.totalParticipants, 4);
   }
 
   // 6. Weekly reset (Week 1 -> Week 2): preserves Week 1 history, starts Week 2 fresh, blocks expired Week 1 claims
   {
     clock = DEFAULT_WINTER_START_MS + 7 * 86_400_000 + 120_000; // Week 2 starts
+    const w2DayKey = getKarachiEventDayKey(clock);
 
     // Check Week 2 overview -> activeWeekIndex is 2, Week 2 standings are empty (no fake entries), Week 1 winner finalized
     const w2Ov = makeReqRes('GET', '/api/events/overview', undefined, { eventId: WINTER_FESTIVAL_ID });
@@ -1174,16 +1190,16 @@ test('Automatic Buddy Coin Week Leaderboard Entry: auto-registration, zero-point
     assert.deepEqual(w2Ov.out.json.leaderboardRows, []);
     assert.equal(w2Ov.out.json.myStandingRank, null);
 
-    // Verify Top 3 rewards from Week 1 (Rank #1 p2: +10 BC, Rank #2 p3: +150 Diamonds, Rank #3 p1: +500k Cash, Rank #4 p4: unchanged)
+    // Verify Top 3 rewards from Week 1 (Rank #1 p2: +10 BC, Rank #2 p3: +150 Diamonds, Rank #3 p1: +500k Cash, Rank #4 p4: unchanged; zero bonus mission currency!)
     assert.equal((store.docs.get('players/u_p2/private/wallet') as { buddyCoins: number }).buddyCoins, 5 + WEEKLY_WINNER_BUDDY_COINS);
-    assert.equal((store.docs.get('players/u_p3/private/wallet') as { gems: number }).gems, 100 + 4 + WEEKLY_RANK2_DIAMONDS);
-    assert.equal((store.docs.get('players/u_p1/private/wallet') as { cash: number }).cash, 10_000_000 + 25_000 + WEEKLY_RANK3_SOVEREIGN_COINS);
+    assert.equal((store.docs.get('players/u_p3/private/wallet') as { gems: number }).gems, 100 + WEEKLY_RANK2_DIAMONDS);
+    assert.equal((store.docs.get('players/u_p1/private/wallet') as { cash: number }).cash, 10_000_000 + WEEKLY_RANK3_SOVEREIGN_COINS);
     assert.equal((store.docs.get('players/u_p4/private/wallet') as { buddyCoins: number }).buddyCoins, 5);
 
     // Expired week claim (`weekIndex: 1` during Week 2) is rejected cleanly (409 EXPIRED_WEEK_CLAIM)
     const staleWeekClaim = makeReqRes('POST', '/api/events/verify-mission', {
       eventId: WINTER_FESTIVAL_ID,
-      missionId: 'wf_eco_revenue',
+      missionId: `adp_${w2DayKey}_eco_margin`,
       weekIndex: 1,
       txId: 'tx_stale_w1',
       sid: 's_p4',
@@ -1216,20 +1232,21 @@ test('Automatic Buddy Coin Week Leaderboard Entry: auto-registration, zero-point
     assert.equal(expiredAdaptiveClaim.out.json.code, 'EXPIRED_WEEK_MISSION');
     assert.equal(store.docs.has(`events/${WINTER_FESTIVAL_ID}/weeks/week_2/leaderboard/u_idle`), false);
 
-    // u_p4 claims a legitimate Week 2 mission -> automatically enters Week 2 at #1 while Week 1 standings & history stay intact!
-    const w2Legit = makeReqRes('POST', '/api/events/verify-mission', {
+    // u_p4 claims a legitimate Week 2 quest step -> automatically enters Week 2 at #1 while Week 1 standings & history stay intact!
+    const w2Legit = makeReqRes('POST', '/api/events/verify-quest-step', {
       eventId: WINTER_FESTIVAL_ID,
-      missionId: 'wf_eco_revenue',
+      questId: 'aq_fiscal',
+      stepId: 'step_1',
       weekIndex: 2,
       txId: 'tx_p4_w2_m1',
       sid: 's_p4',
       clientNowMs: clock + 5000,
     });
-    await handleVerifyMission(w2Legit.req, w2Legit.res, makeDeps(store, { uid: 'u_p4', nowMs: clock + 5000 }));
+    await handleVerifyQuestStep(w2Legit.req, w2Legit.res, makeDeps(store, { uid: 'u_p4', nowMs: clock + 5000 }));
     assert.equal(w2Legit.out.status, 200);
     assert.equal(w2Legit.out.json.activeWeekIndex, 2);
     assert.equal(w2Legit.out.json.myStandingRank, 1);
-    assert.equal((w2Legit.out.json.myStanding as { weeklyPoints: number }).weeklyPoints, 180);
+    assert.equal((w2Legit.out.json.myStanding as { weeklyPoints: number }).weeklyPoints, 400);
 
     // Fetch Week 1 historical leaderboard -> all 4 Week 1 participants & exact Week 1 scores are completely preserved!
     const w1Hist = makeReqRes('GET', '/api/events/leaderboard', undefined, {
@@ -1242,10 +1259,10 @@ test('Automatic Buddy Coin Week Leaderboard Entry: auto-registration, zero-point
     assert.deepEqual(
       w1Rows.map((r) => [r.uid, r.weeklyPoints]),
       [
-        ['u_p2', 250],
-        ['u_p3', 240],
-        ['u_p1', 180],
-        ['u_p4', 90],
+        ['u_p2', 640],
+        ['u_p3', 400],
+        ['u_p1', 250],
+        ['u_p4', 240],
       ],
     );
     assert.equal(w1Hist.out.json.myStandingRank, 4);
@@ -1256,11 +1273,13 @@ test('403 fix: verify-mission and event mutations return 503 ADMIN_NOT_CONFIGURE
   const store: MemStore = { docs: new Map() };
   seedHighAchievementPlayer(store, 'u_evt_guard', 'EventGuardNation');
   const nowMs = DEFAULT_WINTER_START_MS + 3_600_000;
+  const dayKey = getKarachiEventDayKey(nowMs);
+  const adaptiveMissionId = `adp_${dayKey}_eco_margin`;
 
   // 1. Seed event config and ensure unauthenticated & bad-origin fail properly
   const unauthReq = makeReqRes('POST', '/api/events/verify-mission', {
     eventId: WINTER_FESTIVAL_ID,
-    missionId: 'wf_eco_revenue',
+    missionId: adaptiveMissionId,
     txId: 'tx_evt_unauth_01',
     clientNowMs: nowMs,
   });
@@ -1275,7 +1294,7 @@ test('403 fix: verify-mission and event mutations return 503 ADMIN_NOT_CONFIGURE
 
   const evilOriginReq = makeReqRes('POST', '/api/events/verify-mission', {
     eventId: WINTER_FESTIVAL_ID,
-    missionId: 'wf_eco_revenue',
+    missionId: adaptiveMissionId,
     txId: 'tx_evt_origin_01',
     clientNowMs: nowMs,
   });
@@ -1296,25 +1315,25 @@ test('403 fix: verify-mission and event mutations return 503 ADMIN_NOT_CONFIGURE
       name: 'verify-mission',
       fn: handleVerifyMission,
       url: '/api/events/verify-mission',
-      body: { eventId: WINTER_FESTIVAL_ID, missionId: 'wf_eco_revenue', txId: 'tx_no_admin_01', clientNowMs: nowMs },
+      body: { eventId: WINTER_FESTIVAL_ID, missionId: adaptiveMissionId, txId: 'tx_no_admin_01', clientNowMs: nowMs },
     },
     {
       name: 'accept-mission',
       fn: handleAcceptMission,
       url: '/api/events/accept-mission',
-      body: { eventId: WINTER_FESTIVAL_ID, missionId: 'adp_1', clientNowMs: nowMs },
+      body: { eventId: WINTER_FESTIVAL_ID, missionId: `adp_${dayKey}_con_expand`, clientNowMs: nowMs },
     },
     {
       name: 'verify-quest-step',
       fn: handleVerifyQuestStep,
       url: '/api/events/verify-quest-step',
-      body: { eventId: WINTER_FESTIVAL_ID, questId: 'q_infra', stepId: 'step_1', txId: 'tx_no_admin_02', clientNowMs: nowMs },
+      body: { eventId: WINTER_FESTIVAL_ID, questId: 'aq_fiscal', stepId: 'step_1', txId: 'tx_no_admin_02', clientNowMs: nowMs },
     },
     {
       name: 'claim-milestone',
       fn: handleClaimMilestone,
       url: '/api/events/claim-milestone',
-      body: { eventId: WINTER_FESTIVAL_ID, milestoneId: 'ms_500', txId: 'tx_no_admin_03', clientNowMs: nowMs },
+      body: { eventId: WINTER_FESTIVAL_ID, milestoneId: 'ms_wf_500', txId: 'tx_no_admin_03', clientNowMs: nowMs },
     },
     {
       name: 'open-crate',
@@ -1347,7 +1366,7 @@ test('403 fix: verify-mission and event mutations return 503 ADMIN_NOT_CONFIGURE
   });
   const blockedByRestr = makeReqRes('POST', '/api/events/verify-mission', {
     eventId: WINTER_FESTIVAL_ID,
-    missionId: 'wf_eco_revenue',
+    missionId: adaptiveMissionId,
     txId: 'tx_evt_restr_01',
     clientNowMs: nowMs,
   });
@@ -1359,7 +1378,7 @@ test('403 fix: verify-mission and event mutations return 503 ADMIN_NOT_CONFIGURE
   store.docs.delete('players/u_evt_guard/private/economyRestriction');
   const okMission = makeReqRes('POST', '/api/events/verify-mission', {
     eventId: WINTER_FESTIVAL_ID,
-    missionId: 'wf_eco_revenue',
+    missionId: adaptiveMissionId,
     txId: 'tx_evt_ok_01',
     clientNowMs: nowMs,
   });
@@ -1373,6 +1392,7 @@ test('Live HTTP server test: /api/events/verify-mission blocks unauthenticated 4
   const store: MemStore = { docs: new Map() };
   seedHighAchievementPlayer(store, 'u_evt_http', 'EventHttpNation');
   const nowMs = DEFAULT_WINTER_START_MS + 3_600_000;
+  const adaptiveMissionId = `adp_${getKarachiEventDayKey(nowMs)}_eco_margin`;
   const deps = makeDeps(store, { uid: 'u_evt_http', nowMs });
 
   const server = http.createServer(async (nodeReq, nodeRes) => {
@@ -1418,7 +1438,7 @@ test('Live HTTP server test: /api/events/verify-mission blocks unauthenticated 4
     const rUnauth = await fetch(`${baseUrl}/api/events/verify-mission`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Origin: 'https://countryeconomysimulator.vercel.app' },
-      body: JSON.stringify({ eventId: WINTER_FESTIVAL_ID, missionId: 'wf_eco_revenue', txId: 'evt_http_01' }),
+      body: JSON.stringify({ eventId: WINTER_FESTIVAL_ID, missionId: adaptiveMissionId, txId: 'evt_http_01' }),
     });
     assert.equal(rUnauth.status, 401);
 
@@ -1431,7 +1451,7 @@ test('Live HTTP server test: /api/events/verify-mission blocks unauthenticated 4
       },
       body: JSON.stringify({
         eventId: WINTER_FESTIVAL_ID,
-        missionId: 'wf_eco_revenue',
+        missionId: adaptiveMissionId,
         txId: 'evt_http_01',
         clientNowMs: nowMs,
       }),
@@ -1449,11 +1469,12 @@ test('verify-mission tolerates minor device clock skew (<5m) and uncalibrated om
   const store: MemStore = { docs: new Map() };
   seedHighAchievementPlayer(store, 'u_skew_ok', 'SkewGov');
   const nowMs = DEFAULT_WINTER_START_MS + 7_200_000;
+  const dayKey = getKarachiEventDayKey(nowMs);
 
   // 1. Omitted clientNowMs (client not yet server-time-calibrated) -> 200 OK + returns serverNowMs
   const noClockReq = makeReqRes('POST', '/api/events/verify-mission', {
     eventId: WINTER_FESTIVAL_ID,
-    missionId: 'wf_eco_revenue',
+    missionId: `adp_${dayKey}_eco_margin`,
     txId: 'tx_skew_noclk_01',
     sid: 's_skew',
   });
@@ -1462,27 +1483,171 @@ test('verify-mission tolerates minor device clock skew (<5m) and uncalibrated om
   assert.equal(noClockReq.out.json.serverNowMs, nowMs);
 
   // 2. Minor 4-minute OS clock drift (+240s, within 300s skew allowance) -> 200 OK (no false 403)
+  const skewDeps = makeDeps(store, { uid: 'u_skew_ok', nowMs });
+  const acceptBuild = makeReqRes('POST', '/api/events/accept-mission', {
+    eventId: WINTER_FESTIVAL_ID,
+    missionId: `adp_${dayKey}_con_expand`,
+    clientNowMs: nowMs,
+  });
+  await handleAcceptMission(acceptBuild.req, acceptBuild.res, skewDeps);
+  assert.equal(acceptBuild.out.status, 200);
+  const skewSave = migrateState((store.docs.get('saves/u_skew_ok') as { save: never }).save, nowMs);
+  skewSave.b.farms += 11;
+  store.docs.set('saves/u_skew_ok', { save: cleanSavePayload(skewSave, nowMs) });
+
   const mildDriftReq = makeReqRes('POST', '/api/events/verify-mission', {
     eventId: WINTER_FESTIVAL_ID,
-    missionId: 'wf_con_urban',
+    missionId: `adp_${dayKey}_con_expand`,
     txId: 'tx_skew_mild_02',
     sid: 's_skew',
     clientNowMs: nowMs + 240_000,
   });
-  await handleVerifyMission(mildDriftReq.req, mildDriftReq.res, makeDeps(store, { uid: 'u_skew_ok', nowMs }));
+  await handleVerifyMission(mildDriftReq.req, mildDriftReq.res, skewDeps);
   assert.equal(mildDriftReq.out.status, 200);
 
   // 3. Forward clock tampering (+10m) STILL triggers 403 CLIENT_CLOCK_TAMPERED
   const tamperReq = makeReqRes('POST', '/api/events/verify-mission', {
     eventId: WINTER_FESTIVAL_ID,
-    missionId: 'wf_eco_gdp',
+    missionId: `adp_${dayKey}_eco_net_scale`,
     txId: 'tx_skew_tamper_03',
     sid: 's_skew',
     clientNowMs: nowMs + 600_000,
   });
-  await handleVerifyMission(tamperReq.req, tamperReq.res, makeDeps(store, { uid: 'u_skew_ok', nowMs }));
+  await handleVerifyMission(tamperReq.req, tamperReq.res, skewDeps);
   assert.equal(tamperReq.out.status, 403);
   assert.equal(tamperReq.out.json.code, 'CLIENT_CLOCK_TAMPERED');
+});
+
+test('Rebalance guarantees: legacy Bonus Challenges removed, scaled objectives lock baseline, and existing player accounts/PTS/claims are preserved', async () => {
+  const store: MemStore = { docs: new Map() };
+  seedHighAchievementPlayer(store, 'u_legacy', 'LegacyGov');
+  const nowMs = DEFAULT_WINTER_START_MS + 7_200_000;
+  const dayKey = getKarachiEventDayKey(nowMs);
+
+  // Seed a pre-rebalance Firestore Winter Festival doc with legacy wf_* Bonus Challenges & q_winter_industrial
+  store.docs.set(`events/${WINTER_FESTIVAL_ID}`, {
+    id: WINTER_FESTIVAL_ID,
+    title: 'CETY Winter Festival',
+    subtitle: 'Old 7-day subtitle',
+    status: 'active',
+    published: true,
+    startAtMs: DEFAULT_WINTER_START_MS,
+    endAtMs: DEFAULT_WINTER_END_MS,
+    missions: [
+      { id: 'wf_eco_revenue', title: 'Old Bonus', metric: 'net_income_per_sec', target: 100, points: 180, reward: { cash: 25_000 } },
+    ],
+    quests: [
+      {
+        id: 'q_winter_industrial',
+        title: 'Old Quest',
+        steps: [{ stepId: 'step_1_supply', order: 1, title: 'Old Step', metric: 'total_buildings', target: 5, points: 90, reward: { cash: 10_000 } }],
+      },
+    ],
+    rulesSummary: ['Old 5,200 pts/day rule without bonus PTS guard'],
+    economyBudget: { maxCoinsPerPlayer: 12_000_000, maxDiamondsPerPlayer: 650, maxBuddyCoinsFromMilestonesPerPlayer: 0, maxWeeklyWinnerBuddyCoins: 10, maxSubscriptionDaysPerPlayer: 7 },
+    updatedAtMs: DEFAULT_WINTER_START_MS,
+  });
+
+  // Seed pre-existing player participant progress (earned PTS, claimed milestones, crates, inventory)
+  store.docs.set(`events/${WINTER_FESTIVAL_ID}/participants/u_legacy`, {
+    uid: 'u_legacy',
+    eventId: WINTER_FESTIVAL_ID,
+    overallPoints: 12_000,
+    weeklyPointsByWeek: { '1': 4_500 },
+    weeklyReachedAtByWeek: { '1': nowMs - 10_000 },
+    overallReachedAtMs: nowMs - 10_000,
+    claimedMissions: { wf_eco_revenue: nowMs - 50_000 },
+    claimedQuestSteps: { q_winter_industrial__step_1_supply: nowMs - 40_000 },
+    claimedMilestones: { ms_wf_500: nowMs - 30_000, ms_wf_1000: nowMs - 20_000 },
+    claimedWeeklyWins: {},
+    crates: { crate_rare: 1 },
+    inventory: { item_supply_drop: 2 },
+    crateHistory: [],
+    acceptedMissions: {},
+    updatedAtMs: nowMs - 10_000,
+  });
+
+  const legacyDeps = makeDeps(store, { uid: 'u_legacy', nowMs });
+
+  // 1. Overview transparently upgrades event rules/budget while stripping legacy Bonus Challenges & preserving 100% of participant state
+  const ov = makeReqRes('GET', '/api/events/overview', undefined, { eventId: WINTER_FESTIVAL_ID });
+  await handleEventsOverview(ov.req, ov.res, legacyDeps);
+  assert.equal(ov.out.status, 200);
+  const activeEv = (ov.out.json.activeEvents as Array<{ missions: unknown[]; quests: unknown[]; rulesSummary: string[] }>)[0];
+  assert.deepEqual(activeEv.missions, []);
+  assert.deepEqual(activeEv.quests, []);
+  assert.ok(activeEv.rulesSummary.some((r) => /zero Bonus PTS/i.test(r)));
+
+  const part = ov.out.json.participant as {
+    overallPoints: number;
+    weeklyPointsByWeek: Record<string, number>;
+    claimedMilestones: Record<string, number>;
+    crates: Record<string, number>;
+    inventory: Record<string, number>;
+  };
+  assert.equal(part.overallPoints, 12_000);
+  assert.equal(part.weeklyPointsByWeek['1'], 4_500);
+  assert.ok(part.claimedMilestones.ms_wf_500);
+  assert.ok(part.claimedMilestones.ms_wf_1000);
+  assert.equal(part.crates.crate_rare, 1);
+  assert.equal(part.inventory.item_supply_drop, 2);
+
+  // 2. Legacy bonus IDs return 404 MISSION_NOT_FOUND / QUEST_NOT_FOUND
+  const oldMis = makeReqRes('POST', '/api/events/verify-mission', {
+    eventId: WINTER_FESTIVAL_ID,
+    missionId: 'wf_eco_revenue',
+    txId: 'tx_old_bonus_mis',
+    clientNowMs: nowMs,
+  });
+  await handleVerifyMission(oldMis.req, oldMis.res, legacyDeps);
+  assert.equal(oldMis.out.status, 404);
+  assert.equal(oldMis.out.json.code, 'MISSION_NOT_FOUND');
+
+  const oldQuest = makeReqRes('POST', '/api/events/verify-quest-step', {
+    eventId: WINTER_FESTIVAL_ID,
+    questId: 'q_winter_industrial',
+    stepId: 'step_1_supply',
+    txId: 'tx_old_bonus_quest',
+    clientNowMs: nowMs,
+  });
+  await handleVerifyQuestStep(oldQuest.req, oldQuest.res, legacyDeps);
+  assert.equal(oldQuest.out.status, 404);
+  assert.equal(oldQuest.out.json.code, 'QUEST_NOT_FOUND');
+
+  // 3. Scaled net income objective requires Accept & Lock before verification (409 MISSION_NOT_ACCEPTED)
+  const unacceptedScaled = makeReqRes('POST', '/api/events/verify-mission', {
+    eventId: WINTER_FESTIVAL_ID,
+    missionId: `adp_${dayKey}_eco_net_scale`,
+    txId: 'tx_unaccepted_net_scale',
+    clientNowMs: nowMs,
+  });
+  await handleVerifyMission(unacceptedScaled.req, unacceptedScaled.res, legacyDeps);
+  assert.equal(unacceptedScaled.out.status, 409);
+  assert.equal(unacceptedScaled.out.json.code, 'MISSION_NOT_ACCEPTED');
+
+  const lockScaled = makeReqRes('POST', '/api/events/accept-mission', {
+    eventId: WINTER_FESTIVAL_ID,
+    missionId: `adp_${dayKey}_eco_net_scale`,
+    clientNowMs: nowMs,
+  });
+  await handleAcceptMission(lockScaled.req, lockScaled.res, legacyDeps);
+  assert.equal(lockScaled.out.status, 200);
+  assert.equal((lockScaled.out.json.lockedMission as { metric: string }).metric, 'net_income_scaled');
+
+  // 4. Subsequent legitimate mission adds cleanly on top of preserved 12,000 PTS with zero bonus cash/diamonds
+  const cashBefore = (store.docs.get('players/u_legacy/private/wallet') as { cash: number }).cash;
+  const gemsBefore = (store.docs.get('players/u_legacy/private/wallet') as { gems: number }).gems;
+  const legitMis = makeReqRes('POST', '/api/events/verify-mission', {
+    eventId: WINTER_FESTIVAL_ID,
+    missionId: `adp_${dayKey}_eco_margin`,
+    txId: 'tx_legacy_new_pts',
+    clientNowMs: nowMs,
+  });
+  await handleVerifyMission(legitMis.req, legitMis.res, legacyDeps);
+  assert.equal(legitMis.out.status, 200);
+  assert.equal((legitMis.out.json.participant as { overallPoints: number }).overallPoints, 12_240);
+  assert.equal((store.docs.get('players/u_legacy/private/wallet') as { cash: number }).cash, cashBefore);
+  assert.equal((store.docs.get('players/u_legacy/private/wallet') as { gems: number }).gems, gemsBefore);
 });
 
 

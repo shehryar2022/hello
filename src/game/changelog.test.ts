@@ -11,7 +11,7 @@ import {
 test('changelog defines current version and truthful non-empty sections', () => {
   const latest = getLatestChangelogEntry();
   assert.equal(latest.version, CURRENT_APP_VERSION);
-  assert.equal(CURRENT_APP_VERSION, '2.14.2');
+  assert.equal(CURRENT_APP_VERSION, '2.15.0');
   assert.equal(latest.releaseDate, 'Dec 8, 2026');
   assert.ok(CHANGELOG_ENTRIES.length >= 2);
   assert.ok(latest.sections.length >= 1);
@@ -27,10 +27,23 @@ test('changelog defines current version and truthful non-empty sections', () => 
     .map((i) => `${i.title} ${i.description}`)
     .join(' ')
     .toLowerCase();
-  assert.match(latestCopy, /firebase admin/);
-  assert.match(latestCopy, /pakora-tab/);
-  assert.match(latestCopy, /sync-session-tick/);
-  assert.match(latestCopy, /403/);
+  assert.match(latestCopy, /bonus pts/);
+  assert.match(latestCopy, /1,600/);
+  assert.match(latestCopy, /10,000/);
+  assert.match(latestCopy, /50,000/);
+  assert.match(latestCopy, /preserved/);
+
+  const v2142 = CHANGELOG_ENTRIES.find((e) => e.version === '2.14.2');
+  assert.ok(v2142);
+  const v2142Copy = v2142.sections
+    .flatMap((s) => s.items)
+    .map((i) => `${i.title} ${i.description}`)
+    .join(' ')
+    .toLowerCase();
+  assert.match(v2142Copy, /firebase admin/);
+  assert.match(v2142Copy, /pakora-tab/);
+  assert.match(v2142Copy, /sync-session-tick/);
+  assert.match(v2142Copy, /403/);
 
   const v2141 = CHANGELOG_ENTRIES.find((e) => e.version === '2.14.1');
   assert.ok(v2141);
