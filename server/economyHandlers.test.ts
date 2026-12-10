@@ -74,7 +74,12 @@ function makeMockDb(store: MockStore): DbAdapter {
       if (opts?.requireExists && !store.docs.has(docPath)) {
         throw Object.assign(new Error('NOT_FOUND'), { code: 'NOT_FOUND' });
       }
-      store.docs.set(docPath, clone(data));
+      if (opts?.merge) {
+        const prev = store.docs.get(docPath) || {};
+        store.docs.set(docPath, { ...clone(prev), ...clone(data) });
+      } else {
+        store.docs.set(docPath, clone(data));
+      }
     },
     async updateDoc(docPath, fields) {
       const prev = store.docs.get(docPath);
@@ -115,7 +120,12 @@ function makeMockDb(store: MockStore): DbAdapter {
             if (opts?.requireExists && !store.docs.has(docPath)) {
               throw Object.assign(new Error('NOT_FOUND'), { code: 'NOT_FOUND' });
             }
-            store.docs.set(docPath, clone(data));
+            if (opts?.merge) {
+              const prev = store.docs.get(docPath) || {};
+              store.docs.set(docPath, { ...clone(prev), ...clone(data) });
+            } else {
+              store.docs.set(docPath, clone(data));
+            }
           });
         },
         update(docPath, fields) {
@@ -1510,6 +1520,159 @@ test('Anti-cheat enforcement: catches real timer speed-hacks, repeated clock ano
     assert.equal(claimAttempt.result().json?.credited, 0);
   }
 });
+
+test('Premium Theme Trial server audit: authoritative 2h/3d real-time ledger, anti-tamper override, idempotency, overlap block, and permanent upgrade', async () => {
+  const uid = 'u_theme_trial_audit';
+  let nowMs = 1_791_000_000_000;
+  const store = seedPlayerStore(uid, { gems: 1_200, cash: 5_000_000 });
+  const deps = () => makeDeps(uid, store, nowMs);
+
+  // 1. Activate 2h Liquid Glass trial -> server sets exact 2h expiration and records server-only ledger
+  const buy2h = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { sid: 's_trial_1', themeId: 'liquid_glass', durationKey: '2h', txId: 'trial_tx_01' },
+  });
+  await handlePurchaseThemeTrial(buy2h.req, buy2h.res, deps());
+  assert.equal(buy2h.result().status, 200);
+  assert.equal(buy2h.result().json?.serverNowMs, nowMs);
+  const trial2h = buy2h.result().json?.nextThemeTrial as {
+    themeId: string;
+    durationKey: string;
+    startedAtMs: number;
+    expiresAtMs: number;
+  };
+  assert.equal(trial2h.themeId, 'liquid_glass');
+  assert.equal(trial2h.durationKey, '2h');
+  assert.equal(trial2h.startedAtMs, nowMs);
+  assert.equal(trial2h.expiresAtMs, nowMs + 2 * 60 * 60 * 1000);
+  const gemsAfter2h = Number(buy2h.result().json?.nextGems);
+  assert.ok(gemsAfter2h < 1_200);
+
+  const sesAfterBuy = store.docs.get(`players/${uid}/private/economySession`) as {
+    themeTrialManaged: boolean;
+    activeThemeTrial: { themeId: string; expiresAtMs: number } | null;
+  };
+  assert.equal(sesAfterBuy.themeTrialManaged, true);
+  assert.equal(sesAfterBuy.activeThemeTrial?.themeId, 'liquid_glass');
+  assert.equal(sesAfterBuy.activeThemeTrial?.expiresAtMs, nowMs + 2 * 60 * 60 * 1000);
+
+  // 2. Idempotent txId replay returns identical state without double-charging Diamonds
+  const replay2h = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { sid: 's_trial_1', themeId: 'liquid_glass', durationKey: '2h', txId: 'trial_tx_01' },
+  });
+  await handlePurchaseThemeTrial(replay2h.req, replay2h.res, deps());
+  assert.equal(replay2h.result().status, 200);
+  assert.equal(replay2h.result().json?.idempotentReplay, true);
+  assert.equal(replay2h.result().json?.nextGems, gemsAfter2h);
+
+  // 3. Cannot activate duplicate 2h/3d or another theme's trial while active
+  const dupAttempt = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { sid: 's_trial_1', themeId: 'aurora_glass', durationKey: '3d', txId: 'trial_tx_dup' },
+  });
+  await handlePurchaseThemeTrial(dupAttempt.req, dupAttempt.res, deps());
+  assert.equal(dupAttempt.result().status, 400);
+
+  // 4. Client save tampering (clearing save.themeTrial OR extending expiresAtMs by 1 year) cannot fool server!
+  const saveDoc = store.docs.get(`saves/${uid}`) as { save: Record<string, unknown> };
+  saveDoc.save.themeTrial = {
+    themeId: 'liquid_glass',
+    durationKey: '2h',
+    startedAtMs: nowMs,
+    expiresAtMs: nowMs + 365 * 24 * 60 * 60 * 1000,
+    prevThemeId: 'midnight_galaxy',
+    paused: false,
+  };
+  const syncSpoofedClock = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: {
+      sid: 's_trial_1',
+      tickSeq: 1,
+      txId: 'tick_trial_check_1',
+      documentHidden: false,
+      clientActiveDeltaSec: 10,
+      clientTaxPool: 100,
+      clientNowMs: nowMs - 86_400_000, // spoofed backward device clock
+    },
+  });
+  nowMs += 10_000;
+  await handleSyncSessionTick(syncSpoofedClock.req, syncSpoofedClock.res, deps());
+  assert.equal(syncSpoofedClock.result().status, 200);
+  assert.equal(syncSpoofedClock.result().json?.themeTrialManaged, true);
+  assert.equal(
+    (syncSpoofedClock.result().json?.activeThemeTrial as { expiresAtMs: number }).expiresAtMs,
+    trial2h.expiresAtMs,
+  );
+
+  // Periodic sync preserves activeThemeTrial inside economySession instead of wiping it
+  const sesAfterTick = store.docs.get(`players/${uid}/private/economySession`) as {
+    activeThemeTrial?: { themeId: string; expiresAtMs: number } | null;
+    themeTrialManaged?: boolean;
+  };
+  assert.equal(sesAfterTick.themeTrialManaged, true);
+  assert.equal(sesAfterTick.activeThemeTrial?.expiresAtMs, trial2h.expiresAtMs);
+
+  // 5. Even if hacker deletes save.themeTrial manually, server still blocks duplicate trial using economySession!
+  saveDoc.save.themeTrial = null;
+  const dupAfterWipe = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { sid: 's_trial_1', themeId: 'claymorphism', durationKey: '2h', txId: 'trial_tx_wipe_bypass' },
+  });
+  await handlePurchaseThemeTrial(dupAfterWipe.req, dupAfterWipe.res, deps());
+  assert.equal(dupAfterWipe.result().status, 400);
+
+  // 6. After 2 real hours elapse, status & sync ticks clear expired trial even if saves/{uid} has extended expiry
+  nowMs = trial2h.expiresAtMs + 500;
+  saveDoc.save.themeTrial = {
+    themeId: 'liquid_glass',
+    durationKey: '2h',
+    startedAtMs: trial2h.startedAtMs,
+    expiresAtMs: nowMs + 999_999_999,
+    prevThemeId: 'midnight_galaxy',
+    paused: false,
+  };
+  const statusAfterExpiry = makeMockReqRes({ authHeader: 'Bearer valid-token', body: {} });
+  await handleGetEconomyRestrictionStatus(statusAfterExpiry.req, statusAfterExpiry.res, deps());
+  assert.equal(statusAfterExpiry.result().status, 200);
+  assert.equal(statusAfterExpiry.result().json?.themeTrialManaged, true);
+  assert.equal(statusAfterExpiry.result().json?.activeThemeTrial, null);
+
+  // 7. After expiry, player can legitimately start a 3-day (72h) trial on another theme and later buy it permanently
+  const buy3d = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { sid: 's_trial_1', themeId: 'liquid_glass', durationKey: '3d', txId: 'trial_tx_3d_02' },
+  });
+  await handlePurchaseThemeTrial(buy3d.req, buy3d.res, deps());
+  assert.equal(buy3d.result().status, 200);
+  const trial3d = buy3d.result().json?.nextThemeTrial as {
+    themeId: string;
+    durationKey: string;
+    startedAtMs: number;
+    expiresAtMs: number;
+  };
+  assert.equal(trial3d.durationKey, '3d');
+  assert.equal(trial3d.expiresAtMs - trial3d.startedAtMs, 72 * 60 * 60 * 1000);
+
+  // Permanent purchase supersedes active trial cleanly on both save and economySession
+  nowMs += 60_000;
+  const buyPerm = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { sid: 's_trial_1', itemId: 'theme_liquid_glass', txId: 'buy_perm_liquid_glass' },
+  });
+  await handlePurchaseCosmetic(buyPerm.req, buyPerm.res, deps());
+  assert.equal(buyPerm.result().status, 200);
+  assert.equal(buyPerm.result().json?.nextTheme, 'liquid_glass');
+  assert.equal(buyPerm.result().json?.nextThemeTrial, null);
+
+  const sesAfterPerm = store.docs.get(`players/${uid}/private/economySession`) as {
+    themeTrialManaged: boolean;
+    activeThemeTrial: unknown;
+  };
+  assert.equal(sesAfterPerm.themeTrialManaged, true);
+  assert.equal(sesAfterPerm.activeThemeTrial, null);
+});
+
 
 
 

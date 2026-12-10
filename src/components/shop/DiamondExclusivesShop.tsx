@@ -116,6 +116,7 @@ function formatTrialLeftText(ms: number): string {
 interface DiamondExclusivesShopProps {
   state: GameState;
   uid?: string | null;
+  serverOffsetMs?: number;
   username: string;
   countryCode: string;
   avatarUrl?: string | null;
@@ -134,6 +135,7 @@ interface DiamondExclusivesShopProps {
 export const DiamondExclusivesShop = memo(function DiamondExclusivesShop({
   state,
   uid,
+  serverOffsetMs = 0,
   username,
   countryCode,
   avatarUrl,
@@ -159,7 +161,10 @@ export const DiamondExclusivesShop = memo(function DiamondExclusivesShop({
   const [isPurchasing, setIsPurchasing] = useState(false);
   const buyLockRef = useRef(false);
 
-  const nowMs = state.t || Date.now();
+  const nowMs = useMemo(
+    () => Date.now() + serverOffsetMs,
+    [serverOffsetMs, state.t, state.themeTrial, state.theme, state.cos],
+  );
   const studioRef = useRef<HTMLDivElement | null>(null);
   const ownedSet = useMemo(() => getOwnedCosmeticsSet(state), [state.cos]);
   const equipped = useMemo(() => getEquippedCosmetics(state), [state.cos, state.cosEq]);
@@ -517,6 +522,7 @@ export const DiamondExclusivesShop = memo(function DiamondExclusivesShop({
         <LivePreviewStudio
           state={state}
           uid={uid}
+          serverOffsetMs={serverOffsetMs}
           username={username}
           countryCode={countryCode}
           avatarUrl={avatarUrl}

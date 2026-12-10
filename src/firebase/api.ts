@@ -1742,6 +1742,7 @@ export async function purchaseCosmeticOnline(params: {
   nextCosEq?: GameState['cosEq'];
   nextTheme?: GameState['theme'];
   nextThemeTrial?: GameState['themeTrial'];
+  serverNowMs?: number;
 }> {
   return postEconomyEndpoint<{
     nextCash?: number;
@@ -1751,6 +1752,7 @@ export async function purchaseCosmeticOnline(params: {
     nextCosEq?: GameState['cosEq'];
     nextTheme?: GameState['theme'];
     nextThemeTrial?: GameState['themeTrial'];
+    serverNowMs?: number;
   }>(
     '/api/economy/purchase-cosmetic',
     { itemId: params.itemId, sid: params.sid, txId: params.txId },
@@ -1776,6 +1778,7 @@ export async function purchaseBundleOnline(params: {
   nextCosEq?: GameState['cosEq'];
   nextTheme?: GameState['theme'];
   nextThemeTrial?: GameState['themeTrial'];
+  serverNowMs?: number;
 }> {
   return postEconomyEndpoint<{
     unlockedIds?: string[];
@@ -1786,6 +1789,7 @@ export async function purchaseBundleOnline(params: {
     nextCosEq?: GameState['cosEq'];
     nextTheme?: GameState['theme'];
     nextThemeTrial?: GameState['themeTrial'];
+    serverNowMs?: number;
   }>(
     '/api/economy/purchase-bundle',
     { bundleId: params.bundleId, sid: params.sid, txId: params.txId },
@@ -1809,6 +1813,7 @@ export async function purchaseThemeTrialOnline(params: {
   walletRev?: number;
   nextTheme?: GameState['theme'];
   nextThemeTrial?: GameState['themeTrial'];
+  serverNowMs?: number;
 }> {
   return postEconomyEndpoint<{
     nextCash?: number;
@@ -1816,6 +1821,7 @@ export async function purchaseThemeTrialOnline(params: {
     walletRev?: number;
     nextTheme?: GameState['theme'];
     nextThemeTrial?: GameState['themeTrial'];
+    serverNowMs?: number;
   }>(
     '/api/economy/purchase-theme-trial',
     { themeId: params.themeId, durationKey: params.durationKey, sid: params.sid, txId: params.txId },
@@ -2069,6 +2075,8 @@ export async function fetchEconomyRestrictionStatusOnline(): Promise<{
   code?: string;
   serverNowMs?: number;
   restriction?: EconomyRestrictionInfo;
+  activeThemeTrial?: GameState['themeTrial'];
+  themeTrialManaged?: boolean;
   balanceAudit?: {
     status: 'healthy' | 'high_legitimate' | 'legacy_extreme' | 'corrupt_nan';
     preservedWithoutReset: boolean;
@@ -2078,6 +2086,8 @@ export async function fetchEconomyRestrictionStatusOnline(): Promise<{
   return postEconomyEndpoint<{
     serverNowMs?: number;
     restriction?: EconomyRestrictionInfo;
+    activeThemeTrial?: GameState['themeTrial'];
+    themeTrialManaged?: boolean;
     balanceAudit?: {
       status: 'healthy' | 'high_legitimate' | 'legacy_extreme' | 'corrupt_nan';
       preservedWithoutReset: boolean;
@@ -2106,6 +2116,8 @@ export async function syncEconomySessionTickOnline(params: {
   idempotentReplay?: boolean;
   restriction?: EconomyRestrictionInfo;
   activeSecToday?: number;
+  activeThemeTrial?: GameState['themeTrial'];
+  themeTrialManaged?: boolean;
 }> {
   return postEconomyEndpoint<{
     serverNowMs?: number;
@@ -2114,6 +2126,8 @@ export async function syncEconomySessionTickOnline(params: {
     idempotentReplay?: boolean;
     restriction?: EconomyRestrictionInfo;
     activeSecToday?: number;
+    activeThemeTrial?: GameState['themeTrial'];
+    themeTrialManaged?: boolean;
   }>(
     '/api/economy/sync-session-tick',
     params,

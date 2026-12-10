@@ -48,6 +48,7 @@ interface TopBarProps {
   rankPosition: number;
   unreadNotifs: number;
   hasPendingUpdate?: boolean;
+  serverOffsetMs?: number;
   previewFrameId?: string;
   previewNameEffectId?: string;
   onNavigateHome: () => void;
@@ -78,6 +79,7 @@ export const TopBar = React.memo<TopBarProps>(({
   rankPosition,
   unreadNotifs,
   hasPendingUpdate = false,
+  serverOffsetMs = 0,
   previewFrameId,
   previewNameEffectId,
   onNavigateHome,
@@ -89,7 +91,7 @@ export const TopBar = React.memo<TopBarProps>(({
 }) => {
   const designSystem = useThemeDesignSystem();
   const designProfile = THEME_DESIGN_PROFILES[designSystem] || THEME_DESIGN_PROFILES.default;
-  const nowMs = state.t || Date.now();
+  const nowMs = Date.now() + serverOffsetMs;
   const rankDef = RANKS[Math.max(1, Math.min(MAX_RANK, state.rank || 1))] || RANKS[1];
   const cc = state.country?.[0] || 'PK';
   const countryName = state.country?.[1] || 'Pakistan';
@@ -277,6 +279,7 @@ export const TopBar = React.memo<TopBarProps>(({
     prev.rankPosition !== next.rankPosition ||
     prev.unreadNotifs !== next.unreadNotifs ||
     Boolean(prev.hasPendingUpdate) !== Boolean(next.hasPendingUpdate) ||
+    (prev.serverOffsetMs || 0) !== (next.serverOffsetMs || 0) ||
     prev.previewFrameId !== next.previewFrameId ||
     prev.previewNameEffectId !== next.previewNameEffectId ||
     prev.onNavigateHome !== next.onNavigateHome ||
@@ -290,6 +293,9 @@ export const TopBar = React.memo<TopBarProps>(({
   }
   const p = prev.state;
   const n = next.state;
+  if ((p.themeTrial || n.themeTrial) && Math.floor((p.t || 0) / 1000) !== Math.floor((n.t || 0) / 1000)) {
+    return false;
+  }
   return (
     Math.floor(p.day) === Math.floor(n.day) &&
     p.rank === n.rank &&

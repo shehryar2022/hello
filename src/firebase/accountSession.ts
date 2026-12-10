@@ -151,10 +151,11 @@ export function buildInitialCloudState(
   cloudSaveRaw: Partial<GameState> | null | undefined,
   countryCode: string,
   countryName: string,
+  nowMs = Date.now(),
 ): GameState {
   const base =
     cloudSaveRaw && typeof cloudSaveRaw === 'object'
-      ? migrateState(cloudSaveRaw)
+      ? migrateState(cloudSaveRaw, nowMs)
       : freshState();
   const matched = COUNTRIES.find((c) => c[0] === countryCode);
   return {

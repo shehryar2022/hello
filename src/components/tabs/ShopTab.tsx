@@ -263,6 +263,7 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
         <DiamondExclusivesShop
           state={state}
           uid={uid}
+          serverOffsetMs={serverOffsetMs}
           username={username}
           countryCode={countryCode}
           avatarUrl={avatarUrl}
@@ -864,6 +865,9 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
     return false;
   }
   if (prev.subTab === 'diamond') {
+    if (p.themeTrial || n.themeTrial) {
+      return Math.floor((p.t || 0) / 1000) === Math.floor((n.t || 0) / 1000);
+    }
     return true;
   }
   const pNow = p.t || 0;

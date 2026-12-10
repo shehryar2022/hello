@@ -348,12 +348,14 @@ import {
   getCosmeticDef,
   getEquippedCosmetics,
   getExecDecisionQuote,
+  getEffectiveThemeTrialExpiresAtMs,
   getInfraDecayMult,
   getPlayerLevelInfo,
   getProjectSpeedMult,
   getSubscriptionPrice,
   getTaxPoolCapSeconds,
   getUnclaimedRewardsSummary,
+  isThemeOwned,
   MAX_PLAYER_LEVEL,
   migrateState,
   resolveEffectiveCosmeticPreview,
@@ -363,6 +365,7 @@ import {
   rollDynamicEventIfDue,
   rollWeeklySubPromo,
   sanitizeCosmeticIdField,
+  sanitizeThemeTrialState,
   shouldRunOfflineEntryCheck,
   targetApproval,
   targetHappiness,
@@ -420,6 +423,7 @@ import type {
   SubscriptionTierId,
   TabId,
   ThemeTrialDurationKey,
+  ThemeTrialState,
   TradeOffer,
 } from './game/types';
 import { ThemeSystemProvider } from './themes/ThemeContext';
@@ -882,6 +886,7 @@ export default function App() {
   const rewardClaimBusyRef = useRef<Set<string>>(new Set());
   const adClaimBusyRef = useRef<Set<string>>(new Set());
   const lastExpiredSubKeyRef = useRef<string>('');
+  const lastExpiredTrialKeyRef = useRef<string>('');
   const rankPositionRef = useRef<number>(1);
   const modalOpenRef = useRef<boolean>(false);
   const anyModalOpen = Boolean(
@@ -1068,6 +1073,120 @@ export default function App() {
     writeAccountSave(targetUid, next);
   }, []);
 
+  const syncLocalPubCosmetics = useCallback((nextState: GameState) => {
+    const eq = getEquippedCosmetics(nextState);
+    setPubProfile((prev) =>
+      prev
+        ? {
+            ...prev,
+            cosFrame: eq.frame || '',
+            cosNameFx: eq.nameEffect || '',
+            cosBadge: eq.badge || '',
+            cosAnim: eq.anim || '',
+            cosLbAnim: eq.lbAnim || '',
+            eqStk: nextState.eqStk || '',
+          }
+        : prev,
+    );
+  }, []);
+
+  const mergeAuthoritativeThemeTrialState = useCallback(
+    (
+      cur: GameState,
+      serverTrial: ThemeTrialState | null | undefined,
+      themeTrialManaged: boolean | undefined,
+      nowMs: number,
+    ): { next: GameState; changed: boolean } => {
+      if (!themeTrialManaged && serverTrial === undefined) {
+        const resolved = resolveExpiredThemeTrial(cur, nowMs);
+        return { next: resolved, changed: resolved !== cur };
+      }
+      const normalizedSrv = serverTrial
+        ? sanitizeThemeTrialState(serverTrial, (tid) => isThemeOwned(cur, tid), nowMs)
+        : null;
+      if (!normalizedSrv) {
+        if (themeTrialManaged && cur.themeTrial) {
+          const fallbackTheme: GameThemeId =
+            cur.theme && isThemeOwned(cur, cur.theme)
+              ? cur.theme
+              : cur.themeTrial.prevThemeId && isThemeOwned(cur, cur.themeTrial.prevThemeId)
+                ? cur.themeTrial.prevThemeId
+                : 'midnight_galaxy';
+          return {
+            next: {
+              ...cur,
+              theme: fallbackTheme,
+              themeTrial: null,
+            },
+            changed: true,
+          };
+        }
+        const resolved = resolveExpiredThemeTrial(cur, nowMs);
+        return { next: resolved, changed: resolved !== cur };
+      }
+      const sameTrial =
+        cur.themeTrial &&
+        cur.themeTrial.themeId === normalizedSrv.themeId &&
+        cur.themeTrial.startedAtMs === normalizedSrv.startedAtMs &&
+        cur.themeTrial.expiresAtMs === normalizedSrv.expiresAtMs;
+      const mergedTrial: ThemeTrialState = sameTrial
+        ? {
+            ...normalizedSrv,
+            paused: Boolean(cur.themeTrial?.paused),
+          }
+        : normalizedSrv;
+      const sameExact =
+        cur.themeTrial &&
+        cur.themeTrial.themeId === mergedTrial.themeId &&
+        cur.themeTrial.durationKey === mergedTrial.durationKey &&
+        cur.themeTrial.startedAtMs === mergedTrial.startedAtMs &&
+        cur.themeTrial.expiresAtMs === mergedTrial.expiresAtMs &&
+        cur.themeTrial.prevThemeId === mergedTrial.prevThemeId &&
+        Boolean(cur.themeTrial.paused) === Boolean(mergedTrial.paused);
+      if (sameExact) {
+        return { next: cur, changed: false };
+      }
+      return {
+        next: {
+          ...cur,
+          themeTrial: mergedTrial,
+        },
+        changed: true,
+      };
+    },
+    [],
+  );
+
+  const reconcileServerThemeTrialFromSnapshot = useCallback(
+    (
+      serverTrial: ThemeTrialState | null | undefined,
+      themeTrialManaged: boolean | undefined,
+      serverNowMs?: number,
+    ) => {
+      if (typeof serverNowMs === 'number' && serverNowMs > 0) {
+        updateServerOffset(serverNowMs);
+      }
+      if (cosmeticBuyBusyRef.current) return;
+      const nowSrv =
+        typeof serverNowMs === 'number' && serverNowMs > 0
+          ? serverNowMs
+          : Date.now() + serverOffsetMsRef.current;
+      const cur = stateRef.current;
+      const { next, changed } = mergeAuthoritativeThemeTrialState(
+        cur,
+        serverTrial,
+        themeTrialManaged,
+        nowSrv,
+      );
+      if (changed) {
+        stateRef.current = next;
+        saveLocal(next);
+        setState((prev) => mergeAuthoritativeThemeTrialState(prev, serverTrial, themeTrialManaged, nowSrv).next);
+      }
+    },
+    [mergeAuthoritativeThemeTrialState, saveLocal, updateServerOffset],
+  );
+
   const mergeClaimRecordAndKeys = useCallback(
     (
       keys?: string[],
@@ -1223,7 +1342,7 @@ export default function App() {
     setLocalViewedChangelogVer(readLocalViewedChangelogVersion(uid));
   }, [uid]);
 
-  const activeThemeId = previewLoadout.themeId || getActiveThemeId(state, state.t || Date.now() + serverOffsetMs);
+  const activeThemeId = previewLoadout.themeId || getActiveThemeId(state, Date.now() + serverOffsetMs);
   const activeDesignSystem = resolveThemeDesignSystem(activeThemeId);
   useEffect(() => {
     document.documentElement.dataset.theme = activeThemeId;
@@ -1961,6 +2080,7 @@ export default function App() {
       subBuyBusyRef.current = false;
       queueSubBuyBusyRef.current = false;
       lastExpiredSubKeyRef.current = '';
+      lastExpiredTrialKeyRef.current = '';
       cloudReadyRef.current = false;
       needsOnboardingRef.current = false;
 
@@ -2295,7 +2415,11 @@ export default function App() {
               throw makeLoadingStepError('CONFIG_INVALID', 'Firestore client is unavailable.');
             }
             const sRef = doc(db, 'saves', u.uid);
-            const sSnap = await getDocFromServer(sRef);
+            const ecoSesRef = doc(db, 'players', u.uid, 'private', 'economySession');
+            const [sSnap, ecoSesSnap] = await Promise.all([
+              getDocFromServer(sRef),
+              getDocFromServer(ecoSesRef).catch(() => null),
+            ]);
             if (!isSessionStillValid(uidRef.current, u.uid, authSeqRef.current, seq)) {
               throw makeLoadingStepError('SESSION_ABORTED', 'Session cancelled.', {
                 retryable: false,
@@ -2310,11 +2434,29 @@ export default function App() {
             const cloudSaveRaw = sSnap.exists()
               ? (sSnap.data()?.save as Partial<GameState> | undefined)
               : null;
-            const loaded = buildInitialCloudState(
+            const srvNowInitial = Date.now() + serverOffsetMsRef.current;
+            let loaded = buildInitialCloudState(
               cloudSaveRaw,
               pData.countryCode || 'PK',
               pData.countryName || 'Pakistan',
+              srvNowInitial,
             );
+            if (ecoSesSnap?.exists()) {
+              const ecoSesData = ecoSesSnap.data() as {
+                activeThemeTrial?: ThemeTrialState | null;
+                themeTrialManaged?: boolean;
+              };
+              const trialSynced = mergeAuthoritativeThemeTrialState(
+                loaded,
+                ecoSesData.activeThemeTrial ?? null,
+                Boolean(ecoSesData.themeTrialManaged),
+                srvNowInitial,
+              );
+              loaded = trialSynced.next;
+              if (trialSynced.changed) {
+                pendingDirtyRef.current = true;
+              }
+            }
 
             if (walletResult?.exists && walletResult.data) {
               const w = walletResult.data;
@@ -2411,6 +2553,13 @@ export default function App() {
                 if (ecoStatus.restriction) {
                   applyEconomyRestrictionFromServer(ecoStatus.restriction);
                 }
+                if (ecoStatus.themeTrialManaged || ecoStatus.activeThemeTrial !== undefined) {
+                  reconcileServerThemeTrialFromSnapshot(
+                    ecoStatus.activeThemeTrial ?? null,
+                    ecoStatus.themeTrialManaged,
+                    ecoStatus.serverNowMs,
+                  );
+                }
               }
             })
             .catch(() => null);
@@ -2481,7 +2630,9 @@ export default function App() {
     },
     [
       applyEconomyRestrictionFromServer,
+      mergeAuthoritativeThemeTrialState,
       performCloudSync,
+      reconcileServerThemeTrialFromSnapshot,
       refreshCloudStatus,
       refreshPermanentClaimHistory,
       updateServerOffset,
@@ -3117,6 +3268,62 @@ export default function App() {
                 if (w.buddyCoins !== undefined) {
                   applyAuthoritativeBuddyCoins(buddyCoins);
                 }
+                if (db && !cosmeticBuyBusyRef.current && !cloudSyncBusyRef.current) {
+                  void Promise.all([
+                    getDocFromServer(doc(db, 'saves', capturedUid)).catch(() => null),
+                    getDocFromServer(doc(db, 'players', capturedUid, 'private', 'economySession')).catch(() => null),
+                  ]).then(([saveSnap, ecoSnap]) => {
+                    if (!isSessionStillValid(uidRef.current, capturedUid, authSeqRef.current, capturedSeq)) {
+                      return;
+                    }
+                    if (cosmeticBuyBusyRef.current) return;
+                    const srvNow = Date.now() + serverOffsetMsRef.current;
+                    let base = stateRef.current;
+                    let dirty = false;
+                    if (saveSnap?.exists()) {
+                      const rawSave = saveSnap.data()?.save as Partial<GameState> | undefined;
+                      if (rawSave && typeof rawSave === 'object') {
+                        const migrated = migrateState(rawSave, srvNow);
+                        base = {
+                          ...base,
+                          cos: migrated.cos,
+                          cosEq: migrated.cosEq,
+                          cosHist: migrated.cosHist,
+                          theme: migrated.theme,
+                          themeTrial: migrated.themeTrial,
+                        };
+                        dirty = true;
+                      }
+                    }
+                    if (ecoSnap?.exists()) {
+                      const ecoData = ecoSnap.data() as {
+                        activeThemeTrial?: ThemeTrialState | null;
+                        themeTrialManaged?: boolean;
+                      };
+                      const syncedTrial = mergeAuthoritativeThemeTrialState(
+                        base,
+                        ecoData.activeThemeTrial ?? null,
+                        Boolean(ecoData.themeTrialManaged),
+                        srvNow,
+                      );
+                      base = syncedTrial.next;
+                      dirty = dirty || syncedTrial.changed;
+                    }
+                    if (dirty) {
+                      stateRef.current = base;
+                      saveLocal(base, capturedUid);
+                      syncLocalPubCosmetics(base);
+                      setState((prev) => ({
+                        ...prev,
+                        cos: base.cos,
+                        cosEq: base.cosEq,
+                        cosHist: base.cosHist,
+                        theme: base.theme,
+                        themeTrial: base.themeTrial,
+                      }));
+                    }
+                  });
+                }
               }
             }
           },
@@ -3661,7 +3868,7 @@ export default function App() {
     return () => {
       unsubs.forEach((u) => u());
     };
-  }, [uid, cloudReady, needsOnboarding, kicked, listenerEpoch, getWriteQueue, handleKicked, handleSnapshotError, registerRealtimeUnsub, saveLocal, triggerHeartbeat, updateServerOffset]);
+  }, [uid, cloudReady, needsOnboarding, kicked, listenerEpoch, getWriteQueue, handleKicked, handleSnapshotError, mergeAuthoritativeThemeTrialState, registerRealtimeUnsub, saveLocal, syncLocalPubCosmetics, triggerHeartbeat, updateServerOffset]);
 
   // Dedicated realtime active-players listener + periodic presence pruning & window sliding
   useEffect(() => {
@@ -4069,8 +4276,17 @@ export default function App() {
             if (tickRes.serverNowMs) updateServerOffset(tickRes.serverNowMs);
             if (tickRes.code === 'ECONOMY_RESTRICTED' && tickRes.restriction) {
               applyEconomyRestrictionFromServer(tickRes.restriction);
-            } else if (tickRes.usedServer && !tickRes.rejected && tickRes.restriction) {
-              applyEconomyRestrictionFromServer(tickRes.restriction);
+            } else if (tickRes.usedServer && !tickRes.rejected) {
+              if (tickRes.restriction) {
+                applyEconomyRestrictionFromServer(tickRes.restriction);
+              }
+              if (tickRes.themeTrialManaged || tickRes.activeThemeTrial !== undefined) {
+                reconcileServerThemeTrialFromSnapshot(
+                  tickRes.activeThemeTrial ?? null,
+                  tickRes.themeTrialManaged,
+                  tickRes.serverNowMs,
+                );
+              }
             }
           })
           .catch(() => {
@@ -4230,6 +4446,21 @@ export default function App() {
       if (shouldNotifyExpiredSub) {
         lastExpiredSubKeyRef.current = expiredSubKey;
       }
+      const expiredTrial =
+        curSnap.themeTrial &&
+        !isThemeOwned(curSnap, curSnap.themeTrial.themeId) &&
+        getEffectiveThemeTrialExpiresAtMs(curSnap.themeTrial) <= nowSrv
+          ? curSnap.themeTrial
+          : null;
+      const expiredTrialKey = expiredTrial
+        ? `${expiredTrial.themeId}_${expiredTrial.startedAtMs}_${expiredTrial.expiresAtMs}`
+        : '';
+      const shouldNotifyExpiredTrial = Boolean(
+        expiredTrialKey && lastExpiredTrialKeyRef.current !== expiredTrialKey,
+      );
+      if (shouldNotifyExpiredTrial) {
+        lastExpiredTrialKeyRef.current = expiredTrialKey;
+      }
       if (isUserActive && curSnap.ev - 1 <= 0) {
         const curInc = calculateIncome(curSnap, { tradeTier: activeTradeTier, nowMs: nowSrv });
         if (curInc.gross > 8 && !modalOpenRef.current && Math.random() < 0.55) {
@@ -4260,12 +4491,15 @@ export default function App() {
 
         // Permanently pause background mining & passive accumulation when hidden, idle (>=2m), or restricted
         if (isMiningPaused) {
-          return {
-            ...prev,
-            activeFx: nextActiveFx,
-            sub: clearedSub,
-            t: nowSrv,
-          };
+          return resolveExpiredThemeTrial(
+            {
+              ...prev,
+              activeFx: nextActiveFx,
+              sub: clearedSub,
+              t: nowSrv,
+            },
+            nowSrv,
+          );
         }
 
         const inc = calculateIncome(prev, { tradeTier: activeTradeTier, nowMs: nowSrv });
@@ -4460,6 +4694,12 @@ export default function App() {
       if (shouldNotifyExpiredSub && expiredSubTier) {
         const expDef = SUBSCRIPTIONS.find((x) => x.id === expiredSubTier.tier);
         addToast(`${expDef ? expDef.n : 'Subscription'} expired — you can renew anytime in Shop.`);
+        scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
+      }
+
+      if (shouldNotifyExpiredTrial && expiredTrial) {
+        const trDef = getCosmeticDef(`theme_${expiredTrial.themeId}`);
+        addToast(`${trDef?.name || expiredTrial.themeId} trial expired — previous theme restored.`);
         scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
       }
 
@@ -4828,6 +5068,7 @@ export default function App() {
       getWriteQueue,
       handleKicked,
       applyEconomyRestrictionFromServer,
+      reconcileServerThemeTrialFromSnapshot,
       updateServerOffset,
     ]);
 
@@ -5908,23 +6149,6 @@ export default function App() {
     ],
   );
 
-  const syncLocalPubCosmetics = useCallback((nextState: GameState) => {
-    const eq = getEquippedCosmetics(nextState);
-    setPubProfile((prev) =>
-      prev
-        ? {
-            ...prev,
-            cosFrame: eq.frame || '',
-            cosNameFx: eq.nameEffect || '',
-            cosBadge: eq.badge || '',
-            cosAnim: eq.anim || '',
-            cosLbAnim: eq.lbAnim || '',
-            eqStk: nextState.eqStk || '',
-          }
-        : prev,
-    );
-  }, []);
-
   const handleTogglePreviewCosmetic = useCallback((item: CosmeticItemDef) => {
     setPreviewLoadout((prev) => toggleItemInPreviewLoadout(prev, item));
   }, []);
@@ -6027,6 +6251,9 @@ export default function App() {
               return 'aborted' as const;
             }
             if (srv.usedServer && !srv.rejected) {
+              if (typeof srv.serverNowMs === 'number' && srv.serverNowMs > 0) {
+                updateServerOffset(srv.serverNowMs);
+              }
               if (typeof srv.walletRev === 'number') {
                 walletRevRef.current = Math.max(walletRevRef.current, srv.walletRev);
               }
@@ -6127,6 +6354,7 @@ export default function App() {
       saveLocal,
       scheduleCloudSync,
       syncLocalPubCosmetics,
+      updateServerOffset,
     ],
   );
 
@@ -6177,6 +6405,9 @@ export default function App() {
               return 'aborted' as const;
             }
             if (srv.usedServer && !srv.rejected) {
+              if (typeof srv.serverNowMs === 'number' && srv.serverNowMs > 0) {
+                updateServerOffset(srv.serverNowMs);
+              }
               if (typeof srv.walletRev === 'number') {
                 walletRevRef.current = Math.max(walletRevRef.current, srv.walletRev);
               }
@@ -6268,6 +6499,7 @@ export default function App() {
       saveLocal,
       scheduleCloudSync,
       syncLocalPubCosmetics,
+      updateServerOffset,
     ],
   );
 
@@ -6334,6 +6566,11 @@ export default function App() {
   const handleStartThemeTrial = useCallback(
     (themeId: GameThemeId, durationKey: ThemeTrialDurationKey) => {
       if (isGameplayBlocked() || cosmeticBuyBusyRef.current) return;
+      const currentUid = uidRef.current;
+      if (currentUid && (!cloudReadyRef.current || !isOnlineRef.current)) {
+        addToast('Connect to the internet to activate a theme trial.');
+        return;
+      }
       const nowSrv = Date.now() + serverOffsetMsRef.current;
       const res = applyStartThemeTrial(stateRef.current, themeId, durationKey, nowSrv);
       if (!res.ok || !res.trial) {
@@ -6347,7 +6584,7 @@ export default function App() {
       playSfx('win', !!res.state.set.sfx);
       triggerBuzz(20, !!res.state.set.vib);
       setState((prev) => {
-        const recheck = applyStartThemeTrial(prev, themeId, durationKey, Date.now() + serverOffsetMsRef.current);
+        const recheck = applyStartThemeTrial(prev, themeId, durationKey, nowSrv);
         return recheck.ok ? recheck.state : prev;
       });
       setPreviewLoadout((prev) => {
@@ -6361,9 +6598,9 @@ export default function App() {
         `${themeDef?.name || themeId} ${durationKey === '2h' ? '2h' : '3 Days'} trial activated!`,
       );
 
-      const currentUid = uidRef.current;
       const capturedSeq = authSeqRef.current;
       if (currentUid && cloudReadyRef.current && isOnlineRef.current) {
+        const trialTxId = `trial_${themeId}_${durationKey}_${nowSrv}_${Math.random().toString(36).slice(2, 8)}`;
         mutationSeqRef.current += 1;
         pendingDirtyRef.current = true;
         refreshCloudStatus();
@@ -6376,11 +6613,15 @@ export default function App() {
               themeId,
               durationKey,
               sid: sidRef.current,
+              txId: trialTxId,
             });
             if (!isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
               return 'aborted' as const;
             }
             if (srv.usedServer && !srv.rejected) {
+              if (typeof srv.serverNowMs === 'number' && srv.serverNowMs > 0) {
+                updateServerOffset(srv.serverNowMs);
+              }
               if (typeof srv.walletRev === 'number') {
                 walletRevRef.current = Math.max(walletRevRef.current, srv.walletRev);
               }
@@ -6456,6 +6697,7 @@ export default function App() {
       rollbackOptimisticMutation,
       saveLocal,
       scheduleCloudSync,
+      updateServerOffset,
     ],
   );
 
@@ -9814,6 +10056,7 @@ export default function App() {
       <div id="app">
         <TopBar
           state={state}
+          serverOffsetMs={serverOffsetMs}
           uid={uid}
           pubProfile={pubProfile}
           ownAvatarUrl={ownAvatarUrl}
@@ -10382,6 +10625,7 @@ export default function App() {
       <SettingsModal
         open={settingsOpen}
         state={state}
+        serverOffsetMs={serverOffsetMs}
         graphics={graphicsSettings}
         perfStats={perfStats}
         uid={uid}

@@ -332,6 +332,7 @@ interface SettingsModalProps {
   email: string | null;
   username: string;
   countryCode: string;
+  serverOffsetMs?: number;
   avatarUrl?: string | null;
   avatarVer?: number;
   viewedChangelogVersion?: string;
@@ -363,6 +364,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = memo(({
   email,
   username,
   countryCode,
+  serverOffsetMs = 0,
   avatarUrl,
   avatarVer,
   viewedChangelogVersion,
@@ -564,7 +566,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = memo(({
               </button>
 
               {(() => {
-                const nowMs = state.t || Date.now();
+                const nowMs = Date.now() + serverOffsetMs;
                 const currentTheme = getActiveThemeId(state, nowMs);
                 const trial = getActiveThemeTrial(state, nowMs);
                 const switchOptions: GameThemeId[] = ['midnight_galaxy', ...PREMIUM_DESIGN_THEME_IDS];
@@ -781,6 +783,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = memo(({
     prev.state.cos === next.state.cos &&
     prev.state.theme === next.state.theme &&
     prev.state.themeTrial === next.state.themeTrial &&
+    (prev.serverOffsetMs || 0) === (next.serverOffsetMs || 0) &&
+    (!(prev.state.themeTrial || next.state.themeTrial) ||
+      Math.floor((prev.state.t || 0) / 1000) === Math.floor((next.state.t || 0) / 1000)) &&
     prev.graphics === next.graphics &&
     prev.perfStats === next.perfStats &&
     prev.uid === next.uid &&

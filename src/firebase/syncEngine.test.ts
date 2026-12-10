@@ -15,7 +15,7 @@ import {
   SYNC_MAX_WAIT_MS,
   UserCloudWriteQueue,
 } from './syncEngine';
-import { isSessionStillValid } from './accountSession';
+import { buildInitialCloudState, isSessionStillValid } from './accountSession';
 import { filterAndSortLeaderboard } from './presence';
 import { cleanSavePayload, freshState, migrateState } from '../game/rules';
 import type { GameState, PlayerProfile } from '../game/types';
@@ -569,4 +569,39 @@ test('18. classifyEconomyResponse rejects active backend 5xx/4xx JSON failures i
   });
   assert.deepEqual(apiNotFound404, { usedServer: false });
 });
+
+test('19. buildMeaningfulSaveFingerprint tracks themeTrial state transitions and buildInitialCloudState expires trials on server clock', () => {
+  const base = freshState();
+  const srvNow = 1_792_000_000_000;
+  const activeTrial = {
+    themeId: 'aurora_glass' as const,
+    durationKey: '2h' as const,
+    startedAtMs: srvNow - 10_000,
+    expiresAtMs: srvNow + 7_190_000,
+    prevThemeId: 'midnight_galaxy' as const,
+    paused: false,
+  };
+  const withTrial: GameState = { ...base, themeTrial: activeTrial };
+  const pausedTrial: GameState = { ...base, themeTrial: { ...activeTrial, paused: true } };
+
+  const fpBase = buildMeaningfulSaveFingerprint(base, srvNow);
+  const fpActive = buildMeaningfulSaveFingerprint(withTrial, srvNow);
+  const fpPaused = buildMeaningfulSaveFingerprint(pausedTrial, srvNow);
+  assert.notEqual(fpActive, fpBase);
+  assert.notEqual(fpPaused, fpActive);
+
+  // Even if client device clock were behind, passing calibrated server nowMs expires overdue trial during load
+  const expiredCloudSave: Partial<GameState> = {
+    ...base,
+    themeTrial: {
+      ...activeTrial,
+      startedAtMs: srvNow - 8_000_000,
+      expiresAtMs: srvNow - 800_000,
+    },
+  };
+  const loaded = buildInitialCloudState(expiredCloudSave, 'PK', 'Pakistan', srvNow);
+  assert.equal(loaded.themeTrial, null);
+  assert.equal(loaded.theme, 'midnight_galaxy');
+});
+
 

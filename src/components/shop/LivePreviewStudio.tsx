@@ -51,6 +51,7 @@ import { CosmeticItemArtwork } from './CosmeticArtwork';
 interface LivePreviewStudioProps {
   state: GameState;
   uid?: string | null;
+  serverOffsetMs?: number;
   username: string;
   countryCode: string;
   avatarUrl?: string | null;
@@ -79,6 +80,7 @@ const CATEGORY_DISPLAY: Record<string, string> = {
 export const LivePreviewStudio = memo(function LivePreviewStudio({
   state,
   uid,
+  serverOffsetMs = 0,
   username,
   countryCode,
   avatarUrl,
@@ -94,7 +96,10 @@ export const LivePreviewStudio = memo(function LivePreviewStudio({
   const [studioMode, setStudioMode] = useState<'identity' | 'theme'>('identity');
   const [quickQuery, setQuickQuery] = useState('');
 
-  const nowMs = state.t || Date.now();
+  const nowMs = useMemo(
+    () => Date.now() + serverOffsetMs,
+    [serverOffsetMs, state.t, state.themeTrial, state.theme, state.cos],
+  );
   const equipped = useMemo(() => getEquippedCosmetics(state), [state.cos, state.cosEq]);
   const activeThemeId = useMemo(() => getActiveThemeId(state, nowMs), [state.cos, state.theme, state.themeTrial, nowMs]);
   const activeTrial = useMemo(() => getActiveThemeTrial(state, nowMs), [state.cos, state.themeTrial, nowMs]);

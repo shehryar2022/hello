@@ -34,10 +34,13 @@ import {
   dayKeyFor,
   getActiveSubscription,
   getEquippedCosmetics,
+  isThemeOwned,
   migrateState,
   playerLevel,
+  resolveExpiredThemeTrial,
   rewardsDayKey,
   sanitizeCosmeticIdField,
+  sanitizeThemeTrialState,
   totalBuildings,
   weekKeyFor,
 } from '../src/game/rules.js';
@@ -56,7 +59,7 @@ import {
   getStandardRewardLockKeys,
   type PermanentRewardClaimRecord,
 } from '../src/game/rewardIdentity.js';
-import type { GameState, GameThemeId, ThemeTrialDurationKey } from '../src/game/types.js';
+import type { GameState, GameThemeId, ThemeTrialDurationKey, ThemeTrialState } from '../src/game/types.js';
 import {
   getAdminConfigDiagnostic,
   isFirebaseAdminCredentialError,
@@ -548,10 +551,38 @@ interface HydratedPlayerContext {
   walletSid: string;
 }
 
+function reconcileAuthoritativeThemeTrial(
+  state: GameState,
+  sessionDoc: Record<string, unknown> | undefined,
+  nowMs: number,
+): GameState {
+  const isOwnedFn = (tid: GameThemeId): boolean => isThemeOwned(state, tid);
+  const managed = Boolean(sessionDoc && sessionDoc.themeTrialManaged);
+  if (managed) {
+    const authTrial = sanitizeThemeTrialState(sessionDoc?.activeThemeTrial, isOwnedFn, nowMs);
+    if (!authTrial) {
+      return resolveExpiredThemeTrial(
+        state.themeTrial ? { ...state, themeTrial: null } : state,
+        nowMs,
+      );
+    }
+    const paused =
+      state.themeTrial && state.themeTrial.themeId === authTrial.themeId
+        ? Boolean(state.themeTrial.paused)
+        : Boolean(authTrial.paused);
+    return {
+      ...state,
+      themeTrial: { ...authTrial, paused },
+    };
+  }
+  return resolveExpiredThemeTrial(state, nowMs);
+}
+
 function hydrateAuthoritativeState(
   saveDoc: Record<string, unknown> | undefined,
   walletDoc: Record<string, unknown> | undefined,
   nowMs: number,
+  sessionDoc?: Record<string, unknown> | undefined,
 ): HydratedPlayerContext {
   const rawSave = (saveDoc?.save && typeof saveDoc.save === 'object' ? saveDoc.save : {}) as Record<string, unknown>;
   const walletCash =
@@ -578,11 +609,14 @@ function hydrateAuthoritativeState(
     buddyCoins: walletBuddyCoins,
     stk: walletStk,
   };
-  const state = migrateState(mergedSave as Partial<GameState>, nowMs);
+  let state = migrateState(mergedSave as Partial<GameState>, nowMs);
   state.cash = walletCash;
   state.gems = walletGems;
   state.buddyCoins = walletBuddyCoins;
   state.stk = walletStk;
+  if (sessionDoc) {
+    state = reconcileAuthoritativeThemeTrial(state, sessionDoc, nowMs);
+  }
 
   return {
     state,
@@ -854,11 +888,12 @@ export async function handlePurchaseCosmetic(
       const replay = await checkIdempotentReplay(tx, auth.uid, txId, 'cosmetic_item', itemId);
       if (replay) return replay;
 
-      const [saveSnap, walletSnap, playerSnap, receiptSnap] = await Promise.all([
+      const [saveSnap, walletSnap, playerSnap, receiptSnap, sessionSnap] = await Promise.all([
         tx.get(`saves/${auth.uid}`),
         tx.get(`players/${auth.uid}/private/wallet`),
         tx.get(`players/${auth.uid}`),
         tx.get(`players/${auth.uid}/cosmeticReceipts/${itemId}`),
+        tx.get(`players/${auth.uid}/private/economySession`).catch(() => ({ exists: false } as DbDocSnapshot)),
       ]);
       if (!saveSnap.exists || !walletSnap.exists || !playerSnap.exists) {
         throw new EconomyError('PLAYER_NOT_READY', 'Player save or wallet not initialized.', 409);
@@ -867,7 +902,8 @@ export async function handlePurchaseCosmetic(
         throw new EconomyError('ALREADY_OWNED', 'Cosmetic already owned.', 400);
       }
 
-      const ctx = hydrateAuthoritativeState(saveSnap.data, walletSnap.data, nowMs);
+      const sessionData = sessionSnap.exists && sessionSnap.data ? sessionSnap.data : undefined;
+      const ctx = hydrateAuthoritativeState(saveSnap.data, walletSnap.data, nowMs, sessionData);
       const buyRes = applyBuyCosmeticItem(ctx.state, itemId, true, nowMs);
       if (!buyRes.ok || !buyRes.item) {
         throw new EconomyError('COSMETIC_PURCHASE_REJECTED', buyRes.reason || 'Cosmetic purchase rejected.', 400);
@@ -887,6 +923,24 @@ export async function handlePurchaseCosmetic(
         },
         { requireMissing: true, serverTimestampFields: ['purchasedAt'] },
       );
+
+      if (
+        hasServerAdminPrivileges(deps) &&
+        buyRes.item.category === 'theme' &&
+        (ctx.state.themeTrial || sessionData?.activeThemeTrial)
+      ) {
+        tx.set(
+          `players/${auth.uid}/private/economySession`,
+          {
+            ...(sessionData || {}),
+            uid: auth.uid,
+            activeThemeTrial: buyRes.state.themeTrial ?? null,
+            themeTrialManaged: true,
+            updatedAtMs: Math.floor(nowMs),
+          },
+          { merge: true },
+        );
+      }
 
       const committed = commitAuthoritativeMutation({
         tx,
@@ -910,6 +964,7 @@ export async function handlePurchaseCosmetic(
         nextCosEq: buyRes.state.cosEq || {},
         nextTheme: buyRes.state.theme,
         nextThemeTrial: buyRes.state.themeTrial ?? null,
+        serverNowMs: Math.floor(nowMs),
         ...committed,
       };
     });
@@ -945,17 +1000,19 @@ export async function handlePurchaseBundle(
 
       const bundleDef = COSMETIC_BUNDLES.find((b) => b.id === bundleId);
       const memberIds = bundleDef ? bundleDef.itemIds : [];
-      const [saveSnap, walletSnap, playerSnap, ...receiptSnaps] = await Promise.all([
+      const [saveSnap, walletSnap, playerSnap, sessionSnap, ...receiptSnaps] = await Promise.all([
         tx.get(`saves/${auth.uid}`),
         tx.get(`players/${auth.uid}/private/wallet`),
         tx.get(`players/${auth.uid}`),
+        tx.get(`players/${auth.uid}/private/economySession`).catch(() => ({ exists: false } as DbDocSnapshot)),
         ...memberIds.map((id) => tx.get(`players/${auth.uid}/cosmeticReceipts/${id}`)),
       ]);
       if (!saveSnap.exists || !walletSnap.exists || !playerSnap.exists) {
         throw new EconomyError('PLAYER_NOT_READY', 'Player save or wallet not initialized.', 409);
       }
 
-      const ctx = hydrateAuthoritativeState(saveSnap.data, walletSnap.data, nowMs);
+      const sessionData = sessionSnap.exists && sessionSnap.data ? sessionSnap.data : undefined;
+      const ctx = hydrateAuthoritativeState(saveSnap.data, walletSnap.data, nowMs, sessionData);
       const buyRes = applyBuyCosmeticBundle(ctx.state, bundleId, true, nowMs);
       if (!buyRes.ok || !buyRes.bundle) {
         throw new EconomyError('BUNDLE_PURCHASE_REJECTED', buyRes.reason || 'Bundle purchase rejected.', 400);
@@ -980,6 +1037,24 @@ export async function handlePurchaseBundle(
         );
       }
 
+      if (
+        hasServerAdminPrivileges(deps) &&
+        buyRes.state.themeTrial === null &&
+        (ctx.state.themeTrial || sessionData?.activeThemeTrial)
+      ) {
+        tx.set(
+          `players/${auth.uid}/private/economySession`,
+          {
+            ...(sessionData || {}),
+            uid: auth.uid,
+            activeThemeTrial: null,
+            themeTrialManaged: true,
+            updatedAtMs: Math.floor(nowMs),
+          },
+          { merge: true },
+        );
+      }
+
       const committed = commitAuthoritativeMutation({
         tx,
         uid: auth.uid,
@@ -1001,6 +1076,7 @@ export async function handlePurchaseBundle(
         nextCosEq: buyRes.state.cosEq || {},
         nextTheme: buyRes.state.theme,
         nextThemeTrial: buyRes.state.themeTrial ?? null,
+        serverNowMs: Math.floor(nowMs),
         ...committed,
       };
     });
@@ -1021,7 +1097,8 @@ export async function handlePurchaseThemeTrial(
   const prep = await prepareAuthorizedRequest(req, res, deps);
   if (!prep) return;
   const { auth, body, db } = prep;
-  const nowMs = (deps?.nowFn || Date.now)();
+  const nowMs = Math.floor((deps?.nowFn || Date.now)());
+  const canWriteServerDocs = hasServerAdminPrivileges(deps);
 
   try {
     const rawThemeId = sanitizeDocId(body.themeId, 40) as GameThemeId;
@@ -1040,19 +1117,35 @@ export async function handlePurchaseThemeTrial(
       const replay = await checkIdempotentReplay(tx, auth.uid, txId, 'theme_trial', targetId);
       if (replay) return replay;
 
-      const [saveSnap, walletSnap, playerSnap] = await Promise.all([
+      const [saveSnap, walletSnap, playerSnap, sessionSnap] = await Promise.all([
         tx.get(`saves/${auth.uid}`),
         tx.get(`players/${auth.uid}/private/wallet`),
         tx.get(`players/${auth.uid}`),
+        tx.get(`players/${auth.uid}/private/economySession`).catch(() => ({ exists: false } as DbDocSnapshot)),
       ]);
       if (!saveSnap.exists || !walletSnap.exists || !playerSnap.exists) {
         throw new EconomyError('PLAYER_NOT_READY', 'Player save or wallet not initialized.', 409);
       }
 
-      const ctx = hydrateAuthoritativeState(saveSnap.data, walletSnap.data, nowMs);
+      const sessionData = sessionSnap.exists && sessionSnap.data ? sessionSnap.data : undefined;
+      const ctx = hydrateAuthoritativeState(saveSnap.data, walletSnap.data, nowMs, sessionData);
       const trialRes = applyStartThemeTrial(ctx.state, rawThemeId, durationKey, nowMs);
       if (!trialRes.ok || !trialRes.trial) {
         throw new EconomyError('THEME_TRIAL_REJECTED', trialRes.reason || 'Theme trial rejected.', 400);
+      }
+
+      if (canWriteServerDocs) {
+        tx.set(
+          `players/${auth.uid}/private/economySession`,
+          {
+            ...(sessionData || {}),
+            uid: auth.uid,
+            activeThemeTrial: trialRes.trial,
+            themeTrialManaged: true,
+            updatedAtMs: nowMs,
+          },
+          { merge: true },
+        );
       }
 
       const committed = commitAuthoritativeMutation({
@@ -1069,7 +1162,11 @@ export async function handlePurchaseThemeTrial(
           themeId: rawThemeId,
           durationKey,
           diamondsPaid: trialRes.diamondsPaid,
+          startedAtMs: trialRes.trial.startedAtMs,
           expiresAtMs: trialRes.trial.expiresAtMs,
+          nextTheme: trialRes.state.theme,
+          nextThemeTrial: trialRes.trial,
+          serverNowMs: nowMs,
         },
       });
 
@@ -1080,6 +1177,7 @@ export async function handlePurchaseThemeTrial(
         diamondsPaid: trialRes.diamondsPaid,
         nextTheme: trialRes.state.theme,
         nextThemeTrial: trialRes.trial,
+        serverNowMs: nowMs,
         ...committed,
       };
     });
@@ -1788,17 +1886,19 @@ export async function handleGetEconomyRestrictionStatus(
   const canWriteServerDocs = hasServerAdminPrivileges(deps);
 
   try {
-    const [restriction, saveSnap, walletSnap] = await Promise.all([
+    const [restriction, saveSnap, walletSnap, sessionSnap] = await Promise.all([
       readEconomyRestrictionSafe(db, auth.uid, nowMs, canWriteServerDocs),
       db.getDoc(`saves/${auth.uid}`).catch(() => ({ exists: false } as DbDocSnapshot)),
       db.getDoc(`players/${auth.uid}/private/wallet`).catch(() => ({ exists: false } as DbDocSnapshot)),
+      db.getDoc(`players/${auth.uid}/private/economySession`).catch(() => ({ exists: false } as DbDocSnapshot)),
     ]);
 
     const rawSave = (saveSnap.data?.save && typeof saveSnap.data.save === 'object'
       ? saveSnap.data.save
       : {}) as Record<string, unknown>;
     const walletData = walletSnap.exists && walletSnap.data ? walletSnap.data : undefined;
-    const ctx = hydrateAuthoritativeState(saveSnap.data, walletData, nowMs);
+    const sessionData = sessionSnap.exists && sessionSnap.data ? sessionSnap.data : undefined;
+    const ctx = hydrateAuthoritativeState(saveSnap.data, walletData, nowMs, sessionData);
     const balanceAudit = auditLegacyBalance({
       cash: walletData?.cash ?? rawSave.cash ?? ctx.walletCash,
       gems: walletData?.gems ?? rawSave.gems ?? ctx.walletGems,
@@ -1806,12 +1906,16 @@ export async function handleGetEconomyRestrictionStatus(
       totalBuildings: totalBuildings(ctx.state),
       realGdp: calculateGdp(ctx.state),
     });
+    const reconciledTrial: ThemeTrialState | null = ctx.state.themeTrial ?? null;
+    const themeTrialManaged = Boolean(sessionData?.themeTrialManaged);
 
     sendJson(res, 200, {
       ok: true,
       serverNowMs: nowMs,
       restriction,
       balanceAudit,
+      activeThemeTrial: reconciledTrial,
+      themeTrialManaged,
     });
   } catch (err) {
     handleEconomyFailure(res, err, 'RESTRICTION_STATUS_FAILED', deps);
@@ -2205,7 +2309,9 @@ export async function handleSyncSessionTick(
       }
 
       // 5. Multi-tab / impossible multiplier tamper check on unsaved tax pool growth
-      const ctx = hydrateAuthoritativeState(saveSnap.data, walletSnap.data, nowMs);
+      const ctx = hydrateAuthoritativeState(saveSnap.data, walletSnap.data, nowMs, sessionData);
+      const nextActiveTrial = ctx.state.themeTrial ?? null;
+      const nextThemeTrialManaged = Boolean(sessionData.themeTrialManaged || nextActiveTrial !== null);
       const inc = calculateIncome(ctx.state, { nowMs });
       const savedTaxPool = Math.max(0, safeFinite(ctx.state.taxPool, 0));
       const baselineTaxPool = Math.max(prevTaxPool, savedTaxPool);
@@ -2302,6 +2408,9 @@ export async function handleSyncSessionTick(
           lastActiveTickMs: nowMs,
           lastTaxPool: reportedTaxPool,
           lastTickHidden: documentHidden,
+          ...(nextThemeTrialManaged
+            ? { activeThemeTrial: nextActiveTrial, themeTrialManaged: true }
+            : {}),
           ...(lastOfflineClaimMs > 0 ? { lastOfflineClaimMs } : {}),
           ...(isSessionHandoff || isAppUpdateHandoff
             ? {
@@ -2327,6 +2436,8 @@ export async function handleSyncSessionTick(
         syncStatus,
         restriction: emptyEconomyRestriction(restriction.violationCount, restriction.justExpired),
         activeSecToday: nextActiveSecToday,
+        activeThemeTrial: nextActiveTrial,
+        themeTrialManaged: nextThemeTrialManaged,
       };
     });
 
@@ -2417,11 +2528,11 @@ export async function handleClaimOfflineEarnings(
         return { rejectedRestriction: triggered };
       }
 
-      const ctx = hydrateAuthoritativeState(saveSnap.data, walletSnap.data, nowMs);
+      const sessionData = sessionSnap.exists && sessionSnap.data ? sessionSnap.data : {};
+      const ctx = hydrateAuthoritativeState(saveSnap.data, walletSnap.data, nowMs, sessionData);
       // Use authoritative server session timestamps so returning or claiming twice cannot duplicate.
       // If the same long-lived session was actively ticking <60s ago, also anchor against lastActiveTickMs
       // so client-side saves/{uid}.t backdating cannot fabricate offline away time mid-session.
-      const sessionData = sessionSnap.exists && sessionSnap.data ? sessionSnap.data : {};
       const prevSid = typeof sessionData.sid === 'string' ? sanitizeSid(sessionData.sid, '') : '';
       const sessionStartedAtMs = capNum(sessionData.sessionStartedAtMs, 1e14);
       const serverSessionLastTick = capNum(sessionData.lastActiveTickMs, 1e14);

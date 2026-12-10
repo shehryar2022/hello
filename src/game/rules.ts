@@ -77,7 +77,9 @@ import {
   ALL_COSMETIC_ITEMS,
   COSMETIC_BY_ID,
   getDiamondAssetBonuses,
+  getEffectiveThemeTrialExpiresAtMs,
   resolveExpiredThemeTrial,
+  sanitizeThemeTrialState,
   slotForCategory,
   VALID_COSMETIC_ID_SET,
   VALID_THEME_ID_SET,
@@ -941,42 +943,21 @@ export function migrateState(
       atMs: Math.max(0, Math.min(1e13, Math.floor(Number(entry.atMs) || now))),
     }));
 
+  const isOwnedThemeInSave = (tid: GameThemeId): boolean =>
+    tid === 'midnight_galaxy' ||
+    ALL_COSMETIC_ITEMS.some((it) => it.category === 'theme' && it.themeId === tid && cosSet.has(it.id));
+
   const rawTheme = (raw?.theme ?? v2Pack?.th) as GameThemeId | undefined;
-  if (
-    rawTheme &&
-    VALID_THEME_ID_SET.has(rawTheme) &&
-    (rawTheme === 'midnight_galaxy' ||
-      ALL_COSMETIC_ITEMS.some((it) => it.category === 'theme' && it.themeId === rawTheme && cosSet.has(it.id)))
-  ) {
+  if (rawTheme && VALID_THEME_ID_SET.has(rawTheme) && isOwnedThemeInSave(rawTheme)) {
     s.theme = rawTheme;
   } else {
     s.theme = 'midnight_galaxy';
   }
 
   const rawTrial = (raw?.themeTrial ?? v2Pack?.tt) as Record<string, unknown> | null | undefined;
-  if (
-    rawTrial &&
-    typeof rawTrial === 'object' &&
-    typeof rawTrial.themeId === 'string' &&
-    VALID_THEME_ID_SET.has(rawTrial.themeId as GameThemeId) &&
-    Number(rawTrial.expiresAtMs) > now
-  ) {
-    const prevRaw = rawTrial.prevThemeId as GameThemeId | undefined;
-    const prevThemeId: GameThemeId =
-      prevRaw &&
-      VALID_THEME_ID_SET.has(prevRaw) &&
-      (prevRaw === 'midnight_galaxy' ||
-        ALL_COSMETIC_ITEMS.some((it) => it.category === 'theme' && it.themeId === prevRaw && cosSet.has(it.id)))
-        ? prevRaw
-        : 'midnight_galaxy';
-    s.themeTrial = {
-      themeId: rawTrial.themeId as GameThemeId,
-      durationKey: rawTrial.durationKey === '3d' ? '3d' : '2h',
-      startedAtMs: Math.max(0, Math.floor(Number(rawTrial.startedAtMs) || now)),
-      expiresAtMs: Math.max(0, Math.floor(Number(rawTrial.expiresAtMs))),
-      prevThemeId,
-      paused: Boolean(rawTrial.paused),
-    };
+  const sanitizedTrial = sanitizeThemeTrialState(rawTrial, isOwnedThemeInSave, now);
+  if (sanitizedTrial) {
+    s.themeTrial = sanitizedTrial;
     const resolvedTrialState = resolveExpiredThemeTrial(s, now);
     s.theme = resolvedTrialState.theme;
     s.themeTrial = resolvedTrialState.themeTrial ?? null;
@@ -1401,7 +1382,7 @@ export function cleanSavePayload(s: GameState, nowMs = Date.now()): Record<strin
   if (normalized.cosEq && Object.keys(normalized.cosEq).length > 0) pack.ce = normalized.cosEq;
   if (normalized.cosHist && normalized.cosHist.length > 0) pack.ch2 = normalized.cosHist.slice(0, 25);
   if (normalized.theme && normalized.theme !== 'midnight_galaxy') pack.th = normalized.theme;
-  if (normalized.themeTrial && normalized.themeTrial.expiresAtMs > (normalized.t || Date.now())) {
+  if (normalized.themeTrial && getEffectiveThemeTrialExpiresAtMs(normalized.themeTrial) > nowMs) {
     pack.tt = normalized.themeTrial;
   }
   if (normalized.eqStk) pack.es = normalized.eqStk;

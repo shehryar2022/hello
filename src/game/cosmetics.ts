@@ -1984,14 +1984,78 @@ export function getThemeTrialPrice(
   return Math.max(dur.minDiamonds, Math.round(def.diamondsCost * dur.priceFactor));
 }
 
+export function getEffectiveThemeTrialExpiresAtMs(tr: ThemeTrialState | null | undefined): number {
+  if (!tr || !tr.durationKey) return 0;
+  const dur = THEME_TRIAL_DURATIONS[tr.durationKey];
+  if (!dur || !Number.isFinite(tr.expiresAtMs) || tr.expiresAtMs <= 0) return 0;
+  if (Number.isFinite(tr.startedAtMs) && tr.startedAtMs > 0) {
+    return Math.min(Math.floor(tr.expiresAtMs), Math.floor(tr.startedAtMs) + dur.durationMs);
+  }
+  return Math.floor(tr.expiresAtMs);
+}
+
+export function sanitizeThemeTrialState(
+  rawTrial: unknown,
+  isOwnedFn: (themeId: GameThemeId) => boolean,
+  nowMs = Date.now(),
+): ThemeTrialState | null {
+  if (!rawTrial || typeof rawTrial !== 'object') return null;
+  const obj = rawTrial as Record<string, unknown>;
+  const themeId = obj.themeId as GameThemeId;
+  if (!themeId || !VALID_THEME_ID_SET.has(themeId) || !isThemeTrialAvailableForTheme(themeId)) {
+    return null;
+  }
+  if (isOwnedFn(themeId)) {
+    return null;
+  }
+  const durationKey: ThemeTrialDurationKey | null =
+    obj.durationKey === '2h' ? '2h' : obj.durationKey === '3d' ? '3d' : null;
+  if (!durationKey) return null;
+  const dur = THEME_TRIAL_DURATIONS[durationKey];
+  const safeNow = Number.isFinite(nowMs) ? Math.floor(nowMs) : Date.now();
+  const rawStart = Number(obj.startedAtMs);
+  const rawExp = Number(obj.expiresAtMs);
+  if (!Number.isFinite(rawExp) || rawExp <= 0) return null;
+  if (Number.isFinite(rawStart) && Math.floor(rawStart) > safeNow + 60_000) {
+    return null;
+  }
+  const clampedStart =
+    Number.isFinite(rawStart) && rawStart > 0
+      ? Math.floor(rawStart)
+      : Math.max(0, Math.floor(rawExp) - dur.durationMs);
+  if (clampedStart <= 0) return null;
+  const maxAllowedExp = clampedStart + dur.durationMs;
+  const clampedExp = Math.min(Math.floor(rawExp), maxAllowedExp);
+  if (clampedExp <= safeNow || clampedExp <= clampedStart) {
+    return null;
+  }
+  const prevRaw = obj.prevThemeId as GameThemeId | undefined;
+  const prevThemeId: GameThemeId =
+    prevRaw && VALID_THEME_ID_SET.has(prevRaw) && isOwnedFn(prevRaw) ? prevRaw : 'midnight_galaxy';
+  return {
+    themeId,
+    durationKey,
+    startedAtMs: clampedStart,
+    expiresAtMs: clampedExp,
+    prevThemeId,
+    paused: Boolean(obj.paused),
+  };
+}
+
 export function getActiveThemeTrial(
   s: GameState,
   nowMs = Date.now(),
 ): ThemeTrialState | null {
   const tr = s.themeTrial;
   if (!tr || !tr.themeId || !VALID_THEME_ID_SET.has(tr.themeId)) return null;
-  if (!Number.isFinite(tr.expiresAtMs) || tr.expiresAtMs <= nowMs) return null;
+  if (!isThemeTrialAvailableForTheme(tr.themeId)) return null;
+  if (!THEME_TRIAL_DURATIONS[tr.durationKey]) return null;
+  const effectiveExp = getEffectiveThemeTrialExpiresAtMs(tr);
+  if (!Number.isFinite(effectiveExp) || effectiveExp <= nowMs) return null;
   if (isThemeOwned(s, tr.themeId)) return null;
+  if (effectiveExp !== tr.expiresAtMs) {
+    return { ...tr, expiresAtMs: effectiveExp };
+  }
   return tr;
 }
 
@@ -2026,12 +2090,27 @@ export function canStartThemeTrial(
   if (!VALID_THEME_ID_SET.has(themeId) || !isThemeTrialAvailableForTheme(themeId)) {
     return { ok: false, reason: 'Theme does not support trials', diamondsCost: 0 };
   }
+  if (!THEME_TRIAL_DURATIONS[durationKey]) {
+    return { ok: false, reason: 'Invalid trial duration', diamondsCost: 0 };
+  }
   if (isThemeOwned(s, themeId)) {
     return { ok: false, reason: 'You already own this theme permanently', diamondsCost: 0 };
   }
   const activeTrial = getActiveThemeTrial(s, nowMs);
-  if (activeTrial && activeTrial.themeId === themeId && activeTrial.durationKey === durationKey) {
-    return { ok: false, reason: `${THEME_TRIAL_DURATIONS[durationKey].label} already active`, diamondsCost: 0 };
+  if (activeTrial) {
+    if (activeTrial.themeId === themeId) {
+      return {
+        ok: false,
+        reason: `${THEME_TRIAL_DURATIONS[activeTrial.durationKey].label} already active for this theme`,
+        diamondsCost: 0,
+      };
+    }
+    const activeDef = THEME_ITEMS.find((t) => t.themeId === activeTrial.themeId);
+    return {
+      ok: false,
+      reason: `${activeDef?.name || activeTrial.themeId} trial is currently active`,
+      diamondsCost: 0,
+    };
   }
   const diamondsCost = getThemeTrialPrice(themeId, durationKey);
   const safeGems = Number.isFinite(s.gems) ? Math.max(0, Math.floor(s.gems)) : 0;
@@ -2061,13 +2140,11 @@ export function applyStartThemeTrial(
         ? s.themeTrial.prevThemeId
         : 'midnight_galaxy';
 
-  const existingSameTrial = s.themeTrial && s.themeTrial.themeId === themeId && s.themeTrial.expiresAtMs > ts;
-  const baseStart = existingSameTrial ? Math.max(ts, s.themeTrial!.expiresAtMs) : ts;
   const trial: ThemeTrialState = {
     themeId,
     durationKey,
     startedAtMs: ts,
-    expiresAtMs: baseStart + dur.durationMs,
+    expiresAtMs: ts + dur.durationMs,
     prevThemeId: prevOwnedTheme,
     paused: false,
   };
@@ -2101,13 +2178,16 @@ export function resolveExpiredThemeTrial(s: GameState, nowMs = Date.now()): Game
   const trial = s.themeTrial;
   const ownedPermanent = isThemeOwned(s, trial.themeId);
   if (ownedPermanent) {
+    const ownedTheme: GameThemeId =
+      s.theme && VALID_THEME_ID_SET.has(s.theme) && isThemeOwned(s, s.theme) ? s.theme : trial.themeId;
     return {
       ...s,
-      theme: trial.themeId,
+      theme: ownedTheme,
       themeTrial: null,
     };
   }
-  if (trial.expiresAtMs <= nowMs) {
+  const effectiveExp = getEffectiveThemeTrialExpiresAtMs(trial);
+  if (!Number.isFinite(effectiveExp) || effectiveExp <= nowMs) {
     const fallbackTheme: GameThemeId =
       s.theme && VALID_THEME_ID_SET.has(s.theme) && isThemeOwned(s, s.theme)
         ? s.theme
@@ -2118,6 +2198,12 @@ export function resolveExpiredThemeTrial(s: GameState, nowMs = Date.now()): Game
       ...s,
       theme: fallbackTheme,
       themeTrial: null,
+    };
+  }
+  if (effectiveExp !== trial.expiresAtMs) {
+    return {
+      ...s,
+      themeTrial: { ...trial, expiresAtMs: effectiveExp },
     };
   }
   return s;
@@ -2530,8 +2616,9 @@ export function applySelectTheme(
   if (!VALID_THEME_ID_SET.has(themeId)) {
     return { ok: false, state: s, reason: 'Unknown theme' };
   }
-  const owned = isThemeOwned(s, themeId);
-  const trial = getActiveThemeTrial(s, nowMs);
+  const baseState = resolveExpiredThemeTrial(s, nowMs);
+  const owned = isThemeOwned(baseState, themeId);
+  const trial = getActiveThemeTrial(baseState, nowMs);
   if (!owned && (!trial || trial.themeId !== themeId)) {
     return { ok: false, state: s, reason: 'Unlock this theme first' };
   }
@@ -2539,7 +2626,7 @@ export function applySelectTheme(
     return {
       ok: true,
       state: {
-        ...s,
+        ...baseState,
         themeTrial: { ...trial, paused: false },
       },
     };
@@ -2547,7 +2634,7 @@ export function applySelectTheme(
   return {
     ok: true,
     state: {
-      ...s,
+      ...baseState,
       theme: themeId,
       ...(trial ? { themeTrial: { ...trial, paused: true } } : {}),
     },

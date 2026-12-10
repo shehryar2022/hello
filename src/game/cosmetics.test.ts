@@ -406,3 +406,84 @@ function freshStateWithGems(gems: number) {
   return s;
 }
 
+test('Theme trial audit: exact 2h and 3d expirations, no stacking/cross-theme consumption, and tamper-resistant sanitization', () => {
+  const TWO_HOURS_MS = 2 * 60 * 60 * 1000;
+  const THREE_DAYS_MS = 72 * 60 * 60 * 1000;
+  const startMs = 1_790_000_000_000;
+
+  // 1. Exact 2-hour trial expiration boundary
+  const t2hStart = applyStartThemeTrial(freshStateWithGems(900), 'liquid_glass', '2h', startMs);
+  assert.equal(t2hStart.ok, true);
+  assert.equal(t2hStart.trial?.expiresAtMs, startMs + TWO_HOURS_MS);
+  assert.equal(getActiveThemeId(t2hStart.state, startMs + TWO_HOURS_MS - 1), 'liquid_glass');
+  assert.ok(getActiveThemeTrial(t2hStart.state, startMs + TWO_HOURS_MS - 1));
+  assert.equal(getActiveThemeTrial(t2hStart.state, startMs + TWO_HOURS_MS), null);
+  assert.equal(getActiveThemeId(t2hStart.state, startMs + TWO_HOURS_MS), 'midnight_galaxy');
+
+  // 2. Exact 72-hour (3-day) trial expiration boundary
+  const t3dStart = applyStartThemeTrial(freshStateWithGems(900), 'neumorphism', '3d', startMs);
+  assert.equal(t3dStart.ok, true);
+  assert.equal(t3dStart.trial?.expiresAtMs, startMs + THREE_DAYS_MS);
+  assert.equal(getActiveThemeId(t3dStart.state, startMs + THREE_DAYS_MS - 1), 'neumorphism');
+  assert.ok(getActiveThemeTrial(t3dStart.state, startMs + THREE_DAYS_MS - 1));
+  assert.equal(getActiveThemeTrial(t3dStart.state, startMs + THREE_DAYS_MS), null);
+  assert.equal(getActiveThemeId(t3dStart.state, startMs + THREE_DAYS_MS), 'midnight_galaxy');
+
+  // 3. Cannot stack 2h + 3d on the same theme or start a different theme's trial while one is active
+  assert.equal(canStartThemeTrial(t2hStart.state, 'liquid_glass', '3d', startMs + 60_000).ok, false);
+  assert.equal(canStartThemeTrial(t2hStart.state, 'aurora_glass', '2h', startMs + 60_000).ok, false);
+  const blockedCross = applyStartThemeTrial(t2hStart.state, 'aurora_glass', '3d', startMs + 60_000);
+  assert.equal(blockedCross.ok, false);
+  assert.equal(blockedCross.diamondsPaid, 0);
+  assert.equal(blockedCross.state.themeTrial?.themeId, 'liquid_glass');
+  assert.equal(blockedCross.state.themeTrial?.expiresAtMs, startMs + TWO_HOURS_MS);
+
+  // 4. Switching between owned themes and back never resets, pauses countdown wall-clock, or mutates expiresAtMs
+  const afterPause = applySelectTheme(t3dStart.state, 'midnight_galaxy', startMs + 1_000_000);
+  assert.equal(afterPause.ok, true);
+  assert.equal(afterPause.state.themeTrial?.paused, true);
+  assert.equal(afterPause.state.themeTrial?.expiresAtMs, startMs + THREE_DAYS_MS);
+  const afterResume = applySelectTheme(afterPause.state, 'neumorphism', startMs + 2_000_000);
+  assert.equal(afterResume.ok, true);
+  assert.equal(afterResume.state.themeTrial?.paused, false);
+  assert.equal(afterResume.state.themeTrial?.expiresAtMs, startMs + THREE_DAYS_MS);
+  // Trying to select an unowned non-trial theme fails safely without altering active trial
+  const unownedSelect = applySelectTheme(afterResume.state, 'fintech_pro', startMs + 2_500_000);
+  assert.equal(unownedSelect.ok, false);
+  assert.equal(unownedSelect.state.themeTrial?.themeId, 'neumorphism');
+
+  // 5. Tampered expiresAtMs (inflated beyond startedAtMs + durationMs) is clamped cleanly during runtime & migration
+  const tamperedState = {
+    ...t2hStart.state,
+    themeTrial: {
+      ...t2hStart.state.themeTrial!,
+      expiresAtMs: startMs + TWO_HOURS_MS * 50,
+    },
+  };
+  assert.equal(getActiveThemeTrial(tamperedState, startMs + TWO_HOURS_MS + 1000), null);
+  const migratedTampered = migrateState(tamperedState, startMs + TWO_HOURS_MS + 1000);
+  assert.equal(migratedTampered.themeTrial, null);
+  assert.equal(migratedTampered.theme, 'midnight_galaxy');
+
+  // 6. Tampered future startedAtMs is rejected/clamped during migration
+  const futureStartTampered = {
+    ...t2hStart.state,
+    themeTrial: {
+      ...t2hStart.state.themeTrial!,
+      startedAtMs: startMs + 10 * THREE_DAYS_MS,
+      expiresAtMs: startMs + 11 * THREE_DAYS_MS,
+    },
+  };
+  const migratedFuture = migrateState(futureStartTampered, startMs + TWO_HOURS_MS + 1000);
+  assert.equal(migratedFuture.themeTrial, null);
+
+  // 7. Permanent theme ownership never expires even far in the future and survives resolveExpiredThemeTrial
+  const boughtPerm = applyBuyCosmeticItem(freshStateWithGems(900), 'theme_fintech_pro', true, startMs);
+  assert.equal(boughtPerm.ok, true);
+  const farFuture = startMs + 365 * 24 * 60 * 60 * 1000;
+  const resolvedPerm = resolveExpiredThemeTrial(boughtPerm.state, farFuture);
+  assert.equal(getActiveThemeId(resolvedPerm, farFuture), 'fintech_pro');
+  assert.equal(isThemeOwned(resolvedPerm, 'fintech_pro'), true);
+});
+
+

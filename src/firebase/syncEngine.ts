@@ -188,6 +188,15 @@ export function buildMeaningfulSaveFingerprint(state: GameState, nowSrvMs?: numb
     cosHistLen: state.cosHist?.length || 0,
     eqStk: state.eqStk || '',
     theme: state.theme,
+    themeTrial: state.themeTrial
+      ? {
+          id: state.themeTrial.themeId,
+          d: state.themeTrial.durationKey,
+          s: state.themeTrial.startedAtMs,
+          e: state.themeTrial.expiresAtMs,
+          p: Boolean(state.themeTrial.paused),
+        }
+      : null,
     dSlot: state.dSlot,
     dLastDay: state.dLastDay,
     dHistLen: state.dHist?.length || 0,
