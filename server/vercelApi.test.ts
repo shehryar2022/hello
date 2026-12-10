@@ -953,3 +953,61 @@ test('firebaseAdmin replaces stale credential-less default app, repairs BOM/lite
 
 
 
+
+test('Mandatory update API guard rejects outdated X-Cety-App-Version with HTTP 426 and exposes server version headers', async () => {
+  const outdatedEco = createMockReqRes({
+    method: 'POST',
+    url: '/api/economy/claim-offline',
+    headers: {
+      origin: 'https://countryeconomysimulator.vercel.app',
+      'x-cety-app-version': '2.15.2',
+    },
+    body: { sid: 's1' },
+  });
+  await economyActionHandler(outdatedEco.req, outdatedEco.res);
+  assert.equal(outdatedEco.out.statusCode, 426);
+  const ecoPayload = JSON.parse(outdatedEco.out.body) as {
+    ok: boolean;
+    code: string;
+    mandatory: boolean;
+    requiredAppVersion: string;
+  };
+  assert.equal(ecoPayload.ok, false);
+  assert.equal(ecoPayload.code, 'UPDATE_REQUIRED');
+  assert.equal(ecoPayload.mandatory, true);
+  assert.ok(ecoPayload.requiredAppVersion);
+  assert.ok(outdatedEco.out.headers['x-cety-server-app-version']);
+  assert.ok(outdatedEco.out.headers['x-cety-min-app-version']);
+
+  const outdatedEvents = createMockReqRes({
+    method: 'GET',
+    url: '/api/events/overview',
+    query: { action: 'overview' },
+    headers: {
+      'x-cety-app-version': '2.14.0',
+    },
+  });
+  await eventsActionHandler(outdatedEvents.req, outdatedEvents.res);
+  assert.equal(outdatedEvents.out.statusCode, 426);
+  assert.equal(JSON.parse(outdatedEvents.out.body).code, 'UPDATE_REQUIRED');
+
+  const statusCall = createMockReqRes({
+    method: 'GET',
+    url: '/api/updates/status',
+    query: { action: 'status' },
+  });
+  await updatesActionHandler(statusCall.req, statusCall.res);
+  assert.equal(statusCall.out.statusCode, 200);
+  const statusJson = JSON.parse(statusCall.out.body) as {
+    ok: boolean;
+    appVersion?: string;
+    minRequiredAppVersion?: string;
+    mandatoryUpdate?: boolean;
+    whatsNew?: { version?: string; title?: string; highlights?: string[] };
+  };
+  assert.equal(statusJson.ok, true);
+  assert.equal(statusJson.mandatoryUpdate, true);
+  assert.ok(statusJson.appVersion);
+  assert.ok(statusJson.minRequiredAppVersion);
+  assert.ok(statusJson.whatsNew?.title);
+});

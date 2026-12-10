@@ -1,4 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { CURRENT_APP_VERSION } from '../src/game/changelog.js';
+import { compareAppVersions } from '../src/game/versionCheck.js';
 
 export interface ApiRequest extends IncomingMessage {
   body?: unknown;
@@ -101,12 +103,49 @@ export function applyCorsHeaders(req: ApiRequest, res: ApiResponse): boolean {
   const { allowed, origin } = isOriginAllowed(req);
   res.setHeader('Vary', 'Origin');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, HEAD, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  res.setHeader(
+    'Access-Control-Allow-Headers',
+    'Content-Type, Authorization, X-Cety-App-Version',
+  );
+  res.setHeader(
+    'Access-Control-Expose-Headers',
+    'X-Cety-Server-App-Version, X-Cety-Min-App-Version',
+  );
+  res.setHeader('X-Cety-Server-App-Version', CURRENT_APP_VERSION);
+  res.setHeader('X-Cety-Min-App-Version', CURRENT_APP_VERSION);
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
   if (allowed && origin) {
     res.setHeader('Access-Control-Allow-Origin', origin);
   }
   return allowed;
+}
+
+export function enforceMinimumClientVersion(req: ApiRequest, res: ApiResponse): boolean {
+  if (req.method === 'OPTIONS') {
+    return true;
+  }
+  const rawHdr = req.headers?.['x-cety-app-version'];
+  const clientVersion = Array.isArray(rawHdr)
+    ? String(rawHdr[0] || '').trim()
+    : typeof rawHdr === 'string'
+      ? rawHdr.trim()
+      : '';
+  if (!clientVersion) {
+    return true;
+  }
+  if (compareAppVersions(clientVersion, CURRENT_APP_VERSION) < 0) {
+    applyCorsHeaders(req, res);
+    sendJson(res, 426, {
+      ok: false,
+      code: 'UPDATE_REQUIRED',
+      mandatory: true,
+      requiredAppVersion: CURRENT_APP_VERSION,
+      clientAppVersion: clientVersion,
+      error: `Game update v${CURRENT_APP_VERSION} is required before continuing gameplay (running v${clientVersion}).`,
+    });
+    return false;
+  }
+  return true;
 }
 
 export function sendJson(res: ApiResponse, statusCode: number, payload: unknown): void {

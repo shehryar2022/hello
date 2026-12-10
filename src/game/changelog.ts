@@ -19,12 +19,70 @@ export interface ChangelogEntry {
   sections: ChangelogSection[];
 }
 
-export const CURRENT_APP_VERSION = '2.15.2';
+export const CURRENT_APP_VERSION = '2.16.0';
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
-    version: '2.15.2',
+    version: '2.16.0',
     badgeLabel: 'New',
+    title: 'Mandatory Updates, Independent Loading & Error Recovery v2.16.0',
+    summary:
+      'Added full-screen Mandatory Game Updates with live server version enforcement, strict per-player independent loading so players never wait on others, non-blocking background tabs and 3D city loading, and real-time loading diagnostics with step-level Retry recovery.',
+    releaseDate: 'Dec 10, 2026',
+    sections: [
+      {
+        category: 'features',
+        title: 'Mandatory Game Update System & Live Version Enforcement',
+        items: [
+          {
+            id: 'v2160-mandatory-update-lock',
+            title: 'Full-Screen Mandatory Update Screen & Post-Install Verification',
+            description:
+              'Whenever a new release is deployed, outdated clients now display a blocking Mandatory Update screen with the latest version, What’s New highlights, Update Now progress, and automatic post-reload version verification—without Skip, Later, or Continue Anyway bypasses.',
+          },
+          {
+            id: 'v2160-live-server-version-checks',
+            title: 'Startup, Login, Mid-Session Polling & API Version Enforcement',
+            description:
+              'Live server-controlled version checks run on app launch, sign-in, reconnect, focus, periodic background polling, and authenticated API requests so mid-session releases immediately protect economy and save integrity until updated.',
+          },
+        ],
+      },
+      {
+        category: 'improvements',
+        title: 'Independent Player Loading & Non-Blocking Background Sections',
+        items: [
+          {
+            id: 'v2160-independent-essential-pipeline',
+            title: 'Per-Player Essential Synchronization & Immediate Game Entry',
+            description:
+              'Separated essential player loading (version verification, game config, Firebase auth, single-session lock, profile, wallet, and cloud save) from all other players, allowing each player to enter gameplay the moment their own account finishes syncing.',
+          },
+          {
+            id: 'v2160-background-loading-isolation',
+            title: 'Background Loading for Leaderboards, Social, Events & 3D City',
+            description:
+              'Leaderboards, friends, online players, direct messages, global stats, promotional ads, events, and 3D city models now load asynchronously after entry with per-section loading indicators so nothing blocks gameplay entry.',
+          },
+        ],
+      },
+      {
+        category: 'fixes',
+        title: 'Real-Time Loading Progress, Error Detection & Step Recovery',
+        items: [
+          {
+            id: 'v2160-real-time-error-diagnostics',
+            title: 'Live Loading Checklist, Exact Failure Codes & Targeted Step Retry',
+            description:
+              'Upgraded the startup screen to display genuine completed and remaining steps, surface real auth, permission-denied, network, timeout, save-sync, config, or service-worker errors with a safe Return to Login option, and retry only the failed operation while preserving synced steps and preventing duplicate writes.',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    version: '2.15.2',
+    badgeLabel: 'Archive',
     title: 'Permanent Events & Rewards Anti-Repeat Protection v2.15.2',
     summary:
       'Claimed one-time Event and Reward items now lock permanently across refreshes, devices, and future events, move automatically into Persistent Claim History, keep Daily/Weekly cycles separate, and preserve 100% of existing player balances, unopened crates, subscriptions, and progress.',

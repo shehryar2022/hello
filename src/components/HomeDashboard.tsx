@@ -30,6 +30,7 @@ import {
   Gem,
   GemDiamondIcon,
   Gift,
+  LoaderSpinnerIcon,
   Megaphone,
   Play,
   Plus,
@@ -44,6 +45,7 @@ interface HomeDashboardProps {
   pubProfile: PlayerProfile | null;
   ownAvatarUrl?: string | null;
   leaderboard: PlayerProfile[];
+  lbLoaded?: boolean;
   friendUids?: string[];
   rankPosition: number;
   serverOffsetMs: number;
@@ -60,6 +62,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = memo(({
   pubProfile,
   ownAvatarUrl,
   leaderboard,
+  lbLoaded = true,
   friendUids,
   rankPosition,
   serverOffsetMs,
@@ -468,6 +471,12 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = memo(({
               <span className="home-sec-title-ic">
                 <Trophy size={17} color="#f59e0b" />
                 <h3>Leaderboard</h3>
+                {!lbLoaded && uid && (
+                  <span className="bg-section-sync-chip" role="status" data-testid="home-lb-loading">
+                    <LoaderSpinnerIcon size={12} />
+                    <span>Syncing…</span>
+                  </span>
+                )}
               </span>
               <button
                 type="button"
@@ -575,6 +584,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = memo(({
     prev.pubProfile !== next.pubProfile ||
     prev.ownAvatarUrl !== next.ownAvatarUrl ||
     prev.leaderboard !== next.leaderboard ||
+    prev.lbLoaded !== next.lbLoaded ||
     prev.friendUids !== next.friendUids ||
     prev.rankPosition !== next.rankPosition ||
     prev.serverOffsetMs !== next.serverOffsetMs ||

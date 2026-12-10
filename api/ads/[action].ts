@@ -15,6 +15,7 @@ import {
 } from '../../server/aiAdsHandlers.js';
 import {
   applyCorsHeaders,
+  enforceMinimumClientVersion,
   getQueryParam,
   sendEmpty,
   sendJson,
@@ -75,6 +76,10 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
       code: 'API_NOT_FOUND',
       error: 'Ads endpoint not found.',
     });
+    return;
+  }
+
+  if (!enforceMinimumClientVersion(req, res)) {
     return;
   }
 

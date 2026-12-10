@@ -66,7 +66,7 @@ import {
   handleVerifyQuestStep,
   handleWeeklyLeaderboard,
 } from './server/eventHandlers.js';
-import type { ApiRequest, ApiResponse } from './server/httpHelpers.js';
+import { enforceMinimumClientVersion, type ApiRequest, type ApiResponse } from './server/httpHelpers.js';
 
 const PORT = 3000;
 const HOST = '0.0.0.0';
@@ -77,6 +77,13 @@ async function startServer(): Promise<void> {
   const httpServer = http.createServer(app);
   app.disable('x-powered-by');
   app.use(express.json({ limit: '256kb' }));
+
+  app.use(['/api/economy', '/api/events', '/api/ads', '/api/social'], (req, res, next) => {
+    if (!enforceMinimumClientVersion(req as unknown as ApiRequest, res as unknown as ApiResponse)) {
+      return;
+    }
+    next();
+  });
 
   app.all('/api/profile/avatar/:uid', (req, res) => {
     void handleGetAvatar(

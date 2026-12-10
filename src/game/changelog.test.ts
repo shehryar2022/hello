@@ -11,7 +11,7 @@ import {
 test('changelog defines current version and truthful non-empty sections', () => {
   const latest = getLatestChangelogEntry();
   assert.equal(latest.version, CURRENT_APP_VERSION);
-  assert.equal(CURRENT_APP_VERSION, '2.15.2');
+  assert.equal(CURRENT_APP_VERSION, '2.16.0');
   assert.equal(latest.releaseDate, 'Dec 10, 2026');
   assert.ok(CHANGELOG_ENTRIES.length >= 2);
   assert.ok(latest.sections.length >= 1);
@@ -25,10 +25,22 @@ test('changelog defines current version and truthful non-empty sections', () => 
   const latestCopy = latest.sections
     .flatMap((s) => s.items)
     .map((i) => `${i.title} ${i.description}`)
+    .join(' ')
+    .toLowerCase();
+  assert.match(latestCopy, /mandatory update/);
+  assert.match(latestCopy, /per-player essential synchronization/);
+  assert.match(latestCopy, /background/);
+  assert.match(latestCopy, /retry/);
+
+  const v2152 = CHANGELOG_ENTRIES.find((e) => e.version === '2.15.2');
+  assert.ok(v2152);
+  const v2152Copy = v2152.sections
+    .flatMap((s) => s.items)
+    .map((i) => `${i.title} ${i.description}`)
     .join(' ');
-  assert.match(latestCopy.toLowerCase(), /canonical reward identity/);
-  assert.match(latestCopy.toLowerCase(), /permanent claim history/);
-  assert.match(latestCopy.toLowerCase(), /zero resets/);
+  assert.match(v2152Copy.toLowerCase(), /canonical reward identity/);
+  assert.match(v2152Copy.toLowerCase(), /permanent claim history/);
+  assert.match(v2152Copy.toLowerCase(), /zero resets/);
 
   const v2151 = CHANGELOG_ENTRIES.find((e) => e.version === '2.15.1');
   assert.ok(v2151);

@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { Firestore } from 'firebase-admin/firestore';
 import type { Messaging, MulticastMessage } from 'firebase-admin/messaging';
+import { CURRENT_APP_VERSION, getLatestChangelogEntry } from '../src/game/changelog.js';
 import { parseVersionManifest, type VersionManifest } from '../src/game/versionCheck.js';
 import {
   getAdminDb,
@@ -626,6 +627,11 @@ export async function handleUpdatePushStatus(
   }
 
   const env = deps.env ?? process.env;
+  const nowMs = (deps.nowMs ?? Date.now)();
+  const latestChangelog = getLatestChangelogEntry();
+  const highlights = latestChangelog.sections
+    .flatMap((sec) => sec.items.map((item) => item.title))
+    .slice(0, 6);
   sendJson(res, 200, {
     ok: true,
     freePlanOnly: true,
@@ -634,5 +640,16 @@ export async function handleUpdatePushStatus(
     webhookConfigured: isUpdateWebhookConfigured(env),
     fcmConfigured: isServiceAccountConfigured(),
     publicOrigin: resolveAllowlistedPublicOrigin(env),
+    appVersion: CURRENT_APP_VERSION,
+    minRequiredAppVersion: CURRENT_APP_VERSION,
+    mandatoryUpdate: true,
+    serverNowMs: nowMs,
+    whatsNew: {
+      version: latestChangelog.version,
+      title: latestChangelog.title,
+      summary: latestChangelog.summary,
+      releaseDate: latestChangelog.releaseDate,
+      highlights,
+    },
   });
 }

@@ -107,3 +107,130 @@ test('buildCacheBustedUrl preserves existing query params and injects _v', () =>
   assert.equal(parsed.searchParams.get('autostart'), '1');
   assert.equal(parsed.searchParams.get('_v'), 'build-999');
 });
+
+import {
+  clearPendingUpdateVerification,
+  compareAppVersions,
+  fetchLatestVersionDetailed,
+  isVersionOutdated,
+  PENDING_UPDATE_VERIFY_KEY,
+  recordPendingUpdateVerification,
+  verifyRunningVersionAfterUpdate,
+} from './versionCheck';
+
+test('compareAppVersions & isVersionOutdated enforce server minimum version and build updates', () => {
+  assert.equal(compareAppVersions('2.15.2', '2.16.0'), -1);
+  assert.equal(compareAppVersions('2.16.0', '2.16'), 0);
+  assert.equal(compareAppVersions('2.16.1', '2.16.0'), 1);
+
+  assert.equal(
+    isVersionOutdated({
+      runningBuildVersion: 'build-1',
+      runningAppVersion: '2.15.2',
+      remoteManifest: {
+        version: 'build-2',
+        appVersion: '2.16.0',
+        minAppVersion: '2.16.0',
+      },
+    }),
+    true,
+  );
+
+  assert.equal(
+    isVersionOutdated({
+      runningBuildVersion: 'build-2',
+      runningAppVersion: '2.16.0',
+      remoteManifest: {
+        version: 'build-2',
+        appVersion: '2.16.0',
+        minAppVersion: '2.16.0',
+      },
+    }),
+    false,
+  );
+});
+
+test('fetchLatestVersionDetailed returns structured error diagnostics for HTTP/HTML/network failures', async () => {
+  const err503 = await fetchLatestVersionDetailed(
+    async () => new Response('Unavailable', { status: 503 }),
+    '/version.json',
+    1000,
+  );
+  assert.equal(err503.ok, false);
+  if (!err503.ok) {
+    assert.equal(err503.errorCode, 'UPDATE_MANIFEST_HTTP_ERROR');
+  }
+
+  const htmlRes = await fetchLatestVersionDetailed(
+    async () =>
+      new Response('<!doctype html><html></html>', {
+        status: 200,
+        headers: { 'Content-Type': 'text/html' },
+      }),
+    '/version.json',
+    1000,
+  );
+  assert.equal(htmlRes.ok, false);
+  if (!htmlRes.ok) {
+    assert.equal(htmlRes.errorCode, 'UPDATE_MANIFEST_INVALID');
+  }
+
+  const networkErrRes = await fetchLatestVersionDetailed(
+    async () => {
+      throw new TypeError('Failed to fetch');
+    },
+    '/version.json',
+    1000,
+  );
+  assert.equal(networkErrRes.ok, false);
+  if (!networkErrRes.ok) {
+    assert.equal(networkErrRes.errorCode, 'UPDATE_NETWORK_ERROR');
+  }
+});
+
+test('verifyRunningVersionAfterUpdate detects stale cached reloads and clears verified updates', () => {
+  const storage = createSessionStorageMock();
+  recordPendingUpdateVerification(
+    {
+      fromBuildVersion: 'build-old',
+      fromAppVersion: '2.15.2',
+      targetBuildVersion: 'build-new',
+      targetAppVersion: '2.16.0',
+      requestedAtMs: Date.now(),
+    },
+    storage,
+  );
+  assert.ok(storage.getItem(PENDING_UPDATE_VERIFY_KEY));
+
+  // If browser still loads old build-old after update attempt -> verification fails cleanly
+  const staleCheck = verifyRunningVersionAfterUpdate({
+    runningBuildVersion: 'build-old',
+    runningAppVersion: '2.15.2',
+    remoteManifest: {
+      version: 'build-new',
+      appVersion: '2.16.0',
+      minAppVersion: '2.16.0',
+    },
+    storage,
+  });
+  assert.equal(staleCheck.verified, false);
+  assert.equal(staleCheck.pendingUpdateWasPresent, true);
+  assert.equal(staleCheck.reason, 'POST_UPDATE_STILL_OUTDATED');
+
+  // Once browser loads new verified version -> clears verification flag cleanly
+  const verifiedCheck = verifyRunningVersionAfterUpdate({
+    runningBuildVersion: 'build-new',
+    runningAppVersion: '2.16.0',
+    remoteManifest: {
+      version: 'build-new',
+      appVersion: '2.16.0',
+      minAppVersion: '2.16.0',
+    },
+    storage,
+  });
+  assert.equal(verifiedCheck.verified, true);
+  assert.equal(storage.getItem(PENDING_UPDATE_VERIFY_KEY), null);
+
+  clearPendingUpdateVerification(storage);
+  assert.equal(storage.getItem(PENDING_UPDATE_VERIFY_KEY), null);
+});

@@ -37,6 +37,7 @@ import {
   Compass,
   Expand,
   Hammer,
+  LoaderSpinnerIcon,
   Minimize2,
   Moon,
   RefreshCw,
@@ -98,60 +99,91 @@ const City3DInner: React.FC<City3DProps> = ({
   const engineRef = useRef<CityEngine | null>(null);
   const [webglError, setWebglError] = useState(false);
   const [webglLost, setWebglLost] = useState(false);
+  const [engineReady, setEngineReady] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [camPreset, setCamPreset] = useState<CameraPresetMode>('overview');
   const [demolishConfirm, setDemolishConfirm] = useState(false);
   const [hoverTip, setHoverTip] = useState<{ id: string; x: number; y: number } | null>(null);
 
-  // Latest callbacks in refs so Three.js instance never tears down on state updates
+  // Latest callbacks & state in refs so async Three.js initialization receives fresh values
   const callbacksRef = useRef({
     onSelectBuilding,
     onPerfStats,
   });
   callbacksRef.current = { onSelectBuilding, onPerfStats };
 
-  const initialGraphicsRef = useRef(graphics);
+  const latestPropsRef = useRef({
+    graphics,
+    visible,
+    serverOffsetMs,
+    selectedBuildingId,
+    previewLandmarkId,
+  });
+  latestPropsRef.current = {
+    graphics,
+    visible,
+    serverOffsetMs,
+    selectedBuildingId,
+    previewLandmarkId,
+  };
 
   useEffect(() => {
     const host = mountRef.current;
     if (!host) return;
 
     let engine: CityEngine | null = null;
-    try {
-      engine = new CityEngine(host, initialGraphicsRef.current, {
-        onSelectBuilding: (id) => {
-          setDemolishConfirm(false);
-          callbacksRef.current.onSelectBuilding(id);
-        },
-        onHoverBuilding: (id, clientX, clientY) => {
-          if (!id || !host) {
-            setHoverTip((prev) => (prev === null ? prev : null));
-            return;
-          }
-          const rect = host.getBoundingClientRect();
-          const nextX = Math.max(80, Math.min(rect.width - 80, clientX - rect.left));
-          const nextY = Math.max(48, clientY - rect.top - 12);
-          setHoverTip((prev) =>
-            prev &&
-            prev.id === id &&
-            Math.abs(prev.x - nextX) < 4 &&
-            Math.abs(prev.y - nextY) < 4
-              ? prev
-              : { id, x: nextX, y: nextY },
-          );
-        },
-        onPerfStats: (stats) => callbacksRef.current.onPerfStats(stats),
-        onWebglLostChange: (lost) => setWebglLost(lost),
-      });
-      engineRef.current = engine;
-      setWebglError(false);
-    } catch {
-      setWebglError(true);
-    }
+    let disposed = false;
+    const rafId = window.requestAnimationFrame(() => {
+      if (disposed || !mountRef.current) return;
+      try {
+        engine = new CityEngine(mountRef.current, latestPropsRef.current.graphics, {
+          onSelectBuilding: (id) => {
+            setDemolishConfirm(false);
+            callbacksRef.current.onSelectBuilding(id);
+          },
+          onHoverBuilding: (id, clientX, clientY) => {
+            if (!id || !host) {
+              setHoverTip((prev) => (prev === null ? prev : null));
+              return;
+            }
+            const rect = host.getBoundingClientRect();
+            const nextX = Math.max(80, Math.min(rect.width - 80, clientX - rect.left));
+            const nextY = Math.max(48, clientY - rect.top - 12);
+            setHoverTip((prev) =>
+              prev &&
+              prev.id === id &&
+              Math.abs(prev.x - nextX) < 4 &&
+              Math.abs(prev.y - nextY) < 4
+                ? prev
+                : { id, x: nextX, y: nextY },
+            );
+          },
+          onPerfStats: (stats) => callbacksRef.current.onPerfStats(stats),
+          onWebglLostChange: (lost) => setWebglLost(lost),
+        });
+        engineRef.current = engine;
+        engine.applyGraphicsSettings(latestPropsRef.current.graphics);
+        engine.setVisible(latestPropsRef.current.visible);
+        engine.setSelectedBuilding(latestPropsRef.current.selectedBuildingId);
+        engine.syncState(
+          latestStateRef.current,
+          latestPropsRef.current.serverOffsetMs,
+          latestPropsRef.current.previewLandmarkId,
+        );
+        setWebglError(false);
+        setEngineReady(true);
+      } catch {
+        setWebglError(true);
+        setEngineReady(false);
+      }
+    });
 
     return () => {
+      disposed = true;
+      window.cancelAnimationFrame(rafId);
       engine?.dispose();
       engineRef.current = null;
+      setEngineReady(false);
     };
   }, []);
 
@@ -320,6 +352,12 @@ const City3DInner: React.FC<City3DProps> = ({
         ) : (
           <>
             <div ref={mountRef} className="city3d-canvas-host" />
+            {!engineReady && !webglLost && (
+              <div className="city3d-loading-badge" role="status" data-testid="city3d-loading">
+                <LoaderSpinnerIcon size={15} />
+                <span>Loading 3D City models &amp; textures…</span>
+              </div>
+            )}
             {webglLost && (
               <div className="city3d-fallback" data-testid="city3d-fallback">
                 <BuildingIcon id="business_districts" size={32} color="#ffc23d" />

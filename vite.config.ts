@@ -23,7 +23,13 @@ const APP_VERSION = readAppReleaseVersion();
 const BUILT_AT = Date.now();
 
 function versionManifestPlugin(version: string, appVersion: string, builtAt: number): Plugin {
-  const payload = JSON.stringify({ version, appVersion, builtAt });
+  const payload = JSON.stringify({
+    version,
+    appVersion,
+    minAppVersion: appVersion,
+    mandatory: true,
+    builtAt,
+  });
 
   const serveVersionJson = (
     req: { url?: string },

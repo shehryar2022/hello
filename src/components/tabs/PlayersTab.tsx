@@ -43,6 +43,7 @@ import {
   Gift,
   Globe,
   IdCard,
+  LoaderSpinnerIcon,
   Lock,
   Mail,
   RankEmblem,
@@ -675,7 +676,10 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
       </div>
 
       {!ready ? (
-        <p className="dim">Loading…</p>
+        <div className="bg-section-loading" role="status" data-testid="players-bg-loading">
+          <LoaderSpinnerIcon size={15} />
+          <span>Synchronizing social hub in background…</span>
+        </div>
       ) : subTab === 'lb' ? (
         <>
           <h2 className="f sec">
@@ -729,7 +733,10 @@ export const PlayersTab: React.FC<PlayersTabProps> = memo(({
           </div>
 
           {!lbLoaded ? (
-            <p className="dim">Loading players…</p>
+            <div className="bg-section-loading" role="status" data-testid="lb-bg-loading">
+              <LoaderSpinnerIcon size={15} />
+              <span>Loading global leaderboard rankings &amp; online players…</span>
+            </div>
           ) : (
             <>
               {safePage === 1 && !lbSearch.trim() && podiumPlayers.length > 0 && (

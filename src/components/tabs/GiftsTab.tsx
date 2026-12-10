@@ -5,6 +5,7 @@ import type { GiftsSubTab, PlayerProfile, TradeOffer } from '../../game/types';
 import {
   Clock,
   Gift,
+  LoaderSpinnerIcon,
   Lock,
   Mail,
   Package,
@@ -16,6 +17,7 @@ import { PlayerAvatar } from '../PlayerAvatar';
 interface GiftsTabProps {
   uid: string | null;
   ready: boolean;
+  lbLoaded?: boolean;
   subTab: GiftsSubTab;
   trades: TradeOffer[];
   leaderboard: PlayerProfile[];
@@ -44,6 +46,7 @@ function summarizeGift(t: TradeOffer): string {
 export const GiftsTab: React.FC<GiftsTabProps> = memo(({
   uid,
   ready,
+  lbLoaded = true,
   subTab,
   trades,
   leaderboard,
@@ -137,7 +140,12 @@ export const GiftsTab: React.FC<GiftsTabProps> = memo(({
   }
 
   if (!ready) {
-    return <p className="dim">Loading…</p>;
+    return (
+      <div className="bg-section-loading" role="status" data-testid="gifts-bg-loading">
+        <LoaderSpinnerIcon size={15} />
+        <span>Synchronizing gift inbox &amp; peer directory…</span>
+      </div>
+    );
   }
 
   const nowSrv = nowSrvMs || Date.now();
@@ -423,6 +431,11 @@ export const GiftsTab: React.FC<GiftsTabProps> = memo(({
                   </button>
                 </div>
               ))}
+            </div>
+          ) : !lbLoaded && searchText.trim().length < 2 ? (
+            <div className="bg-section-loading" role="status" data-testid="gifts-players-loading">
+              <LoaderSpinnerIcon size={15} />
+              <span>Loading online player profiles…</span>
             </div>
           ) : (
             <div className="empty">

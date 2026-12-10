@@ -19,6 +19,7 @@ import {
 } from '../../server/buddyCoinService.js';
 import {
   applyCorsHeaders,
+  enforceMinimumClientVersion,
   getQueryParam,
   sendEmpty,
   sendJson,
@@ -83,6 +84,10 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
       code: 'API_NOT_FOUND',
       error: 'Economy endpoint not found.',
     });
+    return;
+  }
+
+  if (!enforceMinimumClientVersion(req, res)) {
     return;
   }
 

@@ -29,6 +29,8 @@ import {
   GX_PROJECT_TYPES,
   PROJECT_STAGES,
 } from '../game/constants';
+import { CURRENT_APP_VERSION } from '../game/changelog';
+import { compareAppVersions } from '../game/versionCheck';
 import type { AdMilestoneId, AdWeeklySubscriptionChoice } from '../game/ads';
 import type {
   AiAdActiveSessionInfo,
@@ -1533,11 +1535,59 @@ export function buildQueryHelpers() {
   };
 }
 
+export interface RequiredServerUpdateSignal {
+  requiredAppVersion: string;
+  source: 'api_426' | 'api_header';
+  message?: string;
+}
+
+const requiredUpdateListeners = new Set<(sig: RequiredServerUpdateSignal) => void>();
+
+export function subscribeRequiredServerUpdate(
+  cb: (sig: RequiredServerUpdateSignal) => void,
+): () => void {
+  requiredUpdateListeners.add(cb);
+  return () => {
+    requiredUpdateListeners.delete(cb);
+  };
+}
+
+function notifyServerVersionResponse(
+  res: Response,
+  data?: { code?: unknown; requiredAppVersion?: unknown; error?: unknown } | null,
+): void {
+  try {
+    const headerVer = (
+      res.headers?.get?.('x-cety-min-app-version') ||
+      res.headers?.get?.('x-cety-server-app-version') ||
+      ''
+    ).trim();
+    const bodyRequired =
+      typeof data?.requiredAppVersion === 'string' ? data.requiredAppVersion.trim() : '';
+    const candidate = bodyRequired || headerVer;
+    const is426 = res.status === 426 || data?.code === 'UPDATE_REQUIRED';
+    const isOlder =
+      Boolean(candidate) && compareAppVersions(CURRENT_APP_VERSION, candidate) < 0;
+    if (!is426 && !isOlder) return;
+    const sig: RequiredServerUpdateSignal = {
+      requiredAppVersion: candidate || CURRENT_APP_VERSION,
+      source: is426 ? 'api_426' : 'api_header',
+      message: typeof data?.error === 'string' ? data.error : undefined,
+    };
+    for (const listener of requiredUpdateListeners) {
+      listener(sig);
+    }
+  } catch {
+    // ignore observer failures
+  }
+}
+
 async function getBearerAuthHeaders(extra?: Record<string, string>): Promise<Record<string, string> | null> {
   if (!auth?.currentUser) return null;
   const token = await auth.currentUser.getIdToken();
   return {
     Authorization: `Bearer ${token}`,
+    'X-Cety-App-Version': CURRENT_APP_VERSION,
     ...extra,
   };
 }
@@ -1619,9 +1669,16 @@ async function postEconomyEndpoint<T extends Record<string, unknown>>(
     const isJson = contentType.includes('application/json');
     const data = isJson
       ? ((await res.json().catch(() => null)) as
-          | (T & { ok?: boolean; error?: string; code?: string; restriction?: EconomyRestrictionInfo })
+          | (T & {
+              ok?: boolean;
+              error?: string;
+              code?: string;
+              requiredAppVersion?: string;
+              restriction?: EconomyRestrictionInfo;
+            })
           | null)
       : null;
+    notifyServerVersionResponse(res, data);
     return classifyEconomyResponse({
       status: res.status,
       ok: res.ok,
@@ -2407,12 +2464,14 @@ export async function fetchAdsStatusOnline(options?: {
       try {
         const resp = await fetch('/api/ads/status', {
           method: 'GET',
+          headers: { 'X-Cety-App-Version': CURRENT_APP_VERSION },
           cache: 'no-store',
           signal: attemptSignal,
         });
         const contentType = (resp.headers.get('content-type') || '').toLowerCase();
         const isJson = contentType.includes('application/json');
         const data = isJson ? ((await resp.json().catch(() => null)) as AdsStatusPayload | null) : null;
+        notifyServerVersionResponse(resp, data as unknown as { code?: unknown; requiredAppVersion?: unknown; error?: unknown } | null);
         if (!resp.ok || !data?.ok) {
           return {
             ok: false,
@@ -2479,8 +2538,9 @@ export async function fetchAdsProgressOnline(options?: {
         const contentType = (res.headers.get('content-type') || '').toLowerCase();
         const isJson = contentType.includes('application/json');
         const json = isJson
-          ? ((await res.json().catch(() => null)) as (AdsProgressPayload & { code?: string; error?: string }) | null)
+          ? ((await res.json().catch(() => null)) as (AdsProgressPayload & { code?: string; error?: string; requiredAppVersion?: string }) | null)
           : null;
+        notifyServerVersionResponse(res, json);
         if (!res.ok || !json?.ok) {
           return {
             ok: false,
@@ -2684,7 +2744,9 @@ export async function fetchAiAdsStateOnline(options?: {
     errorCooldownMs: 12_000,
     maxTransientRetries: 2,
     execute: async (attemptSignal) => {
-      const headers = (await getBearerAuthHeaders()) || {};
+      const headers = (await getBearerAuthHeaders()) || {
+        'X-Cety-App-Version': CURRENT_APP_VERSION,
+      };
       try {
         const res = await fetch('/api/ads/ai-state', {
           method: 'GET',
@@ -2694,8 +2756,9 @@ export async function fetchAiAdsStateOnline(options?: {
         });
         const isJson = (res.headers.get('content-type') || '').toLowerCase().includes('application/json');
         const json = isJson
-          ? ((await res.json().catch(() => null)) as (AiAdSystemStatePayload & { code?: string; error?: string }) | null)
+          ? ((await res.json().catch(() => null)) as (AiAdSystemStatePayload & { code?: string; error?: string; requiredAppVersion?: string }) | null)
           : null;
+        notifyServerVersionResponse(res, json);
         if (!res.ok || !json?.ok) {
           return {
             ok: false,
@@ -3119,6 +3182,10 @@ async function callEventsApi<T extends { ok: boolean; code?: string; error?: str
     });
     const isJson = (res.headers.get('content-type') || '').toLowerCase().includes('application/json');
     const json = isJson ? ((await res.json().catch(() => null)) as T | null) : null;
+    notifyServerVersionResponse(
+      res,
+      json as unknown as { code?: unknown; requiredAppVersion?: unknown; error?: unknown } | null,
+    );
     if (!res.ok || !json?.ok) {
       return {
         ...(json || {}),

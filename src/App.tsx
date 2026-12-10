@@ -42,7 +42,8 @@ import {
   SettingsModal,
   type DialogConfig,
 } from './components/modals/GameModals';
-import { UpdateBanner } from './components/pwa/UpdateBanner';
+import { LoadingScreen } from './components/LoadingScreen';
+import { MandatoryUpdateScreen } from './components/pwa/MandatoryUpdateScreen';
 import { OfflineStatusPill } from './components/pwa/OfflineStatusPill';
 import { TopBar, NavBar } from './components/TopBar';
 import { WhatsNewPanel } from './components/WhatsNewPanel';
@@ -202,6 +203,15 @@ import {
   OperationType,
   recordFirestoreError,
 } from './firebase/config';
+import {
+  createInitialPlayerLoadingState,
+  createPlayerLoadCheckpoint,
+  makeLoadingStepError,
+  MAX_AUTO_RETRIES,
+  runIndependentPlayerLoad,
+  type PlayerLoadCheckpoint,
+  type PlayerLoadingState,
+} from './firebase/playerLoader';
 import {
   clearErrorLog,
   extractErrorCode,
@@ -533,6 +543,11 @@ export default function App() {
   authResolvedRef.current = authResolved;
   const [authMsg, setAuthMsg] = useState('');
   const [cloudReady, setCloudReady] = useState(false);
+  const [cloudLoading, setCloudLoading] = useState(false);
+  const [mandatoryUpdateLocked, setMandatoryUpdateLocked] = useState(false);
+  const [playerLoadingState, setPlayerLoadingState] = useState<PlayerLoadingState>(() =>
+    createInitialPlayerLoadingState(typeof navigator === 'undefined' ? true : navigator.onLine !== false),
+  );
   const [needsOnboarding, setNeedsOnboarding] = useState(false);
   const [pubProfile, setPubProfile] = useState<PlayerProfile | null>(null);
   const [cloudStatus, setCloudStatus] = useState<{ cls: 'ok' | 'warn' | 'bad' | ''; text: string }>({
@@ -693,10 +708,24 @@ export default function App() {
   );
   const beginCriticalOpRef = useRef<(() => () => void) | null>(null);
   const whatsNewAutoCheckedRef = useRef<boolean>(false);
+  const pwaVerifyVersionRef = useRef<
+    | ((force?: boolean) => Promise<{
+        verified: boolean;
+        outdated: boolean;
+        errorCode?: string;
+        message?: string;
+      }>)
+    | null
+  >(null);
+  const pwaMandatoryRef = useRef<boolean>(false);
+  const pwaApplyUpdateRef = useRef<(() => Promise<void>) | null>(null);
 
   const sidRef = useRef<string>(`${Date.now()}_${Math.random().toString(36).slice(2, 10)}`);
   const entryCheckedKeyRef = useRef<string | null>(null);
   const cloudLoadingRef = useRef<boolean>(false);
+  const loadCheckpointRef = useRef<PlayerLoadCheckpoint | null>(null);
+  const loadAbortRef = useRef<AbortController | null>(null);
+  const loadAutoRetryTimerRef = useRef<number | null>(null);
   const authBusyRef = useRef<boolean>(false);
   const [isSigningOut, setIsSigningOut] = useState(false);
   const signingOutRef = useRef<boolean>(false);
@@ -906,6 +935,7 @@ export default function App() {
   }, []);
 
   const isGameplayBlocked = useCallback((): boolean => {
+    if (pwaMandatoryRef.current) return true;
     if (otherTabLockedRef.current || kickedRef.current) return true;
     if (
       HAS_FIREBASE_AUTH &&
@@ -1816,10 +1846,24 @@ export default function App() {
         window.clearTimeout(cloudRetryTailTimerRef.current);
         cloudRetryTailTimerRef.current = null;
       }
+      if (loadAutoRetryTimerRef.current) {
+        window.clearTimeout(loadAutoRetryTimerRef.current);
+        loadAutoRetryTimerRef.current = null;
+      }
+      if (loadCheckpointRef.current) {
+        loadCheckpointRef.current.aborted = true;
+        loadCheckpointRef.current = null;
+      }
+      if (loadAbortRef.current) {
+        loadAbortRef.current.abort();
+        loadAbortRef.current = null;
+      }
 
       writeQueueRef.current?.invalidate();
       writeQueueRef.current = null;
       cloudLoadingRef.current = false;
+      setCloudLoading(false);
+      setPlayerLoadingState(createInitialPlayerLoadingState(isOnlineRef.current));
       kickedRef.current = false;
       setKicked(false);
       walletRevRef.current = 0;
@@ -1967,10 +2011,32 @@ export default function App() {
   );
 
   const loadCloudSession = useCallback(
-    async (u: User, seq: number) => {
-      if (!db) return;
+    async (u: User, seq: number, opts?: { preserveCheckpoint?: boolean }) => {
       if (!isSessionStillValid(uidRef.current, u.uid, authSeqRef.current, seq)) return;
+      if (loadAutoRetryTimerRef.current) {
+        window.clearTimeout(loadAutoRetryTimerRef.current);
+        loadAutoRetryTimerRef.current = null;
+      }
+      if (loadAbortRef.current) {
+        loadAbortRef.current.abort();
+      }
+      const abortCtrl = new AbortController();
+      loadAbortRef.current = abortCtrl;
+
+      const canReuseCheckpoint =
+        Boolean(opts?.preserveCheckpoint) &&
+        loadCheckpointRef.current &&
+        loadCheckpointRef.current.uid === u.uid &&
+        loadCheckpointRef.current.seq === seq &&
+        !loadCheckpointRef.current.aborted;
+
+      const checkpoint = canReuseCheckpoint
+        ? loadCheckpointRef.current!
+        : createPlayerLoadCheckpoint(u.uid, seq);
+      loadCheckpointRef.current = checkpoint;
+
       cloudLoadingRef.current = true;
+      setCloudLoading(true);
       cloudSyncPermDeniedRef.current = false;
       cloudSyncQuotaPausedRef.current = false;
       quotaPausedAtRef.current = 0;
@@ -1980,300 +2046,421 @@ export default function App() {
       setGateOpen(false);
       setAuthMsg('');
       refreshCloudStatus();
-      try {
-        // Claim single session lock on sign-in
-        await setDoc(doc(db, 'players', u.uid, 'private', 'session'), {
-          sid: sidRef.current,
-          t: serverTimestamp(),
-        });
-        if (!isSessionStillValid(uidRef.current, u.uid, authSeqRef.current, seq)) return;
 
-        // Estimate server clock offset strictly from server (never fall back to stale cache)
-        const sessionRef = doc(db, 'players', u.uid, 'private', 'session');
-        let sesSnap = await getDocFromServer(sessionRef).catch(() => null);
-        if (!isSessionStillValid(uidRef.current, u.uid, authSeqRef.current, seq)) return;
-        if (!sesSnap?.exists() || !timestampToMs(sesSnap.data()?.t)) {
-          sesSnap = await getDocFromServer(sessionRef).catch(() => null);
-          if (!isSessionStillValid(uidRef.current, u.uid, authSeqRef.current, seq)) return;
-        }
-        if (sesSnap && sesSnap.exists()) {
-          const srvMs = timestampToMs(sesSnap.data()?.t);
-          if (srvMs > 0) updateServerOffset(srvMs);
-        }
+      let latestEcoRestrictedFromProfile = false;
+      let latestAvatarHandled = false;
 
-        // Check active 30-minute temporary account restriction before entering gameplay (never deletes or alters progress)
-        try {
-          const restRef = doc(db, 'players', u.uid, 'private', 'aiAdRestriction');
-          const restSnap = await getDocFromServer(restRef).catch(() => null);
-          if (!isSessionStillValid(uidRef.current, u.uid, authSeqRef.current, seq)) return;
-          if (restSnap && restSnap.exists()) {
-            const rd = restSnap.data();
-            const untilMs = Number(rd.restrictedUntilMs || 0);
-            const curSrvMs = Date.now() + serverOffsetMsRef.current;
-            if (rd.active === true && untilMs > curSrvMs) {
-              setAiRestriction({
-                restricted: true,
-                reason: String(
-                  rd.reason || 'Repeated invalid or automated ad verification attempts detected.',
-                ),
-                restrictedAtMs: Number(rd.restrictedAtMs || 0),
-                restrictedUntilMs: untilMs,
-                remainingMs: untilMs - curSrvMs,
-                strikeCount: Number(rd.strikeCount || 0),
-                ...(typeof rd.appealSubmittedAtMs === 'number'
-                  ? { appealSubmittedAtMs: rd.appealSubmittedAtMs }
-                  : {}),
-                ...(typeof rd.appealMessage === 'string'
-                  ? { appealMessage: rd.appealMessage }
-                  : {}),
-              });
-            } else {
-              setAiRestriction(null);
+      const outcome = await runIndependentPlayerLoad({
+        uid: u.uid,
+        seq,
+        playerLabel: u.email || u.displayName || undefined,
+        checkpoint,
+        signal: abortCtrl.signal,
+        isStillValid: () => isSessionStillValid(uidRef.current, u.uid, authSeqRef.current, seq),
+        isOnline: () =>
+          typeof navigator === 'undefined' ? isOnlineRef.current : navigator.onLine !== false,
+        onProgress: (snap) => {
+          setPlayerLoadingState(snap);
+        },
+        handlers: {
+          version: async () => {
+            if (pwaMandatoryRef.current) {
+              return { kind: 'update_required' };
             }
-          } else {
-            setAiRestriction(null);
-          }
-        } catch {
-          // Ignore optional restriction doc lookup errors
-        }
-
-        // Fetch server-authoritative economy restriction & balance audit status (non-destructive)
-        let activeEcoRestricted = false;
-        if (isOnlineRef.current) {
-          const ecoStatus = await fetchEconomyRestrictionStatusOnline().catch(() => null);
-          if (!isSessionStillValid(uidRef.current, u.uid, authSeqRef.current, seq)) return;
-          if (ecoStatus?.usedServer && !ecoStatus.rejected) {
-            if (typeof ecoStatus.serverNowMs === 'number' && ecoStatus.serverNowMs > 0) {
-              updateServerOffset(ecoStatus.serverNowMs);
+            if (pwaVerifyVersionRef.current) {
+              const res = await pwaVerifyVersionRef.current(true);
+              if (res.outdated || pwaMandatoryRef.current) {
+                return { kind: 'update_required' };
+              }
+              if (!res.verified) {
+                throw makeLoadingStepError(
+                  res.errorCode || 'UPDATE_CHECK_FAILED',
+                  res.message || 'Unable to verify server game version.',
+                  { isUpdateError: true, showReturnToLogin: false },
+                );
+              }
             }
-            if (ecoStatus.restriction) {
-              applyEconomyRestrictionFromServer(ecoStatus.restriction);
-              activeEcoRestricted = Boolean(
-                ecoStatus.restriction.restricted &&
-                  ecoStatus.restriction.restrictedUntilMs > Date.now() + serverOffsetMsRef.current,
+            return { kind: 'continue', data: { versionVerified: true } };
+          },
+
+          config: async () => {
+            if (
+              !isFirebaseConfigured ||
+              !db ||
+              !auth ||
+              !FIREBASE_CONFIG.apiKey ||
+              !FIREBASE_CONFIG.projectId ||
+              COUNTRIES.length === 0 ||
+              BUILDINGS.length === 0 ||
+              RANKS.length === 0
+            ) {
+              throw makeLoadingStepError(
+                'CONFIG_INVALID',
+                'Required Firebase or game economy configuration is missing or invalid.',
+                { retryable: true, showReturnToLogin: false },
               );
             }
-          }
-        }
+            return { kind: 'continue', data: { ok: true } };
+          },
 
-        const pRef = doc(db, 'players', u.uid);
-        const pSnap = await getDocFromServer(pRef).catch(() => getDoc(pRef));
-        if (!isSessionStillValid(uidRef.current, u.uid, authSeqRef.current, seq)) return;
-        if (!pSnap.exists()) {
-          // Brand new account: ensure clean state and trigger onboarding
-          const clean = freshState();
-          stateRef.current = clean;
-          setState(clean);
-          needsOnboardingRef.current = true;
-          cloudReadyRef.current = false;
-          cloudLoadingRef.current = false;
-          setNeedsOnboarding(true);
-          setCloudReady(false);
-          authResolvedRef.current = true;
-          setAuthResolved(true);
-          refreshCloudStatus();
-          return;
-        }
+          auth: async () => {
+            if (!u.uid || u.uid !== uidRef.current) {
+              throw makeLoadingStepError(
+                'AUTH_SESSION_MISMATCH',
+                'Signed-in account changed during verification.',
+                { retryable: false, showReturnToLogin: true },
+              );
+            }
+            const forceRefresh = checkpoint.steps.some((s) => s.retryCount > 0);
+            const token = await u.getIdToken(forceRefresh);
+            if (!token) {
+              throw makeLoadingStepError(
+                'AUTH_VERIFICATION_FAILED',
+                'Firebase returned an empty authentication token.',
+                { retryable: true, showReturnToLogin: true },
+              );
+            }
+            return { kind: 'continue', data: { uid: u.uid } };
+          },
 
-        const pData = pSnap.data() as Omit<PlayerProfile, 'id'>;
-        setPubProfile({ ...pData, id: u.uid, seen: timestampToMs(pData.lastSeen) });
-        {
-          const nextUrl = typeof pData.avatarUrl === 'string' ? pData.avatarUrl.trim() : '';
-          const nextVer =
-            typeof pData.avatarVer === 'number' && Number.isFinite(pData.avatarVer)
-              ? pData.avatarVer
-              : 0;
-          syncPlayerAvatarMeta(u.uid, nextUrl, nextVer);
-          if (nextVer > 0 || nextUrl) {
-            void loadPlayerAvatar(u.uid, nextUrl, {
-              authoritative: true,
-              avatarVer: nextVer,
-            }).then((loaded) => {
-              if (isSessionStillValid(uidRef.current, u.uid, authSeqRef.current, seq)) {
-                setOwnAvatarUrl(loaded);
-              }
-            });
-          } else {
-            invalidatePlayerAvatar(u.uid, true);
-            setOwnAvatarUrl(null);
-          }
-        }
-
-        // Load authoritative wallet + save strictly from saves/{uid} (never fall back to localStorage)
-        const wRef = doc(db, 'players', u.uid, 'private', 'wallet');
-        const sRef = doc(db, 'saves', u.uid);
-        const [wSnap, sSnap] = await Promise.all([
-          getDocFromServer(wRef).catch(() => getDoc(wRef)),
-          getDocFromServer(sRef).catch(() => getDoc(sRef)),
-        ]);
-        if (!isSessionStillValid(uidRef.current, u.uid, authSeqRef.current, seq)) return;
-
-        const cloudSaveRaw = sSnap.exists() ? (sSnap.data()?.save as Partial<GameState> | undefined) : null;
-        const loaded = buildInitialCloudState(
-          cloudSaveRaw,
-          pData.countryCode || 'PK',
-          pData.countryName || 'Pakistan',
-        );
-
-        if (wSnap.exists()) {
-          const w = wSnap.data();
-          const rawRev = Number(w.rev);
-          walletRevRef.current = Number.isFinite(rawRev) ? Math.max(0, Math.floor(rawRev)) : 0;
-          loaded.cash = capValue(w.cash, 1e13);
-          loaded.gems = capValue(w.gems, 1e9);
-          loaded.buddyCoins =
-            w.buddyCoins !== undefined ? capBuddyCoins(w.buddyCoins) : capBuddyCoins(loaded.buddyCoins);
-          serverBuddyCoinsRef.current = loaded.buddyCoins;
-          loaded.stk = cleanStickersMap(w.stk);
-        } else {
-          loaded.buddyCoins = capBuddyCoins(loaded.buddyCoins);
-          serverBuddyCoinsRef.current = loaded.buddyCoins;
-          walletRevRef.current = 0;
-          pendingDirtyRef.current = true;
-        }
-        if (!sSnap.exists()) {
-          pendingDirtyRef.current = true;
-        }
-
-        const tier = tierOfCompletedTrades(pData.stats?.completedTrades);
-        completedTradesRef.current = pData.stats?.completedTrades || 0;
-
-        // Run daily & offline rewards at most once per entry once server clock is calibrated
-        const cloudEntryKey = `cloud:${u.uid}`;
-        let finalState = loaded;
-        if (entryCheckedKeyRef.current !== cloudEntryKey && (!HAS_FIREBASE_AUTH || serverTimeVerifiedRef.current)) {
-          entryCheckedKeyRef.current = cloudEntryKey;
-          const nowForClaim = Date.now() + serverOffsetMsRef.current;
-          let inputForDaily: GameState = loaded;
-          let serverOfflineToast: string | null = null;
-
-          if (activeEcoRestricted) {
-            inputForDaily = {
-              ...loaded,
-              offClaimT: Math.max(loaded.offClaimT || 0, nowForClaim),
-            };
-          } else if (isOnlineRef.current) {
-            const offRes = await claimOfflineEarningsOnline({
+          session: async () => {
+            if (!db) {
+              throw makeLoadingStepError('CONFIG_INVALID', 'Firestore client is unavailable.', {
+                retryable: false,
+                showReturnToLogin: false,
+              });
+            }
+            const sessionRef = doc(db, 'players', u.uid, 'private', 'session');
+            await setDoc(sessionRef, {
               sid: sidRef.current,
-              ...(serverTimeVerifiedRef.current ? { clientNowMs: nowForClaim } : {}),
-            }).catch(() => null);
-            if (!isSessionStillValid(uidRef.current, u.uid, authSeqRef.current, seq)) return;
-            if (offRes?.serverNowMs) updateServerOffset(offRes.serverNowMs);
-            if (offRes?.code === 'ECONOMY_RESTRICTED' && offRes.restriction) {
-              applyEconomyRestrictionFromServer(offRes.restriction);
-              inputForDaily = {
-                ...loaded,
-                offClaimT: Math.max(loaded.offClaimT || 0, nowForClaim),
-              };
-            } else if (offRes?.usedServer && !offRes.rejected) {
-              activeDeltaSecAccRef.current = 0;
-              lastServerSessionTickAtRef.current = Date.now();
-              if (typeof offRes.walletRev === 'number') {
-                walletRevRef.current = Math.max(walletRevRef.current, offRes.walletRev);
+              t: serverTimestamp(),
+            });
+            if (!isSessionStillValid(uidRef.current, u.uid, authSeqRef.current, seq)) {
+              throw makeLoadingStepError('SESSION_ABORTED', 'Session cancelled.', {
+                retryable: false,
+              });
+            }
+            let sesSnap = await getDocFromServer(sessionRef);
+            if (!sesSnap.exists() || !timestampToMs(sesSnap.data()?.t)) {
+              sesSnap = await getDocFromServer(sessionRef);
+            }
+            if (sesSnap.exists()) {
+              const srvMs = timestampToMs(sesSnap.data()?.t);
+              if (srvMs > 0) updateServerOffset(srvMs);
+            }
+            return { kind: 'continue', data: { calibrated: true } };
+          },
+
+          profile: async () => {
+            if (!db) {
+              throw makeLoadingStepError('CONFIG_INVALID', 'Firestore client is unavailable.');
+            }
+            const pRef = doc(db, 'players', u.uid);
+            const pSnap = await getDocFromServer(pRef);
+            if (!isSessionStillValid(uidRef.current, u.uid, authSeqRef.current, seq)) {
+              throw makeLoadingStepError('SESSION_ABORTED', 'Session cancelled.', {
+                retryable: false,
+              });
+            }
+
+            if (!pSnap.exists()) {
+              const clean = freshState();
+              stateRef.current = clean;
+              setState(clean);
+              needsOnboardingRef.current = true;
+              cloudReadyRef.current = false;
+              cloudLoadingRef.current = false;
+              setCloudLoading(false);
+              setNeedsOnboarding(true);
+              setCloudReady(false);
+              authResolvedRef.current = true;
+              setAuthResolved(true);
+              refreshCloudStatus();
+              return { kind: 'onboarding', data: { exists: false } };
+            }
+
+            const pData = pSnap.data() as Omit<PlayerProfile, 'id'>;
+            setPubProfile({ ...pData, id: u.uid, seen: timestampToMs(pData.lastSeen) });
+            completedTradesRef.current = pData.stats?.completedTrades || 0;
+
+            // Optional 30-min AI ad restriction check (non-fatal if doc absent or network transient)
+            try {
+              const restRef = doc(db, 'players', u.uid, 'private', 'aiAdRestriction');
+              const restSnap = await getDocFromServer(restRef).catch(() => null);
+              if (isSessionStillValid(uidRef.current, u.uid, authSeqRef.current, seq) && restSnap?.exists()) {
+                const rd = restSnap.data();
+                const untilMs = Number(rd.restrictedUntilMs || 0);
+                const curSrvMs = Date.now() + serverOffsetMsRef.current;
+                if (rd.active === true && untilMs > curSrvMs) {
+                  setAiRestriction({
+                    restricted: true,
+                    reason: String(
+                      rd.reason || 'Repeated invalid or automated ad verification attempts detected.',
+                    ),
+                    restrictedAtMs: Number(rd.restrictedAtMs || 0),
+                    restrictedUntilMs: untilMs,
+                    remainingMs: untilMs - curSrvMs,
+                    strikeCount: Number(rd.strikeCount || 0),
+                    ...(typeof rd.appealSubmittedAtMs === 'number'
+                      ? { appealSubmittedAtMs: rd.appealSubmittedAtMs }
+                      : {}),
+                    ...(typeof rd.appealMessage === 'string'
+                      ? { appealMessage: rd.appealMessage }
+                      : {}),
+                  });
+                } else {
+                  setAiRestriction(null);
+                }
               }
-              const claimNow = Date.now() + serverOffsetMsRef.current;
-              inputForDaily = {
-                ...loaded,
-                ...(typeof offRes.nextCash === 'number' ? { cash: capValue(offRes.nextCash, 1e13) } : {}),
-                ...(typeof offRes.nextGems === 'number' ? { gems: capValue(offRes.nextGems, 1e9) } : {}),
-                ...(typeof offRes.nextBuddyCoins === 'number'
-                  ? { buddyCoins: capBuddyCoins(offRes.nextBuddyCoins) }
-                  : {}),
-                offClaimT: claimNow,
-                t: claimNow,
-              };
-              if ((offRes.credited || 0) >= 1) {
-                const durNote = offRes.wasCapped
-                  ? '30m max cap'
-                  : `${Math.max(1, Math.round((offRes.awaySec || 0) / 60))}m away`;
-                serverOfflineToast = `Welcome back! +₨ ${formatNumber(offRes.credited || 0)} offline earnings (20% rate · ${durNote}).`;
+            } catch {
+              // Non-fatal optional restriction check
+            }
+
+            if (!latestAvatarHandled) {
+              latestAvatarHandled = true;
+              const nextUrl = typeof pData.avatarUrl === 'string' ? pData.avatarUrl.trim() : '';
+              const nextVer =
+                typeof pData.avatarVer === 'number' && Number.isFinite(pData.avatarVer)
+                  ? pData.avatarVer
+                  : 0;
+              syncPlayerAvatarMeta(u.uid, nextUrl, nextVer);
+              if (nextVer > 0 || nextUrl) {
+                void loadPlayerAvatar(u.uid, nextUrl, {
+                  authoritative: true,
+                  avatarVer: nextVer,
+                }).then((loadedUrl) => {
+                  if (isSessionStillValid(uidRef.current, u.uid, authSeqRef.current, seq)) {
+                    setOwnAvatarUrl(loadedUrl);
+                  }
+                });
+              } else {
+                invalidatePlayerAvatar(u.uid, true);
+                setOwnAvatarUrl(null);
               }
             }
-          }
 
-          const checkedRes = computeDailyAndOfflineChecks(
-            inputForDaily,
-            tier,
-            Date.now() + serverOffsetMsRef.current,
-          );
-          finalState = checkedRes.state;
-          if (
-            checkedRes.changed ||
-            finalState.lastDaily !== loaded.lastDaily ||
-            finalState.cash !== loaded.cash ||
-            finalState.offClaimT !== loaded.offClaimT ||
-            finalState.taxPool !== loaded.taxPool ||
-            finalState.questDay !== loaded.questDay ||
-            finalState.subPromo !== loaded.subPromo
-          ) {
-            pendingDirtyRef.current = true;
-          }
-          if (serverOfflineToast) addToast(serverOfflineToast);
-          if (checkedRes.promoBannerText) addToast(checkedRes.promoBannerText);
-          const entryDlg = buildEntryDialog(checkedRes);
-          if (entryDlg) setDialog(entryDlg);
-        }
+            return { kind: 'continue', data: pData };
+          },
 
-        const srvNow = Date.now() + serverOffsetMsRef.current;
-        if (!pendingDirtyRef.current) {
-          lastSyncedAtRef.current = Date.now();
-          lastSavedSaveHashRef.current = buildMeaningfulSaveFingerprint(finalState, srvNow);
-        }
-        lastPubMetricsAtRef.current = Date.now();
-        lastPubMetricsHashRef.current = buildPublicMetricsFingerprint(
-          finalState,
-          pData.stats,
-          completedTradesRef.current,
-          srvNow,
-        );
+          wallet: async () => {
+            if (!db) {
+              throw makeLoadingStepError('CONFIG_INVALID', 'Firestore client is unavailable.');
+            }
+            const wRef = doc(db, 'players', u.uid, 'private', 'wallet');
+            const wSnap = await getDocFromServer(wRef);
+            return {
+              kind: 'continue',
+              data: wSnap.exists() ? { exists: true, data: wSnap.data() } : { exists: false, data: null },
+            };
+          },
 
-        stateRef.current = finalState;
-        setState(finalState);
-        needsOnboardingRef.current = false;
-        cloudReadyRef.current = true;
+          save: async ({ completedData }) => {
+            if (!db) {
+              throw makeLoadingStepError('CONFIG_INVALID', 'Firestore client is unavailable.');
+            }
+            const sRef = doc(db, 'saves', u.uid);
+            const sSnap = await getDocFromServer(sRef);
+            if (!isSessionStillValid(uidRef.current, u.uid, authSeqRef.current, seq)) {
+              throw makeLoadingStepError('SESSION_ABORTED', 'Session cancelled.', {
+                retryable: false,
+              });
+            }
+
+            const pData = completedData.profile as Omit<PlayerProfile, 'id'>;
+            const walletResult = completedData.wallet as {
+              exists: boolean;
+              data: Record<string, unknown> | null;
+            };
+            const cloudSaveRaw = sSnap.exists()
+              ? (sSnap.data()?.save as Partial<GameState> | undefined)
+              : null;
+            const loaded = buildInitialCloudState(
+              cloudSaveRaw,
+              pData.countryCode || 'PK',
+              pData.countryName || 'Pakistan',
+            );
+
+            if (walletResult?.exists && walletResult.data) {
+              const w = walletResult.data;
+              const rawRev = Number(w.rev);
+              walletRevRef.current = Number.isFinite(rawRev) ? Math.max(0, Math.floor(rawRev)) : 0;
+              loaded.cash = capValue(w.cash as number, 1e13);
+              loaded.gems = capValue(w.gems as number, 1e9);
+              loaded.buddyCoins =
+                w.buddyCoins !== undefined
+                  ? capBuddyCoins(w.buddyCoins as number)
+                  : capBuddyCoins(loaded.buddyCoins);
+              serverBuddyCoinsRef.current = loaded.buddyCoins;
+              loaded.stk = cleanStickersMap(w.stk as Record<string, number> | undefined);
+            } else {
+              loaded.buddyCoins = capBuddyCoins(loaded.buddyCoins);
+              serverBuddyCoinsRef.current = loaded.buddyCoins;
+              walletRevRef.current = 0;
+              pendingDirtyRef.current = true;
+            }
+            if (!sSnap.exists()) {
+              pendingDirtyRef.current = true;
+            }
+
+            if (latestEcoRestrictedFromProfile) {
+              const nowForClaim = Date.now() + serverOffsetMsRef.current;
+              loaded.offClaimT = Math.max(loaded.offClaimT || 0, nowForClaim);
+            }
+
+            const srvNow = Date.now() + serverOffsetMsRef.current;
+            if (!pendingDirtyRef.current) {
+              lastSyncedAtRef.current = Date.now();
+              lastSavedSaveHashRef.current = buildMeaningfulSaveFingerprint(loaded, srvNow);
+            }
+            lastPubMetricsAtRef.current = Date.now();
+            lastPubMetricsHashRef.current = buildPublicMetricsFingerprint(
+              loaded,
+              pData.stats,
+              completedTradesRef.current,
+              srvNow,
+            );
+
+            stateRef.current = loaded;
+            setState(loaded);
+            needsOnboardingRef.current = false;
+            cloudReadyRef.current = true;
+            cloudLoadingRef.current = false;
+            setCloudLoading(false);
+            setNeedsOnboarding(false);
+            setCloudReady(true);
+            setAuthResolved(true);
+            authResolvedRef.current = true;
+            setInactivityNotice(null);
+            const sessionStartMs = Date.now();
+            lastActivityRef.current = sessionStartMs;
+            inactivityCtrlRef.current?.resetForSession(sessionStartMs);
+            writeAccountSave(u.uid, loaded);
+            lastTickAtRef.current = sessionStartMs;
+            refreshCloudStatus();
+
+            return { kind: 'continue', data: { entered: true } };
+          },
+        },
+      });
+
+      if (!isSessionStillValid(uidRef.current, u.uid, authSeqRef.current, seq)) return;
+      if (loadAbortRef.current === abortCtrl) {
+        loadAbortRef.current = null;
+      }
+
+      if (outcome.status === 'ready') {
+        loadCheckpointRef.current = null;
         cloudLoadingRef.current = false;
-        setNeedsOnboarding(false);
-        setCloudReady(true);
-        setAuthResolved(true);
-        authResolvedRef.current = true;
-        setInactivityNotice(null);
-        const sessionStartMs = Date.now();
-        lastActivityRef.current = sessionStartMs;
-        inactivityCtrlRef.current?.resetForSession(sessionStartMs);
-        writeAccountSave(u.uid, finalState);
-        lastTickAtRef.current = sessionStartMs;
-        refreshCloudStatus();
+        setCloudLoading(false);
+        // Non-blocking background tasks after the player enters the game
         if (pendingDirtyRef.current) {
           void performCloudSync(true);
         }
         void refreshPermanentClaimHistory(u.uid, seq);
-      } catch (err) {
-        if (isSessionStillValid(uidRef.current, u.uid, authSeqRef.current, seq)) {
-          const classified = classifySyncError(
-            err,
-            typeof navigator === 'undefined' ? true : navigator.onLine !== false,
-          );
-          if (classified.kind === 'offline') {
-            isOnlineRef.current = false;
-            syncErrorRef.current = { active: false, label: '' };
-          } else {
-            syncErrorRef.current = { active: true, label: 'Sync Error' };
-          }
-          setAuthResolved(true);
-          authResolvedRef.current = true;
-          refreshCloudStatus();
-          recordFirestoreError(err, OperationType.GET, `players/${u.uid}`);
-          addToast(formatFirebaseError(err));
+        if (isOnlineRef.current) {
+          void fetchEconomyRestrictionStatusOnline()
+            .then((ecoStatus) => {
+              if (!isSessionStillValid(uidRef.current, u.uid, authSeqRef.current, seq)) return;
+              if (ecoStatus?.usedServer && !ecoStatus.rejected) {
+                if (typeof ecoStatus.serverNowMs === 'number' && ecoStatus.serverNowMs > 0) {
+                  updateServerOffset(ecoStatus.serverNowMs);
+                }
+                if (ecoStatus.restriction) {
+                  applyEconomyRestrictionFromServer(ecoStatus.restriction);
+                }
+              }
+            })
+            .catch(() => null);
         }
-      } finally {
-        if (isSessionStillValid(uidRef.current, u.uid, authSeqRef.current, seq)) {
-          cloudLoadingRef.current = false;
-          refreshCloudStatus();
+        return;
+      }
+
+      if (outcome.status === 'needs_onboarding') {
+        loadCheckpointRef.current = null;
+        cloudLoadingRef.current = false;
+        setCloudLoading(false);
+        return;
+      }
+
+      if (outcome.status === 'aborted') {
+        cloudLoadingRef.current = false;
+        setCloudLoading(false);
+        return;
+      }
+
+      // Failed essential loading step or mandatory update block: keep player on LoadingScreen / Update screen
+      cloudLoadingRef.current = false;
+      setCloudLoading(false);
+      cloudReadyRef.current = false;
+      setCloudReady(false);
+      authResolvedRef.current = true;
+      setAuthResolved(true);
+      setPlayerLoadingState(outcome.state);
+
+      if (outcome.status === 'error' && outcome.state.error) {
+        const errInfo = outcome.state.error;
+        if (errInfo.isOffline) {
+          isOnlineRef.current = false;
+          syncErrorRef.current = { active: false, label: '' };
+        } else {
+          syncErrorRef.current = { active: true, label: errInfo.title };
+        }
+        recordAppError({
+          source: errInfo.stepId === 'auth' ? 'auth' : 'firestore',
+          code: errInfo.code,
+          message: `${errInfo.failedOperation}: ${errInfo.explanation}`,
+        });
+        refreshCloudStatus();
+
+        // Controlled bounded auto-retry ONLY on transient non-offline errors while online
+        if (
+          errInfo.autoRetryable &&
+          !errInfo.isOffline &&
+          checkpoint.autoRetryCount < MAX_AUTO_RETRIES &&
+          isOnlineRef.current
+        ) {
+          checkpoint.autoRetryCount += 1;
+          const delayMs = 1500 * checkpoint.autoRetryCount;
+          loadAutoRetryTimerRef.current = window.setTimeout(() => {
+            loadAutoRetryTimerRef.current = null;
+            if (
+              userRef.current &&
+              !cloudReadyRef.current &&
+              !needsOnboardingRef.current &&
+              !cloudLoadingRef.current &&
+              isSessionStillValid(uidRef.current, u.uid, authSeqRef.current, seq)
+            ) {
+              void loadCloudSession(userRef.current, seq, { preserveCheckpoint: true });
+            }
+          }, delayMs);
         }
       }
     },
-    [addToast, buildEntryDialog, performCloudSync, refreshCloudStatus, refreshPermanentClaimHistory, updateServerOffset],
+    [
+      applyEconomyRestrictionFromServer,
+      performCloudSync,
+      refreshCloudStatus,
+      refreshPermanentClaimHistory,
+      updateServerOffset,
+    ],
   );
+
+  const handleRetryLoadingStep = useCallback(async () => {
+    const activeUser = userRef.current;
+    if (!activeUser || cloudLoadingRef.current) return;
+    if (loadCheckpointRef.current) {
+      loadCheckpointRef.current.autoRetryCount = 0;
+    }
+    // If previous failure involved permission or auth, refresh token cleanly before retrying failed step
+    const prevErr = playerLoadingState.error;
+    if (
+      prevErr &&
+      (prevErr.code === 'PERMISSION_DENIED' || prevErr.code.startsWith('AUTH_'))
+    ) {
+      await activeUser.getIdToken(true).catch(() => null);
+    }
+    void loadCloudSession(activeUser, authSeqRef.current, { preserveCheckpoint: true });
+  }, [loadCloudSession, playerLoadingState.error]);
 
   const rollbackOptimisticMutation = useCallback(
     (
@@ -2308,21 +2495,42 @@ export default function App() {
         window.clearTimeout(cloudRetryTailTimerRef.current);
         cloudRetryTailTimerRef.current = null;
       }
+      if (loadAutoRetryTimerRef.current) {
+        window.clearTimeout(loadAutoRetryTimerRef.current);
+        loadAutoRetryTimerRef.current = null;
+      }
+      setPlayerLoadingState((prev) =>
+        prev.phase === 'ready'
+          ? prev
+          : {
+              ...prev,
+              isOnline: false,
+              syncStatus: 'Connection offline — waiting for network…',
+            },
+      );
       refreshCloudStatus();
     };
     const onOnline = () => {
       isOnlineRef.current = true;
       syncRetryCountRef.current = 0;
       syncErrorRef.current = { active: false, label: '' };
+      setPlayerLoadingState((prev) => ({
+        ...prev,
+        isOnline: true,
+      }));
       if (
         userRef.current &&
         !cloudReadyRef.current &&
         !needsOnboardingRef.current &&
         !cloudLoadingRef.current &&
-        !kickedRef.current
+        !kickedRef.current &&
+        !gateOpenRef.current
       ) {
+        if (loadCheckpointRef.current) {
+          loadCheckpointRef.current.autoRetryCount = 0;
+        }
         refreshCloudStatus();
-        void loadCloudSession(userRef.current, ++authSeqRef.current);
+        void loadCloudSession(userRef.current, authSeqRef.current, { preserveCheckpoint: true });
         return;
       }
       if (
@@ -3652,16 +3860,19 @@ export default function App() {
 
   useEffect(() => {
     if (
+      mandatoryUpdateLocked ||
       gateOpen ||
       otherTabLocked ||
       kicked ||
       (HAS_FIREBASE_AUTH && !authResolved) ||
-      needsOnboarding
+      needsOnboarding ||
+      (Boolean(uid) && !cloudReady)
     ) {
       return;
     }
 
     const iv = window.setInterval(() => {
+      if (pwaMandatoryRef.current) return;
       const now = Date.now();
       const nowSrv = now + serverOffsetMsRef.current;
       const prevTickWallMs = lastTickAtRef.current;
@@ -4452,11 +4663,14 @@ export default function App() {
         window.clearInterval(iv);
       };
     }, [
+      mandatoryUpdateLocked,
       gateOpen,
       otherTabLocked,
       kicked,
       authResolved,
       needsOnboarding,
+      uid,
+      cloudReady,
       addToast,
       saveLocal,
       scheduleSaveLocal,
@@ -9072,6 +9286,18 @@ export default function App() {
     onOpenWhatsNewFromNotification: handleOpenWhatsNewFromNotification,
   });
   beginCriticalOpRef.current = pwa.beginCriticalOp;
+  pwaVerifyVersionRef.current = pwa.verifyVersionNow;
+  pwaMandatoryRef.current = pwa.mandatoryUpdateRequired;
+  pwaApplyUpdateRef.current = pwa.applyUpdateNow;
+
+  useEffect(() => {
+    setMandatoryUpdateLocked(pwa.mandatoryUpdateRequired);
+    if (typeof document === 'undefined') return;
+    document.body.classList.toggle('update-locked', pwa.mandatoryUpdateRequired);
+    return () => {
+      document.body.classList.remove('update-locked');
+    };
+  }, [pwa.mandatoryUpdateRequired]);
 
   // Auto-open What's New once after activating a new version (stored strictly in localStorage)
   useEffect(() => {
@@ -9145,17 +9371,42 @@ export default function App() {
     );
   }
 
-  if (HAS_FIREBASE_AUTH && !authResolved) {
+  if (pwa.mandatoryUpdateRequired) {
     return (
-      <div id="authBoot" role="status" aria-live="polite">
-        <div className="auth-boot-card card">
-          <div className="g-mark">
-            <Landmark size={26} strokeWidth={2.2} />
-          </div>
-          <h2>Country Economy Tycoon</h2>
-          <p>Verifying session…</p>
-        </div>
-      </div>
+      <MandatoryUpdateScreen
+        visible
+        isOnline={pwa.isOnline}
+        updateInfo={pwa.updateInfo}
+        updatePhase={pwa.updatePhase}
+        updateStatusText={pwa.updateStatusText}
+        updateError={pwa.updateError}
+        hasCriticalOpsActive={pwa.hasCriticalOpsActive}
+        onUpdateNow={() => void pwa.applyUpdateNow()}
+        onRecheckVersion={() => void pwa.verifyVersionNow(true)}
+      />
+    );
+  }
+
+  const showLoadingScreen =
+    (HAS_FIREBASE_AUTH && !authResolved) ||
+    cloudLoading ||
+    (Boolean(uid) &&
+      !gateOpen &&
+      !needsOnboarding &&
+      !cloudReady &&
+      (playerLoadingState.phase === 'loading' ||
+        playerLoadingState.phase === 'error' ||
+        playerLoadingState.phase === 'update_required'));
+
+  if (showLoadingScreen) {
+    return (
+      <LoadingScreen
+        loadingState={playerLoadingState}
+        playerEmail={user?.email || null}
+        onRetryFailedStep={() => void handleRetryLoadingStep()}
+        onReturnToLogin={() => void handleSignOut()}
+        onTriggerUpdateNow={() => void pwa.applyUpdateNow()}
+      />
     );
   }
 
@@ -9181,14 +9432,6 @@ export default function App() {
 
   return (
     <>
-      <UpdateBanner
-        visible={pwa.updateBannerVisible}
-        updatePhase={pwa.updatePhase}
-        hasCriticalOpsActive={pwa.hasCriticalOpsActive}
-        remoteAppVersion={pwa.updateInfo?.appVersion}
-        onUpdateNow={() => void pwa.applyUpdateNow()}
-        onLater={pwa.dismissUpdateForLater}
-      />
       <OfflineStatusPill isOnline={pwa.isOnline} />
       {latestBannerError && (
         <div id="errBanner" role="alert" aria-live="assertive">
@@ -9391,6 +9634,7 @@ export default function App() {
               pubProfile={pubProfile}
               ownAvatarUrl={ownAvatarUrl}
               leaderboard={leaderboard}
+              lbLoaded={lbLoaded}
               friendUids={friendUids}
               rankPosition={rankPosition}
               serverOffsetMs={serverOffsetMs}
@@ -9598,6 +9842,7 @@ export default function App() {
                   <GiftsTab
                     uid={uid}
                     ready={cloudReady}
+                    lbLoaded={lbLoaded}
                     subTab={giftsSubTab}
                     trades={trades}
                     leaderboard={leaderboard}
@@ -9951,6 +10196,15 @@ export default function App() {
             cloudReadyRef.current = true;
             setNeedsOnboarding(false);
             setCloudReady(true);
+            setPlayerLoadingState((prev) => ({
+              ...prev,
+              phase: 'ready',
+              progressPct: 100,
+              completedCount: prev.totalCount,
+              currentOperation: 'All essential systems synchronized',
+              syncStatus: 'Ready — entering game',
+              error: null,
+            }));
             saveLocal(merged, currentUid);
             refreshCloudStatus();
             void performCloudSync(true);
