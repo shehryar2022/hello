@@ -95,7 +95,7 @@ export const LoginGate: React.FC<LoginGateProps> = React.memo(({
           {inactivityNotice && (
             <div
               role="status"
-              className="mb-3 rounded-xl border border-amber-400/50 bg-amber-500/15 px-3 py-2 text-xs font-medium text-amber-900"
+              className="gate-notice-banner"
             >
               {inactivityNotice}
             </div>

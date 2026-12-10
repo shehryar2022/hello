@@ -9706,14 +9706,14 @@ export default function App() {
           <div
             role="status"
             aria-live="polite"
-            className={`mx-auto mb-2 flex max-w-5xl flex-wrap items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 text-xs font-medium shadow-sm ${
+            className={`app-status-banner ${
               inactivityState.phase === 'save_failed'
-                ? 'border-rose-400/60 bg-rose-500/15 text-rose-950'
-                : 'border-sky-400/50 bg-sky-500/15 text-sky-950'
+                ? 'app-status-banner--danger'
+                : 'app-status-banner--info'
             }`}
           >
-            <span className="flex items-center gap-2">
-              <Clock size={15} />
+            <span className="app-status-main">
+              <Clock size={15} className="app-status-icon" />
               <span>
                 {inactivityState.phase === 'saving'
                   ? 'Two minutes of inactivity detected — saving your latest progress safely before sign-out…'
@@ -9745,18 +9745,18 @@ export default function App() {
             return (
               <div
                 role="alert"
-                className="mx-auto mb-2 flex max-w-5xl flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-500/55 bg-amber-500/15 px-3.5 py-2.5 text-xs text-amber-950 shadow-sm"
+                className="app-status-banner app-status-banner--warn"
               >
-                <div className="flex items-start gap-2">
-                  <ShieldAlert size={16} className="mt-0.5 shrink-0 text-amber-700" />
+                <div className="app-status-main app-status-main--start">
+                  <ShieldAlert size={16} className="app-status-icon" />
                   <div>
                     <b>Temporary Economy Safeguard ({mmss} remaining)</b>
-                    <p className="mt-0.5 leading-snug">
+                    <p className="app-status-sub">
                       {economyRestriction.reason} You can still view your nation, stats, and account while mining, tax collection, offline rewards, and reward claims automatically unlock in {mmss}.
                     </p>
                   </div>
                 </div>
-                <span className="rounded-lg border border-amber-600/35 bg-white/70 px-2 py-1 font-mono text-[11px] font-bold">
+                <span className="app-status-code-pill">
                   {economyRestriction.violationCode} · {mmss}
                 </span>
               </div>

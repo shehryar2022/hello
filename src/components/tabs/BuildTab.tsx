@@ -943,31 +943,28 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
                       </>
                     )}
                   </button>
-                  <div style={{ display: 'flex', gap: 4 }}>
+                  <div className="build-icon-act-grp">
                     <button
                       type="button"
-                      className="city3d-icon-btn"
+                      className="city3d-icon-btn build-icon-act-btn"
                       style={{
-                        width: 28,
-                        height: 26,
                         color: inspectId === d.id ? 'var(--mint)' : upgCheck?.ok ? 'var(--cy)' : undefined,
                       }}
                       title={`Details & Lv 1–${MAX_BUILDING_LEVEL} Upgrade (${d.n})`}
                       aria-label={`Inspect and upgrade ${d.n}`}
                       onClick={() => setInspectId((cur) => (cur === d.id ? null : d.id))}
                     >
-                      {count > 0 ? <TrendingUp size={12} /> : <Eye size={12} />}
+                      {count > 0 ? <TrendingUp size={13} /> : <Eye size={13} />}
                     </button>
                     {onFocusBuilding && (
                       <button
                         type="button"
-                        className="city3d-icon-btn"
-                        style={{ width: 28, height: 26 }}
+                        className="city3d-icon-btn build-icon-act-btn"
                         title={`Focus ${d.n} in 3D City`}
                         aria-label={`Focus ${d.n} in 3D city`}
                         onClick={() => onFocusBuilding(d.id)}
                       >
-                        <Compass size={12} />
+                        <Compass size={13} />
                       </button>
                     )}
                     {onDemolishBuilding && demoCheck.ok && (
@@ -986,13 +983,13 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
                       ) : (
                         <button
                           type="button"
-                          className="city3d-icon-btn"
-                          style={{ width: 28, height: 26, color: 'var(--pink)' }}
+                          className="city3d-icon-btn build-icon-act-btn"
+                          style={{ color: 'var(--pink)' }}
                           title={`Demolish 1 unit (+₨ ${formatNumber(refund1)} refund)`}
                           aria-label={`Demolish ${d.n}`}
                           onClick={() => setConfirmDemoId(d.id)}
                         >
-                          <Trash2 size={12} />
+                          <Trash2 size={13} />
                         </button>
                       )
                     )}

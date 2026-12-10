@@ -19,12 +19,40 @@ export interface ChangelogEntry {
   sections: ChangelogSection[];
 }
 
-export const CURRENT_APP_VERSION = '2.18.0';
+export const CURRENT_APP_VERSION = '2.19.0';
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
-    version: '2.18.0',
+    version: '2.19.0',
     badgeLabel: 'New',
+    title: 'Six-Theme Desktop & Mobile UI/UX Polish v2.19.0',
+    summary:
+      'Completed a full desktop and mobile responsive optimization across all six premium design systems—Liquid Glass, Claymorphism, Futuristic Neon, Fintech Pro, Aurora Glass, and Neumorphism—for sharper readability, effortless navigation, and smooth touch ergonomics.',
+    releaseDate: 'Dec 10, 2026',
+    sections: [
+      {
+        category: 'improvements',
+        title: 'Desktop & Mobile Responsive Experience Across All Six Themes',
+        items: [
+          {
+            id: 'v2190-desktop-mobile-layouts',
+            title: 'Tuned Desktop Workspaces & Small-Screen Mobile Docks',
+            description:
+              'Balanced multi-column dashboard widths across 1024px–1920px+ displays and 1366×768 laptops, refined 360px–412px Android and PWA header spacing, added scrollable bounds to the More Views drawer, and enlarged mobile touch targets.',
+          },
+          {
+            id: 'v2190-six-theme-contrast',
+            title: 'High-Contrast Six-Theme Parity & Accessibility Polish',
+            description:
+              'Unified theme-aware contrast across alerts, update banners, leaderboard podiums, loading diagnostics, settings rows, and keyboard focus rings across Liquid Glass, Claymorphism, Futuristic Neon, Fintech Pro, Aurora Glass, and Neumorphism, with smoother reduced-motion and Low-FX support.',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    version: '2.18.0',
+    badgeLabel: 'Archive',
     title: 'Fintech Pro, Aurora Glass & Neumorphism UI Design Systems v2.18.0',
     summary:
       'Expanded the Flagship UI catalog to six complete design systems by launching Fintech Pro, Aurora Glass, and Neumorphism alongside Liquid Glass, Claymorphism, and Futuristic Neon, while retiring Minimal Modern cleanly with all player saves and balances preserved.',

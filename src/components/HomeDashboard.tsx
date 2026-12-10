@@ -434,7 +434,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = memo(({
                     cy="48"
                     r={ringRadius}
                     fill="none"
-                    stroke="#e8edf8"
+                    stroke="var(--track-bg, #e8edf8)"
                     strokeWidth="9"
                   />
                   <circle
