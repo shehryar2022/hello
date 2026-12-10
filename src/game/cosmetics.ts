@@ -695,17 +695,45 @@ export const THEME_ITEMS: CosmeticItemDef[] = [
     limitedLabel: 'Flagship UI',
   },
   {
-    id: 'theme_minimal_modern',
-    name: 'Minimal Modern',
+    id: 'theme_fintech_pro',
+    name: 'Fintech Pro',
+    category: 'theme',
+    rarity: 'Mythic',
+    diamondsCost: 525,
+    themeId: 'fintech_pro',
+    previewTag: 'Capital Ledger UI',
+    icon: '📊',
+    desc: 'Institutional navy-and-white ledger UI, Manrope & IBM Plex Mono typography, crisp cyan telemetry & precision financial hierarchy.',
+    accentColor: '#1d4ed8',
+    secondaryColor: '#0891b2',
+    limitedLabel: 'Flagship UI',
+  },
+  {
+    id: 'theme_aurora_glass',
+    name: 'Aurora Glass',
+    category: 'theme',
+    rarity: 'Mythic',
+    diamondsCost: 559,
+    themeId: 'aurora_glass',
+    previewTag: 'Borealis Prism UI',
+    icon: '🌌',
+    desc: 'Deep polar aurora gradients, layered translucent violet-cyan glass, floating detached nav & luminous futuristic typography.',
+    accentColor: '#06b6d4',
+    secondaryColor: '#8b5cf6',
+    limitedLabel: 'Flagship UI',
+  },
+  {
+    id: 'theme_neumorphism',
+    name: 'Neumorphism',
     category: 'theme',
     rarity: 'Mythic',
     diamondsCost: 599,
-    themeId: 'minimal_modern',
-    previewTag: 'Swiss Editorial UI',
-    icon: '◆',
-    desc: 'Architectural hairline cards, crisp DM Sans alignment, understated monochrome clarity & cobalt accents.',
-    accentColor: '#2563eb',
-    secondaryColor: '#0f172a',
+    themeId: 'neumorphism',
+    previewTag: 'Soft Tactile UI',
+    icon: '🫧',
+    desc: 'Soft-dimensional extruded surfaces, gentle directional highlights, recessed stat wells & tactile rounded controls.',
+    accentColor: '#3b82f6',
+    secondaryColor: '#14b8a6',
     limitedLabel: 'Flagship UI',
   },
   {
@@ -1887,7 +1915,9 @@ export const PREMIUM_DESIGN_THEME_IDS: readonly GameThemeId[] = [
   'liquid_glass',
   'claymorphism',
   'futuristic_neon',
-  'minimal_modern',
+  'fintech_pro',
+  'aurora_glass',
+  'neumorphism',
 ] as const;
 
 export const THEME_TRIAL_DURATIONS: Record<
@@ -1927,8 +1957,12 @@ export function resolveThemeDesignSystem(themeId?: GameThemeId | string | null):
       return 'claymorphism';
     case 'futuristic_neon':
       return 'futuristic_neon';
-    case 'minimal_modern':
-      return 'minimal_modern';
+    case 'fintech_pro':
+      return 'fintech_pro';
+    case 'aurora_glass':
+      return 'aurora_glass';
+    case 'neumorphism':
+      return 'neumorphism';
     default:
       return 'default';
   }

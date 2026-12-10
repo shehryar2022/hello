@@ -73,13 +73,29 @@ export function useThemeIconStyle(baseStroke = 1.95): {
         linejoin: 'miter',
         fillOpacity: 0.16,
       };
-    case 'minimal_modern':
+    case 'fintech_pro':
       return {
         system,
-        strokeWidth: 1.6,
+        strokeWidth: Math.max(1.55, Number((baseStroke * 0.88).toFixed(2))),
+        linecap: 'square',
+        linejoin: 'miter',
+        fillOpacity: 0.13,
+      };
+    case 'aurora_glass':
+      return {
+        system,
+        strokeWidth: Math.max(1.45, Number((baseStroke * 0.86).toFixed(2))),
         linecap: 'round',
         linejoin: 'round',
-        fillOpacity: 0.03,
+        fillOpacity: 0.28,
+      };
+    case 'neumorphism':
+      return {
+        system,
+        strokeWidth: Math.min(2.6, Number((baseStroke * 1.12).toFixed(2))),
+        linecap: 'round',
+        linejoin: 'round',
+        fillOpacity: 0.34,
       };
     default:
       return {
@@ -103,11 +119,13 @@ export function useGlassIds() {
 }
 
 /**
- * Shared SVG gradient definitions adapting across all 4 premium design systems:
+ * Shared SVG gradient definitions adapting across all 6 flagship design systems:
  * - Liquid Glass: translucent frosted gradient + specular crescent highlight
  * - Claymorphism: rich 3D tactile clay gradient + creamy soft top highlight
  * - Futuristic Neon: crisp energy core + electric rim
- * - Minimal Modern: clean near-flat architectural tint with zero visual clutter
+ * - Fintech Pro: institutional precision wash + crisp ledger rim
+ * - Aurora Glass: translucent cyan-violet-teal borealis prism + luminous edge
+ * - Neumorphism: soft dimensional top-left pearl cushion + gentle relief rim
  */
 export const GlassAdaptiveDefs: React.FC<{
   ids: ReturnType<typeof useGlassIds>;
@@ -116,21 +134,66 @@ export const GlassAdaptiveDefs: React.FC<{
 }> = ({ ids, tint = 'currentColor', fillOpacity = 0.2 }) => {
   const system = useThemeDesignSystem();
 
-  if (system === 'minimal_modern') {
-    const subtle = Math.min(0.08, fillOpacity * 0.28);
+  if (system === 'fintech_pro') {
+    const ledgerOp = Math.min(0.18, Math.max(0.08, fillOpacity * 0.85));
     return (
       <defs>
-        <linearGradient id={ids.body} x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse">
-          <stop offset="0" stopColor={tint} stopOpacity={subtle} />
-          <stop offset="1" stopColor={tint} stopOpacity={subtle} />
+        <linearGradient id={ids.body} x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stopColor="#0891b2" stopOpacity={ledgerOp} />
+          <stop offset="0.55" stopColor={tint} stopOpacity={ledgerOp * 0.85} />
+          <stop offset="1" stopColor="#0a192f" stopOpacity={ledgerOp * 0.55} />
         </linearGradient>
-        <linearGradient id={ids.spec} x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse">
-          <stop offset="0" stopColor={tint} stopOpacity="0" />
-          <stop offset="1" stopColor={tint} stopOpacity="0" />
+        <linearGradient id={ids.spec} x1="2" y1="2" x2="20" y2="8" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stopColor="#38bdf8" stopOpacity="0.6" />
+          <stop offset="1" stopColor="#38bdf8" stopOpacity="0" />
         </linearGradient>
-        <linearGradient id={ids.rim} x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse">
-          <stop offset="0" stopColor={tint} stopOpacity="0.9" />
-          <stop offset="1" stopColor={tint} stopOpacity="0.9" />
+        <linearGradient id={ids.rim} x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stopColor="#1d4ed8" stopOpacity="0.95" />
+          <stop offset="1" stopColor={tint} stopOpacity="0.95" />
+        </linearGradient>
+      </defs>
+    );
+  }
+
+  if (system === 'aurora_glass') {
+    const auroraOp = Math.min(0.46, fillOpacity + 0.14);
+    return (
+      <defs>
+        <linearGradient id={ids.body} x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stopColor="#38bdf8" stopOpacity={auroraOp} />
+          <stop offset="0.5" stopColor="#8b5cf6" stopOpacity={auroraOp * 0.88} />
+          <stop offset="1" stopColor="#14b8a6" stopOpacity={auroraOp * 0.72} />
+        </linearGradient>
+        <linearGradient id={ids.spec} x1="2" y1="2" x2="19" y2="15" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stopColor="#e0f2fe" stopOpacity="0.92" />
+          <stop offset="0.6" stopColor="#67e8f9" stopOpacity="0.35" />
+          <stop offset="1" stopColor="#a78bfa" stopOpacity="0" />
+        </linearGradient>
+        <linearGradient id={ids.rim} x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stopColor="#22d3ee" stopOpacity="0.95" />
+          <stop offset="0.55" stopColor="#a78bfa" stopOpacity="0.9" />
+          <stop offset="1" stopColor="#2dd4bf" stopOpacity="0.95" />
+        </linearGradient>
+      </defs>
+    );
+  }
+
+  if (system === 'neumorphism') {
+    const neuOp = Math.min(0.48, fillOpacity + 0.12);
+    return (
+      <defs>
+        <linearGradient id={ids.body} x1="3" y1="2" x2="21" y2="22" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stopColor="#ffffff" stopOpacity="0.86" />
+          <stop offset="0.45" stopColor={tint} stopOpacity={neuOp} />
+          <stop offset="1" stopColor="#94a3b8" stopOpacity={neuOp * 0.45} />
+        </linearGradient>
+        <linearGradient id={ids.spec} x1="3" y1="2" x2="15" y2="12" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stopColor="#ffffff" stopOpacity="0.92" />
+          <stop offset="1" stopColor="#ffffff" stopOpacity="0.06" />
+        </linearGradient>
+        <linearGradient id={ids.rim} x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stopColor="#ffffff" stopOpacity="0.82" />
+          <stop offset="1" stopColor={tint} stopOpacity="0.92" />
         </linearGradient>
       </defs>
     );
@@ -249,34 +312,59 @@ export function withLiquidGlass(
           onClick={onClick}
         >
           {title ? <title>{title}</title> : null}
-          {tProps.system !== 'minimal_modern' && (
+          <defs>
+            <radialGradient id={ids.body} cx="35%" cy="28%" r="70%">
+              <stop offset="0" stopColor="#ffffff" stopOpacity={tProps.system === 'claymorphism' ? 0.5 : tProps.system === 'aurora_glass' ? 0.42 : 0.34} />
+              <stop
+                offset="0.55"
+                stopColor={tProps.system === 'aurora_glass' ? '#38bdf8' : color}
+                stopOpacity={
+                  tProps.system === 'claymorphism'
+                    ? Math.min(0.28, haloOp * 1.9)
+                    : tProps.system === 'fintech_pro'
+                      ? Math.min(0.11, haloOp)
+                      : tProps.system === 'aurora_glass'
+                        ? Math.min(0.24, haloOp * 1.55)
+                        : haloOp
+                }
+              />
+              <stop offset="1" stopColor={tProps.system === 'aurora_glass' ? '#8b5cf6' : color} stopOpacity="0.02" />
+            </radialGradient>
+          </defs>
+          {tProps.system === 'futuristic_neon' ? (
             <>
-              <defs>
-                <radialGradient id={ids.body} cx="35%" cy="28%" r="70%">
-                  <stop offset="0" stopColor="#ffffff" stopOpacity={tProps.system === 'claymorphism' ? 0.5 : 0.34} />
-                  <stop
-                    offset="0.55"
-                    stopColor={color}
-                    stopOpacity={tProps.system === 'claymorphism' ? Math.min(0.28, haloOp * 1.9) : haloOp}
-                  />
-                  <stop offset="1" stopColor={color} stopOpacity="0.02" />
-                </radialGradient>
-              </defs>
-              {tProps.system === 'futuristic_neon' ? (
-                <>
-                  <path
-                    d="M2.5 6V2.5H6M18 2.5h3.5V6M2.5 18v3.5H6M18 21.5h3.5V18"
-                    stroke={color}
-                    strokeOpacity="0.45"
-                    strokeWidth="1.2"
-                    fill="none"
-                  />
-                  <rect x="4.5" y="4.5" width="15" height="15" rx="2" fill={`url(#${ids.body})`} stroke="none" />
-                </>
-              ) : (
-                <circle cx="12" cy="12" r={haloR} fill={`url(#${ids.body})`} stroke="none" />
-              )}
+              <path
+                d="M2.5 6V2.5H6M18 2.5h3.5V6M2.5 18v3.5H6M18 21.5h3.5V18"
+                stroke={color}
+                strokeOpacity="0.45"
+                strokeWidth="1.2"
+                fill="none"
+              />
+              <rect x="4.5" y="4.5" width="15" height="15" rx="2" fill={`url(#${ids.body})`} stroke="none" />
             </>
+          ) : tProps.system === 'fintech_pro' ? (
+            <rect
+              x="2.8"
+              y="2.8"
+              width="18.4"
+              height="18.4"
+              rx="3.2"
+              fill={`url(#${ids.body})`}
+              stroke={color}
+              strokeOpacity="0.22"
+              strokeWidth="0.9"
+            />
+          ) : tProps.system === 'aurora_glass' ? (
+            <>
+              <circle cx="12" cy="12" r={haloR} fill={`url(#${ids.body})`} stroke="none" />
+              <circle cx="12" cy="12" r={haloR + 0.8} stroke="#22d3ee" strokeOpacity="0.28" strokeWidth="0.85" fill="none" />
+            </>
+          ) : tProps.system === 'neumorphism' ? (
+            <>
+              <circle cx="12" cy="12" r={haloR} fill={`url(#${ids.body})`} stroke="#ffffff" strokeOpacity="0.58" strokeWidth="1" />
+            </>
+          ) : (
+            <circle cx="12" cy="12" r={haloR} fill={`url(#${ids.body})`} stroke="none" />
           )}
         </Comp>
       );

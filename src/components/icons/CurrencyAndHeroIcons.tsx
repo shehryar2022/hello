@@ -39,7 +39,7 @@ export const CashCoinIcon: React.FC<GlassIconProps> = memo(({
       <defs>
         <linearGradient id={ids.body} x1="3" y1="2" x2="21" y2="22" gradientUnits="userSpaceOnUse">
           <stop offset="0" stopColor={system === 'futuristic_neon' ? '#FEF08A' : '#FFF8C9'} />
-          <stop offset="0.38" stopColor={system === 'minimal_modern' ? '#FBBF24' : '#FFD65A'} />
+          <stop offset="0.38" stopColor={system === 'fintech_pro' ? '#FBBF24' : '#FFD65A'} />
           <stop offset="0.82" stopColor="#F59E0B" />
           <stop offset="1" stopColor="#D97706" />
         </linearGradient>
@@ -78,14 +78,43 @@ export const CashCoinIcon: React.FC<GlassIconProps> = memo(({
             strokeLinecap="square"
           />
         </>
-      ) : system === 'minimal_modern' ? (
+      ) : system === 'fintech_pro' ? (
         <>
-          <circle cx="12" cy="12" r="9.4" fill="#FEF3C7" stroke="#D97706" strokeWidth="1.6" />
-          <circle cx="12" cy="12" r="7.2" stroke="#D97706" strokeOpacity="0.25" strokeWidth="1" />
+          {/* Institutional reserve bullion medallion preserving ₨ currency symbol */}
+          <circle cx="12" cy="12" r="9.6" fill="#0A192F" stroke="#38BDF8" strokeWidth="1.4" />
+          <circle cx="12" cy="12" r="7.5" fill="#FEF3C7" stroke="#D97706" strokeWidth="1.2" />
+          <path d="M12 3.2v1.3M12 19.5v1.3M3.2 12h1.3M19.5 12h1.3" stroke="#38BDF8" strokeOpacity="0.7" strokeWidth="1.1" />
           <path
             d="M12 7.2v9.6M9.8 9.6c0-.92.92-1.52 2.2-1.52s2.2.6 2.2 1.52c0 1.02-1.05 1.46-2.2 1.72-1.15.26-2.2.7-2.2 1.72 0 .92.92 1.52 2.2 1.52s2.2-.6 2.2-1.52"
-            stroke="#92400E"
-            strokeWidth="1.7"
+            stroke="#0A192F"
+            strokeWidth="1.75"
+            strokeLinecap="square"
+          />
+        </>
+      ) : system === 'aurora_glass' ? (
+        <>
+          {/* Polar translucent borealis medallion preserving ₨ currency symbol */}
+          <circle cx="12" cy="12" r="9.8" fill="#0B1229" fillOpacity="0.88" stroke="#22D3EE" strokeWidth="1.35" />
+          <circle cx="12" cy="12" r="7.4" fill={`url(#${ids.body})`} fillOpacity="0.92" stroke="#A78BFA" strokeOpacity="0.75" strokeWidth="1" />
+          <path d="M6.2 8.2A7 7 0 0 1 16 5.2" stroke="#E0F2FE" strokeOpacity="0.85" strokeWidth="1.35" strokeLinecap="round" />
+          <path
+            d="M12 7v9.8M9.75 9.45c0-.95.96-1.58 2.25-1.58s2.25.63 2.25 1.58c0 1.04-1.08 1.5-2.25 1.76-1.17.26-2.25.72-2.25 1.76 0 .95.96 1.58 2.25 1.58s2.25-.63 2.25-1.58"
+            stroke="#3B1D00"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+          />
+        </>
+      ) : system === 'neumorphism' ? (
+        <>
+          {/* Soft-dimensional embossed pearl/gold coin preserving ₨ currency symbol */}
+          <circle cx="12" cy="12.6" r="9.6" fill="#94A3B8" fillOpacity="0.32" />
+          <circle cx="12" cy="11.6" r="9.6" fill="#E6ECF5" stroke="#FFFFFF" strokeWidth="1.6" />
+          <circle cx="12" cy="11.6" r="7.2" fill={`url(#${ids.body})`} stroke="#FFFFFF" strokeOpacity="0.72" strokeWidth="1.15" />
+          <ellipse cx="9.2" cy="7.2" rx="2.9" ry="1.15" transform="rotate(-22 9.2 7.2)" fill="#FFFFFF" fillOpacity="0.7" />
+          <path
+            d="M12 7v9.2M9.8 9.4c0-.94.95-1.56 2.2-1.56s2.2.62 2.2 1.56c0 1.02-1.05 1.48-2.2 1.74-1.15.26-2.2.72-2.2 1.74 0 .94.95 1.56 2.2 1.56s2.2-.62 2.2-1.56"
+            stroke="#5C2D00"
+            strokeWidth="1.95"
             strokeLinecap="round"
           />
         </>
@@ -166,16 +195,44 @@ export const GemDiamondIcon: React.FC<GlassIconProps> = memo(({
         </linearGradient>
       </defs>
 
-      {system === 'minimal_modern' ? (
+      {system === 'fintech_pro' ? (
         <>
           <path
             d="M6.5 4.2h11l3.8 5.2L12 20.5 2.7 9.4l3.8-5.2z"
-            fill="#E0F2FE"
-            stroke="#0284C7"
-            strokeWidth="1.65"
+            fill="#0A192F"
+            stroke="#38BDF8"
+            strokeWidth="1.6"
+            strokeLinejoin="miter"
+          />
+          <path d="M6.5 4.2h11l-2.4 5.2H8.9L6.5 4.2z" fill="#38BDF8" fillOpacity="0.34" />
+          <path d="M2.9 9.4h18.2M6.5 4.2l2.6 5.2L12 20.5l2.9-11.1 2.6-5.2" stroke="#7DD3FC" strokeOpacity="0.72" strokeWidth="1.15" strokeLinejoin="miter" />
+        </>
+      ) : system === 'aurora_glass' ? (
+        <>
+          <path d="M6.4 4.8h11.2l4 5.4L12 21.2 2.4 10.2 6.4 4.8z" fill="#8B5CF6" fillOpacity="0.26" />
+          <path
+            d="M6.4 4h11.2l4 5.4L12 20.4 2.4 9.4 6.4 4z"
+            fill={`url(#${ids.body})`}
+            stroke="#22D3EE"
+            strokeWidth="1.35"
             strokeLinejoin="round"
           />
-          <path d="M2.9 9.4h18.2M6.5 4.2l2.6 5.2L12 20.5l2.9-11.1 2.6-5.2" stroke="#0284C7" strokeOpacity="0.55" strokeWidth="1.2" strokeLinejoin="round" />
+          <path d="M6.4 4h11.2l-2.4 5.4H8.8L6.4 4z" fill="#E0F2FE" fillOpacity="0.58" />
+          <path d="M2.8 9.4h18.4M8.8 9.4L12 20.4l3.2-11" stroke="#A5F3FC" strokeOpacity="0.75" strokeWidth="1.05" strokeLinejoin="round" />
+          <circle cx="8.6" cy="6.8" r="1.1" fill="#FFFFFF" fillOpacity="0.92" />
+        </>
+      ) : system === 'neumorphism' ? (
+        <>
+          <path d="M6.4 5h11.2l4 5.4L12 21.4 2.4 10.4 6.4 5z" fill="#94A3B8" fillOpacity="0.28" />
+          <path
+            d="M6.4 4h11.2l4 5.4L12 20.4 2.4 9.4 6.4 4z"
+            fill={`url(#${ids.body})`}
+            stroke="#FFFFFF"
+            strokeWidth="1.7"
+            strokeLinejoin="round"
+          />
+          <path d="M6.4 4h11.2l-2.4 5.4H8.8L6.4 4z" fill="#FFFFFF" fillOpacity="0.6" />
+          <path d="M2.9 9.4h18.2M8.8 9.4L12 20.4l3.2-11" stroke="#FFFFFF" strokeOpacity="0.68" strokeWidth="1.2" strokeLinejoin="round" />
         </>
       ) : system === 'claymorphism' ? (
         <>
@@ -255,15 +312,41 @@ export const BuddyCoinIcon: React.FC<GlassIconProps> = memo(({
           <stop offset="1" stopColor="#F59E0B" />
         </linearGradient>
       </defs>
-      {system === 'minimal_modern' ? (
+      {system === 'fintech_pro' ? (
         <>
-          <circle cx="12" cy="12" r="9.4" fill="#CCFBF1" stroke="#0F766E" strokeWidth="1.6" />
+          <circle cx="12" cy="12" r="9.5" fill="#0A192F" stroke="#14B8A6" strokeWidth="1.5" />
+          <circle cx="12" cy="12" r="7.2" fill="#0F766E" fillOpacity="0.24" stroke="#5EEAD4" strokeOpacity="0.4" strokeWidth="0.9" />
           <path
             d="M12 16c-2.55-1.85-4-3.32-4-5.05a2.32 2.32 0 0 1 4-1.5 2.32 2.32 0 0 1 4 1.5c0 1.73-1.45 3.2-4 5.05z"
-            fill="#0F766E"
-            fillOpacity="0.18"
+            fill="#2DD4BF"
+            stroke="#ECFEFF"
+            strokeWidth="1.25"
+            strokeLinejoin="miter"
+          />
+        </>
+      ) : system === 'aurora_glass' ? (
+        <>
+          <circle cx="12" cy="12" r="9.6" fill="#0B132B" stroke="#22D3EE" strokeWidth="1.35" />
+          <circle cx="12" cy="12" r="7.4" fill={`url(#${ids.body})`} fillOpacity="0.9" stroke="#A78BFA" strokeOpacity="0.55" strokeWidth="1" />
+          <path
+            d="M12 15.8c-2.55-1.85-4-3.32-4-5.05a2.32 2.32 0 0 1 4-1.5 2.32 2.32 0 0 1 4 1.5c0 1.73-1.45 3.2-4 5.05z"
+            fill="#F0FDFA"
             stroke="#0F766E"
-            strokeWidth="1.45"
+            strokeWidth="1.15"
+            strokeLinejoin="round"
+          />
+        </>
+      ) : system === 'neumorphism' ? (
+        <>
+          <circle cx="12" cy="12.6" r="9.5" fill="#94A3B8" fillOpacity="0.3" />
+          <circle cx="12" cy="11.6" r="9.5" fill="#E6ECF5" stroke="#FFFFFF" strokeWidth="1.6" />
+          <circle cx="12" cy="11.6" r="7.2" fill={`url(#${ids.body})`} />
+          <path
+            d="M12 15.6c-2.55-1.85-4-3.32-4-5.05a2.32 2.32 0 0 1 4-1.5 2.32 2.32 0 0 1 4 1.5c0 1.73-1.45 3.2-4 5.05z"
+            fill="#FFFFFF"
+            fillOpacity="0.92"
+            stroke="#0F766E"
+            strokeWidth="1.2"
             strokeLinejoin="round"
           />
         </>
@@ -309,14 +392,42 @@ export const RankEmblem: React.FC<{
       <title>{def.n}</title>
       <defs>
         <linearGradient id={ids.body} x1="6" y1="3" x2="26" y2="29" gradientUnits="userSpaceOnUse">
-          <stop offset="0" stopColor={color} stopOpacity={system === 'minimal_modern' ? '0.2' : '0.38'} />
-          <stop offset="0.55" stopColor={system === 'minimal_modern' ? '#f8fafc' : '#1E2448'} stopOpacity="0.92" />
-          <stop offset="1" stopColor={system === 'minimal_modern' ? '#e2e8f0' : '#0B0F26'} stopOpacity="0.96" />
+          <stop
+            offset="0"
+            stopColor={color}
+            stopOpacity={system === 'fintech_pro' ? '0.28' : system === 'neumorphism' ? '0.26' : '0.38'}
+          />
+          <stop
+            offset="0.55"
+            stopColor={
+              system === 'fintech_pro'
+                ? '#0A192F'
+                : system === 'aurora_glass'
+                  ? '#1E1B4B'
+                  : system === 'neumorphism'
+                    ? '#E6ECF5'
+                    : '#1E2448'
+            }
+            stopOpacity="0.94"
+          />
+          <stop
+            offset="1"
+            stopColor={
+              system === 'fintech_pro'
+                ? '#0F172A'
+                : system === 'aurora_glass'
+                  ? '#09112A'
+                  : system === 'neumorphism'
+                    ? '#CBD5E1'
+                    : '#0B0F26'
+            }
+            stopOpacity="0.96"
+          />
         </linearGradient>
         <linearGradient id={ids.rim} x1="6" y1="3" x2="26" y2="28" gradientUnits="userSpaceOnUse">
-          <stop offset="0" stopColor="#FFFFFF" stopOpacity="0.88" />
-          <stop offset="0.4" stopColor={color} />
-          <stop offset="1" stopColor={color} stopOpacity="0.72" />
+          <stop offset="0" stopColor={system === 'aurora_glass' ? '#22D3EE' : '#FFFFFF'} stopOpacity="0.9" />
+          <stop offset="0.45" stopColor={color} />
+          <stop offset="1" stopColor={system === 'aurora_glass' ? '#A78BFA' : color} stopOpacity="0.78" />
         </linearGradient>
         <linearGradient id={ids.spec} x1="6" y1="4" x2="21" y2="16" gradientUnits="userSpaceOnUse">
           <stop offset="0" stopColor="#FFFFFF" stopOpacity="0.45" />
@@ -325,16 +436,16 @@ export const RankEmblem: React.FC<{
       </defs>
       <path
         d={
-          system === 'futuristic_neon'
+          system === 'futuristic_neon' || system === 'fintech_pro'
             ? 'M16 2.6L27 6.8v9.8l-11 12.6L5 16.6V6.8L16 2.6z'
             : 'M16 2.6L26.8 7.5v8.2c0 6.4-4.6 11.6-10.8 13.7C9.8 27.3 5.2 22.1 5.2 15.7V7.5L16 2.6z'
         }
         fill={`url(#${ids.body})`}
-        stroke={system === 'minimal_modern' ? color : `url(#${ids.rim})`}
-        strokeWidth={system === 'claymorphism' ? '2.4' : '2'}
-        strokeLinejoin={system === 'futuristic_neon' ? 'miter' : 'round'}
+        stroke={system === 'fintech_pro' ? color : `url(#${ids.rim})`}
+        strokeWidth={system === 'claymorphism' || system === 'neumorphism' ? '2.35' : '2'}
+        strokeLinejoin={system === 'futuristic_neon' || system === 'fintech_pro' ? 'miter' : 'round'}
       />
-      {system !== 'minimal_modern' && (
+      {system !== 'fintech_pro' && (
         <path
           d="M16 4.4L7.1 8.5v6.6c0 1.4.2 2.7.6 3.9C11.2 14.3 15.6 11 24.4 9.5l.5-1L16 4.4z"
           fill={`url(#${ids.spec})`}
@@ -432,11 +543,21 @@ export const LoaderSpinnerIcon: React.FC<GlassIconProps> = memo(({
           <polygon points="12,2.8 21.2,12 12,21.2 2.8,12" stroke={color} strokeOpacity="0.22" strokeWidth="2" />
           <path d="M12 2.8L21.2 12l-3.4 3.4" stroke={`url(#${ids.rim})`} strokeWidth="2.4" strokeLinecap="square" />
         </>
+      ) : system === 'fintech_pro' ? (
+        <>
+          <circle cx="12" cy="12" r="9" stroke={color} strokeOpacity="0.16" strokeWidth="2" strokeDasharray="3 3" />
+          <path d="M12 3a9 9 0 0 1 8.8 7.2" stroke="#0891B2" strokeWidth="2.4" strokeLinecap="square" />
+        </>
       ) : (
         <>
-          <circle cx="12" cy="12" r="9" stroke={color} strokeOpacity="0.18" strokeWidth={system === 'claymorphism' ? '3' : '2.3'} />
-          <path d="M12 3a9 9 0 0 1 8.65 6.45" stroke={`url(#${ids.rim})`} strokeWidth={system === 'claymorphism' ? '3.1' : '2.5'} strokeLinecap="round" />
-          <circle cx="12" cy="3" r="1.45" fill={color} />
+          <circle cx="12" cy="12" r="9" stroke={color} strokeOpacity="0.18" strokeWidth={system === 'claymorphism' || system === 'neumorphism' ? '3' : '2.3'} />
+          <path
+            d="M12 3a9 9 0 0 1 8.65 6.45"
+            stroke={system === 'aurora_glass' ? '#22D3EE' : `url(#${ids.rim})`}
+            strokeWidth={system === 'claymorphism' || system === 'neumorphism' ? '3.1' : '2.5'}
+            strokeLinecap="round"
+          />
+          <circle cx="12" cy="3" r="1.45" fill={system === 'aurora_glass' ? '#A78BFA' : color} />
         </>
       )}
     </svg>
@@ -481,13 +602,13 @@ export const RarityStars: React.FC<{
             <path
               d="M12 2.8l2.65 5.48 6.03.88-4.36 4.24 1.03 6.01L12 16.58l-5.35 2.83 1.03-6.01L3.32 9.16l6.03-.88L12 2.8z"
               fill={isOn ? color : emptyColor}
-              fillOpacity={isOn ? (system === 'minimal_modern' ? 0.85 : 0.92) : 0.14}
+              fillOpacity={isOn ? (system === 'fintech_pro' ? 0.88 : 0.92) : 0.14}
               stroke={isOn ? color : emptyColor}
               strokeOpacity={isOn ? 1 : 0.36}
               strokeWidth={strokeWidth}
-              strokeLinejoin={system === 'futuristic_neon' ? 'miter' : 'round'}
+              strokeLinejoin={system === 'futuristic_neon' || system === 'fintech_pro' ? 'miter' : 'round'}
             />
-            {isOn && system !== 'minimal_modern' && (
+            {isOn && system !== 'fintech_pro' && (
               <path
                 d="M12 4.6l1.75 3.65-3.9.6 2.15-4.25z"
                 fill="#FFFFFF"
@@ -554,7 +675,7 @@ export const Home: React.FC<GlassIconProps> = memo(({
             strokeLinejoin={t.linejoin}
           />
           <path d="M9.5 20.8v-6.2a1.5 1.5 0 0 1 1.5-1.5h2a1.5 1.5 0 0 1 1.5 1.5v6.2" stroke={color} strokeWidth={t.strokeWidth * 0.92} strokeLinecap={t.linecap} />
-          {t.system !== 'minimal_modern' && (
+          {t.system !== 'fintech_pro' && (
             <path d="M5.6 10.2L12 4.9l3.2 2.7" stroke={`url(#${ids.spec})`} strokeWidth="1.25" strokeLinecap="round" />
           )}
         </>
@@ -640,8 +761,10 @@ export const TrendingUp: React.FC<GlassIconProps> = memo(({
     >
       {title ? <title>{title}</title> : null}
       <GlassAdaptiveDefs ids={ids} tint={color} fillOpacity={t.fillOpacity} />
-      {t.system !== 'minimal_modern' && (
+      {t.system !== 'fintech_pro' ? (
         <path d="M3 17.5l6.2-6.2 4 4L21 7.2V19a1.5 1.5 0 0 1-1.5 1.5H4.5A1.5 1.5 0 0 1 3 19v-1.5z" fill={`url(#${ids.body})`} />
+      ) : (
+        <path d="M4 19.5h16M3 17.5l6.2-6.2 4 4L21 7.2" stroke={color} strokeOpacity="0.24" strokeWidth="1.2" />
       )}
       <path d="M3 17l6.2-6.2 4 4L21 7" stroke={color} strokeWidth={t.strokeWidth} strokeLinecap={t.linecap} strokeLinejoin={t.linejoin} />
       <path d="M15.8 7H21v5.2" stroke={color} strokeWidth={t.strokeWidth} strokeLinecap={t.linecap} strokeLinejoin={t.linejoin} />
@@ -939,7 +1062,7 @@ export const Gem: React.FC<GlassIconProps> = memo(({
       <GlassAdaptiveDefs ids={ids} tint={color} fillOpacity={t.fillOpacity + 0.05} />
       <path d="M6.5 4.2h11l3.8 5.2L12 20.5 2.7 9.4l3.8-5.2z" fill={`url(#${ids.body})`} stroke={color} strokeWidth={t.strokeWidth} strokeLinejoin={t.linejoin} />
       <path d="M2.9 9.4h18.2M6.5 4.2l2.6 5.2L12 20.5l2.9-11.1 2.6-5.2" stroke={color} strokeOpacity="0.58" strokeWidth={t.strokeWidth * 0.72} strokeLinejoin={t.linejoin} />
-      {t.system !== 'minimal_modern' && <path d="M7.6 5.8h4.2" stroke={`url(#${ids.spec})`} strokeWidth="1.2" strokeLinecap="round" />}
+      {t.system !== 'fintech_pro' && <path d="M7.6 5.8h4.2" stroke={`url(#${ids.spec})`} strokeWidth="1.2" strokeLinecap="round" />}
     </svg>
   );
 });
@@ -1066,7 +1189,7 @@ export const Bell: React.FC<GlassIconProps> = memo(({
         strokeLinejoin={t.linejoin}
       />
       <path d="M10.2 19.6a2 2 0 0 0 3.6 0" stroke={color} strokeWidth={t.strokeWidth} strokeLinecap={t.linecap} />
-      {t.system !== 'minimal_modern' && <path d="M8.5 7.4a4.2 4.2 0 0 1 3.5-1.9" stroke={`url(#${ids.spec})`} strokeWidth="1.2" strokeLinecap="round" />}
+      {t.system !== 'fintech_pro' && <path d="M8.5 7.4a4.2 4.2 0 0 1 3.5-1.9" stroke={`url(#${ids.spec})`} strokeWidth="1.2" strokeLinecap="round" />}
     </svg>
   );
 });

@@ -1222,9 +1222,13 @@ export default function App() {
             ? '#fdf3e3'
             : activeDesignSystem === 'futuristic_neon'
               ? '#050816'
-              : activeDesignSystem === 'minimal_modern'
-                ? '#f8fafc'
-                : getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() || '#141033';
+              : activeDesignSystem === 'fintech_pro'
+                ? '#0a192f'
+                : activeDesignSystem === 'aurora_glass'
+                  ? '#070b1d'
+                  : activeDesignSystem === 'neumorphism'
+                    ? '#e6ecf5'
+                    : getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() || '#141033';
       metaTheme.setAttribute('content', bgToken);
     }
   }, [activeThemeId, activeDesignSystem]);

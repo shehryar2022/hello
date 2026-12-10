@@ -325,7 +325,7 @@ export const DiamondExclusivesShop = memo(function DiamondExclusivesShop({
         </div>
       </header>
 
-      {/* 2B. 4 FLAGSHIP COMPLETE UI DESIGN SYSTEMS SHOWCASE */}
+      {/* 2B. 6 FLAGSHIP COMPLETE UI DESIGN SYSTEMS SHOWCASE */}
       <section
         className="dx-flagship-wrap"
         aria-label="Flagship UI Design Systems"
@@ -337,7 +337,7 @@ export const DiamondExclusivesShop = memo(function DiamondExclusivesShop({
             <div>
               <h3>Complete UI Theme Transformations</h3>
               <p>
-                4 distinct design systems — custom typography, icons, navigation &amp; responsive layouts. Preview, Trial (2h / 3 Days), or Own permanently.
+                6 distinct design systems — custom typography, icons, navigation &amp; responsive layouts. Preview, Trial (2h / 3 Days), or Own permanently.
               </p>
             </div>
           </div>

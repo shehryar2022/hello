@@ -45,7 +45,9 @@ export type ThemeDesignSystemId =
   | 'liquid_glass'
   | 'claymorphism'
   | 'futuristic_neon'
-  | 'minimal_modern';
+  | 'fintech_pro'
+  | 'aurora_glass'
+  | 'neumorphism';
 
 export type ThemeTrialDurationKey = '2h' | '3d';
 
@@ -63,7 +65,9 @@ export type GameThemeId =
   | 'liquid_glass'
   | 'claymorphism'
   | 'futuristic_neon'
-  | 'minimal_modern'
+  | 'fintech_pro'
+  | 'aurora_glass'
+  | 'neumorphism'
   | 'cyber_neon'
   | 'royal_gold'
   | 'diamond_crystal'

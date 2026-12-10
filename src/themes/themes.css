@@ -1,10 +1,12 @@
 /* ==========================================================================
    CETY COMPLETE PREMIUM MULTI-THEME DESIGN SYSTEMS
-   Four genuinely distinct UI architectures:
+   Six genuinely distinct UI architectures:
    1. liquid_glass    — Apple-inspired translucent frosted layers & capsules
    2. claymorphism    — Warm 3D tactile extruded clay surfaces & rounded forms
    3. futuristic_neon — Dark obsidian sci-fi HUD, angled bevels & cyan/magenta glow
-   4. minimal_modern  — Swiss architectural grid, 1px hairlines & calm precision
+   4. fintech_pro     — Institutional navy & white capital ledger, crisp tabular hierarchy
+   5. aurora_glass    — Deep polar night borealis gradients & floating smoked prism glass
+   6. neumorphism     — Soft-dimensional tactile pearl relief & recessed inset wells
    ========================================================================== */
 
 /* --------------------------------------------------------------------------
@@ -236,17 +238,44 @@
 .dx-theme-mini--futuristic_neon .dx-theme-mini-row span {
   border-radius: 3px;
 }
-.dx-theme-mini--minimal_modern {
-  background: #ffffff;
-  border-radius: 6px;
-  border-color: #cbd5e1;
-  box-shadow: none;
+.dx-theme-mini--fintech_pro {
+  background: linear-gradient(135deg, #0a192f 0%, #0a192f 30%, #f4f7fb 30%, #ffffff 100%);
+  border-radius: 8px;
+  border-color: #1d4ed8;
+  box-shadow: 0 4px 12px rgba(10, 25, 47, 0.16);
 }
-.dx-theme-mini--minimal_modern .dx-theme-mini-top,
-.dx-theme-mini--minimal_modern .dx-theme-mini-side,
-.dx-theme-mini--minimal_modern .dx-theme-mini-hero,
-.dx-theme-mini--minimal_modern .dx-theme-mini-row span {
+.dx-theme-mini--fintech_pro .dx-theme-mini-top,
+.dx-theme-mini--fintech_pro .dx-theme-mini-side,
+.dx-theme-mini--fintech_pro .dx-theme-mini-hero,
+.dx-theme-mini--fintech_pro .dx-theme-mini-row span {
   border-radius: 4px;
+}
+.dx-theme-mini--aurora_glass {
+  background: radial-gradient(circle at 18% 12%, rgba(56, 189, 248, 0.34), transparent 56%),
+    radial-gradient(circle at 86% 84%, rgba(139, 92, 246, 0.36), transparent 60%),
+    #070c1f;
+  border-radius: 14px;
+  border-color: rgba(34, 211, 238, 0.5);
+  box-shadow: 0 8px 20px rgba(6, 182, 212, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+}
+.dx-theme-mini--aurora_glass .dx-theme-mini-top,
+.dx-theme-mini--aurora_glass .dx-theme-mini-side,
+.dx-theme-mini--aurora_glass .dx-theme-mini-hero,
+.dx-theme-mini--aurora_glass .dx-theme-mini-row span {
+  border-radius: 8px;
+}
+.dx-theme-mini--neumorphism {
+  background: #e6ecf5;
+  border-radius: 14px;
+  border-color: rgba(255, 255, 255, 0.85);
+  box-shadow: 5px 5px 10px rgba(163, 177, 198, 0.55), -4px -4px 10px rgba(255, 255, 255, 0.92);
+}
+.dx-theme-mini--neumorphism .dx-theme-mini-top,
+.dx-theme-mini--neumorphism .dx-theme-mini-side,
+.dx-theme-mini--neumorphism .dx-theme-mini-hero,
+.dx-theme-mini--neumorphism .dx-theme-mini-row span {
+  border-radius: 8px;
+  box-shadow: inset 2px 2px 4px rgba(163, 177, 198, 0.45), inset -2px -2px 4px rgba(255, 255, 255, 0.85);
 }
 .dx-theme-mini-hero {
   position: relative;
@@ -762,174 +791,633 @@
 }
 
 /* ==========================================================================
-   4. MINIMAL MODERN SYSTEM — Clean Swiss architectural grid & calm contrast
+   4. FINTECH PRO SYSTEM — Institutional Navy & White Capital Ledger
    ========================================================================== */
-[data-theme="minimal_modern"],
-[data-theme-system="minimal_modern"] {
-  --bg: #f8fafc;
-  --bg-top: #f8fafc;
-  --bg-glow: rgba(37, 99, 235, 0.04);
-  --bg-glow2: rgba(15, 23, 42, 0.03);
-  --well: #f1f5f9;
-  --well-deep: #e2e8f0;
+[data-theme="fintech_pro"],
+[data-theme-system="fintech_pro"] {
+  --bg: #eef3fa;
+  --bg-top: #f7f9fd;
+  --bg-glow: rgba(29, 78, 216, 0.08);
+  --bg-glow2: rgba(8, 145, 178, 0.08);
+  --well: #edf2f8;
+  --well-deep: #dde6f2;
   --clay: #ffffff;
-  --clay2: #ffffff;
-  --clay3: #f8fafc;
+  --clay2: #f8fafd;
+  --clay3: #ffffff;
   --hero-top: #ffffff;
-  --line: #e2e8f0;
-  --border-subtle: #e2e8f0;
+  --line: #d4dfed;
+  --border-subtle: #dde6f2;
   --glass-blur: none;
-  --glass-nav-bg: #ffffff;
-  --tx: #0f172a;
-  --mu: #64748b;
+  --glass-nav-bg: #0a192f;
+  --tx: #0a192f;
+  --mu: #475569;
   --gold: #b45309;
   --gold2: #92400e;
   --mint: #047857;
-  --mint-soft: #ecfdf5;
-  --mint-ink: #065f46;
+  --mint-soft: rgba(4, 120, 87, 0.11);
+  --mint-ink: #064e3b;
   --pink: #be123c;
-  --cy: #2563eb;
-  --blue: #2563eb;
-  --vio: #0f172a;
-  --r: 10px;
-  --d: 'DM Sans', 'Plus Jakarta Sans', system-ui, sans-serif;
-  --b: 'DM Sans', 'Plus Jakarta Sans', system-ui, sans-serif;
+  --cy: #0891b2;
+  --blue: #1d4ed8;
+  --vio: #0f3a6d;
+  --r: 12px;
+  --d: 'Manrope', 'Plus Jakarta Sans', system-ui, sans-serif;
+  --b: 'Manrope', 'Plus Jakarta Sans', system-ui, sans-serif;
   --m: 'IBM Plex Mono', 'JetBrains Mono', ui-monospace, monospace;
-  --out: 0 0 0 1px #e2e8f0;
-  --in: none;
-  --dent: inset 0 0 0 1px #e2e8f0;
-  --sm: 0 0 0 1px #e2e8f0;
-  --track-bg: #e2e8f0;
-  --btn-disabled-bg: #f1f5f9;
-  --modal-backdrop: rgba(15, 23, 42, 0.32);
+  --out: 0 2px 10px rgba(10, 25, 47, 0.06), 0 0 0 1px #d4dfed;
+  --in: inset 0 1px 0 #ffffff;
+  --dent: inset 0 1px 2px rgba(10, 25, 47, 0.05), 0 0 0 1px #d4dfed;
+  --sm: 0 1px 4px rgba(10, 25, 47, 0.05), 0 0 0 1px #dde6f2;
+  --track-bg: #dde6f2;
+  --btn-disabled-bg: #edf2f8;
+  --modal-backdrop: rgba(10, 25, 47, 0.56);
   --hud-pill-bg: #ffffff;
-  --hud-pill-tx: #0f172a;
+  --hud-pill-tx: #0a192f;
   --hud-pill-border: #cbd5e1;
 }
 
-[data-theme-system="minimal_modern"] body {
-  background: #f8fafc;
+[data-theme-system="fintech_pro"] body {
+  background:
+    radial-gradient(880px 420px at 14% 0%, rgba(29, 78, 216, 0.08), transparent 68%),
+    radial-gradient(740px 380px at 88% 8%, rgba(8, 145, 178, 0.07), transparent 66%),
+    #eef3fa;
 }
 
-[data-theme-system="minimal_modern"] .top {
-  padding: 10px 14px;
-  border-radius: 10px;
+[data-theme-system="fintech_pro"] .top {
+  padding: 10px 16px;
+  border-radius: 12px;
   background: #ffffff;
-  border: 1px solid #e2e8f0;
-  box-shadow: none;
+  border: 1px solid #d4dfed;
+  border-top: 3px solid #0a192f;
+  box-shadow: 0 4px 14px rgba(10, 25, 47, 0.06);
 }
 
-[data-theme-system="minimal_modern"] .card,
-[data-theme-system="minimal_modern"] .hero,
-[data-theme-system="minimal_modern"] .modal > div,
-[data-theme-system="minimal_modern"] .tt,
-[data-theme-system="minimal_modern"] .loading-boot-card,
-[data-theme-system="minimal_modern"] .mandatory-update-card,
-[data-theme-system="minimal_modern"] .crate3d-modal {
-  border-radius: 10px;
+[data-theme-system="fintech_pro"] .who-emblem {
+  background: linear-gradient(135deg, #0a192f, #1d4ed8);
+  border-radius: 9px;
+}
+
+[data-theme-system="fintech_pro"] .card,
+[data-theme-system="fintech_pro"] .hero,
+[data-theme-system="fintech_pro"] .modal > div,
+[data-theme-system="fintech_pro"] .tt {
+  border-radius: 12px;
   background: #ffffff;
-  border: 1px solid #e2e8f0;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  border: 1px solid #d4dfed;
+  box-shadow: 0 3px 12px rgba(10, 25, 47, 0.05);
 }
 
-[data-theme-system="minimal_modern"] .kpi-pill,
-[data-theme-system="minimal_modern"] .who-capsule,
-[data-theme-system="minimal_modern"] .profbtn {
-  border-radius: 8px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
+[data-theme-system="fintech_pro"] .kpi-pill,
+[data-theme-system="fintech_pro"] .who-capsule,
+[data-theme-system="fintech_pro"] .profbtn {
+  border-radius: 9px;
+  background: #f8fafd;
+  border: 1px solid #d4dfed;
   box-shadow: none;
 }
 
-[data-theme-system="minimal_modern"] .kpi-3d-ic,
-[data-theme-system="minimal_modern"] .icon-3d {
-  border-radius: 7px;
-  box-shadow: none;
+[data-theme-system="fintech_pro"] .kpi-3d-ic,
+[data-theme-system="fintech_pro"] .icon-3d {
+  border-radius: 8px;
+  box-shadow: 0 2px 6px rgba(10, 25, 47, 0.14);
 }
 
-[data-theme-system="minimal_modern"] .btn {
+[data-theme-system="fintech_pro"] .btn {
   border-radius: 8px;
-  background: #0f172a;
+  background: linear-gradient(180deg, #102a4e, #0a192f);
   color: #ffffff;
-  box-shadow: none;
-  font-weight: 600;
+  box-shadow: 0 2px 6px rgba(10, 25, 47, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  font-family: var(--d);
+  font-weight: 700;
   letter-spacing: -0.01em;
 }
 
-[data-theme-system="minimal_modern"] .btn.mint {
-  background: #047857;
+[data-theme-system="fintech_pro"] .btn.mint {
+  background: linear-gradient(180deg, #059669, #047857);
 }
 
-[data-theme-system="minimal_modern"] .btn.gold {
-  background: #2563eb;
+[data-theme-system="fintech_pro"] .btn.gold {
+  background: linear-gradient(180deg, #2563eb, #1d4ed8);
   color: #ffffff;
 }
 
-[data-theme-system="minimal_modern"] .btn.clay-neutral {
+[data-theme-system="fintech_pro"] .btn.clay-neutral {
   background: #ffffff;
-  color: #0f172a;
+  color: #0a192f;
   border: 1px solid #cbd5e1;
-  box-shadow: none;
+  box-shadow: 0 1px 2px rgba(10, 25, 47, 0.05);
 }
 
-[data-theme-system="minimal_modern"] .kpi-val-wrap > span:not(.kpi-lbl),
-[data-theme-system="minimal_modern"] .gdpc-v,
-[data-theme-system="minimal_modern"] .num {
+[data-theme-system="fintech_pro"] .kpi-val-wrap > span:not(.kpi-lbl),
+[data-theme-system="fintech_pro"] .gdpc-v,
+[data-theme-system="fintech_pro"] .num,
+[data-theme-system="fintech_pro"] .fiscal-cell b,
+[data-theme-system="fintech_pro"] .pstat b {
   font-family: var(--m);
-  font-weight: 600;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
 }
 
-[data-theme-system="minimal_modern"] #nav.nav--mobile {
-  border-radius: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  width: 100%;
-  background: #ffffff;
-  border-top: 1px solid #e2e8f0;
-  box-shadow: none;
+[data-theme-system="fintech_pro"] .subtabs {
+  border-radius: 10px;
+  background: #edf2f8;
+  border: 1px solid #d4dfed;
+  padding: 4px;
 }
 
-[data-theme-system="minimal_modern"] .mob-dock-wrap {
+[data-theme-system="fintech_pro"] .subtabs button {
+  border-radius: 7px;
+  font-weight: 700;
+}
+
+[data-theme-system="fintech_pro"] .subtabs button.on {
+  background: #0a192f;
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(10, 25, 47, 0.22);
+}
+
+[data-theme-system="fintech_pro"] .mob-dock-wrap {
   left: 0;
   right: 0;
   bottom: 0;
   padding: 0;
 }
 
-[data-theme-system="minimal_modern"] #nav.nav--mobile button {
+[data-theme-system="fintech_pro"] #nav.nav--mobile {
   border-radius: 0;
+  background: #ffffff;
+  border-top: 2px solid #0a192f;
+  box-shadow: 0 -6px 20px rgba(10, 25, 47, 0.08);
+  padding: 4px 6px calc(4px + env(safe-area-inset-bottom));
 }
 
-[data-theme-system="minimal_modern"] #nav.nav--mobile button.on {
-  background: #f8fafc;
-  color: #2563eb;
-  box-shadow: inset 0 2.5px 0 #2563eb;
+[data-theme-system="fintech_pro"] #nav.nav--mobile button {
+  border-radius: 8px;
+  color: #475569;
+  font-weight: 700;
+}
+
+[data-theme-system="fintech_pro"] #nav.nav--mobile button.on {
+  background: #eef4ff;
+  color: #1d4ed8;
+  box-shadow: inset 0 2.5px 0 #1d4ed8;
+}
+
+[data-theme-system="fintech_pro"] #nav.nav--mobile button.on .nav-ic {
+  background: linear-gradient(135deg, #1d4ed8, #0891b2);
+  color: #ffffff;
+  border-radius: 8px;
 }
 
 @media (min-width: 1024px) {
-  [data-theme-system="minimal_modern"] #nav:not(.nav--mobile) {
+  [data-theme-system="fintech_pro"] .brand {
+    color: #f8fafc;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+  }
+  [data-theme-system="fintech_pro"] .brand .bm {
+    background: linear-gradient(135deg, #1d4ed8, #0891b2);
+    color: #ffffff;
+    border-radius: 10px;
+    box-shadow: 0 4px 14px rgba(8, 145, 178, 0.35);
+  }
+  [data-theme-system="fintech_pro"] .brand small {
+    color: #7dd3fc;
+  }
+  [data-theme-system="fintech_pro"] #nav:not(.nav--mobile) {
     border-radius: 0;
-    background: #ffffff;
-    border-right: 1px solid #e2e8f0;
-    box-shadow: none;
+    background: linear-gradient(180deg, #0a192f 0%, #0d213f 100%);
+    border-right: 1px solid rgba(56, 189, 248, 0.22);
+    box-shadow: 6px 0 24px rgba(10, 25, 47, 0.16);
   }
-  [data-theme-system="minimal_modern"] #nav:not(.nav--mobile) button {
-    border-radius: 6px;
-    font-weight: 500;
+  [data-theme-system="fintech_pro"] #nav:not(.nav--mobile) button {
+    border-radius: 8px;
+    color: #cbd5e1;
+    font-weight: 600;
   }
-  [data-theme-system="minimal_modern"] #nav:not(.nav--mobile) button.on {
-    background: #eff6ff;
+  [data-theme-system="fintech_pro"] #nav:not(.nav--mobile) button:hover:not(.on) {
+    background: rgba(255, 255, 255, 0.08);
+    color: #ffffff;
+  }
+  [data-theme-system="fintech_pro"] #nav:not(.nav--mobile) button.on {
+    background: rgba(56, 189, 248, 0.14);
+    color: #ffffff;
+    font-weight: 700;
+    box-shadow: inset 3px 0 0 #38bdf8;
+  }
+  [data-theme-system="fintech_pro"] #nav:not(.nav--mobile) button.on .nav-ic {
+    background: linear-gradient(135deg, #0891b2, #1d4ed8);
+    color: #ffffff;
+    border-radius: 8px;
+    box-shadow: 0 3px 10px rgba(8, 145, 178, 0.38);
+  }
+}
+
+/* ==========================================================================
+   5. AURORA GLASS SYSTEM — Deep Polar Borealis Prism & Floating Smoked Glass
+   ========================================================================== */
+[data-theme="aurora_glass"],
+[data-theme-system="aurora_glass"] {
+  --bg: #070b1d;
+  --bg-top: #0b1230;
+  --bg-glow: rgba(6, 182, 212, 0.24);
+  --bg-glow2: rgba(139, 92, 246, 0.24);
+  --well: rgba(15, 24, 58, 0.62);
+  --well-deep: rgba(9, 14, 38, 0.78);
+  --clay: rgba(15, 23, 54, 0.66);
+  --clay2: rgba(22, 34, 74, 0.72);
+  --clay3: rgba(30, 44, 92, 0.84);
+  --hero-top: rgba(19, 30, 68, 0.8);
+  --line: rgba(125, 211, 252, 0.24);
+  --border-subtle: rgba(167, 139, 250, 0.2);
+  --glass-blur: blur(22px) saturate(165%);
+  --glass-nav-bg: rgba(12, 20, 48, 0.72);
+  --tx: #f1f5ff;
+  --mu: #a5b4fc;
+  --gold: #fbbf24;
+  --gold2: #f59e0b;
+  --mint: #2dd4bf;
+  --mint-soft: rgba(45, 212, 191, 0.16);
+  --mint-ink: #ccfbf1;
+  --pink: #f472b6;
+  --cy: #22d3ee;
+  --blue: #60a5fa;
+  --vio: #a78bfa;
+  --r: 22px;
+  --d: 'Sora', 'Plus Jakarta Sans', system-ui, sans-serif;
+  --b: 'Plus Jakarta Sans', system-ui, sans-serif;
+  --m: 'JetBrains Mono', ui-monospace, monospace;
+  --out: 0 14px 36px rgba(2, 6, 23, 0.56), 0 0 0 1px rgba(56, 189, 248, 0.2);
+  --in: inset 0 1px 0 rgba(255, 255, 255, 0.18), inset 0 -1px 0 rgba(139, 92, 246, 0.18);
+  --dent: inset 0 2px 6px rgba(2, 6, 23, 0.45), 0 0 0 1px rgba(56, 189, 248, 0.16);
+  --sm: 0 8px 20px rgba(2, 6, 23, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  --track-bg: rgba(15, 23, 42, 0.75);
+  --btn-disabled-bg: rgba(30, 41, 59, 0.55);
+  --modal-backdrop: rgba(3, 6, 18, 0.76);
+  --hud-pill-bg: rgba(14, 22, 54, 0.76);
+  --hud-pill-tx: #f1f5ff;
+  --hud-pill-border: rgba(34, 211, 238, 0.34);
+}
+
+@keyframes auroraDriftBg {
+  0% {
+    background-position: 0% 50%, 100% 0%, 50% 100%;
+  }
+  50% {
+    background-position: 18% 40%, 82% 22%, 45% 90%;
+  }
+  100% {
+    background-position: 0% 50%, 100% 0%, 50% 100%;
+  }
+}
+
+[data-theme-system="aurora_glass"] body {
+  background:
+    radial-gradient(880px 440px at 14% 4%, rgba(6, 182, 212, 0.25), transparent 65%),
+    radial-gradient(760px 460px at 88% 12%, rgba(139, 92, 246, 0.26), transparent 64%),
+    radial-gradient(700px 420px at 50% 96%, rgba(20, 184, 166, 0.2), transparent 68%),
+    linear-gradient(170deg, #060a1b 0%, #091230 50%, #060b1d 100%);
+  background-size: 130% 130%;
+  animation: auroraDriftBg 18s ease-in-out infinite;
+}
+
+[data-theme-system="aurora_glass"] .top {
+  border-radius: 26px;
+  background: linear-gradient(135deg, rgba(16, 26, 62, 0.78), rgba(20, 22, 62, 0.7));
+  backdrop-filter: blur(26px) saturate(180%);
+  -webkit-backdrop-filter: blur(26px) saturate(180%);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  box-shadow: 0 12px 32px rgba(2, 6, 23, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+
+[data-theme-system="aurora_glass"] .who-emblem {
+  background: linear-gradient(135deg, #06b6d4, #8b5cf6);
+  box-shadow: 0 0 14px rgba(34, 211, 238, 0.45);
+}
+
+[data-theme-system="aurora_glass"] .card,
+[data-theme-system="aurora_glass"] .hero,
+[data-theme-system="aurora_glass"] .modal > div,
+[data-theme-system="aurora_glass"] .tt {
+  border-radius: 24px;
+  background: linear-gradient(155deg, rgba(19, 31, 72, 0.72), rgba(11, 18, 44, 0.78));
+  backdrop-filter: blur(24px) saturate(170%);
+  -webkit-backdrop-filter: blur(24px) saturate(170%);
+  border: 1px solid rgba(125, 211, 252, 0.24);
+  box-shadow: 0 16px 38px rgba(2, 6, 23, 0.56), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+
+[data-theme-system="aurora_glass"] .kpi-pill,
+[data-theme-system="aurora_glass"] .who-capsule,
+[data-theme-system="aurora_glass"] .profbtn {
+  border-radius: 99px;
+  background: rgba(16, 27, 64, 0.68);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(56, 189, 248, 0.26);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+[data-theme-system="aurora_glass"] .btn {
+  border-radius: 16px;
+  background: linear-gradient(135deg, #2563eb, #7c3aed);
+  color: #ffffff;
+  border: 1px solid rgba(165, 243, 252, 0.34);
+  box-shadow: 0 6px 18px rgba(99, 102, 241, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  font-family: var(--d);
+  font-weight: 700;
+}
+
+[data-theme-system="aurora_glass"] .btn.mint {
+  background: linear-gradient(135deg, #0d9488, #06b6d4);
+  border-color: rgba(153, 246, 228, 0.36);
+}
+
+[data-theme-system="aurora_glass"] .btn.gold {
+  background: linear-gradient(135deg, #06b6d4, #8b5cf6);
+  color: #ffffff;
+}
+
+[data-theme-system="aurora_glass"] .btn.clay-neutral {
+  background: rgba(25, 39, 86, 0.72);
+  color: #f1f5ff;
+  border: 1px solid rgba(125, 211, 252, 0.28);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+[data-theme-system="aurora_glass"] .subtabs {
+  border-radius: 18px;
+  background: rgba(11, 18, 44, 0.66);
+  border: 1px solid rgba(125, 211, 252, 0.2);
+}
+
+[data-theme-system="aurora_glass"] .subtabs button.on {
+  background: linear-gradient(135deg, rgba(6, 182, 212, 0.9), rgba(139, 92, 246, 0.9));
+  color: #ffffff;
+  box-shadow: 0 4px 14px rgba(34, 211, 238, 0.35);
+}
+
+[data-theme-system="aurora_glass"] #nav.nav--mobile {
+  border-radius: 99px;
+  background: linear-gradient(135deg, rgba(13, 21, 52, 0.84), rgba(23, 22, 64, 0.82));
+  backdrop-filter: blur(26px) saturate(185%);
+  -webkit-backdrop-filter: blur(26px) saturate(185%);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  box-shadow: 0 14px 36px rgba(2, 6, 23, 0.62), 0 0 22px rgba(139, 92, 246, 0.22);
+}
+
+[data-theme-system="aurora_glass"] #nav.nav--mobile button {
+  color: #a5b4fc;
+}
+
+[data-theme-system="aurora_glass"] #nav.nav--mobile button.on {
+  background: linear-gradient(135deg, rgba(6, 182, 212, 0.28), rgba(139, 92, 246, 0.28));
+  color: #e0f2fe;
+  box-shadow: inset 0 0 0 1px rgba(34, 211, 238, 0.42);
+}
+
+[data-theme-system="aurora_glass"] #nav.nav--mobile button.on .nav-ic {
+  background: linear-gradient(135deg, #22d3ee, #8b5cf6);
+  color: #060a1b;
+  box-shadow: 0 0 12px rgba(34, 211, 238, 0.55);
+}
+
+@media (min-width: 1024px) {
+  [data-theme-system="aurora_glass"] .brand {
+    top: 12px;
+    left: 12px;
+    width: 224px;
+    padding: 16px;
+  }
+  [data-theme-system="aurora_glass"] .brand .bm {
+    background: linear-gradient(135deg, #06b6d4, #8b5cf6);
+    color: #ffffff;
+    box-shadow: 0 0 18px rgba(34, 211, 238, 0.4);
+  }
+  [data-theme-system="aurora_glass"] #nav:not(.nav--mobile) {
+    top: 12px;
+    bottom: 12px;
+    left: 12px;
+    width: 224px;
+    padding-top: 78px;
+    border-radius: 26px;
+    background: linear-gradient(175deg, rgba(13, 22, 54, 0.78), rgba(22, 20, 62, 0.76));
+    backdrop-filter: blur(26px) saturate(180%);
+    -webkit-backdrop-filter: blur(26px) saturate(180%);
+    border: 1px solid rgba(56, 189, 248, 0.28);
+    box-shadow: 0 18px 42px rgba(2, 6, 23, 0.56), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  }
+  [data-theme-system="aurora_glass"] #nav:not(.nav--mobile) button {
+    color: #c7d2fe;
+    border-radius: 14px;
+  }
+  [data-theme-system="aurora_glass"] #nav:not(.nav--mobile) button:hover:not(.on) {
+    background: rgba(56, 189, 248, 0.14);
+    color: #ffffff;
+  }
+  [data-theme-system="aurora_glass"] #nav:not(.nav--mobile) button.on {
+    background: linear-gradient(135deg, rgba(6, 182, 212, 0.26), rgba(139, 92, 246, 0.28));
+    color: #f0fdfa;
+    box-shadow: inset 0 0 0 1px rgba(45, 212, 191, 0.45), 0 4px 16px rgba(6, 182, 212, 0.2);
+  }
+  [data-theme-system="aurora_glass"] #nav:not(.nav--mobile) button.on .nav-ic {
+    background: linear-gradient(135deg, #22d3ee, #8b5cf6);
+    color: #060a1b;
+    box-shadow: 0 0 14px rgba(34, 211, 238, 0.5);
+  }
+}
+
+/* ==========================================================================
+   6. NEUMORPHISM SYSTEM — Soft-Dimensional Extruded Relief & Tactile Wells
+   ========================================================================== */
+[data-theme="neumorphism"],
+[data-theme-system="neumorphism"] {
+  --bg: #e6ecf5;
+  --bg-top: #ecf1f9;
+  --bg-glow: rgba(255, 255, 255, 0.55);
+  --bg-glow2: rgba(148, 163, 184, 0.14);
+  --well: #e2e9f3;
+  --well-deep: #d5dfed;
+  --clay: #e6ecf5;
+  --clay2: #eaeff7;
+  --clay3: #eef3fa;
+  --hero-top: #edf2f9;
+  --line: rgba(255, 255, 255, 0.72);
+  --border-subtle: rgba(148, 163, 184, 0.28);
+  --glass-blur: none;
+  --glass-nav-bg: #e6ecf5;
+  --tx: #1e293b;
+  --mu: #475569;
+  --gold: #b45309;
+  --gold2: #92400e;
+  --mint: #059669;
+  --mint-soft: rgba(5, 150, 105, 0.13);
+  --mint-ink: #065f46;
+  --pink: #be185d;
+  --cy: #0284c7;
+  --blue: #2563eb;
+  --vio: #4f46e5;
+  --r: 22px;
+  --d: 'Outfit', 'Plus Jakarta Sans', system-ui, sans-serif;
+  --b: 'Nunito', 'Plus Jakarta Sans', system-ui, sans-serif;
+  --m: 'IBM Plex Mono', ui-monospace, monospace;
+  --out: 8px 8px 18px rgba(163, 177, 198, 0.58), -7px -7px 16px rgba(255, 255, 255, 0.92);
+  --in: inset 1px 1px 0 rgba(255, 255, 255, 0.72);
+  --dent: inset 4px 4px 9px rgba(163, 177, 198, 0.54), inset -4px -4px 9px rgba(255, 255, 255, 0.9);
+  --sm: 5px 5px 11px rgba(163, 177, 198, 0.5), -4px -4px 10px rgba(255, 255, 255, 0.88);
+  --track-bg: #d7e0ed;
+  --btn-disabled-bg: #dde5f0;
+  --modal-backdrop: rgba(148, 163, 184, 0.52);
+  --hud-pill-bg: #e6ecf5;
+  --hud-pill-tx: #1e293b;
+  --hud-pill-border: rgba(255, 255, 255, 0.8);
+}
+
+[data-theme-system="neumorphism"] body {
+  background: linear-gradient(160deg, #ebf0f8 0%, #e4ebf5 55%, #dfe7f2 100%);
+}
+
+[data-theme-system="neumorphism"] .top {
+  border-radius: 22px;
+  background: #e6ecf5;
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  box-shadow: var(--out);
+}
+
+[data-theme-system="neumorphism"] .who-emblem {
+  background: linear-gradient(145deg, #3b82f6, #2563eb);
+  box-shadow: 3px 3px 8px rgba(37, 99, 235, 0.3), -2px -2px 6px rgba(255, 255, 255, 0.8);
+}
+
+[data-theme-system="neumorphism"] .card,
+[data-theme-system="neumorphism"] .hero,
+[data-theme-system="neumorphism"] .modal > div,
+[data-theme-system="neumorphism"] .tt {
+  border-radius: 24px;
+  background: #e6ecf5;
+  border: 1px solid rgba(255, 255, 255, 0.68);
+  box-shadow: var(--out);
+}
+
+[data-theme-system="neumorphism"] .kpi-pill,
+[data-theme-system="neumorphism"] .who-capsule,
+[data-theme-system="neumorphism"] .profbtn {
+  border-radius: 18px;
+  background: #e6ecf5;
+  border: 0;
+  box-shadow: var(--sm);
+}
+
+[data-theme-system="neumorphism"] .kpi-3d-ic,
+[data-theme-system="neumorphism"] .icon-3d {
+  border-radius: 12px;
+  box-shadow: 3px 3px 7px rgba(163, 177, 198, 0.55), -3px -3px 7px rgba(255, 255, 255, 0.88);
+}
+
+[data-theme-system="neumorphism"] .btn {
+  border-radius: 16px;
+  background: linear-gradient(145deg, #edf2f9, #dce4f0);
+  color: #1e293b;
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  box-shadow: var(--sm);
+  font-family: var(--d);
+  font-weight: 700;
+}
+
+[data-theme-system="neumorphism"] .btn:active:not(:disabled) {
+  box-shadow: var(--dent);
+  transform: translateY(1px);
+}
+
+[data-theme-system="neumorphism"] .btn.mint {
+  background: linear-gradient(145deg, #10b981, #059669);
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.35);
+  box-shadow: 5px 5px 12px rgba(5, 150, 105, 0.28), -4px -4px 10px rgba(255, 255, 255, 0.85);
+}
+
+[data-theme-system="neumorphism"] .btn.gold {
+  background: linear-gradient(145deg, #3b82f6, #2563eb);
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.35);
+  box-shadow: 5px 5px 12px rgba(37, 99, 235, 0.28), -4px -4px 10px rgba(255, 255, 255, 0.85);
+}
+
+[data-theme-system="neumorphism"] .btn.clay-neutral {
+  background: #e6ecf5;
+  color: #1e293b;
+  box-shadow: var(--sm);
+}
+
+[data-theme-system="neumorphism"] .subtabs {
+  border-radius: 18px;
+  background: #e2e9f3;
+  box-shadow: var(--dent);
+  padding: 5px;
+}
+
+[data-theme-system="neumorphism"] .subtabs button.on {
+  background: #e6ecf5;
+  color: #2563eb;
+  box-shadow: var(--sm);
+}
+
+[data-theme-system="neumorphism"] #nav.nav--mobile {
+  border-radius: 26px;
+  background: #e6ecf5;
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  box-shadow: var(--out);
+}
+
+[data-theme-system="neumorphism"] #nav.nav--mobile button {
+  border-radius: 18px;
+  color: #475569;
+}
+
+[data-theme-system="neumorphism"] #nav.nav--mobile button.on {
+  background: #e2e9f3;
+  color: #2563eb;
+  box-shadow: var(--dent);
+}
+
+[data-theme-system="neumorphism"] #nav.nav--mobile button.on .nav-ic {
+  background: linear-gradient(145deg, #3b82f6, #2563eb);
+  color: #ffffff;
+  box-shadow: 3px 3px 7px rgba(37, 99, 235, 0.32), -2px -2px 6px rgba(255, 255, 255, 0.8);
+}
+
+@media (min-width: 1024px) {
+  [data-theme-system="neumorphism"] .brand .bm {
+    background: linear-gradient(145deg, #3b82f6, #2563eb);
+    color: #ffffff;
+    box-shadow: 4px 4px 10px rgba(37, 99, 235, 0.3), -3px -3px 8px rgba(255, 255, 255, 0.85);
+  }
+  [data-theme-system="neumorphism"] #nav:not(.nav--mobile) {
+    border-radius: 0 28px 28px 0;
+    background: #e6ecf5;
+    border-right: 1px solid rgba(255, 255, 255, 0.72);
+    box-shadow: 8px 0 22px rgba(163, 177, 198, 0.45);
+  }
+  [data-theme-system="neumorphism"] #nav:not(.nav--mobile) button {
+    border-radius: 16px;
+    color: #475569;
+    font-weight: 600;
+  }
+  [data-theme-system="neumorphism"] #nav:not(.nav--mobile) button:hover:not(.on) {
+    background: #eaeff7;
+    box-shadow: var(--sm);
+    color: #1e293b;
+  }
+  [data-theme-system="neumorphism"] #nav:not(.nav--mobile) button.on {
+    background: #e2e9f3;
     color: #2563eb;
     font-weight: 700;
-    box-shadow: inset 3px 0 0 #2563eb;
+    box-shadow: var(--dent);
   }
-  [data-theme-system="minimal_modern"] #nav:not(.nav--mobile) button.on .nav-ic {
-    background: #2563eb;
+  [data-theme-system="neumorphism"] #nav:not(.nav--mobile) button.on .nav-ic {
+    background: linear-gradient(145deg, #3b82f6, #2563eb);
     color: #ffffff;
-    box-shadow: none;
-    border-radius: 6px;
+    box-shadow: 3px 3px 8px rgba(37, 99, 235, 0.34), -2px -2px 6px rgba(255, 255, 255, 0.85);
   }
 }
 
@@ -1054,49 +1542,521 @@
   color: #93c5fd;
 }
 
-/* Minimal Modern cross-screen flat Swiss editorial alignment */
-[data-theme-system="minimal_modern"] .nav-more-sheet,
-[data-theme-system="minimal_modern"] .friends-panel,
-[data-theme-system="minimal_modern"] .ei-panel,
-[data-theme-system="minimal_modern"] .lps-studio,
-[data-theme-system="minimal_modern"] .g-card {
+/* Fintech Pro cross-screen institutional ledger styling (All 18 screens) */
+[data-theme-system="fintech_pro"] .nav-more-sheet,
+[data-theme-system="fintech_pro"] .friends-panel,
+[data-theme-system="fintech_pro"] .ei-panel,
+[data-theme-system="fintech_pro"] .lps-studio,
+[data-theme-system="fintech_pro"] .g-card,
+[data-theme-system="fintech_pro"] .home-dash,
+[data-theme-system="fintech_pro"] .dx-flagship-wrap {
+  border-radius: 12px;
+  background: #ffffff;
+  border: 1px solid #d4dfed;
+  box-shadow: 0 8px 24px rgba(10, 25, 47, 0.08);
+}
+[data-theme-system="fintech_pro"] .pcard,
+[data-theme-system="fintech_pro"] .trow,
+[data-theme-system="fintech_pro"] .ref-card,
+[data-theme-system="fintech_pro"] .hero-gdp-panel,
+[data-theme-system="fintech_pro"] .hero-goal-card,
+[data-theme-system="fintech_pro"] .gdpc,
+[data-theme-system="fintech_pro"] .sl,
+[data-theme-system="fintech_pro"] .fiscal-cell,
+[data-theme-system="fintech_pro"] .stkcard,
+[data-theme-system="fintech_pro"] .crate-card,
+[data-theme-system="fintech_pro"] .chbox,
+[data-theme-system="fintech_pro"] .nitem,
+[data-theme-system="fintech_pro"] .setrow,
+[data-theme-system="fintech_pro"] .dx-flagship-card {
   border-radius: 10px;
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
-}
-[data-theme-system="minimal_modern"] .pcard,
-[data-theme-system="minimal_modern"] .trow,
-[data-theme-system="minimal_modern"] .ref-card,
-[data-theme-system="minimal_modern"] .hero-gdp-panel,
-[data-theme-system="minimal_modern"] .hero-goal-card,
-[data-theme-system="minimal_modern"] .gdpc {
-  border-radius: 8px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
+  background: #f8fafd;
+  border: 1px solid #d4dfed;
   box-shadow: none;
 }
-[data-theme-system="minimal_modern"] input,
-[data-theme-system="minimal_modern"] select,
-[data-theme-system="minimal_modern"] textarea {
-  border-radius: 6px;
+[data-theme-system="fintech_pro"] .lps-studio .lps-title-badge {
+  color: #0a192f;
+}
+[data-theme-system="fintech_pro"] .lps-studio .lps-subnote {
+  color: #475569;
+}
+[data-theme-system="fintech_pro"] .dx-hero,
+[data-theme-system="fintech_pro"] .winter-ev-banner {
+  border-radius: 12px;
+  background: linear-gradient(135deg, #0a192f 0%, #102a4e 58%, #0f3a6d 100%);
+  border: 1px solid rgba(56, 189, 248, 0.34);
+  color: #f8fafc;
+}
+[data-theme-system="fintech_pro"] .dx-hero .dx-kicker {
+  color: #38bdf8;
+}
+[data-theme-system="fintech_pro"] .crate3d-modal {
+  border-radius: 12px;
+  background: linear-gradient(170deg, #0a192f, #0f172a);
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  color: #f8fafc;
+}
+[data-theme-system="fintech_pro"] .crate3d-odds-row {
+  border-radius: 8px;
+  background: rgba(16, 42, 78, 0.72);
+  border: 1px solid rgba(56, 189, 248, 0.24);
+}
+[data-theme-system="fintech_pro"] .loading-boot-card,
+[data-theme-system="fintech_pro"] .mandatory-update-card {
+  border-radius: 14px;
   background: #ffffff;
   border: 1px solid #cbd5e1;
-  box-shadow: none;
-  color: #0f172a;
+  border-top: 4px solid #0a192f;
+  box-shadow: 0 24px 56px rgba(10, 25, 47, 0.26);
+  color: #0a192f;
 }
-[data-theme-system="minimal_modern"] .nfab {
+[data-theme-system="fintech_pro"] .loading-progress-block,
+[data-theme-system="fintech_pro"] .loading-steps-col,
+[data-theme-system="fintech_pro"] .mandatory-update-whatsnew {
+  border-radius: 10px;
+  background: #f8fafd;
+  border: 1px solid #d4dfed;
+}
+[data-theme-system="fintech_pro"] input,
+[data-theme-system="fintech_pro"] select,
+[data-theme-system="fintech_pro"] textarea {
   border-radius: 8px;
   background: #ffffff;
   border: 1px solid #cbd5e1;
-  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+  box-shadow: inset 0 1px 2px rgba(10, 25, 47, 0.04);
+  color: #0a192f;
+}
+[data-theme-system="fintech_pro"] #toast div {
+  border-radius: 10px;
+  background: #0a192f;
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  color: #f8fafc;
+}
+[data-theme-system="fintech_pro"] .nfab {
+  border-radius: 10px;
+  background: #0a192f;
+  border: 1px solid #38bdf8;
+  color: #ffffff;
+}
+[data-theme-system="fintech_pro"] .home-promo-banner {
+  border-radius: 12px;
+  background: linear-gradient(135deg, #0a192f 0%, #1d4ed8 100%);
+  box-shadow: 0 8px 20px rgba(10, 25, 47, 0.22);
+}
+[data-theme-system="fintech_pro"] .home-continue-cta {
+  border-radius: 10px;
+  background: linear-gradient(180deg, #1d4ed8, #0a192f);
+  box-shadow: 0 6px 16px rgba(10, 25, 47, 0.24);
+}
+[data-theme-system="fintech_pro"] .home-wn-preview,
+[data-theme-system="fintech_pro"] .wn-hero-banner {
+  border-radius: 12px;
+  background: linear-gradient(135deg, #f8fafd 0%, #eaf1fc 100%);
+  border: 1px solid #cbd5e1;
+  color: #0a192f;
+}
+[data-theme-system="fintech_pro"] .home-quick-tile,
+[data-theme-system="fintech_pro"] .home-kpi-tile,
+[data-theme-system="fintech_pro"] .wn-item-card {
+  border-radius: 10px;
+  background: #f8fafd;
+  border: 1px solid #d4dfed;
+}
+[data-theme-system="fintech_pro"] .podium-col,
+[data-theme-system="fintech_pro"] .lb-pod {
+  border-radius: 10px;
+  border: 1px solid #d4dfed;
+}
+[data-theme-system="fintech_pro"] .build-premium-banner {
+  border-radius: 12px;
+  background: linear-gradient(135deg, #0a192f 0%, #0f3a6d 100%);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+}
+
+/* Aurora Glass cross-screen smoked borealis prism styling (All 18 screens) */
+[data-theme-system="aurora_glass"] .nav-more-sheet,
+[data-theme-system="aurora_glass"] .friends-panel,
+[data-theme-system="aurora_glass"] .ei-panel,
+[data-theme-system="aurora_glass"] .lps-studio,
+[data-theme-system="aurora_glass"] .g-card,
+[data-theme-system="aurora_glass"] .home-dash,
+[data-theme-system="aurora_glass"] .dx-flagship-wrap {
+  border-radius: 26px;
+  background: linear-gradient(160deg, rgba(16, 26, 62, 0.82), rgba(22, 20, 62, 0.82));
+  backdrop-filter: blur(26px) saturate(180%);
+  -webkit-backdrop-filter: blur(26px) saturate(180%);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  box-shadow: 0 20px 48px rgba(2, 6, 23, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+[data-theme-system="aurora_glass"] .pcard,
+[data-theme-system="aurora_glass"] .trow,
+[data-theme-system="aurora_glass"] .ref-card,
+[data-theme-system="aurora_glass"] .hero-gdp-panel,
+[data-theme-system="aurora_glass"] .hero-goal-card,
+[data-theme-system="aurora_glass"] .gdpc,
+[data-theme-system="aurora_glass"] .sl,
+[data-theme-system="aurora_glass"] .fiscal-cell,
+[data-theme-system="aurora_glass"] .stkcard,
+[data-theme-system="aurora_glass"] .crate-card,
+[data-theme-system="aurora_glass"] .chbox,
+[data-theme-system="aurora_glass"] .cm,
+[data-theme-system="aurora_glass"] .nitem,
+[data-theme-system="aurora_glass"] .setrow,
+[data-theme-system="aurora_glass"] .dx-flagship-card,
+[data-theme-system="aurora_glass"] .nav-more-item {
+  border-radius: 20px;
+  background: rgba(17, 27, 64, 0.66);
+  border: 1px solid rgba(125, 211, 252, 0.22);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  color: #f1f5ff;
+}
+[data-theme-system="aurora_glass"] .dx-hero,
+[data-theme-system="aurora_glass"] .winter-ev-banner {
+  border-radius: 24px;
+  background:
+    radial-gradient(circle at 12% 20%, rgba(34, 211, 238, 0.28), transparent 55%),
+    radial-gradient(circle at 86% 80%, rgba(139, 92, 246, 0.3), transparent 58%),
+    rgba(12, 20, 50, 0.85);
+  border: 1px solid rgba(45, 212, 191, 0.36);
+}
+[data-theme-system="aurora_glass"] .crate3d-modal {
+  border-radius: 26px;
+  background: linear-gradient(160deg, rgba(15, 25, 62, 0.94), rgba(14, 15, 44, 0.96));
+  border: 1px solid rgba(34, 211, 238, 0.44);
+  box-shadow: 0 24px 60px rgba(2, 6, 23, 0.72), 0 0 30px rgba(139, 92, 246, 0.24);
+}
+[data-theme-system="aurora_glass"] .loading-boot-card,
+[data-theme-system="aurora_glass"] .mandatory-update-card {
+  border-radius: 26px;
+  background: linear-gradient(160deg, rgba(16, 26, 62, 0.94), rgba(12, 18, 46, 0.96));
+  border: 1px solid rgba(34, 211, 238, 0.4);
+  box-shadow: 0 26px 64px rgba(2, 6, 23, 0.72), 0 0 32px rgba(6, 182, 212, 0.22);
+  color: #f1f5ff;
+}
+[data-theme-system="aurora_glass"] .loading-progress-block,
+[data-theme-system="aurora_glass"] .loading-steps-col,
+[data-theme-system="aurora_glass"] .mandatory-update-whatsnew {
+  border-radius: 16px;
+  background: rgba(10, 16, 40, 0.68);
+  border: 1px solid rgba(125, 211, 252, 0.22);
+  color: #f1f5ff;
+}
+[data-theme-system="aurora_glass"] .loading-progress-count,
+[data-theme-system="aurora_glass"] .loading-step-item.running,
+[data-theme-system="aurora_glass"] .mandatory-update-whatsnew-title,
+[data-theme-system="aurora_glass"] .mandatory-update-whatsnew-headline,
+[data-theme-system="aurora_glass"] .mandatory-update-versions b {
+  color: #22d3ee;
+}
+[data-theme-system="aurora_glass"] .loading-step-item.completed {
+  color: #2dd4bf;
+}
+[data-theme-system="aurora_glass"] .loading-step-item.failed,
+[data-theme-system="aurora_glass"] .loading-error-header,
+[data-theme-system="aurora_glass"] .mandatory-update-alert.error {
+  color: #fecaca;
+}
+[data-theme-system="aurora_glass"] .loading-offline-pill,
+[data-theme-system="aurora_glass"] .mandatory-update-alert.warn {
+  color: #fde68a;
+}
+[data-theme-system="aurora_glass"] .mandatory-update-progress {
+  background: rgba(34, 211, 238, 0.14);
+  color: #cffafe;
+}
+[data-theme-system="aurora_glass"] input,
+[data-theme-system="aurora_glass"] select,
+[data-theme-system="aurora_glass"] textarea {
+  border-radius: 16px;
+  background: rgba(9, 15, 38, 0.78);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  color: #f1f5ff;
+}
+[data-theme-system="aurora_glass"] #toast div {
+  border-radius: 20px;
+  background: linear-gradient(135deg, rgba(16, 26, 62, 0.92), rgba(30, 27, 75, 0.92));
+  border: 1px solid rgba(34, 211, 238, 0.45);
+  color: #f1f5ff;
+}
+[data-theme-system="aurora_glass"] .nfab {
+  border-radius: 20px;
+  background: linear-gradient(135deg, rgba(6, 182, 212, 0.88), rgba(139, 92, 246, 0.88));
+  border: 1px solid rgba(165, 243, 252, 0.55);
+  color: #ffffff;
+  box-shadow: 0 8px 24px rgba(6, 182, 212, 0.35);
+}
+[data-theme-system="aurora_glass"] .dim {
+  color: #a5b4fc;
+}
+[data-theme-system="aurora_glass"] .home-promo-banner,
+[data-theme-system="aurora_glass"] .build-premium-banner {
+  border-radius: 24px;
+  background: linear-gradient(135deg, rgba(14, 116, 144, 0.72), rgba(109, 40, 217, 0.78));
+  border: 1px solid rgba(45, 212, 191, 0.4);
+  box-shadow: 0 14px 32px rgba(6, 182, 212, 0.24);
+}
+[data-theme-system="aurora_glass"] .home-promo-btn {
+  background: rgba(255, 255, 255, 0.94);
   color: #0f172a;
+}
+[data-theme-system="aurora_glass"] .home-continue-cta {
+  border-radius: 18px;
+  background: linear-gradient(135deg, #06b6d4, #8b5cf6);
+  border: 1px solid rgba(165, 243, 252, 0.35);
+  box-shadow: 0 10px 26px rgba(6, 182, 212, 0.32);
+}
+[data-theme-system="aurora_glass"] .home-quick-tile,
+[data-theme-system="aurora_glass"] .home-kpi-tile,
+[data-theme-system="aurora_glass"] .wn-item-card,
+[data-theme-system="aurora_glass"] .wn-footer-note {
+  border-radius: 18px;
+  background: rgba(16, 26, 62, 0.7);
+  border: 1px solid rgba(125, 211, 252, 0.22);
+  color: #f1f5ff;
+}
+[data-theme-system="aurora_glass"] .home-quick-ic--amber,
+[data-theme-system="aurora_glass"] .home-quick-ic--blue,
+[data-theme-system="aurora_glass"] .home-quick-ic--rose,
+[data-theme-system="aurora_glass"] .home-quick-ic--sky,
+[data-theme-system="aurora_glass"] .home-wallet-ic--cash,
+[data-theme-system="aurora_glass"] .home-wallet-ic--gems,
+[data-theme-system="aurora_glass"] .settings-row-ic,
+[data-theme-system="aurora_glass"] .wn-header-ic,
+[data-theme-system="aurora_glass"] .wn-item-ic {
+  background: rgba(30, 44, 92, 0.85);
+  border: 1px solid rgba(125, 211, 252, 0.28);
+  color: #22d3ee;
+}
+[data-theme-system="aurora_glass"] .home-lvl-pill {
+  background: rgba(251, 191, 36, 0.18);
+  border: 1px solid rgba(251, 191, 36, 0.42);
+  color: #fde68a;
+}
+[data-theme-system="aurora_glass"] .home-lvl-bar {
+  background: rgba(15, 23, 42, 0.8);
+}
+[data-theme-system="aurora_glass"] .home-wn-preview,
+[data-theme-system="aurora_glass"] .wn-hero-banner {
+  border-radius: 22px;
+  background: linear-gradient(135deg, rgba(16, 30, 74, 0.86), rgba(38, 24, 82, 0.84));
+  border: 1px solid rgba(56, 189, 248, 0.34);
+  color: #f1f5ff;
+}
+[data-theme-system="aurora_glass"] .home-wn-preview b,
+[data-theme-system="aurora_glass"] .wn-hero-banner h3 {
+  color: #f1f5ff;
+}
+[data-theme-system="aurora_glass"] .home-wn-preview p,
+[data-theme-system="aurora_glass"] .home-wn-preview small,
+[data-theme-system="aurora_glass"] .wn-hero-banner p,
+[data-theme-system="aurora_glass"] .wn-date-row {
+  color: #c7d2fe;
+}
+[data-theme-system="aurora_glass"] .podium-col,
+[data-theme-system="aurora_glass"] .lb-pod {
+  border-radius: 20px;
+  background: rgba(18, 28, 68, 0.78);
+  border: 1px solid rgba(125, 211, 252, 0.26);
+  color: #f1f5ff;
+}
+[data-theme-system="aurora_glass"] .podium-col--1,
+[data-theme-system="aurora_glass"] .lb-pod--1 {
+  background: linear-gradient(180deg, rgba(245, 158, 11, 0.28), rgba(18, 28, 68, 0.82));
+  border-color: rgba(251, 191, 36, 0.55);
+}
+[data-theme-system="aurora_glass"] .podium-col--2,
+[data-theme-system="aurora_glass"] .lb-pod--2 {
+  background: linear-gradient(180deg, rgba(56, 189, 248, 0.22), rgba(18, 28, 68, 0.82));
+  border-color: rgba(56, 189, 248, 0.45);
+}
+[data-theme-system="aurora_glass"] .podium-col--3,
+[data-theme-system="aurora_glass"] .lb-pod--3 {
+  background: linear-gradient(180deg, rgba(139, 92, 246, 0.24), rgba(18, 28, 68, 0.82));
+  border-color: rgba(167, 139, 250, 0.45);
+}
+
+/* Neumorphism cross-screen soft tactile relief (All 18 screens) */
+[data-theme-system="neumorphism"] .nav-more-sheet,
+[data-theme-system="neumorphism"] .friends-panel,
+[data-theme-system="neumorphism"] .ei-panel,
+[data-theme-system="neumorphism"] .lps-studio,
+[data-theme-system="neumorphism"] .g-card,
+[data-theme-system="neumorphism"] .home-dash,
+[data-theme-system="neumorphism"] .dx-flagship-wrap {
+  border-radius: 26px;
+  background: #e6ecf5;
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  box-shadow: var(--out);
+}
+[data-theme-system="neumorphism"] .pcard,
+[data-theme-system="neumorphism"] .trow,
+[data-theme-system="neumorphism"] .ref-card,
+[data-theme-system="neumorphism"] .hero-gdp-panel,
+[data-theme-system="neumorphism"] .hero-goal-card,
+[data-theme-system="neumorphism"] .sl,
+[data-theme-system="neumorphism"] .stkcard,
+[data-theme-system="neumorphism"] .crate-card,
+[data-theme-system="neumorphism"] .chbox,
+[data-theme-system="neumorphism"] .nitem,
+[data-theme-system="neumorphism"] .setrow,
+[data-theme-system="neumorphism"] .dx-flagship-card,
+[data-theme-system="neumorphism"] .nav-more-item {
+  border-radius: 20px;
+  background: #e6ecf5;
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  box-shadow: var(--sm);
+  color: #1e293b;
+}
+[data-theme-system="neumorphism"] .gdpc,
+[data-theme-system="neumorphism"] .fiscal-cell,
+[data-theme-system="neumorphism"] .cm,
+[data-theme-system="neumorphism"] .ttgift-total,
+[data-theme-system="neumorphism"] .slot {
+  border-radius: 18px;
+  background: #e2e9f3;
+  border: 0;
+  box-shadow: var(--dent);
+}
+[data-theme-system="neumorphism"] .lps-studio .lps-title-badge {
+  color: #0f172a;
+}
+[data-theme-system="neumorphism"] .lps-studio .lps-subnote {
+  color: #475569;
+}
+[data-theme-system="neumorphism"] .dx-hero {
+  border-radius: 26px;
+  background: linear-gradient(145deg, #eef3fa, #dce5f2);
+  border: 1px solid rgba(255, 255, 255, 0.8);
+  box-shadow: var(--out);
+  color: #1e293b;
+}
+[data-theme-system="neumorphism"] .dx-hero .dx-kicker {
+  color: #2563eb;
+}
+[data-theme-system="neumorphism"] .dx-hero .dx-metric-box {
+  background: #e2e9f3;
+  box-shadow: var(--dent);
+}
+[data-theme-system="neumorphism"] .dx-hero p,
+[data-theme-system="neumorphism"] .dx-hero .dx-metric-box small {
+  color: #475569;
+}
+[data-theme-system="neumorphism"] .dx-hero h3,
+[data-theme-system="neumorphism"] .dx-hero .dx-metric-box b {
+  color: #0f172a;
+}
+[data-theme-system="neumorphism"] .crate3d-modal {
+  border-radius: 26px;
+  background: #e6ecf5;
+  border: 1px solid rgba(255, 255, 255, 0.8);
+  box-shadow: 12px 12px 28px rgba(100, 116, 139, 0.45), -8px -8px 20px rgba(255, 255, 255, 0.85);
+  color: #1e293b;
+}
+[data-theme-system="neumorphism"] .crate3d-tier-card,
+[data-theme-system="neumorphism"] .crate3d-odds-row {
+  background: #e2e9f3;
+  border: 0;
+  box-shadow: var(--dent);
+  color: #1e293b;
+}
+[data-theme-system="neumorphism"] .loading-boot-card,
+[data-theme-system="neumorphism"] .mandatory-update-card {
+  border-radius: 26px;
+  background: #e6ecf5;
+  border: 1px solid rgba(255, 255, 255, 0.8);
+  box-shadow: var(--out);
+  color: #1e293b;
+}
+[data-theme-system="neumorphism"] .loading-progress-block,
+[data-theme-system="neumorphism"] .loading-steps-col,
+[data-theme-system="neumorphism"] .mandatory-update-whatsnew {
+  border-radius: 16px;
+  background: #e2e9f3;
+  border: 0;
+  box-shadow: var(--dent);
+  color: #1e293b;
+}
+[data-theme-system="neumorphism"] input,
+[data-theme-system="neumorphism"] select,
+[data-theme-system="neumorphism"] textarea {
+  border-radius: 16px;
+  background: #e2e9f3;
+  border: 0;
+  box-shadow: var(--dent);
+  color: #1e293b;
+}
+[data-theme-system="neumorphism"] #toast div {
+  border-radius: 20px;
+  background: #e6ecf5;
+  border: 1px solid rgba(255, 255, 255, 0.8);
+  box-shadow: var(--out);
+  color: #1e293b;
+}
+[data-theme-system="neumorphism"] .nfab {
+  border-radius: 22px;
+  background: #e6ecf5;
+  border: 1px solid rgba(255, 255, 255, 0.78);
+  box-shadow: var(--out);
+  color: #2563eb;
+}
+[data-theme-system="neumorphism"] .home-quick-tile,
+[data-theme-system="neumorphism"] .home-kpi-tile,
+[data-theme-system="neumorphism"] .wn-item-card,
+[data-theme-system="neumorphism"] .podium-col,
+[data-theme-system="neumorphism"] .lb-pod,
+[data-theme-system="neumorphism"] .theme-sys-chip {
+  border-radius: 18px;
+  background: #e6ecf5;
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  box-shadow: var(--sm);
+  color: #1e293b;
+}
+[data-theme-system="neumorphism"] .theme-sys-chip.on {
+  background: #e2e9f3;
+  box-shadow: var(--dent);
+  border-color: rgba(37, 99, 235, 0.45);
+}
+[data-theme-system="neumorphism"] .home-quick-ic,
+[data-theme-system="neumorphism"] .home-wallet-ic,
+[data-theme-system="neumorphism"] .settings-row-ic,
+[data-theme-system="neumorphism"] .wn-header-ic,
+[data-theme-system="neumorphism"] .wn-item-ic {
+  box-shadow: 3px 3px 6px rgba(163, 177, 198, 0.45), -2px -2px 5px rgba(255, 255, 255, 0.85);
+}
+[data-theme-system="neumorphism"] .home-wn-preview,
+[data-theme-system="neumorphism"] .wn-hero-banner {
+  border-radius: 22px;
+  background: linear-gradient(145deg, #eef3fa, #dce5f2);
+  border: 1px solid rgba(255, 255, 255, 0.8);
+  box-shadow: var(--sm);
+  color: #1e293b;
+}
+[data-theme-system="neumorphism"] .home-wn-preview b,
+[data-theme-system="neumorphism"] .wn-hero-banner h3 {
+  color: #0f172a;
+}
+[data-theme-system="neumorphism"] .home-wn-preview p,
+[data-theme-system="neumorphism"] .home-wn-preview small,
+[data-theme-system="neumorphism"] .wn-hero-banner p,
+[data-theme-system="neumorphism"] .wn-date-row {
+  color: #475569;
+}
+[data-theme-system="neumorphism"] .home-continue-cta {
+  border-radius: 18px;
+  background: linear-gradient(145deg, #3b82f6, #2563eb);
+  box-shadow: 6px 6px 14px rgba(37, 99, 235, 0.28), -4px -4px 10px rgba(255, 255, 255, 0.85);
+}
+[data-theme-system="neumorphism"] .home-promo-banner,
+[data-theme-system="neumorphism"] .build-premium-banner {
+  border-radius: 24px;
+  background: linear-gradient(145deg, #3b82f6, #4f46e5);
+  box-shadow: 8px 8px 18px rgba(79, 70, 229, 0.26), -5px -5px 12px rgba(255, 255, 255, 0.8);
 }
 
 /* Theme switcher strip in Settings & HUD status indicators */
 .theme-sys-switcher {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(136px, 1fr));
   gap: 8px;
   margin-top: 8px;
 }
@@ -1112,7 +2072,7 @@
   color: var(--tx);
   text-align: left;
   cursor: pointer;
-  transition: transform 0.15s ease, border-color 0.15s ease;
+  transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 .theme-sys-chip.on {
   border-color: var(--cy);
@@ -1126,7 +2086,7 @@
   color: var(--mu);
 }
 
-/* Motion safety across all 4 systems */
+/* Motion safety across all 6 flagship systems */
 @media (prefers-reduced-motion: reduce) {
   [data-theme-system] * {
     transition-duration: 0.01ms !important;

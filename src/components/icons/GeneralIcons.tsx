@@ -105,7 +105,7 @@ export const Star: React.FC<GlassIconProps> = memo(({ size = 18, color = 'curren
         strokeWidth={t.strokeWidth}
         strokeLinejoin={t.linejoin}
       />
-      {t.system !== 'minimal_modern' && <path d="M12 4.6l1.7 3.6-3.7.55L12 4.6z" fill="#FFFFFF" fillOpacity="0.4" />}
+      {t.system !== 'fintech_pro' && <path d="M12 4.6l1.7 3.6-3.7.55L12 4.6z" fill="#FFFFFF" fillOpacity="0.4" />}
     </svg>
   );
 });

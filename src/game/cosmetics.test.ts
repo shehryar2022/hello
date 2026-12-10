@@ -53,7 +53,7 @@ import {
 test('Diamond Exclusives catalog contains complete categories and balanced items', () => {
   assert.equal(PROFILE_FRAMES.length, 10);
   assert.ok(NAME_EFFECTS.length >= 20 && NAME_EFFECTS.length === 22);
-  assert.equal(THEME_ITEMS.length, 19);
+  assert.equal(THEME_ITEMS.length, 21);
   assert.ok(PREMIUM_ANIMATIONS.length >= 15 && PREMIUM_ANIMATIONS.length === 16);
   assert.equal(EXCLUSIVE_BADGES.length, 12);
   assert.equal(DIAMOND_ASSETS.length, 9);
@@ -63,7 +63,7 @@ test('Diamond Exclusives catalog contains complete categories and balanced items
   assert.ok(counts.leaderboard_anim >= 15 && counts.leaderboard_anim === 16);
   assert.equal(counts.achievement_fx, 6);
   assert.equal(counts.premium_vfx, 6);
-  assert.equal(counts.all, 116);
+  assert.equal(counts.all, 118);
 
   // Verify every paid cosmetic item & bundle strictly obeys 50..599 Diamond pricing
   for (const item of ALL_COSMETIC_ITEMS) {
@@ -287,10 +287,10 @@ test('Marketplace filters, sorting, category counts, bundle math, and coin forma
   s.gems = 50;
 
   const counts = getCosmeticCategoryCounts();
-  assert.equal(counts.all, 116);
+  assert.equal(counts.all, 118);
   assert.equal(counts.bundle, 6);
   assert.equal(counts.diamond_asset, 9);
-  assert.equal(getAvailableExclusiveCount(s), 115); // midnight_galaxy default owned
+  assert.equal(getAvailableExclusiveCount(s), 117); // midnight_galaxy default owned
 
   const asc = filterAndSortCosmetics(s, ALL_COSMETIC_ITEMS, { sortBy: 'price_asc', ownership: 'unowned' });
   assert.ok(asc.length > 0);
@@ -329,16 +329,21 @@ test('Marketplace filters, sorting, category counts, bundle math, and coin forma
   assert.equal(formatCoinPrice(120_000).includes('₨'), false);
 });
 
-test('Four flagship UI design systems, 2h/3d trials, expiry auto-restore, and cloud round-trip behave accurately', () => {
+test('Six flagship UI design systems, 2h/3d trials, expiry auto-restore, and cloud round-trip behave accurately', () => {
   assert.equal(getCosmeticDef('theme_liquid_glass')?.diamondsCost, 150);
   assert.equal(getCosmeticDef('theme_claymorphism')?.diamondsCost, 299);
   assert.equal(getCosmeticDef('theme_futuristic_neon')?.diamondsCost, 449);
-  assert.equal(getCosmeticDef('theme_minimal_modern')?.diamondsCost, 599);
+  assert.equal(getCosmeticDef('theme_fintech_pro')?.diamondsCost, 525);
+  assert.equal(getCosmeticDef('theme_aurora_glass')?.diamondsCost, 559);
+  assert.equal(getCosmeticDef('theme_neumorphism')?.diamondsCost, 599);
+  assert.equal(getCosmeticDef('theme_minimal_modern'), undefined);
 
   assert.equal(resolveThemeDesignSystem('liquid_glass'), 'liquid_glass');
   assert.equal(resolveThemeDesignSystem('claymorphism'), 'claymorphism');
   assert.equal(resolveThemeDesignSystem('futuristic_neon'), 'futuristic_neon');
-  assert.equal(resolveThemeDesignSystem('minimal_modern'), 'minimal_modern');
+  assert.equal(resolveThemeDesignSystem('fintech_pro'), 'fintech_pro');
+  assert.equal(resolveThemeDesignSystem('aurora_glass'), 'aurora_glass');
+  assert.equal(resolveThemeDesignSystem('neumorphism'), 'neumorphism');
   assert.equal(resolveThemeDesignSystem('midnight_galaxy'), 'default');
 
   const nowMs = 1_786_000_000_000;

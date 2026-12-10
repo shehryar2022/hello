@@ -58,7 +58,15 @@ export const ThemeMiniPreview = memo(function ThemeMiniPreview({
           <span className="dx-theme-mini-dot" />
           <span className="dx-theme-mini-bar" />
           <span className="dx-theme-mini-pill">
-            {sys === 'futuristic_neon' ? 'HUD' : sys === 'minimal_modern' ? 'SYS' : 'GDP'}
+            {sys === 'futuristic_neon'
+              ? 'HUD'
+              : sys === 'fintech_pro'
+                ? 'FIN'
+                : sys === 'aurora_glass'
+                  ? 'AUR'
+                  : sys === 'neumorphism'
+                    ? 'NEU'
+                    : 'GDP'}
           </span>
         </div>
         <div className="dx-theme-mini-body">

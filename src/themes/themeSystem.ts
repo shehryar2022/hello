@@ -10,8 +10,22 @@ export interface ThemeDesignProfile {
   typographySummary: string;
   iconSummary: string;
   layoutSummary: string;
-  desktopNavMode: 'frosted_rail' | 'clay_dock' | 'cyber_hud' | 'editorial_rail' | 'classic_sidebar';
-  mobileNavMode: 'floating_island' | 'clay_tray' | 'cyber_deck' | 'minimal_tabbar' | 'classic_pill';
+  desktopNavMode:
+    | 'frosted_rail'
+    | 'clay_dock'
+    | 'cyber_hud'
+    | 'fintech_rail'
+    | 'aurora_float'
+    | 'neumorph_rail'
+    | 'classic_sidebar';
+  mobileNavMode:
+    | 'floating_island'
+    | 'clay_tray'
+    | 'cyber_deck'
+    | 'fintech_dock'
+    | 'aurora_pill'
+    | 'neumorph_dock'
+    | 'classic_pill';
   chartColors: {
     stroke: string;
     fillTop: string;
@@ -128,30 +142,80 @@ export const THEME_DESIGN_PROFILES: Record<ThemeDesignSystemId, ThemeDesignProfi
     },
     swatches: ['#050816', '#0b112b', '#00f5ff', '#e879f9'],
   },
-  minimal_modern: {
-    id: 'minimal_modern',
-    themeId: 'minimal_modern',
-    name: 'Minimal Modern',
-    tagline: 'Clean. Simple. Architectural.',
-    badgeText: 'Swiss Editorial Grid',
-    typographySummary: 'DM Sans Editorial + IBM Plex Mono',
-    iconSummary: 'Crisp Uniform Architectural Hairlines',
-    layoutSummary: 'Flat Hairline Utility Top Bar & Clean Structural Grid',
-    desktopNavMode: 'editorial_rail',
-    mobileNavMode: 'minimal_tabbar',
+  fintech_pro: {
+    id: 'fintech_pro',
+    themeId: 'fintech_pro',
+    name: 'Fintech Pro',
+    tagline: 'Institutional. Crisp. Analytical.',
+    badgeText: 'Executive Capital Terminal',
+    typographySummary: 'Manrope Financial + IBM Plex Mono Tabular',
+    iconSummary: 'Precision Ledger Vectors + Institutional Framing',
+    layoutSummary: 'Deep Navy Command Rail & White Balance-Sheet Cards',
+    desktopNavMode: 'fintech_rail',
+    mobileNavMode: 'fintech_dock',
+    chartColors: {
+      stroke: '#1d4ed8',
+      fillTop: 'rgba(29, 78, 216, 0.24)',
+      fillBottom: 'rgba(8, 145, 178, 0.02)',
+      grid: 'rgba(15, 23, 42, 0.09)',
+      axis: '#475569',
+      dot: '#0891b2',
+      dotRing: 'rgba(29, 78, 216, 0.22)',
+      tooltipBg: '#0a192f',
+      tooltipBorder: '#38bdf8',
+      tooltipText: '#f8fafc',
+    },
+    swatches: ['#0a192f', '#ffffff', '#1d4ed8', '#0891b2'],
+  },
+  aurora_glass: {
+    id: 'aurora_glass',
+    themeId: 'aurora_glass',
+    name: 'Aurora Glass',
+    tagline: 'Luminous. Polar. Transcendent.',
+    badgeText: 'Borealis Prism Glass',
+    typographySummary: 'Sora Geometric + Plus Jakarta Sans + JetBrains Mono',
+    iconSummary: 'Luminous Gradient Vectors + Translucent Prism Wells',
+    layoutSummary: 'Floating Detached Glass Rail & Layered Borealis Cards',
+    desktopNavMode: 'aurora_float',
+    mobileNavMode: 'aurora_pill',
+    chartColors: {
+      stroke: '#22d3ee',
+      fillTop: 'rgba(139, 92, 246, 0.36)',
+      fillBottom: 'rgba(20, 184, 166, 0.04)',
+      grid: 'rgba(148, 163, 184, 0.14)',
+      axis: '#a5b4fc',
+      dot: '#2dd4bf',
+      dotRing: 'rgba(139, 92, 246, 0.34)',
+      tooltipBg: 'rgba(12, 18, 42, 0.92)',
+      tooltipBorder: 'rgba(45, 212, 191, 0.55)',
+      tooltipText: '#f0fdfa',
+    },
+    swatches: ['#070b1d', '#3b82f6', '#8b5cf6', '#14b8a6'],
+  },
+  neumorphism: {
+    id: 'neumorphism',
+    themeId: 'neumorphism',
+    name: 'Neumorphism',
+    tagline: 'Soft. Tactile. Dimensional.',
+    badgeText: 'Soft-Surface Relief UI',
+    typographySummary: 'Outfit Sculpted Display + Nunito + IBM Plex Mono',
+    iconSummary: 'Soft-Dimensional Embossed Vectors + Raised Medallions',
+    layoutSummary: 'Extruded Soft-Relief Surfaces & Recessed Stat Wells',
+    desktopNavMode: 'neumorph_rail',
+    mobileNavMode: 'neumorph_dock',
     chartColors: {
       stroke: '#2563eb',
-      fillTop: 'rgba(37, 99, 235, 0.16)',
-      fillBottom: 'rgba(37, 99, 235, 0.0)',
-      grid: 'rgba(15, 23, 42, 0.08)',
-      axis: '#64748b',
-      dot: '#1d4ed8',
-      dotRing: 'rgba(37, 99, 235, 0.16)',
-      tooltipBg: '#ffffff',
+      fillTop: 'rgba(37, 99, 235, 0.22)',
+      fillBottom: 'rgba(20, 184, 166, 0.03)',
+      grid: 'rgba(100, 116, 139, 0.16)',
+      axis: '#475569',
+      dot: '#0d9488',
+      dotRing: 'rgba(37, 99, 235, 0.22)',
+      tooltipBg: '#e6ecf5',
       tooltipBorder: '#cbd5e1',
-      tooltipText: '#0f172a',
+      tooltipText: '#1e293b',
     },
-    swatches: ['#f8fafc', '#ffffff', '#0f172a', '#2563eb'],
+    swatches: ['#e6ecf5', '#f5f8fc', '#3b82f6', '#14b8a6'],
   },
 };
 

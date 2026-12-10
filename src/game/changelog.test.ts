@@ -11,7 +11,7 @@ import {
 test('changelog defines current version and truthful non-empty sections', () => {
   const latest = getLatestChangelogEntry();
   assert.equal(latest.version, CURRENT_APP_VERSION);
-  assert.equal(CURRENT_APP_VERSION, '2.17.0');
+  assert.equal(CURRENT_APP_VERSION, '2.18.0');
   assert.equal(latest.releaseDate, 'Dec 10, 2026');
   assert.ok(CHANGELOG_ENTRIES.length >= 2);
   assert.ok(latest.sections.length >= 1);
@@ -27,11 +27,26 @@ test('changelog defines current version and truthful non-empty sections', () => 
     .map((i) => `${i.title} ${i.description}`)
     .join(' ')
     .toLowerCase();
+  assert.match(latestCopy, /fintech pro/);
+  assert.match(latestCopy, /aurora glass/);
+  assert.match(latestCopy, /neumorphism/);
   assert.match(latestCopy, /liquid glass/);
   assert.match(latestCopy, /claymorphism/);
   assert.match(latestCopy, /futuristic neon/);
-  assert.match(latestCopy, /minimal modern/);
-  assert.match(latestCopy, /2 hours & 3 days/);
+  assert.match(latestCopy, /removed minimal modern/);
+
+  const v2170 = CHANGELOG_ENTRIES.find((e) => e.version === '2.17.0');
+  assert.ok(v2170);
+  const v2170Copy = v2170.sections
+    .flatMap((s) => s.items)
+    .map((i) => `${i.title} ${i.description}`)
+    .join(' ')
+    .toLowerCase();
+  assert.match(v2170Copy, /liquid glass/);
+  assert.match(v2170Copy, /claymorphism/);
+  assert.match(v2170Copy, /futuristic neon/);
+  assert.match(v2170Copy, /minimal modern/);
+  assert.match(v2170Copy, /2 hours & 3 days/);
 
   const v2160 = CHANGELOG_ENTRIES.find((e) => e.version === '2.16.0');
   assert.ok(v2160);

@@ -19,9 +19,55 @@ export interface ChangelogEntry {
   sections: ChangelogSection[];
 }
 
-export const CURRENT_APP_VERSION = '2.17.0';
+export const CURRENT_APP_VERSION = '2.18.0';
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
+  {
+    version: '2.18.0',
+    badgeLabel: 'New',
+    title: 'Fintech Pro, Aurora Glass & Neumorphism UI Design Systems v2.18.0',
+    summary:
+      'Expanded the Flagship UI catalog to six complete design systems by launching Fintech Pro, Aurora Glass, and Neumorphism alongside Liquid Glass, Claymorphism, and Futuristic Neon, while retiring Minimal Modern cleanly with all player saves and balances preserved.',
+    releaseDate: 'Dec 10, 2026',
+    sections: [
+      {
+        category: 'features',
+        title: 'Three New Complete Game-Wide UI Design Systems',
+        items: [
+          {
+            id: 'v2180-fintech-pro',
+            title: 'Fintech Pro (525 Diamonds)',
+            description:
+              'Introduced an institutional navy-and-white financial terminal powered by Manrope and IBM Plex Mono tabular typography, crisp ledger cards, calibrated GDP market charts, and precision bullion & currency vectors.',
+          },
+          {
+            id: 'v2180-aurora-glass',
+            title: 'Aurora Glass (559 Diamonds)',
+            description:
+              'Launched a deep polar borealis prism interface featuring cyan, violet, and teal atmospheric gradients, floating detached glass navigation, Sora typography, and luminous glass icon containers.',
+          },
+          {
+            id: 'v2180-neumorphism',
+            title: 'Neumorphism (599 Diamonds)',
+            description:
+              'Crafted an authentic soft-dimensional pearl relief interface using Outfit and Nunito typography, raised tactile navigation, recessed inset stat wells, and embossed medallion currency icons.',
+          },
+        ],
+      },
+      {
+        category: 'removed',
+        title: 'Catalog Refinement & Preserved Classics',
+        items: [
+          {
+            id: 'v2180-minimal-retired',
+            title: 'Removed Minimal Modern & Preserved Liquid Glass, Claymorphism & Futuristic Neon',
+            description:
+              'Retired Minimal Modern from the active theme catalog while preserving Liquid Glass, Claymorphism, Futuristic Neon, all Classic themes, your Diamonds, Coins, buildings, and saves intact.',
+          },
+        ],
+      },
+    ],
+  },
   {
     version: '2.17.0',
     badgeLabel: 'New',

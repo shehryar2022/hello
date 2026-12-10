@@ -143,9 +143,13 @@ export const TopBar = React.memo<TopBarProps>(({
               <small className="who-app-sub">
                 {designSystem === 'futuristic_neon'
                   ? 'ECON // HUD'
-                  : designSystem === 'minimal_modern'
-                    ? 'Economy'
-                    : 'Economy Tycoon'}
+                  : designSystem === 'fintech_pro'
+                    ? 'Capital Terminal'
+                    : designSystem === 'aurora_glass'
+                      ? 'Aurora OS'
+                      : designSystem === 'neumorphism'
+                        ? 'Soft Relief'
+                        : 'Economy Tycoon'}
               </small>
             </span>
             <small className="who-date-desktop">

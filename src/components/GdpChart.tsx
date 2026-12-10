@@ -70,7 +70,7 @@ export const GdpChart: React.FC<GdpChartProps> = memo(({ history, currentGdp }) 
     const X = (i: number) => pl + (i / (n - 1)) * (w - pl - pr);
     const Y = (v: number) => pt + (1 - (v - mn) / (mx - mn)) * (ht - pt - pb);
 
-    const isAngular = system === 'futuristic_neon' || system === 'minimal_modern';
+    const isAngular = system === 'futuristic_neon' || system === 'fintech_pro';
     const drawPath = () => {
       ctx.beginPath();
       ctx.moveTo(X(0), Y(h[0]));
@@ -107,12 +107,32 @@ export const GdpChart: React.FC<GdpChartProps> = memo(({ history, currentGdp }) 
     ctx.fillStyle = g;
     ctx.fill();
 
-    ctx.setLineDash(system === 'minimal_modern' ? [2 * dpr, 4 * dpr] : [5 * dpr, 5 * dpr]);
+    if (system === 'fintech_pro') {
+      // Institutional horizontal price reference lines
+      ctx.save();
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.06)';
+      ctx.lineWidth = dpr;
+      ctx.setLineDash([2 * dpr, 4 * dpr]);
+      for (const ratio of [0.28, 0.54, 0.8]) {
+        const gy = pt + ratio * (ht - pt - pb);
+        ctx.beginPath();
+        ctx.moveTo(0, gy);
+        ctx.lineTo(w, gy);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    ctx.setLineDash(system === 'fintech_pro' ? [2 * dpr, 4 * dpr] : [5 * dpr, 5 * dpr]);
     ctx.strokeStyle = colors.grid;
     ctx.lineWidth = dpr;
     ctx.beginPath();
     ctx.moveTo(0, py);
     ctx.lineTo(w, py);
+    if (system === 'fintech_pro') {
+      ctx.moveTo(px, pt);
+      ctx.lineTo(px, ht);
+    }
     ctx.stroke();
     ctx.setLineDash([]);
 
@@ -120,10 +140,25 @@ export const GdpChart: React.FC<GdpChartProps> = memo(({ history, currentGdp }) 
     if (system === 'futuristic_neon') {
       ctx.shadowColor = colors.stroke;
       ctx.shadowBlur = 10 * dpr;
+    } else if (system === 'aurora_glass') {
+      ctx.shadowColor = 'rgba(34, 211, 238, 0.55)';
+      ctx.shadowBlur = 9 * dpr;
+    } else if (system === 'neumorphism') {
+      ctx.shadowColor = 'rgba(148, 163, 184, 0.45)';
+      ctx.shadowOffsetY = 2.5 * dpr;
+      ctx.shadowBlur = 5 * dpr;
     }
     drawPath();
-    ctx.strokeStyle = colors.stroke;
-    ctx.lineWidth = (system === 'claymorphism' ? 3.2 : system === 'minimal_modern' ? 2 : 2.5) * dpr;
+    if (system === 'aurora_glass') {
+      const auroraStroke = ctx.createLinearGradient(pl, 0, w - pr, 0);
+      auroraStroke.addColorStop(0, '#38bdf8');
+      auroraStroke.addColorStop(0.52, '#a78bfa');
+      auroraStroke.addColorStop(1, '#2dd4bf');
+      ctx.strokeStyle = auroraStroke;
+    } else {
+      ctx.strokeStyle = colors.stroke;
+    }
+    ctx.lineWidth = (system === 'claymorphism' ? 3.2 : system === 'fintech_pro' ? 2.15 : 2.5) * dpr;
     ctx.lineJoin = isAngular ? 'miter' : 'round';
     ctx.lineCap = isAngular ? 'butt' : 'round';
     ctx.stroke();
@@ -131,8 +166,8 @@ export const GdpChart: React.FC<GdpChartProps> = memo(({ history, currentGdp }) 
 
     ctx.fillStyle = colors.dotRing;
     ctx.beginPath();
-    if (system === 'futuristic_neon') {
-      const r = 8 * dpr;
+    if (system === 'futuristic_neon' || system === 'fintech_pro') {
+      const r = (system === 'fintech_pro' ? 7 : 8) * dpr;
       ctx.rect(px - r, py - r, r * 2, r * 2);
     } else {
       ctx.arc(px, py, 9 * dpr, 0, Math.PI * 2);
@@ -140,11 +175,11 @@ export const GdpChart: React.FC<GdpChartProps> = memo(({ history, currentGdp }) 
     ctx.fill();
 
     ctx.fillStyle = colors.dot;
-    ctx.strokeStyle = system === 'futuristic_neon' ? '#050816' : '#fff';
+    ctx.strokeStyle = system === 'futuristic_neon' ? '#050816' : system === 'aurora_glass' ? '#070b1d' : '#fff';
     ctx.lineWidth = 2 * dpr;
     ctx.beginPath();
-    if (system === 'futuristic_neon') {
-      const r = 4.5 * dpr;
+    if (system === 'futuristic_neon' || system === 'fintech_pro') {
+      const r = (system === 'fintech_pro' ? 4 : 4.5) * dpr;
       ctx.rect(px - r, py - r, r * 2, r * 2);
     } else {
       ctx.arc(px, py, 5 * dpr, 0, Math.PI * 2);
@@ -156,11 +191,15 @@ export const GdpChart: React.FC<GdpChartProps> = memo(({ history, currentGdp }) 
     const fontFamily =
       system === 'futuristic_neon'
         ? '"Share Tech Mono", monospace'
-        : system === 'minimal_modern'
+        : system === 'fintech_pro'
           ? '"IBM Plex Mono", monospace'
-          : system === 'claymorphism'
-            ? 'Fredoka, sans-serif'
-            : '"Plus Jakarta Sans", system-ui, sans-serif';
+          : system === 'aurora_glass'
+            ? 'Sora, "JetBrains Mono", sans-serif'
+            : system === 'neumorphism'
+              ? 'Outfit, sans-serif'
+              : system === 'claymorphism'
+                ? 'Fredoka, sans-serif'
+                : '"Plus Jakarta Sans", system-ui, sans-serif';
     ctx.font = `700 ${12 * dpr}px ${fontFamily}`;
     const tw = ctx.measureText(label).width + 20 * dpr;
     const th = 26 * dpr;
@@ -172,7 +211,14 @@ export const GdpChart: React.FC<GdpChartProps> = memo(({ history, currentGdp }) 
     ctx.strokeStyle = colors.tooltipBorder;
     ctx.lineWidth = 1.4 * dpr;
     ctx.beginPath();
-    const radius = system === 'futuristic_neon' ? 2 * dpr : system === 'minimal_modern' ? 4 * dpr : 9 * dpr;
+    const radius =
+      system === 'futuristic_neon'
+        ? 2 * dpr
+        : system === 'fintech_pro'
+          ? 4 * dpr
+          : system === 'aurora_glass' || system === 'neumorphism'
+            ? 12 * dpr
+            : 9 * dpr;
     if (typeof ctx.roundRect === 'function') {
       ctx.roundRect(bx, by, tw, th, radius);
     } else {
