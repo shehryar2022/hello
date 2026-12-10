@@ -11,8 +11,8 @@ import {
 test('changelog defines current version and truthful non-empty sections', () => {
   const latest = getLatestChangelogEntry();
   assert.equal(latest.version, CURRENT_APP_VERSION);
-  assert.equal(CURRENT_APP_VERSION, '2.15.1');
-  assert.equal(latest.releaseDate, 'Dec 8, 2026');
+  assert.equal(CURRENT_APP_VERSION, '2.15.2');
+  assert.equal(latest.releaseDate, 'Dec 10, 2026');
   assert.ok(CHANGELOG_ENTRIES.length >= 2);
   assert.ok(latest.sections.length >= 1);
   const validCategories = new Set(['features', 'improvements', 'fixes', 'removed', 'notices']);
@@ -26,12 +26,22 @@ test('changelog defines current version and truthful non-empty sections', () => 
     .flatMap((s) => s.items)
     .map((i) => `${i.title} ${i.description}`)
     .join(' ');
+  assert.match(latestCopy.toLowerCase(), /canonical reward identity/);
+  assert.match(latestCopy.toLowerCase(), /permanent claim history/);
+  assert.match(latestCopy.toLowerCase(), /zero resets/);
+
+  const v2151 = CHANGELOG_ENTRIES.find((e) => e.version === '2.15.1');
+  assert.ok(v2151);
+  const v2151Copy = v2151.sections
+    .flatMap((s) => s.items)
+    .map((i) => `${i.title} ${i.description}`)
+    .join(' ');
   assert.match(
-    latestCopy,
+    v2151Copy,
     /Public profiles now display Buddy Coins, with improved economy monitoring\./,
   );
-  assert.match(latestCopy.toLowerCase(), /transaction/);
-  assert.match(latestCopy.toLowerCase(), /leaderboard/);
+  assert.match(v2151Copy.toLowerCase(), /transaction/);
+  assert.match(v2151Copy.toLowerCase(), /leaderboard/);
 
   const v2150 = CHANGELOG_ENTRIES.find((e) => e.version === '2.15.0');
   assert.ok(v2150);

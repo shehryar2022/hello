@@ -57,6 +57,10 @@ import {
   type EventWeeklyWinnerRecord,
   type WeeklyTop3Placement,
 } from '../../game/events';
+import {
+  isEventMilestonePermanentlyClaimed,
+  type PermanentRewardClaimRecord,
+} from '../../game/rewardIdentity';
 import type { EquippedCosmetics, GameState } from '../../game/types';
 import {
   CosmeticAvatar,
@@ -109,6 +113,13 @@ interface EventsTabProps {
   isOnline: boolean;
   serverOffsetMs: number;
   serverTimeVerified?: boolean;
+  claimedCanonicalKeys?: readonly string[];
+  permanentClaimHistory?: readonly PermanentRewardClaimRecord[];
+  onClaimHistorySynced?: (
+    keys?: string[],
+    record?: PermanentRewardClaimRecord | null,
+    bulkRecords?: PermanentRewardClaimRecord[],
+  ) => void;
   onServerTimeSync?: (serverNowMs: number) => void;
   onServerStateSynced: (res: EventMutationResponse, toastMsg: string, celebration?: UnlockCelebrationInfo) => void;
   onEquipCosmetic: (slot: keyof EquippedCosmetics, itemId: string) => void;
@@ -202,6 +213,9 @@ export const EventsTab: React.FC<EventsTabProps> = ({
   isOnline,
   serverOffsetMs,
   serverTimeVerified = false,
+  claimedCanonicalKeys,
+  permanentClaimHistory,
+  onClaimHistorySynced,
   onServerTimeSync,
   onServerStateSynced,
   onEquipCosmetic,
@@ -268,6 +282,8 @@ export const EventsTab: React.FC<EventsTabProps> = ({
   const [activeWeekStandingRank, setActiveWeekStandingRank] = useState<number | null>(null);
   const [activeWeekTotalParticipants, setActiveWeekTotalParticipants] = useState<number>(0);
   const [ledgerHistory, setLedgerHistory] = useState<EventPointLedgerEntry[]>([]);
+  const [overviewClaimedKeys, setOverviewClaimedKeys] = useState<string[]>([]);
+  const [overviewClaimHistory, setOverviewClaimHistory] = useState<PermanentRewardClaimRecord[]>([]);
   const [restrictionReason, setRestrictionReason] = useState<string>('');
   const lastAutoSyncAtRef = useRef<number>(0);
 
@@ -400,9 +416,14 @@ export const EventsTab: React.FC<EventsTabProps> = ({
       if (res.myStanding !== undefined) setMyStandingRow(res.myStanding ?? null);
       if (res.adaptive) setServerAdaptive(res.adaptive);
       if (res.eligibleSubscriptions?.length) setEligibleSubs(res.eligibleSubscriptions);
+      if (res.claimedCanonicalKeys) setOverviewClaimedKeys(res.claimedCanonicalKeys);
+      if (res.permanentClaimHistory) setOverviewClaimHistory(res.permanentClaimHistory);
+      if (res.claimedCanonicalKeys?.length || res.permanentClaimHistory?.length) {
+        onClaimHistorySynced?.(res.claimedCanonicalKeys, undefined, res.permanentClaimHistory);
+      }
       setRestrictionReason(res.restriction?.restricted ? res.restriction.reason : '');
     },
-    [uid, isOnline, selectedEventId, onToast, syncAnchorFromServer],
+    [uid, isOnline, selectedEventId, onClaimHistorySynced, onToast, syncAnchorFromServer],
   );
 
   const loadLeaderboard = useCallback(
@@ -476,11 +497,39 @@ export const EventsTab: React.FC<EventsTabProps> = ({
     MAX_EVENT_MILESTONE_POINTS;
   const overallProgressPct = Math.min(100, Math.round((overallPoints / maxMilestonePoints) * 100));
 
+  const mergedClaimedCanonicalKeys = useMemo(() => {
+    const set = new Set<string>(claimedCanonicalKeys || []);
+    for (const k of overviewClaimedKeys) set.add(k);
+    return set;
+  }, [claimedCanonicalKeys, overviewClaimedKeys]);
+
+  const mergedPermanentEventHistory = useMemo(() => {
+    const map = new Map<string, PermanentRewardClaimRecord>();
+    for (const r of [...(permanentClaimHistory || []), ...overviewClaimHistory]) {
+      if (r.source !== 'events') continue;
+      const dk = r.repeatable ? `${r.canonicalRewardKey}__${r.txId}` : r.canonicalRewardKey;
+      const existing = map.get(dk);
+      if (!existing || (existing.reconciledFromLegacy && !r.reconciledFromLegacy)) {
+        map.set(dk, r);
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => (b.claimedAtMs || 0) - (a.claimedAtMs || 0));
+  }, [permanentClaimHistory, overviewClaimHistory]);
+
+  const availableMilestones = useMemo(
+    () =>
+      selectedEvent.milestones.filter(
+        (m) => !isEventMilestonePermanentlyClaimed(m, mergedClaimedCanonicalKeys, participant),
+      ),
+    [selectedEvent.milestones, mergedClaimedCanonicalKeys, participant],
+  );
+  const claimedMilestonesCount = selectedEvent.milestones.length - availableMilestones.length;
+
   const nextUnclaimedMilestone = useMemo(
     () =>
-      selectedEvent.milestones.find((m) => !participant?.claimedMilestones?.[m.id]) ||
+      availableMilestones[0] ||
       selectedEvent.milestones[selectedEvent.milestones.length - 1],
-    [selectedEvent.milestones, participant],
+    [availableMilestones, selectedEvent.milestones],
   );
 
   const unopenedCrateTotal = useMemo(
@@ -493,11 +542,8 @@ export const EventsTab: React.FC<EventsTabProps> = ({
   );
 
   const claimableMilestoneCount = useMemo(
-    () =>
-      selectedEvent.milestones.filter(
-        (m) => !participant?.claimedMilestones?.[m.id] && overallPoints >= m.pointsRequired,
-      ).length,
-    [selectedEvent.milestones, participant, overallPoints],
+    () => availableMilestones.filter((m) => overallPoints >= m.pointsRequired).length,
+    [availableMilestones, overallPoints],
   );
 
   const handleAcceptMission = async (params: {
@@ -675,12 +721,21 @@ export const EventsTab: React.FC<EventsTabProps> = ({
     syncAnchorFromServer(res.serverNowMs);
     if (!res.ok) {
       if (res.restriction?.restricted) setRestrictionReason(res.restriction.reason);
+      if (res.code === 'ALREADY_CLAIMED') {
+        void loadOverview(selectedEvent.id);
+      }
       onToast(res.error || 'Unable to claim milestone.');
       return;
     }
     setSubChoiceModalMilestoneId(null);
     if (res.participant) setParticipant(res.participant);
     if (res.ledgerEntry) setLedgerHistory((prev) => [res.ledgerEntry!, ...prev]);
+    if (res.claimedCanonicalKeys?.length) {
+      setOverviewClaimedKeys((prev) => Array.from(new Set([...prev, ...res.claimedCanonicalKeys!])));
+    }
+    if (res.claimRecord) {
+      setOverviewClaimHistory((prev) => [res.claimRecord!, ...prev.filter((r) => r.txId !== res.claimRecord!.txId)]);
+    }
 
     const grantedCrate = res.grantedCrateId ? EVENT_CRATES_BY_ID.get(res.grantedCrateId) : undefined;
     const celebration: UnlockCelebrationInfo | undefined = ms
@@ -740,6 +795,9 @@ export const EventsTab: React.FC<EventsTabProps> = ({
     }
     if (res.participant) setParticipant(res.participant);
     if (res.ledgerEntry) setLedgerHistory((prev) => [res.ledgerEntry!, ...prev]);
+    if (res.claimRecord) {
+      setOverviewClaimHistory((prev) => [res.claimRecord!, ...prev.filter((r) => r.txId !== res.claimRecord!.txId)]);
+    }
     onServerStateSynced(res, `Opened ${res.crate?.name || crateId}: ${res.drop?.label || 'Reward'}!`);
     return res;
   };
@@ -1448,7 +1506,7 @@ export const EventsTab: React.FC<EventsTabProps> = ({
             <div className="winter-ev-glass-card">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 6 }}>
                 <strong style={{ fontSize: 15 }}>
-                  10 Functional Crates (500–40,000 pts) + 50,000-Pt 7-Day Subscription
+                  Available Event Milestones ({availableMilestones.length} remaining · {claimedMilestonesCount}/{selectedEvent.milestones.length} Permanently Claimed)
                 </strong>
                 <b>
                   {overallPoints.toLocaleString('en-US')} / {maxMilestonePoints.toLocaleString('en-US')} pts ({overallProgressPct}%)
@@ -1457,76 +1515,76 @@ export const EventsTab: React.FC<EventsTabProps> = ({
               <div className="winter-ev-progress-track">
                 <div className="winter-ev-progress-fill" style={{ width: `${overallProgressPct}%` }} />
               </div>
+              <div style={{ fontSize: 11.5, color: '#bae6fd', marginTop: 6 }}>
+                Claimed one-time rewards disappear permanently from available milestones and move to Verified Claim History below. Unopened crates stay in your Vault.
+              </div>
             </div>
 
-            <div className="winter-ev-grid-2">
-              {selectedEvent.milestones.map((ms) => {
-                const claimed = Boolean(participant?.claimedMilestones?.[ms.id]);
-                const unlocked = overallPoints >= ms.pointsRequired;
-                const busy = actionBusyId === `ms_${ms.id}`;
-                const crateDef = ms.crateId ? EVENT_CRATES_BY_ID.get(ms.crateId) : undefined;
-                const ownedCrateQty = crateDef
-                  ? Math.max(participant?.crates?.[crateDef.id] || 0, state.eventCrates?.[crateDef.id] || 0)
-                  : 0;
-                const isSubMilestone = Boolean(
-                  ms.requiresSubscriptionChoice || ms.reward?.requiresSubscriptionChoice,
-                );
+            {availableMilestones.length === 0 ? (
+              <div className="winter-ev-glass-card" data-testid="event-milestones-all-claimed">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#d1fae5', fontWeight: 800, fontSize: 13.5 }}>
+                  <CheckCircle2 size={16} />
+                  <span>
+                    All one-time rewards in this milestone set have already been permanently claimed and recorded in your Claim History below.
+                  </span>
+                </div>
+              </div>
+            ) : (
+              <div className="winter-ev-grid-2">
+                {availableMilestones.map((ms) => {
+                  const unlocked = overallPoints >= ms.pointsRequired;
+                  const busy = actionBusyId === `ms_${ms.id}`;
+                  const crateDef = ms.crateId ? EVENT_CRATES_BY_ID.get(ms.crateId) : undefined;
+                  const ownedCrateQty = crateDef
+                    ? Math.max(participant?.crates?.[crateDef.id] || 0, state.eventCrates?.[crateDef.id] || 0)
+                    : 0;
+                  const isSubMilestone = Boolean(
+                    ms.requiresSubscriptionChoice || ms.reward?.requiresSubscriptionChoice,
+                  );
 
-                return (
-                  <div
-                    key={ms.id}
-                    className="crate3d-tier-card"
-                    data-testid={`milestone-card-${ms.pointsRequired}`}
-                    style={
-                      ms.isGrandReward
-                        ? { gridColumn: '1 / -1', borderColor: 'rgba(224,242,254,0.65)' }
-                        : undefined
-                    }
-                  >
-                    {crateDef ? (
-                      <Crate3DVisual crate={crateDef} size="sm" stage={claimed && ownedCrateQty === 0 ? 'opened' : 'sealed'} />
-                    ) : (
-                      <div className="winter-ev-artwork-box" style={{ width: 76, flexShrink: 0 }}>
-                        <img src={frozenCastleImg} alt={ms.title} />
-                      </div>
-                    )}
-
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-                        <span className="winter-ev-badge">{ms.pointsRequired.toLocaleString('en-US')} pts</span>
-                        {crateDef && <span className="winter-ev-badge">{crateDef.rarity} · {crateDef.shortTheme}</span>}
-                        {isSubMilestone && <span className="winter-ev-badge">7-Day Plan Finale</span>}
-                      </div>
-
-                      <h4 style={{ margin: '6px 0 3px', font: '800 14.5px/1.2 var(--d)' }}>{ms.title}</h4>
-                      <p style={{ margin: '0 0 8px', fontSize: 11.5, color: '#cfe9ff', lineHeight: 1.4 }}>
-                        {ms.description}
-                      </p>
-
-                      {isSubMilestone && participant?.subscriptionRewardClaim && (
-                        <div style={{ fontSize: 11.5, color: '#d1fae5', marginBottom: 6 }}>
-                          Active Claim: <b>{participant.subscriptionRewardClaim.title}</b> · Expires{' '}
-                          {new Date(participant.subscriptionRewardClaim.expiresAtMs).toUTCString()}
+                  return (
+                    <div
+                      key={ms.id}
+                      className="crate3d-tier-card"
+                      data-testid={`milestone-card-${ms.pointsRequired}`}
+                      style={
+                        ms.isGrandReward
+                          ? { gridColumn: '1 / -1', borderColor: 'rgba(224,242,254,0.65)' }
+                          : undefined
+                      }
+                    >
+                      {crateDef ? (
+                        <Crate3DVisual crate={crateDef} size="sm" stage="sealed" />
+                      ) : (
+                        <div className="winter-ev-artwork-box" style={{ width: 76, flexShrink: 0 }}>
+                          <img src={frozenCastleImg} alt={ms.title} />
                         </div>
                       )}
 
-                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                        {crateDef && (
-                          <button
-                            type="button"
-                            className="winter-ev-btn winter-ev-btn--ghost"
-                            data-testid={`inspect-crate-${crateDef.id}`}
-                            onClick={() => setInspectCrate(crateDef)}
-                          >
-                            {ownedCrateQty > 0 ? `Open 3D (×${ownedCrateQty})` : 'View Odds'}
-                          </button>
-                        )}
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                          <span className="winter-ev-badge">{ms.pointsRequired.toLocaleString('en-US')} pts</span>
+                          {crateDef && <span className="winter-ev-badge">{crateDef.rarity} · {crateDef.shortTheme}</span>}
+                          {isSubMilestone && <span className="winter-ev-badge">7-Day Plan Finale</span>}
+                        </div>
 
-                        {claimed ? (
-                          <button type="button" disabled className="winter-ev-btn winter-ev-btn--claimed">
-                            <CheckCircle2 size={13} /> Claimed
-                          </button>
-                        ) : (
+                        <h4 style={{ margin: '6px 0 3px', font: '800 14.5px/1.2 var(--d)' }}>{ms.title}</h4>
+                        <p style={{ margin: '0 0 8px', fontSize: 11.5, color: '#cfe9ff', lineHeight: 1.4 }}>
+                          {ms.description}
+                        </p>
+
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          {crateDef && (
+                            <button
+                              type="button"
+                              className="winter-ev-btn winter-ev-btn--ghost"
+                              data-testid={`inspect-crate-${crateDef.id}`}
+                              onClick={() => setInspectCrate(crateDef)}
+                            >
+                              {ownedCrateQty > 0 ? `Open 3D (×${ownedCrateQty})` : 'View Odds'}
+                            </button>
+                          )}
+
                           <button
                             type="button"
                             className="winter-ev-btn"
@@ -1542,30 +1600,13 @@ export const EventsTab: React.FC<EventsTabProps> = ({
                                   : `Claim ${crateDef?.name || 'Reward'}`
                                 : `Need ${(ms.pointsRequired - overallPoints).toLocaleString('en-US')} pts`}
                           </button>
-                        )}
-
-                        {(ms.reward.cosmeticIds || []).map((cid) => {
-                          const slot = getSlotForCosmetic(cid);
-                          const owned = state.cos?.includes(cid);
-                          if (!slot || !owned) return null;
-                          const def = COSMETIC_BY_ID.get(cid);
-                          return (
-                            <button
-                              key={cid}
-                              type="button"
-                              className="winter-ev-btn winter-ev-btn--ghost"
-                              onClick={() => onEquipCosmetic(slot, cid)}
-                            >
-                              Equip {def?.name || cid}
-                            </button>
-                          );
-                        })}
+                        </div>
                       </div>
                     </div>
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
+            )}
 
             {/* Crate Vault & Functional Consumable Inventory */}
             <EventInventoryPanel
@@ -1577,13 +1618,13 @@ export const EventsTab: React.FC<EventsTabProps> = ({
               onUseItem={(itemId) => void handleUseEventItem(itemId)}
             />
 
-            {/* Point & Reward Claim History */}
-            <div className="winter-ev-glass-card">
+            {/* Permanent Event Claim History & Ledger */}
+            <div className="winter-ev-glass-card" data-testid="event-permanent-claim-history">
               <h4 style={{ margin: '0 0 8px', font: '800 15px/1.2 var(--d)' }}>
                 <Package size={15} style={{ display: 'inline', verticalAlign: '-2px', marginRight: 6 }} />
-                Verified Point &amp; Reward Claim History ({ledgerHistory.length})
+                Permanent Event Claim History ({Math.max(ledgerHistory.length, mergedPermanentEventHistory.length)})
               </h4>
-              {ledgerHistory.length === 0 ? (
+              {ledgerHistory.length === 0 && mergedPermanentEventHistory.length === 0 ? (
                 <p style={{ margin: 0, fontSize: 12, color: '#bae6fd' }}>
                   No claims recorded in this event ledger yet. Complete missions, quest steps, crates, or milestones to log server-verified payouts.
                 </p>
@@ -1603,12 +1644,31 @@ export const EventsTab: React.FC<EventsTabProps> = ({
                           {entry.diamondsGranted > 0 && `+${entry.diamondsGranted} Diamonds `}
                           {entry.buddyCoinsGranted > 0 && `+${entry.buddyCoinsGranted} Buddy Coins `}
                           {entry.subscriptionGranted && `· ${entry.subscriptionGranted} `}
-                          · {new Date(entry.createdAtMs).toUTCString()}
+                          · ID: {entry.sourceId} · Event: {entry.eventId} · {new Date(entry.createdAtMs).toUTCString()} · Tx: {entry.txId}
                         </div>
                       </div>
                       <span className="winter-ev-badge">{entry.sourceType.replace('_', ' ')}</span>
                     </div>
                   ))}
+                  {mergedPermanentEventHistory
+                    .filter((rec) => !ledgerHistory.some((l) => l.txId === rec.txId))
+                    .map((rec) => (
+                      <div key={`${rec.canonicalRewardKey}-${rec.txId}`} className="winter-ev-table-row">
+                        <div>
+                          <div style={{ fontSize: 12.5, fontWeight: 800 }}>
+                            {rec.rewardSummary}
+                          </div>
+                          <div style={{ fontSize: 11, color: '#bae6fd' }}>
+                            ID: {rec.rewardId}
+                            {rec.eventId ? ` · Event: ${rec.eventId}` : ''}
+                            {` · ${rec.rewardType} (${rec.rewardQuantity})`}
+                            {` · ${rec.claimedAtMs > 0 ? new Date(rec.claimedAtMs).toUTCString() : 'Legacy Record'}`}
+                            {` · Tx: ${rec.txId}`}
+                          </div>
+                        </div>
+                        <span className="winter-ev-badge">{rec.category.replace(/_/g, ' ')}</span>
+                      </div>
+                    ))}
                 </div>
               )}
             </div>

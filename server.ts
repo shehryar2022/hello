@@ -6,6 +6,7 @@ import { handleGetAvatar, handleUpsertAvatar } from './server/avatarRoutes.js';
 import {
   handleClaimOfflineEarnings,
   handleClaimReward,
+  handleGetClaimHistory,
   handleGetEconomyRestrictionStatus,
   handlePromoteRank,
   handlePurchaseBooster,
@@ -103,6 +104,10 @@ async function startServer(): Promise<void> {
 
   app.all('/api/economy/claim-reward', (req, res) => {
     void handleClaimReward(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/economy/claim-history', (req, res) => {
+    void handleGetClaimHistory(req as unknown as ApiRequest, res as unknown as ApiResponse);
   });
 
   app.all('/api/economy/purchase-subscription', (req, res) => {

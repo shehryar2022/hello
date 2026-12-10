@@ -556,14 +556,36 @@ service cloud.firestore {
 
     function isValidRewardClaim(data) {
       return data.keys().hasAll(['kind', 'rewardId', 'gemsAdded', 'cashAdded', 'claimedAt'])
-        && data.keys().hasOnly(['uid', 'claimId', 'kind', 'rewardId', 'periodKey', 'gemsAdded', 'cashAdded', 'claimedAt'])
+        && data.keys().hasOnly([
+          'uid', 'claimId', 'kind', 'rewardId', 'periodKey',
+          'gemsAdded', 'cashAdded', 'buddyCoinsAdded',
+          'canonicalRewardKey', 'canonicalLockKeys', 'txId', 'source',
+          'eventId', 'category', 'rewardType', 'rewardQuantity',
+          'rewardSummary', 'cosmeticsGranted', 'crateGranted',
+          'subscriptionGranted', 'claimedAtMs', 'repeatable', 'claimedAt'
+        ])
         && (!('uid' in data) || isValidId(data.uid))
         && (!('claimId' in data) || isValidId(data.claimId))
-        && (!('periodKey' in data) || (data.periodKey is string && data.periodKey.size() >= 1 && data.periodKey.size() <= 32))
+        && (!('periodKey' in data) || (data.periodKey is string && data.periodKey.size() >= 1 && data.periodKey.size() <= 48))
         && data.kind in ['daily_slot', 'weekly_mission', 'achievement', 'milestone', 'daily_quest', 'challenge', 'sub_daily']
-        && data.rewardId is string && data.rewardId.size() >= 1 && data.rewardId.size() <= 64
+        && data.rewardId is string && data.rewardId.size() >= 1 && data.rewardId.size() <= 96
         && data.gemsAdded is number && data.gemsAdded >= 0 && data.gemsAdded <= 1000000
         && data.cashAdded is number && data.cashAdded >= 0 && data.cashAdded <= 10000000000000
+        && (!('buddyCoinsAdded' in data) || (data.buddyCoinsAdded is number && data.buddyCoinsAdded >= 0 && data.buddyCoinsAdded <= 1000000))
+        && (!('canonicalRewardKey' in data) || (data.canonicalRewardKey is string && data.canonicalRewardKey.size() >= 1 && data.canonicalRewardKey.size() <= 160))
+        && (!('canonicalLockKeys' in data) || (data.canonicalLockKeys is list && data.canonicalLockKeys.size() <= 8))
+        && (!('txId' in data) || isValidId(data.txId))
+        && (!('source' in data) || data.source in ['rewards', 'events', 'ads', 'legacy_save'])
+        && (!('eventId' in data) || isValidId(data.eventId))
+        && (!('category' in data) || (data.category is string && data.category.size() >= 1 && data.category.size() <= 48))
+        && (!('rewardType' in data) || (data.rewardType is string && data.rewardType.size() >= 1 && data.rewardType.size() <= 64))
+        && (!('rewardQuantity' in data) || (data.rewardQuantity is number && data.rewardQuantity >= 0 && data.rewardQuantity <= 10000000000000))
+        && (!('rewardSummary' in data) || (data.rewardSummary is string && data.rewardSummary.size() >= 1 && data.rewardSummary.size() <= 180))
+        && (!('cosmeticsGranted' in data) || (data.cosmeticsGranted is list && data.cosmeticsGranted.size() <= 16))
+        && (!('crateGranted' in data) || (data.crateGranted is string && data.crateGranted.size() >= 1 && data.crateGranted.size() <= 64))
+        && (!('subscriptionGranted' in data) || (data.subscriptionGranted is string && data.subscriptionGranted.size() >= 1 && data.subscriptionGranted.size() <= 64))
+        && (!('claimedAtMs' in data) || (data.claimedAtMs is number && data.claimedAtMs >= 0 && data.claimedAtMs <= 10000000000000))
+        && (!('repeatable' in data) || data.repeatable is bool)
         && data.claimedAt is timestamp;
     }
 

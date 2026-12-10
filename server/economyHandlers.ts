@@ -40,6 +40,21 @@ import {
   totalBuildings,
   weekKeyFor,
 } from '../src/game/rules.js';
+import {
+  DEFAULT_WINTER_FESTIVAL_CONFIG,
+  WINTER_FESTIVAL_ID,
+  type EventConfig,
+  type EventParticipantState,
+  type EventPointLedgerEntry,
+} from '../src/game/events.js';
+import {
+  buildStandardRewardMetadata,
+  canonicalDocIdFromKey,
+  collectHistoricalCanonicalClaims,
+  getStandardRewardCanonicalKey,
+  getStandardRewardLockKeys,
+  type PermanentRewardClaimRecord,
+} from '../src/game/rewardIdentity.js';
 import type { GameState } from '../src/game/types.js';
 import {
   getAdminConfigDiagnostic,
@@ -945,6 +960,20 @@ export async function handleClaimReward(
               ? `sub_daily_${activeDay}`
               : `${kind}_${rewardId}`;
 
+    const rewardPeriodKey =
+      kind === 'weekly_mission'
+        ? activeWeek
+        : kind === 'daily_slot'
+          ? todayKey
+          : kind === 'daily_quest' || kind === 'sub_daily'
+            ? activeDay
+            : 'once';
+    const canonicalRewardKey = getStandardRewardCanonicalKey(kind, rewardId, rewardPeriodKey);
+    const canonicalLockKeys = getStandardRewardLockKeys(kind, rewardId);
+    const lockDocIds = canonicalLockKeys
+      .map((key) => ({ key, docId: canonicalDocIdFromKey(key) }))
+      .filter((entry) => entry.docId !== claimId);
+
     let precomputedRankPos = 999;
     if (kind === 'weekly_mission' || kind === 'daily_quest') {
       try {
@@ -973,12 +1002,13 @@ export async function handleClaimReward(
       const replay = await checkIdempotentReplay(tx, auth.uid, txId, 'reward_claim', claimId);
       if (replay) return replay;
 
-      const [saveSnap, walletSnap, playerSnap, claimSnap, restrictionSnap] = await Promise.all([
+      const [saveSnap, walletSnap, playerSnap, claimSnap, restrictionSnap, ...lockSnaps] = await Promise.all([
         tx.get(`saves/${auth.uid}`),
         tx.get(`players/${auth.uid}/private/wallet`),
         tx.get(`players/${auth.uid}`),
         tx.get(`players/${auth.uid}/rewardClaims/${claimId}`),
         tx.get(`players/${auth.uid}/private/economyRestriction`),
+        ...lockDocIds.map((entry) => tx.get(`players/${auth.uid}/rewardClaims/${entry.docId}`)),
       ]);
       const restriction = parseEconomyRestrictionSnap(restrictionSnap, undefined, nowMs);
       if (restriction.restricted) {
@@ -992,7 +1022,7 @@ export async function handleClaimReward(
       if (!saveSnap.exists || !walletSnap.exists || !playerSnap.exists) {
         throw new EconomyError('PLAYER_NOT_READY', 'Player save or wallet not initialized.', 409);
       }
-      if (claimSnap.exists) {
+      if (claimSnap.exists || lockSnaps.some((snap) => snap.exists)) {
         throw new EconomyError('ALREADY_CLAIMED', 'Reward already claimed.', 400);
       }
 
@@ -1021,6 +1051,9 @@ export async function handleClaimReward(
         nextState = resWeekly.state;
         gemsAdded = resWeekly.gemsAdded;
       } else if (kind === 'achievement') {
+        if (ctx.state.achievements?.[rewardId]) {
+          throw new EconomyError('ALREADY_CLAIMED', 'Achievement already permanently claimed.', 400);
+        }
         const resAch = applyClaimAchievement(ctx.state, rewardId);
         if (!resAch.ok) {
           throw new EconomyError('REWARD_CLAIM_REJECTED', resAch.reason || 'Achievement claim rejected.', 400);
@@ -1029,6 +1062,9 @@ export async function handleClaimReward(
         gemsAdded = resAch.gemsAdded;
         cashAdded = resAch.cashAdded;
       } else if (kind === 'milestone') {
+        if (ctx.state.milestones?.[rewardId]) {
+          throw new EconomyError('ALREADY_CLAIMED', 'Milestone already permanently claimed.', 400);
+        }
         const resMs = claimMilestone(ctx.state, rewardId);
         if (!resMs.ok) {
           throw new EconomyError('REWARD_CLAIM_REJECTED', resMs.reason || 'Milestone claim rejected.', 400);
@@ -1044,6 +1080,9 @@ export async function handleClaimReward(
         gemsAdded = resDq.diamondsAdded;
         cashAdded = resDq.coinsAdded;
       } else if (kind === 'challenge') {
+        if (ctx.state.challenges?.[rewardId]) {
+          throw new EconomyError('ALREADY_CLAIMED', 'Challenge already permanently claimed.', 400);
+        }
         const resCh = claimChallenge(ctx.state, rewardId);
         if (!resCh.ok) {
           throw new EconomyError('REWARD_CLAIM_REJECTED', resCh.reason || 'Challenge claim rejected.', 400);
@@ -1062,29 +1101,95 @@ export async function handleClaimReward(
         resolvedRewardId = rewardId || nextState.sub?.tier || 'sub_daily';
       }
 
-      const periodKey =
-        kind === 'weekly_mission'
-          ? activeWeek
-          : kind === 'daily_slot'
-            ? todayKey
-            : kind === 'daily_quest' || kind === 'sub_daily'
-              ? activeDay
-              : 'once';
+      const periodKey = rewardPeriodKey;
+      const effectiveTxId =
+        txId || `rew_${Math.floor(nowMs)}_${crypto.randomBytes(4).toString('hex')}`;
+      const metaDetails = buildStandardRewardMetadata({
+        kind,
+        rewardId: resolvedRewardId,
+        cashAdded,
+        gemsAdded,
+        periodKey,
+      });
+      const summaryText = grantedStickerId
+        ? `${metaDetails.rewardSummary} · Sticker ${grantedStickerId}`.slice(0, 180)
+        : metaDetails.rewardSummary.slice(0, 180);
+
+      const claimedAtMs = Math.floor(nowMs);
+      const claimDocPayload: Record<string, unknown> = {
+        uid: auth.uid,
+        claimId,
+        kind,
+        rewardId: resolvedRewardId.slice(0, 96),
+        periodKey,
+        gemsAdded,
+        cashAdded,
+        buddyCoinsAdded: 0,
+        canonicalRewardKey: metaDetails.canonicalRewardKey,
+        canonicalLockKeys,
+        txId: effectiveTxId,
+        source: 'rewards',
+        category: metaDetails.category,
+        rewardType: metaDetails.rewardType,
+        rewardQuantity: metaDetails.rewardQuantity,
+        rewardSummary: summaryText,
+        claimedAtMs,
+        repeatable: metaDetails.repeatable,
+        claimedAt: new Date(nowMs),
+      };
 
       tx.set(
         `players/${auth.uid}/rewardClaims/${claimId}`,
-        {
-          uid: auth.uid,
-          claimId,
-          kind,
-          rewardId: resolvedRewardId.slice(0, 64),
-          periodKey,
-          gemsAdded,
-          cashAdded,
-          claimedAt: new Date(nowMs),
-        },
+        claimDocPayload,
         { requireMissing: true, serverTimestampFields: ['claimedAt'] },
       );
+
+      if (!metaDetails.repeatable) {
+        for (const entry of lockDocIds) {
+          tx.set(
+            `players/${auth.uid}/rewardClaims/${entry.docId}`,
+            {
+              uid: auth.uid,
+              claimId: entry.docId,
+              kind: 'canonical_lock',
+              rewardId: resolvedRewardId.slice(0, 96),
+              periodKey: 'once',
+              gemsAdded: 0,
+              cashAdded: 0,
+              canonicalRewardKey: entry.key,
+              canonicalLockKeys: [entry.key],
+              txId: effectiveTxId,
+              source: 'rewards',
+              category: metaDetails.category,
+              rewardSummary: summaryText,
+              claimedAtMs,
+              repeatable: false,
+              claimedAt: new Date(nowMs),
+            },
+            { requireMissing: true, serverTimestampFields: ['claimedAt'] },
+          );
+        }
+      }
+
+      const claimRecord: PermanentRewardClaimRecord = {
+        uid: auth.uid,
+        claimId,
+        kind,
+        rewardId: resolvedRewardId,
+        canonicalRewardKey: metaDetails.canonicalRewardKey,
+        source: 'rewards',
+        category: metaDetails.category,
+        rewardType: metaDetails.rewardType,
+        rewardQuantity: metaDetails.rewardQuantity,
+        rewardSummary: summaryText,
+        cashAdded,
+        gemsAdded,
+        buddyCoinsAdded: 0,
+        periodKey,
+        repeatable: metaDetails.repeatable,
+        txId: effectiveTxId,
+        claimedAtMs,
+      };
 
       const committed = commitAuthoritativeMutation({
         tx,
@@ -1101,6 +1206,8 @@ export async function handleClaimReward(
           rewardId: resolvedRewardId,
           gemsAdded,
           cashAdded,
+          canonicalRewardKey: metaDetails.canonicalRewardKey,
+          claimRecord,
           ...(grantedStickerId ? { grantedStickerId } : {}),
         },
       });
@@ -1111,6 +1218,8 @@ export async function handleClaimReward(
         rewardId: resolvedRewardId,
         gemsAdded,
         cashAdded,
+        canonicalRewardKey: metaDetails.canonicalRewardKey,
+        claimRecord,
         ...(grantedStickerId ? { grantedStickerId } : {}),
         ...committed,
       };
@@ -1898,3 +2007,179 @@ export async function handleClaimOfflineEarnings(
     handleEconomyFailure(res, err, 'OFFLINE_CLAIM_FAILED', deps);
   }
 }
+
+// ==================== 11. PERMANENT CLAIM HISTORY & LEGACY RECONCILIATION ====================
+
+const KNOWN_AD_MILESTONE_IDS = [
+  'diamonds_5',
+  'diamonds_8',
+  'buddy_15',
+  'buddy_5',
+  'weekly_sub_30',
+  'weekly_sub_15',
+] as const;
+
+export async function loadPlayerPermanentClaimState(
+  db: DbAdapter,
+  uid: string,
+  nowMs: number,
+  opts?: {
+    preloadedSaveData?: Record<string, unknown>;
+    preloadedEvents?: EventConfig[];
+    preloadedParticipantByEventId?: Record<string, EventParticipantState | null>;
+  },
+): Promise<{
+  claims: PermanentRewardClaimRecord[];
+  claimedCanonicalKeys: string[];
+  missingSaveFlags: {
+    achievements: string[];
+    challenges: string[];
+    milestones: string[];
+  };
+}> {
+  const [saveSnap, rewardClaimDocs, adClaimQueryDocs, queriedEvents] = await Promise.all([
+    opts?.preloadedSaveData !== undefined
+      ? Promise.resolve({ exists: true, data: opts.preloadedSaveData } as DbDocSnapshot)
+      : db.getDoc(`saves/${uid}`).catch(() => ({ exists: false } as DbDocSnapshot)),
+    db
+      .queryCollection(`players/${uid}/rewardClaims`, {
+        orderByField: 'claimedAt',
+        direction: 'DESC',
+        limit: 50,
+      })
+      .catch(() => [] as Array<{ id: string; data: Record<string, unknown> }>),
+    db
+      .queryCollection(`players/${uid}/adClaims`, {
+        orderByField: 'claimedAtMs',
+        direction: 'DESC',
+        limit: 15,
+      })
+      .catch(() => [] as Array<{ id: string; data: Record<string, unknown> }>),
+    opts?.preloadedEvents !== undefined
+      ? Promise.resolve([] as Array<{ id: string; data: Record<string, unknown> }>)
+      : db
+          .queryCollection('events', {
+            orderByField: 'updatedAtMs',
+            direction: 'DESC',
+            limit: 10,
+          })
+          .catch(() => [] as Array<{ id: string; data: Record<string, unknown> }>),
+  ]);
+
+  let adClaimDocs = adClaimQueryDocs;
+  if (adClaimDocs.length === 0) {
+    const adSnaps = await Promise.all(
+      KNOWN_AD_MILESTONE_IDS.map((mId) =>
+        db
+          .getDoc(`players/${uid}/adClaims/${mId}`)
+          .then((snap) => ({ id: mId, snap }))
+          .catch(() => ({ id: mId, snap: { exists: false } as DbDocSnapshot })),
+      ),
+    );
+    adClaimDocs = adSnaps
+      .filter((item) => item.snap.exists && item.snap.data)
+      .map((item) => ({ id: item.id, data: item.snap.data! }));
+  }
+
+  const eventsList: EventConfig[] = opts?.preloadedEvents
+    ? [...opts.preloadedEvents]
+    : queriedEvents.map((row) => row.data as unknown as EventConfig);
+  if (!eventsList.some((e) => e && e.id === WINTER_FESTIVAL_ID)) {
+    eventsList.push(DEFAULT_WINTER_FESTIVAL_CONFIG);
+  }
+  const boundedEvents = eventsList.filter((e) => Boolean(e && e.id)).slice(0, 10);
+
+  const participantAndLedger = await Promise.all(
+    boundedEvents.map(async (ev) => {
+      const preloadedP = opts?.preloadedParticipantByEventId?.[ev.id];
+      const [pSnap, ledgerRows] = await Promise.all([
+        preloadedP !== undefined
+          ? Promise.resolve(
+              preloadedP
+                ? ({ exists: true, data: preloadedP as unknown as Record<string, unknown> } as DbDocSnapshot)
+                : ({ exists: false } as DbDocSnapshot),
+            )
+          : db.getDoc(`events/${ev.id}/participants/${uid}`).catch(() => ({ exists: false } as DbDocSnapshot)),
+        db
+          .queryCollection(`events/${ev.id}/pointLedger`, {
+            orderByField: 'createdAtMs',
+            direction: 'DESC',
+            limit: 40,
+          })
+          .catch(() => [] as Array<{ id: string; data: Record<string, unknown> }>),
+      ]);
+      const participant =
+        pSnap.exists && pSnap.data ? (pSnap.data as unknown as EventParticipantState) : null;
+      const ledger = ledgerRows
+        .map((r) => r.data as unknown as EventPointLedgerEntry)
+        .filter((entry) => entry && entry.uid === uid);
+      return { eventId: ev.id, participant, ledger };
+    }),
+  );
+
+  const rawSave =
+    saveSnap.exists && saveSnap.data?.save && typeof saveSnap.data.save === 'object'
+      ? (saveSnap.data.save as Record<string, unknown>)
+      : null;
+  const saveState = rawSave ? migrateState(rawSave as Partial<GameState>, nowMs) : null;
+
+  return collectHistoricalCanonicalClaims({
+    uid,
+    saveState,
+    rewardClaimDocs,
+    adClaimDocs,
+    events: boundedEvents,
+    eventParticipants: participantAndLedger
+      .filter((item): item is { eventId: string; participant: EventParticipantState; ledger: EventPointLedgerEntry[] } =>
+        Boolean(item.participant),
+      )
+      .map((item) => ({ eventId: item.eventId, participant: item.participant })),
+    eventLedgerEntries: participantAndLedger.flatMap((item) => item.ledger),
+  });
+}
+
+export async function handleGetClaimHistory(
+  req: ApiRequest,
+  res: ApiResponse,
+  deps?: EconomyHandlerDeps,
+): Promise<void> {
+  const corsAllowed = applyCorsHeaders(req, res);
+  if (req.method === 'OPTIONS') {
+    sendEmpty(res, corsAllowed ? 204 : 403);
+    return;
+  }
+  if (!corsAllowed) {
+    sendJson(res, 403, { ok: false, code: 'ORIGIN_NOT_ALLOWED', error: 'Origin not allowed.' });
+    return;
+  }
+  if (req.method !== 'GET' && req.method !== 'POST') {
+    sendJson(res, 405, { ok: false, code: 'METHOD_NOT_ALLOWED', error: 'Method not allowed.' });
+    return;
+  }
+
+  const verifyAuth = deps?.verifyAuth || verifyBearerAuth;
+  const auth = await verifyAuth(req.headers.authorization);
+  if (!auth?.uid) {
+    sendJson(res, 401, { ok: false, code: 'UNAUTHENTICATED', error: 'Authentication required.' });
+    return;
+  }
+
+  const createDb = deps?.createDb || getServerFirestoreAdapter;
+  const db = createDb(auth.idToken);
+  const nowMs = Math.floor((deps?.nowFn || Date.now)());
+
+  try {
+    const summary = await loadPlayerPermanentClaimState(db, auth.uid, nowMs);
+    sendJson(res, 200, {
+      ok: true,
+      uid: auth.uid,
+      serverNowMs: nowMs,
+      claims: summary.claims,
+      claimedCanonicalKeys: summary.claimedCanonicalKeys,
+      missingSaveFlags: summary.missingSaveFlags,
+    });
+  } catch (err) {
+    handleEconomyFailure(res, err, 'CLAIM_HISTORY_FAILED', deps);
+  }
+}
+

@@ -8,6 +8,7 @@ import {
   calculateIncome,
   cleanSavePayload,
   freshState,
+  migrateState,
   selectWeeklyMissionIds,
   weekKeyFor,
 } from '../src/game/rules';
@@ -25,11 +26,16 @@ import {
 } from '../src/game/constants';
 import { COSMETIC_BUNDLES } from '../src/game/cosmetics';
 import { DAILY_QUEST_POOL, rewardsDayKey } from '../src/game/rewards';
+import {
+  canonicalDocIdFromKey,
+  getStandardRewardCanonicalKey,
+} from '../src/game/rewardIdentity';
 import { computeAuthoritativeCountryGdp } from './economyGdp';
 import {
   ECONOMY_RESTRICTION_DURATION_MS,
   handleClaimOfflineEarnings,
   handleClaimReward,
+  handleGetClaimHistory,
   handleGetEconomyRestrictionStatus,
   handlePromoteRank,
   handlePurchaseBooster,
@@ -79,14 +85,17 @@ function makeMockDb(store: MockStore): DbAdapter {
     },
     async queryCollection(colPath, opts) {
       store.lastQuery = { colPath, opts };
+      const prefix = `${colPath}/`;
+      const rows = [...store.docs.entries()]
+        .filter(([k]) => k.startsWith(prefix) && !k.slice(prefix.length).includes('/'))
+        .map(([k, data]) => ({ id: k.slice(prefix.length), data: clone(data) }));
       if (colPath === 'players') {
-        const rows = [...store.docs.entries()]
-          .filter(([k]) => /^players\/[^/]+$/.test(k))
-          .map(([k, data]) => ({ id: k.slice('players/'.length), data: clone(data) }))
-          .sort((a, b) => Number(b.data.gdp || 0) - Number(a.data.gdp || 0));
-        return rows.slice(0, opts?.limit ?? 200);
+        rows.sort((a, b) => Number(b.data.gdp || 0) - Number(a.data.gdp || 0));
+      } else if (opts?.orderByField) {
+        const dir = opts.direction === 'DESC' ? -1 : 1;
+        rows.sort((a, b) => (Number(a.data[opts.orderByField] || 0) - Number(b.data[opts.orderByField] || 0)) * dir);
       }
-      return [];
+      return rows.slice(0, opts?.limit ?? 200);
     },
     async deleteCollectionDocs() {},
     async runTransaction<T>(fn: (tx: DbTx) => Promise<T>): Promise<T> {
@@ -1047,6 +1056,94 @@ test('syncSessionTick avoids false-positive 403 on unsaved upgrades/decrees and 
     'MULTIPLIER_OR_MULTI_TAB_EXPLOIT',
   );
 });
+
+test('Permanent Anti-Repeat: one-time rewards create lock docs & persistent claim history, resist missing save flags, while daily/weekly cycles rotate cleanly', async () => {
+  const uid = 'u_perm_lock';
+  let nowMs = 1_785_000_000_000;
+  const store = seedPlayerStore(uid, { cash: 10_000_000, gems: 250, buddyCoins: 15, rank: 8, buildings: 100, hap: 90 });
+
+  // Seed a legacy pre-patch save flag for ACHIEVEMENTS[1] (simulates historical player prior to rewardClaims rollout)
+  const achLegacy = ACHIEVEMENTS[1];
+  const achNew = ACHIEVEMENTS[0];
+  const saveWrapper = store.docs.get(`saves/${uid}`) as { save: Record<string, unknown> };
+  saveWrapper.save.achievements = { [achLegacy.id]: 1 };
+  const prevGx = (saveWrapper.save.gx as Record<string, unknown>) || {};
+  saveWrapper.save.gx = { ...prevGx, lvl: { ...((prevGx.lvl as Record<string, number>) || {}), farms: 10 } };
+
+  // 1. Claim achNew -> records canonical lock doc, txId, category, and metadata
+  const c1 = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { kind: 'achievement', rewardId: achNew.id, txId: 'tx_perm_ach_01' },
+  });
+  await handleClaimReward(c1.req, c1.res, makeDeps(uid, store, nowMs));
+  assert.equal(c1.result().status, 200);
+  const canonAchKey = getStandardRewardCanonicalKey('achievement', achNew.id);
+  const lockDocId = canonicalDocIdFromKey(canonAchKey);
+  assert.equal(c1.result().json?.canonicalRewardKey, canonAchKey);
+  assert.ok(store.docs.has(`players/${uid}/rewardClaims/achievement_${achNew.id}`));
+  assert.ok(store.docs.has(`players/${uid}/rewardClaims/${lockDocId}`));
+  const claimRec = c1.result().json?.claimRecord as { txId: string; repeatable: boolean; category: string };
+  assert.equal(claimRec.txId, 'tx_perm_ach_01');
+  assert.equal(claimRec.repeatable, false);
+  assert.equal(claimRec.category, 'achievement');
+
+  // Even if legacy receipt & save flag are somehow wiped, canonical lock doc STILL permanently blocks re-claim!
+  store.docs.delete(`players/${uid}/rewardClaims/achievement_${achNew.id}`);
+  const reloadedSave = store.docs.get(`saves/${uid}`) as { save: Record<string, unknown> };
+  const unpackedSave = migrateState(reloadedSave.save as never, nowMs);
+  if (unpackedSave.achievements) delete unpackedSave.achievements[achNew.id];
+  reloadedSave.save = cleanSavePayload(unpackedSave, nowMs) as unknown as Record<string, unknown>;
+
+  const replayBlocked = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { kind: 'achievement', rewardId: achNew.id, txId: 'tx_perm_ach_replay_02' },
+  });
+  await handleClaimReward(replayBlocked.req, replayBlocked.res, makeDeps(uid, store, nowMs));
+  assert.equal(replayBlocked.result().status, 400);
+  assert.equal(replayBlocked.result().json?.code, 'ALREADY_CLAIMED');
+
+  // 2. Claim a repeatable Daily Vault on Day 1, blocked again same Day 1, succeeds cleanly on Day 2 (next cycle)
+  const day1Claim = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { kind: 'daily_slot', rewardId: 'day_1', txId: 'tx_cycle_day1' },
+  });
+  await handleClaimReward(day1Claim.req, day1Claim.res, makeDeps(uid, store, nowMs));
+  assert.equal(day1Claim.result().status, 200);
+
+  const day1Dup = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { kind: 'daily_slot', rewardId: 'day_1', txId: 'tx_cycle_day1_dup' },
+  });
+  await handleClaimReward(day1Dup.req, day1Dup.res, makeDeps(uid, store, nowMs + 60_000));
+  assert.equal(day1Dup.result().status, 400);
+  assert.equal(day1Dup.result().json?.code, 'ALREADY_CLAIMED');
+
+  nowMs += 86_400_000;
+  const day2Claim = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { kind: 'daily_slot', rewardId: 'day_2', txId: 'tx_cycle_day2' },
+  });
+  await handleClaimReward(day2Claim.req, day2Claim.res, makeDeps(uid, store, nowMs));
+  assert.equal(day2Claim.result().status, 200);
+
+  // 3. GET /api/economy/claim-history reconciles both lock docs & legacy save flags cleanly with zero reset to balances
+  const cashBeforeHist = (store.docs.get(`players/${uid}/private/wallet`) as { cash: number }).cash;
+  const gemsBeforeHist = (store.docs.get(`players/${uid}/private/wallet`) as { gems: number }).gems;
+  const histReq = makeMockReqRes({
+    method: 'GET',
+    authHeader: 'Bearer valid-token',
+  });
+  await handleGetClaimHistory(histReq.req, histReq.res, makeDeps(uid, store, nowMs));
+  assert.equal(histReq.result().status, 200);
+  const canonKeys = histReq.result().json?.claimedCanonicalKeys as string[];
+  const missingFlags = histReq.result().json?.missingSaveFlags as { achievements: string[] };
+  assert.ok(canonKeys.includes(canonAchKey));
+  assert.ok(canonKeys.includes(getStandardRewardCanonicalKey('achievement', achLegacy.id)));
+  assert.ok(missingFlags.achievements.includes(achNew.id));
+  assert.equal((store.docs.get(`players/${uid}/private/wallet`) as { cash: number }).cash, cashBeforeHist);
+  assert.equal((store.docs.get(`players/${uid}/private/wallet`) as { gems: number }).gems, gemsBeforeHist);
+});
+
 
 
 

@@ -19,12 +19,52 @@ export interface ChangelogEntry {
   sections: ChangelogSection[];
 }
 
-export const CURRENT_APP_VERSION = '2.15.1';
+export const CURRENT_APP_VERSION = '2.15.2';
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
-    version: '2.15.1',
+    version: '2.15.2',
     badgeLabel: 'New',
+    title: 'Permanent Events & Rewards Anti-Repeat Protection v2.15.2',
+    summary:
+      'Claimed one-time Event and Reward items now lock permanently across refreshes, devices, and future events, move automatically into Persistent Claim History, keep Daily/Weekly cycles separate, and preserve 100% of existing player balances, unopened crates, subscriptions, and progress.',
+    releaseDate: 'Dec 10, 2026',
+    sections: [
+      {
+        category: 'fixes',
+        title: 'Permanent One-Time Reward Locks & Anti-Repeat Enforcement',
+        items: [
+          {
+            id: 'v2152-permanent-claim-locks',
+            title: 'One-Time Rewards Never Return After Claiming',
+            description:
+              'Every claimed Achievement, Challenge, National Milestone, Ad Milestone, Event Crate Milestone, and 7-Day Event Subscription Finale is now verified server-side via atomic Firestore transactions using canonical reward identity keys, preventing duplicate claims, replay requests, or recycled rewards across events, devices, logouts, or reinstalls.',
+          },
+          {
+            id: 'v2152-disappear-into-history',
+            title: 'Claimed One-Time Rewards Move to Permanent Claim History',
+            description:
+              'Once claimed, one-time Events and Rewards items permanently disappear from available claim lists and appear inside the Persistent Claim History log with unique reward IDs, sources, categories, quantities, UTC timestamps, and transaction IDs.',
+          },
+        ],
+      },
+      {
+        category: 'improvements',
+        title: 'Cycle Separation & Existing Player Data Protection',
+        items: [
+          {
+            id: 'v2152-cycle-and-preservation',
+            title: 'Legitimate Daily/Weekly Cycles & Zero-Reset Legacy Reconciliation',
+            description:
+              'Repeatable Daily Vault, Daily Quests, Weekly Strategic Missions, adaptive daily missions, and Weekly Top 3 podiums continue rotating on valid new day/week cycles without same-cycle duplicates, while historical saves, event participants, and ad claims are safely reconciled with zero resets to player coins, diamonds, Buddy Coins, subscriptions, or unopened crates.',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    version: '2.15.1',
+    badgeLabel: 'Archive',
     title: 'Public Buddy Coins Display & Economy Monitoring v2.15.1',
     summary:
       'Public profiles now display Buddy Coins, with improved economy monitoring.',

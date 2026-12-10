@@ -61,6 +61,7 @@ import type {
   LockedMissionRecord,
   PlayerProgressionAnalysis,
 } from '../game/events';
+import type { PermanentRewardClaimRecord } from '../game/rewardIdentity';
 import { PRESENCE_QUERY_BUFFER_MS } from './presence';
 import {
   calculateGdp,
@@ -1757,6 +1758,8 @@ export async function claimRewardOnline(params: {
   nextGems?: number;
   nextStk?: Record<string, number>;
   walletRev?: number;
+  canonicalRewardKey?: string;
+  claimRecord?: PermanentRewardClaimRecord;
 }> {
   return postEconomyEndpoint<{
     gemsAdded?: number;
@@ -1766,7 +1769,71 @@ export async function claimRewardOnline(params: {
     nextGems?: number;
     nextStk?: Record<string, number>;
     walletRev?: number;
+    canonicalRewardKey?: string;
+    claimRecord?: PermanentRewardClaimRecord;
   }>('/api/economy/claim-reward', params, 'REWARD_CLAIM_REJECTED');
+}
+
+export async function fetchRewardClaimHistoryOnline(): Promise<{
+  usedServer: boolean;
+  ok: boolean;
+  error?: string;
+  code?: string;
+  claims?: PermanentRewardClaimRecord[];
+  claimedCanonicalKeys?: string[];
+  missingSaveFlags?: {
+    achievements: string[];
+    challenges: string[];
+    milestones: string[];
+  };
+}> {
+  const headers = await getBearerAuthHeaders();
+  if (!headers) {
+    return { usedServer: false, ok: false };
+  }
+  try {
+    const res = await fetch('/api/economy/claim-history', {
+      method: 'GET',
+      headers,
+      cache: 'no-store',
+    });
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    const isJson = contentType.includes('application/json');
+    const data = isJson
+      ? ((await res.json().catch(() => null)) as {
+          ok?: boolean;
+          error?: string;
+          code?: string;
+          claims?: PermanentRewardClaimRecord[];
+          claimedCanonicalKeys?: string[];
+          missingSaveFlags?: {
+            achievements: string[];
+            challenges: string[];
+            milestones: string[];
+          };
+        } | null)
+      : null;
+    if (!isJson || !data) {
+      return { usedServer: false, ok: false };
+    }
+    if (!res.ok || !data.ok) {
+      return {
+        usedServer: true,
+        ok: false,
+        code: data.code || `HTTP_${res.status}`,
+        error: data.error || 'Failed to load permanent reward history.',
+      };
+    }
+    return {
+      usedServer: true,
+      ok: true,
+      claims: Array.isArray(data.claims) ? data.claims : [],
+      claimedCanonicalKeys: Array.isArray(data.claimedCanonicalKeys) ? data.claimedCanonicalKeys : [],
+      missingSaveFlags: data.missingSaveFlags,
+    };
+  } catch {
+    return { usedServer: false, ok: false };
+  }
 }
 
 export async function purchaseSubscriptionOnline(params: {
@@ -2934,6 +3001,8 @@ export interface EventsOverviewResponse {
   crateCatalog?: readonly EventCrateDef[];
   itemCatalog?: readonly EventConsumableItemDef[];
   eligibleSubscriptions?: EligibleSevenDaySubscriptionOption[];
+  claimedCanonicalKeys?: string[];
+  permanentClaimHistory?: PermanentRewardClaimRecord[];
 }
 
 export interface EventMutationResponse {
@@ -2982,6 +3051,8 @@ export interface EventMutationResponse {
   nextBuddyCoins?: number;
   walletRev?: number;
   restriction?: EconomyRestrictionInfo;
+  claimedCanonicalKeys?: string[];
+  claimRecord?: PermanentRewardClaimRecord;
 }
 
 export interface EventLeaderboardResponse {

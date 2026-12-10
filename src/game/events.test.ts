@@ -20,6 +20,11 @@ import {
 } from './events';
 import { COSMETIC_BY_ID } from './cosmetics';
 import { SUBSCRIPTIONS } from './constants';
+import {
+  collectHistoricalCanonicalClaims,
+  getEventMilestoneCanonicalKeys,
+  isEventMilestonePermanentlyClaimed,
+} from './rewardIdentity';
 import { cleanSavePayload, freshState, migrateState } from './rules';
 
 test('Winter Festival configuration spans exact 30 days, blocks daily login rewards/bonus PTS, and adaptive missions cover all 5 categories', () => {
@@ -478,5 +483,87 @@ test('Buddy Coin Week Top 3 reward mapping and deterministic rank ordering enfor
     ['u_a', 'u_z', 'u_b', 'u_c'],
   );
 });
+
+test('Canonical Event Milestone identity blocks recycled rewards across events even under new IDs/titles/images while preserving unopened crates', () => {
+  const winterCfg = createDefaultWinterFestivalConfig(DEFAULT_WINTER_START_MS);
+  const origNormal = winterCfg.milestones.find((m) => m.crateId === 'crate_normal')!;
+  const origSubChoice = winterCfg.milestones.find((m) => m.requiresSubscriptionChoice)!;
+
+  // Recycled clone in a brand-new hypothetical Spring Event with different milestoneId, title, and artwork
+  const springCloneCrate = {
+    ...origNormal,
+    id: 'ms_spring_renamed_crate',
+    title: 'Spring Blossom Mystery Box',
+    visualAsset: 'chest' as const,
+  };
+  const springCloneSub = {
+    ...origSubChoice,
+    id: 'ms_spring_free_week',
+    title: 'Spring VIP Week Pass',
+    visualAsset: 'chest' as const,
+  };
+
+  assert.deepEqual(
+    getEventMilestoneCanonicalKeys(origNormal),
+    getEventMilestoneCanonicalKeys(springCloneCrate),
+  );
+  assert.deepEqual(
+    getEventMilestoneCanonicalKeys(origSubChoice),
+    getEventMilestoneCanonicalKeys(springCloneSub),
+  );
+
+  // Claiming origNormal in Winter locks springCloneCrate across events without affecting unopened crates in vault
+  const s = freshState();
+  s.cash = 9_999_999;
+  s.eventCrates = { crate_normal: 2, crate_rare: 1 };
+  const legacyReconciled = collectHistoricalCanonicalClaims({
+    uid: 'u_evt_canon',
+    saveState: s,
+    events: [winterCfg],
+    eventParticipants: [
+      {
+        eventId: winterCfg.id,
+        participant: {
+          uid: 'u_evt_canon',
+          eventId: winterCfg.id,
+          overallPoints: 50_000,
+          weeklyPointsByWeek: { '1': 50_000 },
+          weeklyReachedAtByWeek: { '1': DEFAULT_WINTER_START_MS + 10_000 },
+          overallReachedAtMs: DEFAULT_WINTER_START_MS + 10_000,
+          claimedMissions: {},
+          claimedQuestSteps: {},
+          claimedMilestones: { [origNormal.id]: DEFAULT_WINTER_START_MS + 5_000 },
+          subscriptionRewardClaim: {
+            tier: 'monthly',
+            subKind: 'account',
+            title: 'Ultimate Plan',
+            activatedAtMs: DEFAULT_WINTER_START_MS + 10_000,
+            expiresAtMs: DEFAULT_WINTER_START_MS + 10_000 + 7 * 86_400_000,
+          },
+          claimedWeeklyWins: {},
+          crates: { crate_normal: 2, crate_rare: 1 },
+          inventory: { item_supply_drop: 3 },
+          crateHistory: [],
+          acceptedMissions: {},
+          lastActiveAtMs: DEFAULT_WINTER_START_MS + 10_000,
+          updatedAtMs: DEFAULT_WINTER_START_MS + 10_000,
+        },
+      },
+    ],
+  });
+
+  assert.equal(
+    isEventMilestonePermanentlyClaimed(springCloneCrate, legacyReconciled.claimedCanonicalKeys),
+    true,
+  );
+  assert.equal(
+    isEventMilestonePermanentlyClaimed(springCloneSub, legacyReconciled.claimedCanonicalKeys),
+    true,
+  );
+  assert.equal(s.eventCrates?.crate_normal, 2);
+  assert.equal(s.eventCrates?.crate_rare, 1);
+  assert.equal(s.cash, 9_999_999);
+});
+
 
 

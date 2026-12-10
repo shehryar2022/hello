@@ -1,6 +1,7 @@
 import {
   handleClaimOfflineEarnings,
   handleClaimReward,
+  handleGetClaimHistory,
   handleGetEconomyRestrictionStatus,
   handlePromoteRank,
   handlePurchaseBooster,
@@ -31,6 +32,7 @@ const ECONOMY_ACTION_HANDLERS: Record<
 > = {
   'buddy-coin-admin': handleBuddyCoinAdmin,
   'claim-buddy-streak': handleClaimBuddyStreak,
+  'claim-history': handleGetClaimHistory,
   'claim-offline': handleClaimOfflineEarnings,
   'claim-reward': handleClaimReward,
   'promote-rank': handlePromoteRank,

@@ -1,4 +1,5 @@
 import { ACHIEVEMENTS, STICKERS, TZ } from './constants.js';
+import { isStandardRewardPermanentlyClaimed } from './rewardIdentity.js';
 import type { GameState, RewardHistoryEntry, StickerDef } from './types.js';
 
 const totalOwnedBuildings = (s: GameState) =>
@@ -313,10 +314,15 @@ export function formatCountdownShort(ms: number): string {
   return `${String(h).padStart(2, '0')}h ${String(m).padStart(2, '0')}m ${String(sec).padStart(2, '0')}s`;
 }
 
-export function computeReadyAchievementCount(s: GameState): number {
+export function computeReadyAchievementCount(
+  s: GameState,
+  claimedCanonicalKeys?: ReadonlySet<string> | readonly string[],
+): number {
   let count = 0;
   for (const a of ACHIEVEMENTS) {
-    if (!s.achievements?.[a.id] && a.f(s) >= a.goal) count += 1;
+    if (!isStandardRewardPermanentlyClaimed('achievement', a.id, claimedCanonicalKeys, s) && a.f(s) >= a.goal) {
+      count += 1;
+    }
   }
   return count;
 }

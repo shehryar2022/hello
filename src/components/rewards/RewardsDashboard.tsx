@@ -14,6 +14,10 @@ import {
   MILESTONES,
   selectWeeklyMissionIds,
 } from '../../game/rules';
+import {
+  isStandardRewardPermanentlyClaimed,
+  type PermanentRewardClaimRecord,
+} from '../../game/rewardIdentity';
 import type { GameState } from '../../game/types';
 import {
   Award,
@@ -56,10 +60,14 @@ const DailyResetCountdown = memo(function DailyResetCountdown({
 
 export interface RewardsDashboardProps {
   state: GameState;
+  uid?: string | null;
   dayKey?: string;
   weekKey: string;
   rankPosition: number;
   serverOffsetMs?: number;
+  claimingRewardId?: string | null;
+  claimedCanonicalKeys?: readonly string[];
+  permanentClaimHistory?: readonly PermanentRewardClaimRecord[];
   onClaimDailySlot?: (e: React.MouseEvent<HTMLButtonElement>) => void;
   onClaimDailyQuest?: (questId: string, e: React.MouseEvent<HTMLButtonElement>) => void;
   onClaimWeekly?: (missionId: string, e: React.MouseEvent<HTMLButtonElement>) => void;
@@ -70,10 +78,14 @@ export interface RewardsDashboardProps {
 
 export const RewardsDashboard = memo(function RewardsDashboard({
   state,
+  uid,
   dayKey,
   weekKey,
   rankPosition,
   serverOffsetMs = 0,
+  claimingRewardId = null,
+  claimedCanonicalKeys,
+  permanentClaimHistory,
   onClaimDailySlot,
   onClaimDailyQuest,
   onClaimWeekly,
@@ -83,6 +95,7 @@ export const RewardsDashboard = memo(function RewardsDashboard({
 }: RewardsDashboardProps) {
   const [achTierFilter, setAchTierFilter] = useState<'all' | 'Bronze' | 'Silver' | 'Gold' | 'Diamond'>('all');
   const [showAllWeekly, setShowAllWeekly] = useState(false);
+  const [historySourceFilter, setHistorySourceFilter] = useState<'all' | 'rewards' | 'events' | 'ads'>('all');
 
   const [minuteTick, setMinuteTick] = useState(0);
   useEffect(() => {
@@ -103,21 +116,54 @@ export const RewardsDashboard = memo(function RewardsDashboard({
     [state, activeDayKey, rankPosition],
   );
 
+  const claimedCanonicalSet = useMemo(
+    () => new Set(claimedCanonicalKeys || []),
+    [claimedCanonicalKeys],
+  );
+
   const weeklyIndices = useMemo(() => selectWeeklyMissionIds(weekKey), [weekKey]);
   const weeklyActiveSet = useMemo(() => new Set(weeklyIndices), [weeklyIndices]);
   const weeklyClaimed = state.weeklyDay === weekKey ? state.weeklyClaimed || {} : {};
-  const unlockedAchCount = useMemo(
-    () => ACHIEVEMENTS.filter((a) => !!state.achievements?.[a.id]).length,
-    [state.achievements],
+  const availableAchievements = useMemo(
+    () =>
+      ACHIEVEMENTS.filter(
+        (a) => !isStandardRewardPermanentlyClaimed('achievement', a.id, claimedCanonicalSet, state),
+      ),
+    [claimedCanonicalSet, state],
   );
+  const unlockedAchCount = ACHIEVEMENTS.length - availableAchievements.length;
   const filteredAchievements = useMemo(
-    () => (achTierFilter === 'all' ? ACHIEVEMENTS : ACHIEVEMENTS.filter((a) => a.tier === achTierFilter)),
-    [achTierFilter],
+    () =>
+      achTierFilter === 'all'
+        ? availableAchievements
+        : availableAchievements.filter((a) => a.tier === achTierFilter),
+    [achTierFilter, availableAchievements],
   );
-  const completedChalCount = useMemo(
-    () => CHALLENGES_ALL.filter((c) => !!state.challenges?.[c.id]).length,
-    [state.challenges],
+  const availableChallenges = useMemo(
+    () =>
+      CHALLENGES_ALL.filter(
+        (c) => !isStandardRewardPermanentlyClaimed('challenge', c.id, claimedCanonicalSet, state),
+      ),
+    [claimedCanonicalSet, state],
   );
+  const completedChalCount = CHALLENGES_ALL.length - availableChallenges.length;
+  const availableMilestones = useMemo(
+    () =>
+      MILESTONES.filter(
+        (m) => !isStandardRewardPermanentlyClaimed('milestone', m.id, claimedCanonicalSet, state),
+      ),
+    [claimedCanonicalSet, state],
+  );
+  const completedMilestoneCount = MILESTONES.length - availableMilestones.length;
+
+  const filteredClaimHistory = useMemo(() => {
+    const list = permanentClaimHistory || [];
+    if (historySourceFilter === 'all') return list;
+    if (historySourceFilter === 'rewards') {
+      return list.filter((r) => r.source === 'rewards' || r.source === 'legacy_save');
+    }
+    return list.filter((r) => r.source === historySourceFilter);
+  }, [permanentClaimHistory, historySourceFilter]);
 
   const dailyAvailCount = dailyView.slots.filter((s) => s.status === 'available').length;
   const dailyQuestsReady = dailyQuestsView.quests.filter((q) => q.ready && !q.claimed).length;
@@ -188,10 +234,10 @@ export const RewardsDashboard = memo(function RewardsDashboard({
                 <button
                   type="button"
                   className="btn sm mint btn-glow rw-claim-btn"
-                  disabled={!onClaimDailySlot}
+                  disabled={!onClaimDailySlot || claimingRewardId === 'daily_slot'}
                   onClick={(e) => onClaimDailySlot?.(e)}
                 >
-                  Claim Day {activeSlot.day}
+                  {claimingRewardId === 'daily_slot' ? 'Claiming…' : `Claim Day ${activeSlot.day}`}
                 </button>
               )}
             </div>
@@ -268,10 +314,10 @@ export const RewardsDashboard = memo(function RewardsDashboard({
                     <button
                       type="button"
                       className="btn sm mint btn-glow rw-claim-btn"
-                      disabled={!onClaimDailySlot}
+                      disabled={!onClaimDailySlot || claimingRewardId === 'daily_slot'}
                       onClick={(e) => onClaimDailySlot?.(e)}
                     >
-                      Claim Day {slot.day}
+                      {claimingRewardId === 'daily_slot' ? 'Claiming…' : `Claim Day ${slot.day}`}
                     </button>
                   ) : isInProg ? (
                     <span className="rw-progress-tag">Progress {pct}%</span>
@@ -355,10 +401,12 @@ export const RewardsDashboard = memo(function RewardsDashboard({
                   <button
                     type="button"
                     className={`btn sm ${ready ? 'mint btn-glow' : 'no'}`}
-                    disabled={!ready || !onClaimDailyQuest}
+                    disabled={!ready || !onClaimDailyQuest || claimingRewardId === `dq_${def.id}`}
                     onClick={(e) => onClaimDailyQuest?.(def.id, e)}
                   >
-                    {ready ? (
+                    {claimingRewardId === `dq_${def.id}` ? (
+                      'Claiming…'
+                    ) : ready ? (
                       <>
                         <span>Claim +{def.r}</span>
                         <GemDiamondIcon size={12} />
@@ -442,10 +490,12 @@ export const RewardsDashboard = memo(function RewardsDashboard({
                   <button
                     type="button"
                     className={`btn sm ${isReady ? 'gold btn-glow' : 'no'}`}
-                    disabled={!isReady || !onClaimWeekly}
+                    disabled={!isReady || !onClaimWeekly || claimingRewardId === `wk_${w.id}`}
                     onClick={(e) => onClaimWeekly?.(w.id, e)}
                   >
-                    {isReady ? (
+                    {claimingRewardId === `wk_${w.id}` ? (
+                      'Claiming…'
+                    ) : isReady ? (
                       <>
                         <span>Claim +{w.r}</span>
                         <GemDiamondIcon size={13} />
@@ -463,7 +513,9 @@ export const RewardsDashboard = memo(function RewardsDashboard({
         <div className="gxh" style={{ marginTop: 6, justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
             <Award size={15} color="var(--gold)" />
-            <span>National Achievements ({unlockedAchCount}/{ACHIEVEMENTS.length})</span>
+            <span>
+              Available Achievements ({availableAchievements.length} remaining · {unlockedAchCount}/{ACHIEVEMENTS.length} Claimed)
+            </span>
           </span>
           <div className="chiprow" style={{ gap: 6 }}>
             {(['all', 'Bronze', 'Silver', 'Gold', 'Diamond'] as const).map((tier) => (
@@ -474,173 +526,186 @@ export const RewardsDashboard = memo(function RewardsDashboard({
                 style={{ fontSize: 11, padding: '4px 9px' }}
                 onClick={() => setAchTierFilter(tier)}
               >
-                {tier === 'all' ? `All (${ACHIEVEMENTS.length})` : tier}
+                {tier === 'all' ? `Available (${availableAchievements.length})` : tier}
               </button>
             ))}
           </div>
         </div>
 
         <div className="list g2" data-testid="achievements-grid">
-          {filteredAchievements.map((a) => {
-            const cur = a.f(state);
-            const pct = Math.max(0, Math.min(100, (cur / a.goal) * 100));
-            const isClaimed = !!state.achievements?.[a.id];
-            const isReady = !isClaimed && cur >= a.goal;
-            const tierClass = `ach-tier-${a.tier.toLowerCase()}`;
+          {filteredAchievements.length === 0 ? (
+            <div className="rw-hist" style={{ gridColumn: '1 / -1' }}>
+              <span className="rw-hist-title">
+                All {achTierFilter === 'all' ? 'National' : achTierFilter} Achievements completed and permanently locked in Claim History below.
+              </span>
+            </div>
+          ) : (
+            filteredAchievements.map((a) => {
+              const cur = a.f(state);
+              const pct = Math.max(0, Math.min(100, (cur / a.goal) * 100));
+              const isReady = cur >= a.goal;
+              const isBusy = claimingRewardId === `ach_${a.id}`;
+              const tierClass = `ach-tier-${a.tier.toLowerCase()}`;
 
-            return (
-              <div
-                key={a.id}
-                className="row"
-                style={{ '--c': isClaimed ? 'var(--mint)' : a.tier === 'Diamond' ? 'var(--cy)' : a.tier === 'Gold' ? 'var(--gold)' : 'var(--vio)' } as React.CSSProperties}
-              >
-                <div className={`em${isReady ? ' li-reward-ready' : ''}`}>
-                  {isClaimed ? <CheckCircle2 size={22} color="var(--mint)" /> : <Award size={22} color="var(--gold)" />}
-                </div>
-                <div style={{ minWidth: 0 }}>
-                  <h2>
-                    <span>{a.n}</span>
-                    <span className={`lv ${tierClass}`}>{a.tier}</span>
-                  </h2>
-                  <p>
-                    {a.desc} ({formatNumber(Math.min(Math.floor(cur), a.goal))} / {formatNumber(a.goal)})
-                  </p>
-                  <div className="bmeta">
-                    <span style={{ color: 'var(--cy)' }}>
-                      +{a.rewardGems} <GemDiamondIcon size={11} />
-                    </span>
-                    <span style={{ color: 'var(--gold)' }}>
-                      +₨ {formatNumber(a.rewardCash)} <CashCoinIcon size={11} />
-                    </span>
+              return (
+                <div
+                  key={a.id}
+                  className="row"
+                  data-testid={`achievement-${a.id}`}
+                  style={{ '--c': a.tier === 'Diamond' ? 'var(--cy)' : a.tier === 'Gold' ? 'var(--gold)' : 'var(--vio)' } as React.CSSProperties}
+                >
+                  <div className={`em${isReady ? ' li-reward-ready' : ''}`}>
+                    <Award size={22} color="var(--gold)" />
                   </div>
-                  <div className="bar" style={{ marginTop: 5 }}>
-                    <i style={{ width: `${pct}%`, '--c': isClaimed ? 'var(--mint)' : 'var(--gold)' } as React.CSSProperties} />
+                  <div style={{ minWidth: 0 }}>
+                    <h2>
+                      <span>{a.n}</span>
+                      <span className={`lv ${tierClass}`}>{a.tier}</span>
+                    </h2>
+                    <p>
+                      {a.desc} ({formatNumber(Math.min(Math.floor(cur), a.goal))} / {formatNumber(a.goal)})
+                    </p>
+                    <div className="bmeta">
+                      <span style={{ color: 'var(--cy)' }}>
+                        +{a.rewardGems} <GemDiamondIcon size={11} />
+                      </span>
+                      <span style={{ color: 'var(--gold)' }}>
+                        +₨ {formatNumber(a.rewardCash)} <CashCoinIcon size={11} />
+                      </span>
+                    </div>
+                    <div className="bar" style={{ marginTop: 5 }}>
+                      <i style={{ width: `${pct}%`, '--c': 'var(--gold)' } as React.CSSProperties} />
+                    </div>
                   </div>
-                </div>
-                {isClaimed ? (
-                  <span className="lv" style={{ background: 'var(--mint-soft)', color: 'var(--mint-ink)' }}>
-                    Unlocked
-                  </span>
-                ) : (
                   <button
                     type="button"
                     className={`btn sm ${isReady ? 'gold btn-glow' : 'no'}`}
-                    disabled={!isReady || !onClaimAchievement}
+                    disabled={!isReady || !onClaimAchievement || isBusy}
                     onClick={(e) => onClaimAchievement?.(a.id, e)}
                   >
-                    {isReady ? 'Claim' : `${Math.floor(pct)}%`}
+                    {isBusy ? 'Claiming…' : isReady ? 'Claim' : `${Math.floor(pct)}%`}
                   </button>
-                )}
-              </div>
-            );
-          })}
+                </div>
+              );
+            })
+          )}
         </div>
 
         <div className="gxh" style={{ marginTop: 6 }}>
           <Trophy size={15} color="var(--cy)" />
-          <span>Long-Term National Challenges ({completedChalCount}/{CHALLENGES_ALL.length})</span>
+          <span>
+            Long-Term National Challenges ({availableChallenges.length} remaining · {completedChalCount}/{CHALLENGES_ALL.length} Claimed)
+          </span>
         </div>
 
         <div className="list g2" data-testid="challenges-grid">
-          {CHALLENGES_ALL.map((c) => {
-            const cur = c.f(state);
-            const pct = Math.max(0, Math.min(100, (cur / Math.max(1, c.goal)) * 100));
-            const isClaimed = !!state.challenges?.[c.id];
-            const isReady = !isClaimed && cur >= c.goal;
-            const tierColor = c.tier === 'Grand' ? 'var(--gold)' : c.tier === 'Elite' ? 'var(--vio)' : 'var(--cy)';
+          {availableChallenges.length === 0 ? (
+            <div className="rw-hist" style={{ gridColumn: '1 / -1' }}>
+              <span className="rw-hist-title">
+                All Long-Term National Challenges completed and permanently locked in Claim History below.
+              </span>
+            </div>
+          ) : (
+            availableChallenges.map((c) => {
+              const cur = c.f(state);
+              const pct = Math.max(0, Math.min(100, (cur / Math.max(1, c.goal)) * 100));
+              const isReady = cur >= c.goal;
+              const isBusy = claimingRewardId === `chal_${c.id}`;
+              const tierColor = c.tier === 'Grand' ? 'var(--gold)' : c.tier === 'Elite' ? 'var(--vio)' : 'var(--cy)';
 
-            return (
-              <div
-                key={c.id}
-                className="row"
-                data-testid={`challenge-${c.id}`}
-                style={{ '--c': isClaimed ? 'var(--mint)' : tierColor } as React.CSSProperties}
-              >
-                <div className={`em${isReady ? ' li-reward-ready' : ''}`}>
-                  {isClaimed ? <CheckCircle2 size={22} color="var(--mint)" /> : <Trophy size={22} color={tierColor} />}
-                </div>
-                <div style={{ minWidth: 0 }}>
-                  <h2>
-                    <span>{c.name}</span>
-                    <span className="lv" style={{ color: tierColor }}>{c.tier}</span>
-                  </h2>
-                  <p>
-                    {c.desc} ({formatNumber(Math.min(Math.floor(cur), c.goal))} / {formatNumber(c.goal)})
-                  </p>
-                  <div className="bmeta">
-                    <span style={{ color: 'var(--gold)' }}>
-                      +₨ {formatNumber(c.rewardCoins)} <CashCoinIcon size={11} />
-                    </span>
-                    <span style={{ color: 'var(--cy)' }}>
-                      +{c.rewardGems} <GemDiamondIcon size={11} />
-                    </span>
+              return (
+                <div
+                  key={c.id}
+                  className="row"
+                  data-testid={`challenge-${c.id}`}
+                  style={{ '--c': tierColor } as React.CSSProperties}
+                >
+                  <div className={`em${isReady ? ' li-reward-ready' : ''}`}>
+                    <Trophy size={22} color={tierColor} />
                   </div>
-                  <div className="bar" style={{ marginTop: 5 }}>
-                    <i style={{ width: `${pct}%`, '--c': isClaimed ? 'var(--mint)' : tierColor } as React.CSSProperties} />
+                  <div style={{ minWidth: 0 }}>
+                    <h2>
+                      <span>{c.name}</span>
+                      <span className="lv" style={{ color: tierColor }}>{c.tier}</span>
+                    </h2>
+                    <p>
+                      {c.desc} ({formatNumber(Math.min(Math.floor(cur), c.goal))} / {formatNumber(c.goal)})
+                    </p>
+                    <div className="bmeta">
+                      <span style={{ color: 'var(--gold)' }}>
+                        +₨ {formatNumber(c.rewardCoins)} <CashCoinIcon size={11} />
+                      </span>
+                      <span style={{ color: 'var(--cy)' }}>
+                        +{c.rewardGems} <GemDiamondIcon size={11} />
+                      </span>
+                    </div>
+                    <div className="bar" style={{ marginTop: 5 }}>
+                      <i style={{ width: `${pct}%`, '--c': tierColor } as React.CSSProperties} />
+                    </div>
                   </div>
-                </div>
-                {isClaimed ? (
-                  <span className="lv" style={{ background: 'var(--mint-soft)', color: 'var(--mint-ink)' }}>
-                    Claimed
-                  </span>
-                ) : (
                   <button
                     type="button"
                     className={`btn sm ${isReady ? 'gold btn-glow' : 'no'}`}
-                    disabled={!isReady || !onClaimChallenge}
+                    disabled={!isReady || !onClaimChallenge || isBusy}
                     onClick={(e) => onClaimChallenge?.(c.id, e)}
                   >
-                    {isReady ? 'Claim' : `${Math.floor(pct)}%`}
+                    {isBusy ? 'Claiming…' : isReady ? 'Claim' : `${Math.floor(pct)}%`}
                   </button>
-                )}
-              </div>
-            );
-          })}
+                </div>
+              );
+            })
+          )}
         </div>
 
         <div className="gxh" style={{ marginTop: 6 }}>
           <Trophy size={15} color="var(--gold)" />
-          <span>National Milestones</span>
+          <span>
+            National Milestones ({availableMilestones.length} remaining · {completedMilestoneCount}/{MILESTONES.length} Claimed)
+          </span>
         </div>
 
-        <div className="list">
-          {MILESTONES.map((m) => {
-            const cur = m.f(state, { rank: rankPosition });
-            const pct = Math.max(0, Math.min(100, (cur / m.g) * 100));
-            const isClaimed = !!state.milestones?.[m.id];
-            const isReady = !isClaimed && cur >= m.g;
+        <div className="list" data-testid="milestones-grid">
+          {availableMilestones.length === 0 ? (
+            <div className="rw-hist">
+              <span className="rw-hist-title">
+                All National Milestones completed and permanently locked in Claim History below.
+              </span>
+            </div>
+          ) : (
+            availableMilestones.map((m) => {
+              const cur = m.f(state, { rank: rankPosition });
+              const pct = Math.max(0, Math.min(100, (cur / m.g) * 100));
+              const isReady = cur >= m.g;
+              const isBusy = claimingRewardId === `ms_${m.id}`;
 
-            return (
-              <div key={m.id} className="row" style={{ '--c': isClaimed ? 'var(--mint)' : 'var(--vio)' } as React.CSSProperties}>
-                <div className={`em${isReady ? ' li-reward-ready' : ''}`}>
-                  {isClaimed ? <CheckCircle2 size={22} color="var(--mint)" /> : <Trophy size={22} color="var(--vio)" />}
-                </div>
-                <div style={{ minWidth: 0 }}>
-                  <h2>
-                    <span>{m.t}</span>
-                    <span className="lv">
-                      +{m.r} <GemDiamondIcon size={12} />
-                    </span>
-                  </h2>
-                  <p>
-                    {Math.min(Math.floor(cur), m.g).toLocaleString('en-US')} / {m.g.toLocaleString('en-US')}
-                  </p>
-                  <div className="bar" style={{ marginTop: 6 }}>
-                    <i style={{ width: `${pct}%`, '--c': isClaimed ? 'var(--mint)' : 'var(--vio)' } as React.CSSProperties} />
+              return (
+                <div key={m.id} className="row" data-testid={`milestone-${m.id}`} style={{ '--c': 'var(--vio)' } as React.CSSProperties}>
+                  <div className={`em${isReady ? ' li-reward-ready' : ''}`}>
+                    <Trophy size={22} color="var(--vio)" />
                   </div>
-                </div>
-                {isClaimed ? (
-                  <span className="lv" style={{ background: 'var(--mint-soft)', color: 'var(--mint-ink)' }}>
-                    Completed
-                  </span>
-                ) : (
+                  <div style={{ minWidth: 0 }}>
+                    <h2>
+                      <span>{m.t}</span>
+                      <span className="lv">
+                        +{m.r} <GemDiamondIcon size={12} />
+                      </span>
+                    </h2>
+                    <p>
+                      {Math.min(Math.floor(cur), m.g).toLocaleString('en-US')} / {m.g.toLocaleString('en-US')}
+                    </p>
+                    <div className="bar" style={{ marginTop: 6 }}>
+                      <i style={{ width: `${pct}%`, '--c': 'var(--vio)' } as React.CSSProperties} />
+                    </div>
+                  </div>
                   <button
                     type="button"
                     className={`btn sm ${isReady ? 'gold btn-glow' : 'no'}`}
-                    disabled={!isReady}
+                    disabled={!isReady || isBusy}
                     onClick={(e) => onClaimMilestone(m.id, e)}
                   >
-                    {isReady ? (
+                    {isBusy ? (
+                      'Claiming…'
+                    ) : isReady ? (
                       <>
                         <span>Claim +{m.r}</span>
                         <GemDiamondIcon size={13} />
@@ -649,11 +714,84 @@ export const RewardsDashboard = memo(function RewardsDashboard({
                       `${Math.floor(pct)}%`
                     )}
                   </button>
-                )}
-              </div>
-            );
-          })}
+                </div>
+              );
+            })
+          )}
         </div>
+      </section>
+
+      {/* SECTION 4: PERMANENT CLAIM HISTORY */}
+      <section className="rw-section" aria-label="Permanent Claim History" data-testid="permanent-claim-history">
+        <div className="rw-sec-hdr">
+          <div className="rw-sec-title-group">
+            <h3>
+              <CheckCircle2 size={18} color="var(--mint)" />
+              <span>Permanent Claim History ({filteredClaimHistory.length})</span>
+            </h3>
+            <p className="rw-sec-sub">
+              One-time rewards are permanently recorded here and removed from available rewards across devices.
+              {uid ? ` · Player: ${uid.slice(0, 10)}` : ''}
+            </p>
+          </div>
+          <div className="chiprow" style={{ gap: 6 }}>
+            {(
+              [
+                { id: 'all', label: 'All' },
+                { id: 'rewards', label: 'Rewards' },
+                { id: 'events', label: 'Events' },
+                { id: 'ads', label: 'Ads' },
+              ] as const
+            ).map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                className={historySourceFilter === f.id ? 'on' : ''}
+                style={{ fontSize: 11, padding: '4px 9px' }}
+                onClick={() => setHistorySourceFilter(f.id)}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {filteredClaimHistory.length === 0 ? (
+          <div className="rw-hist">
+            <span className="rw-hist-title">No recorded claims in this category yet.</span>
+          </div>
+        ) : (
+          <div className="rw-hist">
+            {filteredClaimHistory.slice(0, 40).map((rec) => (
+              <div key={`${rec.canonicalRewardKey}-${rec.txId}`} className="rw-hist-row">
+                <div style={{ minWidth: 0 }}>
+                  <div>
+                    <b>{rec.rewardSummary}</b>{' '}
+                    <span className="lv" style={{ marginLeft: 4 }}>
+                      {rec.category.replace(/_/g, ' ')}
+                    </span>
+                    <span className="lv" style={{ marginLeft: 4 }}>
+                      {rec.repeatable ? `Cycle${rec.periodKey ? `: ${rec.periodKey}` : ''}` : 'Permanent'}
+                    </span>
+                  </div>
+                  <div className="dim" style={{ fontSize: 11, marginTop: 2 }}>
+                    ID: {rec.rewardId}
+                    {rec.eventId ? ` · Event: ${rec.eventId}` : ''}
+                    {` · ${rec.rewardType} (${formatNumber(rec.rewardQuantity)})`}
+                    {` · ${rec.claimedAtMs > 0 ? new Date(rec.claimedAtMs).toUTCString() : 'Legacy Record'}`}
+                    {` · Tx: ${rec.txId}`}
+                  </div>
+                </div>
+                <span className="rw-hist-val">
+                  {rec.gemsAdded > 0 ? `+${rec.gemsAdded} Diamonds ` : ''}
+                  {rec.cashAdded > 0 ? `+₨ ${formatNumber(rec.cashAdded)} ` : ''}
+                  {rec.buddyCoinsAdded > 0 ? `+${rec.buddyCoinsAdded} BC ` : ''}
+                  {rec.subscriptionGranted ? `${rec.subscriptionGranted}` : ''}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
       </section>
     </div>
   );

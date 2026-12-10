@@ -155,6 +155,7 @@ import {
   fetchPlayerAvatar,
   fetchPlayerAvatarUrl,
   fetchPlayerProfile,
+  fetchRewardClaimHistoryOnline,
   finishGovProject,
   getFirebaseAuthToken,
   markDmThreadReadOnline,
@@ -356,6 +357,10 @@ import {
   type CosmeticPreviewLoadout,
   type DailyOfflineCheckResult,
 } from './game/rules';
+import {
+  collectHistoricalCanonicalClaims,
+  type PermanentRewardClaimRecord,
+} from './game/rewardIdentity';
 import {
   GENUINE_ACTIVITY_EVENTS,
   INACTIVITY_TIMEOUT_MS,
@@ -725,6 +730,9 @@ export default function App() {
   const [landmarkFocusRequest, setLandmarkFocusRequest] = useState<{ id: string; seq: number } | null>(null);
   const landmarkFocusSeqRef = useRef(0);
   const [unlockModal, setUnlockModal] = useState<UnlockCelebrationInfo | null>(null);
+  const [claimedCanonicalKeys, setClaimedCanonicalKeys] = useState<string[]>([]);
+  const [permanentClaimHistory, setPermanentClaimHistory] = useState<PermanentRewardClaimRecord[]>([]);
+  const [claimingRewardId, setClaimingRewardId] = useState<string | null>(null);
 
   const [serverOffsetMs, setServerOffsetMs] = useState(0);
   const [serverTimeVerified, setServerTimeVerified] = useState(false);
@@ -1007,6 +1015,101 @@ export default function App() {
     if (targetUid !== null && (cloudLoadingRef.current || needsOnboardingRef.current)) return;
     writeAccountSave(targetUid, next);
   }, []);
+
+  const mergeClaimRecordAndKeys = useCallback(
+    (
+      keys?: string[],
+      record?: PermanentRewardClaimRecord | null,
+      bulkRecords?: PermanentRewardClaimRecord[],
+    ) => {
+      if ((keys && keys.length > 0) || record?.canonicalRewardKey) {
+        setClaimedCanonicalKeys((prev) => {
+          const next = new Set(prev);
+          for (const k of keys || []) {
+            if (k) next.add(k);
+          }
+          if (record?.canonicalRewardKey) {
+            next.add(record.canonicalRewardKey);
+          }
+          return next.size === prev.length ? prev : Array.from(next);
+        });
+      }
+      if (record || (bulkRecords && bulkRecords.length > 0)) {
+        setPermanentClaimHistory((prev) => {
+          const map = new Map<string, PermanentRewardClaimRecord>();
+          for (const r of prev) {
+            const dk = r.repeatable ? `${r.canonicalRewardKey}__${r.txId}` : r.canonicalRewardKey;
+            map.set(dk, r);
+          }
+          for (const r of [...(bulkRecords || []), ...(record ? [record] : [])]) {
+            const dk = r.repeatable ? `${r.canonicalRewardKey}__${r.txId}` : r.canonicalRewardKey;
+            const existing = map.get(dk);
+            if (!existing || (existing.reconciledFromLegacy && !r.reconciledFromLegacy)) {
+              map.set(dk, r);
+            }
+          }
+          return Array.from(map.values()).sort((a, b) => (b.claimedAtMs || 0) - (a.claimedAtMs || 0));
+        });
+      }
+    },
+    [],
+  );
+
+  const refreshPermanentClaimHistory = useCallback(
+    async (expectedUid?: string, expectedSeq?: number) => {
+      const targetUid = expectedUid ?? uidRef.current;
+      const targetSeq = expectedSeq ?? authSeqRef.current;
+      if (!targetUid || !isOnlineRef.current) return;
+      const hist = await fetchRewardClaimHistoryOnline().catch(() => null);
+      if (!hist?.ok || !isSessionStillValid(uidRef.current, targetUid, authSeqRef.current, targetSeq)) {
+        return;
+      }
+      mergeClaimRecordAndKeys(hist.claimedCanonicalKeys, undefined, hist.claims);
+      const miss = hist.missingSaveFlags;
+      if (miss && (miss.achievements.length > 0 || miss.challenges.length > 0 || miss.milestones.length > 0)) {
+        const cur = stateRef.current;
+        const nextAch = { ...(cur.achievements || {}) };
+        const nextChal = { ...(cur.challenges || {}) };
+        const nextMs = { ...(cur.milestones || {}) };
+        let changed = false;
+        for (const id of miss.achievements) {
+          if (!nextAch[id]) {
+            nextAch[id] = 1;
+            changed = true;
+          }
+        }
+        for (const id of miss.challenges) {
+          if (!nextChal[id]) {
+            nextChal[id] = 1;
+            changed = true;
+          }
+        }
+        for (const id of miss.milestones) {
+          if (!nextMs[id]) {
+            nextMs[id] = 1;
+            changed = true;
+          }
+        }
+        if (changed) {
+          const reconciled: GameState = {
+            ...cur,
+            achievements: nextAch,
+            challenges: nextChal,
+            milestones: nextMs,
+          };
+          stateRef.current = reconciled;
+          saveLocal(reconciled, targetUid);
+          setState((prev) => ({
+            ...prev,
+            achievements: { ...(prev.achievements || {}), ...nextAch },
+            challenges: { ...(prev.challenges || {}), ...nextChal },
+            milestones: { ...(prev.milestones || {}), ...nextMs },
+          }));
+        }
+      }
+    },
+    [mergeClaimRecordAndKeys, saveLocal],
+  );
 
   const scheduleSaveLocal = useCallback(() => {
     if (HAS_FIREBASE_AUTH && !authResolvedRef.current) return;
@@ -1790,6 +1893,9 @@ export default function App() {
       setIsBuddyAdmin(false);
       setBuddyCoinAdminOpen(false);
       setUnlockModal(null);
+      setClaimedCanonicalKeys([]);
+      setPermanentClaimHistory([]);
+      setClaimingRewardId(null);
       setPreviewLoadout({});
       setSelectedBuildingId(null);
       setFocusRequest(null);
@@ -2140,6 +2246,7 @@ export default function App() {
         if (pendingDirtyRef.current) {
           void performCloudSync(true);
         }
+        void refreshPermanentClaimHistory(u.uid, seq);
       } catch (err) {
         if (isSessionStillValid(uidRef.current, u.uid, authSeqRef.current, seq)) {
           const classified = classifySyncError(
@@ -2165,7 +2272,7 @@ export default function App() {
         }
       }
     },
-    [addToast, buildEntryDialog, performCloudSync, refreshCloudStatus, updateServerOffset],
+    [addToast, buildEntryDialog, performCloudSync, refreshCloudStatus, refreshPermanentClaimHistory, updateServerOffset],
   );
 
   const rollbackOptimisticMutation = useCallback(
@@ -5300,6 +5407,7 @@ export default function App() {
         return;
       }
       rewardClaimBusyRef.current.add('daily_slot');
+      setClaimingRewardId('daily_slot');
       const preOptimisticState = stateRef.current;
       const daySlotId = `day_${res.slot.day}`;
       stateRef.current = res.state;
@@ -5362,6 +5470,10 @@ export default function App() {
                   ...(srv.nextStk ? { stk: srv.nextStk } : {}),
                 }));
               }
+              mergeClaimRecordAndKeys(
+                srv.canonicalRewardKey ? [srv.canonicalRewardKey] : undefined,
+                srv.claimRecord,
+              );
               const nowAfter = Date.now() + serverOffsetMsRef.current;
               lastSyncedAtRef.current = Date.now();
               lastSavedSaveHashRef.current = buildMeaningfulSaveFingerprint(stateRef.current, nowAfter);
@@ -5378,6 +5490,9 @@ export default function App() {
             if (srv.usedServer && srv.rejected) {
               if (srv.code === 'ECONOMY_RESTRICTED' && srv.restriction) {
                 applyEconomyRestrictionFromServer(srv.restriction);
+              }
+              if (srv.code === 'ALREADY_CLAIMED') {
+                void refreshPermanentClaimHistory(currentUid, capturedSeq);
               }
               rollbackOptimisticMutation(
                 preOptimisticState,
@@ -5407,18 +5522,24 @@ export default function App() {
           })
           .finally(() => {
             rewardClaimBusyRef.current.delete('daily_slot');
+            setClaimingRewardId((cur) => (cur === 'daily_slot' ? null : cur));
           });
       } else {
         scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
-        queueMicrotask(() => rewardClaimBusyRef.current.delete('daily_slot'));
+        queueMicrotask(() => {
+          rewardClaimBusyRef.current.delete('daily_slot');
+          setClaimingRewardId((cur) => (cur === 'daily_slot' ? null : cur));
+        });
       }
     },
     [
       addToast,
       getWriteQueue,
       isGameplayBlocked,
+      mergeClaimRecordAndKeys,
       rollbackOptimisticMutation,
       refreshCloudStatus,
+      refreshPermanentClaimHistory,
       saveLocal,
       scheduleCloudSync,
       spawnFloat,
@@ -5873,6 +5994,7 @@ export default function App() {
         return;
       }
       rewardClaimBusyRef.current.add(lockKey);
+      setClaimingRewardId(lockKey);
       const preOptimisticState = stateRef.current;
       stateRef.current = res.state;
       saveLocal(res.state);
@@ -5914,6 +6036,10 @@ export default function App() {
                 saveLocal(patched, currentUid);
                 setState((prev) => ({ ...prev, gems: capValue(srv.nextGems, 1e9) }));
               }
+              mergeClaimRecordAndKeys(
+                srv.canonicalRewardKey ? [srv.canonicalRewardKey] : undefined,
+                srv.claimRecord,
+              );
               const nowAfter = Date.now() + serverOffsetMsRef.current;
               lastSyncedAtRef.current = Date.now();
               lastSavedSaveHashRef.current = buildMeaningfulSaveFingerprint(stateRef.current, nowAfter);
@@ -5930,6 +6056,9 @@ export default function App() {
             if (srv.usedServer && srv.rejected) {
               if (srv.code === 'ECONOMY_RESTRICTED' && srv.restriction) {
                 applyEconomyRestrictionFromServer(srv.restriction);
+              }
+              if (srv.code === 'ALREADY_CLAIMED') {
+                void refreshPermanentClaimHistory(currentUid, capturedSeq);
               }
               rollbackOptimisticMutation(
                 preOptimisticState,
@@ -5959,18 +6088,24 @@ export default function App() {
           })
           .finally(() => {
             rewardClaimBusyRef.current.delete(lockKey);
+            setClaimingRewardId((cur) => (cur === lockKey ? null : cur));
           });
       } else {
         scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
-        queueMicrotask(() => rewardClaimBusyRef.current.delete(lockKey));
+        queueMicrotask(() => {
+          rewardClaimBusyRef.current.delete(lockKey);
+          setClaimingRewardId((cur) => (cur === lockKey ? null : cur));
+        });
       }
     },
     [
       addToast,
       getWriteQueue,
       isGameplayBlocked,
+      mergeClaimRecordAndKeys,
       rollbackOptimisticMutation,
       refreshCloudStatus,
+      refreshPermanentClaimHistory,
       saveLocal,
       scheduleCloudSync,
       spawnFloat,
@@ -5993,6 +6128,7 @@ export default function App() {
         return;
       }
       rewardClaimBusyRef.current.add(lockKey);
+      setClaimingRewardId(lockKey);
       const preOptimisticState = stateRef.current;
       const wDef = WEEKLY_MISSIONS.find((m) => m.id === missionId);
       stateRef.current = res.state;
@@ -6036,6 +6172,10 @@ export default function App() {
                 saveLocal(patched, currentUid);
                 setState((prev) => ({ ...prev, gems: capValue(srv.nextGems, 1e9) }));
               }
+              mergeClaimRecordAndKeys(
+                srv.canonicalRewardKey ? [srv.canonicalRewardKey] : undefined,
+                srv.claimRecord,
+              );
               const nowAfter = Date.now() + serverOffsetMsRef.current;
               lastSyncedAtRef.current = Date.now();
               lastSavedSaveHashRef.current = buildMeaningfulSaveFingerprint(stateRef.current, nowAfter);
@@ -6052,6 +6192,9 @@ export default function App() {
             if (srv.usedServer && srv.rejected) {
               if (srv.code === 'ECONOMY_RESTRICTED' && srv.restriction) {
                 applyEconomyRestrictionFromServer(srv.restriction);
+              }
+              if (srv.code === 'ALREADY_CLAIMED') {
+                void refreshPermanentClaimHistory(currentUid, capturedSeq);
               }
               rollbackOptimisticMutation(
                 preOptimisticState,
@@ -6081,18 +6224,24 @@ export default function App() {
           })
           .finally(() => {
             rewardClaimBusyRef.current.delete(lockKey);
+            setClaimingRewardId((cur) => (cur === lockKey ? null : cur));
           });
       } else {
         scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
-        queueMicrotask(() => rewardClaimBusyRef.current.delete(lockKey));
+        queueMicrotask(() => {
+          rewardClaimBusyRef.current.delete(lockKey);
+          setClaimingRewardId((cur) => (cur === lockKey ? null : cur));
+        });
       }
     },
     [
       addToast,
       getWriteQueue,
       isGameplayBlocked,
+      mergeClaimRecordAndKeys,
       rollbackOptimisticMutation,
       refreshCloudStatus,
+      refreshPermanentClaimHistory,
       saveLocal,
       scheduleCloudSync,
       spawnFloat,
@@ -6113,6 +6262,7 @@ export default function App() {
         return;
       }
       rewardClaimBusyRef.current.add(lockKey);
+      setClaimingRewardId(lockKey);
       const preOptimisticState = stateRef.current;
       const aDef = ACHIEVEMENTS.find((a) => a.id === achievementId);
       stateRef.current = res.state;
@@ -6163,6 +6313,10 @@ export default function App() {
                   ...(typeof srv.nextGems === 'number' ? { gems: capValue(srv.nextGems, 1e9) } : {}),
                 }));
               }
+              mergeClaimRecordAndKeys(
+                srv.canonicalRewardKey ? [srv.canonicalRewardKey] : undefined,
+                srv.claimRecord,
+              );
               const nowAfter = Date.now() + serverOffsetMsRef.current;
               lastSyncedAtRef.current = Date.now();
               lastSavedSaveHashRef.current = buildMeaningfulSaveFingerprint(stateRef.current, nowAfter);
@@ -6179,6 +6333,9 @@ export default function App() {
             if (srv.usedServer && srv.rejected) {
               if (srv.code === 'ECONOMY_RESTRICTED' && srv.restriction) {
                 applyEconomyRestrictionFromServer(srv.restriction);
+              }
+              if (srv.code === 'ALREADY_CLAIMED') {
+                void refreshPermanentClaimHistory(currentUid, capturedSeq);
               }
               rollbackOptimisticMutation(
                 preOptimisticState,
@@ -6208,18 +6365,24 @@ export default function App() {
           })
           .finally(() => {
             rewardClaimBusyRef.current.delete(lockKey);
+            setClaimingRewardId((cur) => (cur === lockKey ? null : cur));
           });
       } else {
         scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
-        queueMicrotask(() => rewardClaimBusyRef.current.delete(lockKey));
+        queueMicrotask(() => {
+          rewardClaimBusyRef.current.delete(lockKey);
+          setClaimingRewardId((cur) => (cur === lockKey ? null : cur));
+        });
       }
     },
     [
       addToast,
       getWriteQueue,
       isGameplayBlocked,
+      mergeClaimRecordAndKeys,
       rollbackOptimisticMutation,
       refreshCloudStatus,
+      refreshPermanentClaimHistory,
       saveLocal,
       scheduleCloudSync,
       spawnFloat,
@@ -6243,6 +6406,7 @@ export default function App() {
         return;
       }
       rewardClaimBusyRef.current.add(lockKey);
+      setClaimingRewardId(lockKey);
       const preOptimisticState = stateRef.current;
       stateRef.current = res.state;
       saveLocal(res.state);
@@ -6293,6 +6457,10 @@ export default function App() {
                   ...(typeof srv.nextGems === 'number' ? { gems: capValue(srv.nextGems, 1e9) } : {}),
                 }));
               }
+              mergeClaimRecordAndKeys(
+                srv.canonicalRewardKey ? [srv.canonicalRewardKey] : undefined,
+                srv.claimRecord,
+              );
               const nowAfter = Date.now() + serverOffsetMsRef.current;
               lastSyncedAtRef.current = Date.now();
               lastSavedSaveHashRef.current = buildMeaningfulSaveFingerprint(stateRef.current, nowAfter);
@@ -6309,6 +6477,9 @@ export default function App() {
             if (srv.usedServer && srv.rejected) {
               if (srv.code === 'ECONOMY_RESTRICTED' && srv.restriction) {
                 applyEconomyRestrictionFromServer(srv.restriction);
+              }
+              if (srv.code === 'ALREADY_CLAIMED') {
+                void refreshPermanentClaimHistory(currentUid, capturedSeq);
               }
               rollbackOptimisticMutation(
                 preOptimisticState,
@@ -6338,18 +6509,24 @@ export default function App() {
           })
           .finally(() => {
             rewardClaimBusyRef.current.delete(lockKey);
+            setClaimingRewardId((cur) => (cur === lockKey ? null : cur));
           });
       } else {
         scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
-        queueMicrotask(() => rewardClaimBusyRef.current.delete(lockKey));
+        queueMicrotask(() => {
+          rewardClaimBusyRef.current.delete(lockKey);
+          setClaimingRewardId((cur) => (cur === lockKey ? null : cur));
+        });
       }
     },
     [
       addToast,
       getWriteQueue,
       isGameplayBlocked,
+      mergeClaimRecordAndKeys,
       rollbackOptimisticMutation,
       refreshCloudStatus,
+      refreshPermanentClaimHistory,
       saveLocal,
       scheduleCloudSync,
       spawnFloat,
@@ -6370,6 +6547,7 @@ export default function App() {
         return;
       }
       rewardClaimBusyRef.current.add(lockKey);
+      setClaimingRewardId(lockKey);
       const preOptimisticState = stateRef.current;
       stateRef.current = res.state;
       saveLocal(res.state);
@@ -6420,6 +6598,10 @@ export default function App() {
                   ...(typeof srv.nextGems === 'number' ? { gems: capValue(srv.nextGems, 1e9) } : {}),
                 }));
               }
+              mergeClaimRecordAndKeys(
+                srv.canonicalRewardKey ? [srv.canonicalRewardKey] : undefined,
+                srv.claimRecord,
+              );
               const nowAfter = Date.now() + serverOffsetMsRef.current;
               lastSyncedAtRef.current = Date.now();
               lastSavedSaveHashRef.current = buildMeaningfulSaveFingerprint(stateRef.current, nowAfter);
@@ -6436,6 +6618,9 @@ export default function App() {
             if (srv.usedServer && srv.rejected) {
               if (srv.code === 'ECONOMY_RESTRICTED' && srv.restriction) {
                 applyEconomyRestrictionFromServer(srv.restriction);
+              }
+              if (srv.code === 'ALREADY_CLAIMED') {
+                void refreshPermanentClaimHistory(currentUid, capturedSeq);
               }
               rollbackOptimisticMutation(
                 preOptimisticState,
@@ -6465,18 +6650,24 @@ export default function App() {
           })
           .finally(() => {
             rewardClaimBusyRef.current.delete(lockKey);
+            setClaimingRewardId((cur) => (cur === lockKey ? null : cur));
           });
       } else {
         scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
-        queueMicrotask(() => rewardClaimBusyRef.current.delete(lockKey));
+        queueMicrotask(() => {
+          rewardClaimBusyRef.current.delete(lockKey);
+          setClaimingRewardId((cur) => (cur === lockKey ? null : cur));
+        });
       }
     },
     [
       addToast,
       getWriteQueue,
       isGameplayBlocked,
+      mergeClaimRecordAndKeys,
       rollbackOptimisticMutation,
       refreshCloudStatus,
+      refreshPermanentClaimHistory,
       saveLocal,
       scheduleCloudSync,
       spawnFloat,
@@ -7078,6 +7269,10 @@ export default function App() {
                   ...(typeof srv.nextGems === 'number' ? { gems: capValue(srv.nextGems, 1e9) } : {}),
                 }));
               }
+              mergeClaimRecordAndKeys(
+                srv.canonicalRewardKey ? [srv.canonicalRewardKey] : undefined,
+                srv.claimRecord,
+              );
               const nowAfter = Date.now() + serverOffsetMsRef.current;
               lastSyncedAtRef.current = Date.now();
               lastSavedSaveHashRef.current = buildMeaningfulSaveFingerprint(stateRef.current, nowAfter);
@@ -7094,6 +7289,9 @@ export default function App() {
             if (srv.usedServer && srv.rejected) {
               if (srv.code === 'ECONOMY_RESTRICTED' && srv.restriction) {
                 applyEconomyRestrictionFromServer(srv.restriction);
+              }
+              if (srv.code === 'ALREADY_CLAIMED') {
+                void refreshPermanentClaimHistory(currentUid, capturedSeq);
               }
               rollbackOptimisticMutation(
                 preOptimisticState,
@@ -7133,8 +7331,10 @@ export default function App() {
       addToast,
       getWriteQueue,
       isGameplayBlocked,
+      mergeClaimRecordAndKeys,
       rollbackOptimisticMutation,
       refreshCloudStatus,
+      refreshPermanentClaimHistory,
       saveLocal,
       scheduleCloudSync,
       spawnFloat,
@@ -7828,13 +8028,14 @@ export default function App() {
           const successMsg = `Ad milestone unlocked: ${rewardLabel}!`;
           addToast(successMsg);
           void refreshAdsProgress({ force: true });
+          void refreshPermanentClaimHistory(currentUid, capturedSeq);
           return { ok: true, message: successMsg };
         });
       } finally {
         adClaimBusyRef.current.delete(milestoneId);
       }
     },
-    [addToast, getWriteQueue, refreshAdsProgress, refreshCloudStatus, saveLocal],
+    [addToast, getWriteQueue, refreshAdsProgress, refreshCloudStatus, refreshPermanentClaimHistory, saveLocal],
   );
 
   const handleReconcileAds = useCallback(async (): Promise<{
@@ -7899,6 +8100,7 @@ export default function App() {
           pendingDirtyRef.current = false;
           refreshCloudStatus();
           playSfx('win', !!patched.set.sfx);
+          void refreshPermanentClaimHistory(currentUid, capturedSeq);
         }
         setAdsError(null);
         void refreshAdsProgress({ force: true });
@@ -7922,7 +8124,7 @@ export default function App() {
     } finally {
       adClaimBusyRef.current.delete('reconcile');
     }
-  }, [addToast, getWriteQueue, refreshAdsProgress, refreshCloudStatus, saveLocal]);
+  }, [addToast, getWriteQueue, refreshAdsProgress, refreshCloudStatus, refreshPermanentClaimHistory, saveLocal]);
 
   const handleEventServerSynced = useCallback(
     (
@@ -7969,6 +8171,7 @@ export default function App() {
       );
       pendingDirtyRef.current = false;
       refreshCloudStatus();
+      mergeClaimRecordAndKeys(res.claimedCanonicalKeys, res.claimRecord);
       playSfx('win', !!patched.set.sfx);
       triggerBuzz(18, !!patched.set.vib);
       if (celebration) {
@@ -7976,7 +8179,7 @@ export default function App() {
       }
       addToast(toastMsg);
     },
-    [addToast, refreshCloudStatus, saveLocal, updateServerOffset],
+    [addToast, mergeClaimRecordAndKeys, refreshCloudStatus, saveLocal, updateServerOffset],
   );
 
   const handleCheckRestrictionUnlock = useCallback(
@@ -8639,9 +8842,36 @@ export default function App() {
 
   const currentTabMeta = TAB_META[tab];
 
+  const localDerivedClaims = useMemo(
+    () => collectHistoricalCanonicalClaims({ uid: uid || 'local', saveState: state }),
+    [uid, state],
+  );
+  const mergedClaimedCanonicalKeys = useMemo(() => {
+    if (claimedCanonicalKeys.length === 0) return localDerivedClaims.claimedCanonicalKeys;
+    const next = new Set(localDerivedClaims.claimedCanonicalKeys);
+    for (const k of claimedCanonicalKeys) next.add(k);
+    return Array.from(next);
+  }, [claimedCanonicalKeys, localDerivedClaims.claimedCanonicalKeys]);
+  const mergedPermanentClaimHistory = useMemo(() => {
+    if (permanentClaimHistory.length === 0) return localDerivedClaims.claims;
+    const map = new Map<string, PermanentRewardClaimRecord>();
+    for (const r of localDerivedClaims.claims) {
+      const dk = r.repeatable ? `${r.canonicalRewardKey}__${r.txId}` : r.canonicalRewardKey;
+      map.set(dk, r);
+    }
+    for (const r of permanentClaimHistory) {
+      const dk = r.repeatable ? `${r.canonicalRewardKey}__${r.txId}` : r.canonicalRewardKey;
+      const existing = map.get(dk);
+      if (!existing || (existing.reconciledFromLegacy && !r.reconciledFromLegacy)) {
+        map.set(dk, r);
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => (b.claimedAtMs || 0) - (a.claimedAtMs || 0));
+  }, [permanentClaimHistory, localDerivedClaims.claims]);
+
   const unclaimedSummary = useMemo(
-    () => getUnclaimedRewardsSummary(state, srvMinute * 60_000, rankPosition),
-    [state, srvMinute, rankPosition],
+    () => getUnclaimedRewardsSummary(state, srvMinute * 60_000, rankPosition, mergedClaimedCanonicalKeys),
+    [state, srvMinute, rankPosition, mergedClaimedCanonicalKeys],
   );
 
   const equippedCosmetics = useMemo(() => getEquippedCosmetics(state), [state.cos, state.cosEq]);
@@ -9400,10 +9630,14 @@ export default function App() {
                 >
                   <QuestsTab
                     state={state}
+                    uid={uid}
                     dayKey={dayKey}
                     weekKey={weekKey}
                     rankPosition={rankPosition}
                     serverOffsetMs={serverOffsetMs}
+                    claimingRewardId={claimingRewardId}
+                    claimedCanonicalKeys={mergedClaimedCanonicalKeys}
+                    permanentClaimHistory={mergedPermanentClaimHistory}
                     onClaimDailySlot={handleClaimDailySlot}
                     onClaimDailyQuest={handleClaimDailyQuest}
                     onClaimWeekly={handleClaimWeeklyMission}
@@ -9464,6 +9698,9 @@ export default function App() {
                     isOnline={isOnlineRef.current}
                     serverOffsetMs={serverOffsetMs}
                     serverTimeVerified={serverTimeVerified}
+                    claimedCanonicalKeys={mergedClaimedCanonicalKeys}
+                    permanentClaimHistory={mergedPermanentClaimHistory}
+                    onClaimHistorySynced={mergeClaimRecordAndKeys}
                     onServerTimeSync={updateServerOffset}
                     onServerStateSynced={handleEventServerSynced}
                     onEquipCosmetic={handleEquipCosmetic}

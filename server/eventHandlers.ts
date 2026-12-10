@@ -99,6 +99,14 @@ import {
   type ApiResponse,
 } from './httpHelpers.js';
 import { makeBuddyCoinTxId, recordBuddyCoinTxInTx } from './buddyCoinService.js';
+import { loadPlayerPermanentClaimState } from './economyHandlers.js';
+import {
+  canonicalDocIdFromKey,
+  collectHistoricalCanonicalClaims,
+  getEventMilestoneCanonicalKeys,
+  isEventMilestonePermanentlyClaimed,
+  type PermanentRewardClaimRecord,
+} from '../src/game/rewardIdentity.js';
 
 export const EVENT_RESTRICTION_DURATION_MS = 30 * 60 * 1000;
 export const CLIENT_CLOCK_MAX_SKEW_MS = 300 * 1000;
@@ -2308,6 +2316,16 @@ export async function handleEventsOverview(
       participant?.acceptedMissions || {},
     );
 
+    const permanentClaims = await loadPlayerPermanentClaimState(db, auth.uid, nowMs, {
+      ...(saveSnap.exists && saveSnap.data ? { preloadedSaveData: saveSnap.data } : {}),
+      preloadedEvents: allEvents,
+      ...(selectedEvent && participant ? { preloadedParticipantByEventId: { [selectedEvent.id]: participant } } : {}),
+    }).catch(() => ({
+      claims: [] as PermanentRewardClaimRecord[],
+      claimedCanonicalKeys: [] as string[],
+      missingSaveFlags: { achievements: [], challenges: [], milestones: [] },
+    }));
+
     sendJson(res, 200, {
       ok: true,
       serverNowMs: Math.floor(nowMs),
@@ -2318,6 +2336,8 @@ export async function handleEventsOverview(
       ...(isAdmin ? { draftEvents } : {}),
       selectedEventId: selectedEvent?.id || null,
       participant,
+      claimedCanonicalKeys: permanentClaims.claimedCanonicalKeys,
+      permanentClaimHistory: permanentClaims.claims,
       activeWeekIndex,
       weekBounds,
       weeklyWinners,
@@ -3147,17 +3167,45 @@ export async function handleClaimMilestone(
 
     const weekIndex = getActiveEventWeekIndex(event, nowMs);
     const targetKey = `milestone:${event.id}:${milestone.id}`;
+    const milestoneKeys = getEventMilestoneCanonicalKeys(milestone);
+    const lockDocs = milestoneKeys.lockKeys.map((k) => ({
+      key: k,
+      docId: canonicalDocIdFromKey(k),
+    }));
+    const otherEvents = allEvents.filter((e) => e.id !== event.id).slice(0, 10);
+    const grantedAchId = milestone.reward?.achievementId
+      ? sanitizeDocId(milestone.reward.achievementId, 48)
+      : '';
+    const achLockDocId =
+      grantedAchId && !lockDocs.some((d) => d.key === `std:achievement:${grantedAchId}`)
+        ? canonicalDocIdFromKey(`std:achievement:${grantedAchId}`)
+        : null;
 
     const result = await db.runTransaction(async (tx) => {
       const replay = await checkIdempotentReplay(tx, auth.uid, event.id, txId, targetKey);
       if (replay) return replay;
 
-      const [saveSnap, walletSnap, playerSnap, pSnap] = await Promise.all([
+      const [
+        saveSnap,
+        walletSnap,
+        playerSnap,
+        pSnap,
+        achLockSnap,
+        ...restSnaps
+      ] = await Promise.all([
         tx.get(`saves/${auth.uid}`),
         tx.get(`players/${auth.uid}/private/wallet`),
         tx.get(`players/${auth.uid}`),
         tx.get(`events/${event.id}/participants/${auth.uid}`),
+        achLockDocId
+          ? tx.get(`players/${auth.uid}/rewardClaims/${achLockDocId}`)
+          : Promise.resolve({ exists: false } as DbDocSnapshot),
+        ...lockDocs.map((d) => tx.get(`players/${auth.uid}/rewardClaims/${d.docId}`)),
+        ...otherEvents.map((ev) => tx.get(`events/${ev.id}/participants/${auth.uid}`)),
       ]);
+      const lockSnaps = restSnaps.slice(0, lockDocs.length);
+      const otherParticipantSnaps = restSnaps.slice(lockDocs.length);
+
       if (!saveSnap.exists || !walletSnap.exists || !playerSnap.exists) {
         throw new EventServiceError('PLAYER_NOT_READY', 'Player save or wallet not initialized.', 409);
       }
@@ -3170,6 +3218,58 @@ export async function handleClaimMilestone(
       if (isSubChoiceMilestone && participant.subscriptionRewardClaim) {
         throw new EventServiceError('ALREADY_CLAIMED', 'The 50,000-point 7-day subscription reward has already been claimed.', 409);
       }
+      if (lockSnaps.some((s) => s.exists)) {
+        throw new EventServiceError(
+          'ALREADY_CLAIMED',
+          'This one-time reward has already been permanently claimed.',
+          409,
+        );
+      }
+      for (const lockEntry of lockDocs) {
+        if (lockEntry.key.startsWith('std:achievement:')) {
+          const checkAchId = lockEntry.key.slice('std:achievement:'.length);
+          if (hydrated.state.achievements?.[checkAchId]) {
+            throw new EventServiceError(
+              'ALREADY_CLAIMED',
+              'This achievement reward has already been permanently claimed.',
+              409,
+            );
+          }
+        }
+      }
+      const otherParticipantsList: Array<{ eventId: string; participant: EventParticipantState }> = [];
+      for (let i = 0; i < otherParticipantSnaps.length; i += 1) {
+        const snap = otherParticipantSnaps[i];
+        if (!snap?.exists || !snap.data) continue;
+        const otherEv = otherEvents[i];
+        otherParticipantsList.push({
+          eventId: otherEv.id,
+          participant: normalizeParticipantState(snap.data, auth.uid, otherEv.id, nowMs),
+        });
+      }
+      if (otherParticipantsList.length > 0) {
+        const historicalOther = collectHistoricalCanonicalClaims({
+          uid: auth.uid,
+          events: otherEvents,
+          eventParticipants: otherParticipantsList,
+        });
+        for (const op of otherParticipantsList) {
+          if (
+            isEventMilestonePermanentlyClaimed(
+              milestone,
+              historicalOther.claimedCanonicalKeys,
+              op.participant,
+            )
+          ) {
+            throw new EventServiceError(
+              'ALREADY_CLAIMED',
+              'This one-time event reward was already claimed in an earlier event and cannot be claimed again.',
+              409,
+            );
+          }
+        }
+      }
+
       if (participant.overallPoints < milestone.pointsRequired) {
         throw new EventServiceError(
           'INSUFFICIENT_EVENT_POINTS',
@@ -3229,13 +3329,14 @@ export async function handleClaimMilestone(
         nowMs,
       });
 
+      const claimTitle = (chosenSubOpt ? `${milestone.title}: ${chosenSubOpt.title}` : milestone.title).slice(0, 120);
       const ledgerEntry: EventPointLedgerEntry = {
         txId,
         eventId: event.id,
         uid: auth.uid,
         sourceType: isSubChoiceMilestone ? 'sub_choice' : 'milestone',
         sourceId: milestone.id,
-        title: (chosenSubOpt ? `${milestone.title}: ${chosenSubOpt.title}` : milestone.title).slice(0, 120),
+        title: claimTitle,
         overallPointsDelta: 0,
         weeklyPointsDelta: 0,
         weekIndex,
@@ -3246,6 +3347,46 @@ export async function handleClaimMilestone(
         ...(applied.cosmeticsGranted.length > 0 ? { cosmeticsGranted: applied.cosmeticsGranted } : {}),
         ...(applied.achievementGranted ? { achievementGranted: applied.achievementGranted } : {}),
         createdAtMs: Math.floor(nowMs),
+      };
+
+      const rewardCategory = isSubChoiceMilestone ? 'event_subscription' : 'event_milestone';
+      const rewardType = isSubChoiceMilestone
+        ? '7-Day Subscription'
+        : grantedCrateId
+          ? '3D Event Crate'
+          : applied.buddyCoinsGranted > 0
+            ? 'Buddy Coins'
+            : applied.diamondsGranted > 0
+              ? 'Diamonds'
+              : applied.cashGranted > 0
+                ? 'Coins'
+                : 'Event Milestone';
+      const rewardQuantity =
+        isSubChoiceMilestone || grantedCrateId
+          ? 1
+          : applied.buddyCoinsGranted || applied.diamondsGranted || applied.cashGranted || 1;
+      const primaryLock = lockDocs[0];
+      const claimRecord: PermanentRewardClaimRecord = {
+        uid: auth.uid,
+        claimId: primaryLock.docId,
+        kind: isSubChoiceMilestone ? 'event_sub_choice' : 'event_milestone',
+        rewardId: milestone.id,
+        canonicalRewardKey: milestoneKeys.primaryCanonicalKey,
+        source: 'events',
+        eventId: event.id,
+        category: rewardCategory,
+        rewardType,
+        rewardQuantity,
+        rewardSummary: claimTitle,
+        cashAdded: applied.cashGranted,
+        gemsAdded: applied.diamondsGranted,
+        buddyCoinsAdded: applied.buddyCoinsGranted,
+        ...(applied.cosmeticsGranted.length > 0 ? { cosmeticsGranted: applied.cosmeticsGranted } : {}),
+        ...(grantedCrateId ? { crateGranted: grantedCrateId } : {}),
+        ...(applied.subscriptionGranted ? { subscriptionGranted: applied.subscriptionGranted } : {}),
+        repeatable: false,
+        txId,
+        claimedAtMs: Math.floor(nowMs),
       };
 
       const committed = commitWalletAndSaveInTx({
@@ -3260,6 +3401,9 @@ export async function handleClaimMilestone(
         meta: {
           sourceType: isSubChoiceMilestone ? 'sub_choice' : 'milestone',
           milestoneId: milestone.id,
+          canonicalRewardKey: milestoneKeys.primaryCanonicalKey,
+          claimedCanonicalKeys: milestoneKeys.lockKeys,
+          claimRecord,
           ...(grantedCrateId ? { crateGranted: grantedCrateId } : {}),
           ...(chosenSubOpt ? { subscriptionChoice: chosenSubOpt.tier } : {}),
           overallPoints: participant.overallPoints,
@@ -3273,11 +3417,95 @@ export async function handleClaimMilestone(
         requireMissing: true,
       });
 
+      tx.set(
+        `players/${auth.uid}/rewardClaims/${primaryLock.docId}`,
+        {
+          uid: auth.uid,
+          claimId: primaryLock.docId,
+          kind: isSubChoiceMilestone ? 'event_sub_choice' : 'event_milestone',
+          rewardId: milestone.id.slice(0, 96),
+          periodKey: 'once',
+          gemsAdded: applied.diamondsGranted,
+          cashAdded: applied.cashGranted,
+          buddyCoinsAdded: applied.buddyCoinsGranted,
+          canonicalRewardKey: milestoneKeys.primaryCanonicalKey,
+          canonicalLockKeys: milestoneKeys.lockKeys,
+          txId,
+          source: 'events',
+          eventId: event.id,
+          category: rewardCategory,
+          rewardType,
+          rewardQuantity,
+          rewardSummary: claimTitle.slice(0, 180),
+          ...(applied.cosmeticsGranted.length > 0 ? { cosmeticsGranted: applied.cosmeticsGranted } : {}),
+          ...(grantedCrateId ? { crateGranted: grantedCrateId } : {}),
+          ...(applied.subscriptionGranted ? { subscriptionGranted: applied.subscriptionGranted } : {}),
+          claimedAtMs: Math.floor(nowMs),
+          repeatable: false,
+          claimedAt: new Date(nowMs),
+        },
+        { requireMissing: true, serverTimestampFields: ['claimedAt'] },
+      );
+
+      for (const extraLock of lockDocs.slice(1)) {
+        tx.set(
+          `players/${auth.uid}/rewardClaims/${extraLock.docId}`,
+          {
+            uid: auth.uid,
+            claimId: extraLock.docId,
+            kind: 'canonical_lock',
+            rewardId: milestone.id.slice(0, 96),
+            periodKey: 'once',
+            gemsAdded: 0,
+            cashAdded: 0,
+            canonicalRewardKey: extraLock.key,
+            canonicalLockKeys: [extraLock.key],
+            txId,
+            source: 'events',
+            eventId: event.id,
+            category: rewardCategory,
+            rewardSummary: claimTitle.slice(0, 180),
+            claimedAtMs: Math.floor(nowMs),
+            repeatable: false,
+            claimedAt: new Date(nowMs),
+          },
+          { requireMissing: true, serverTimestampFields: ['claimedAt'] },
+        );
+      }
+
+      if (achLockDocId && !achLockSnap.exists) {
+        tx.set(
+          `players/${auth.uid}/rewardClaims/${achLockDocId}`,
+          {
+            uid: auth.uid,
+            claimId: achLockDocId,
+            kind: 'canonical_lock',
+            rewardId: grantedAchId.slice(0, 96),
+            periodKey: 'once',
+            gemsAdded: 0,
+            cashAdded: 0,
+            canonicalRewardKey: `std:achievement:${grantedAchId}`,
+            canonicalLockKeys: [`std:achievement:${grantedAchId}`],
+            txId,
+            source: 'events',
+            eventId: event.id,
+            category: 'achievement',
+            rewardSummary: claimTitle.slice(0, 180),
+            claimedAtMs: Math.floor(nowMs),
+            repeatable: false,
+            claimedAt: new Date(nowMs),
+          },
+          { requireMissing: true, serverTimestampFields: ['claimedAt'] },
+        );
+      }
+
       return {
         ok: true,
         serverNowMs: Math.floor(nowMs),
         grantedCrateId: grantedCrateId || null,
         subscriptionClaim: subscriptionClaimRecord || null,
+        claimedCanonicalKeys: milestoneKeys.lockKeys,
+        claimRecord,
         participant: nextParticipant,
         leaderboardRow: lbRow,
         ledgerEntry,
@@ -3425,6 +3653,29 @@ export async function handleOpenCrate(
         createdAtMs: Math.floor(nowMs),
       };
 
+      const crateSummary = `${crateDef.name} → ${drop.label}`.slice(0, 180);
+      const crateClaimRecord: PermanentRewardClaimRecord = {
+        uid: auth.uid,
+        claimId: txId,
+        kind: 'event_crate',
+        rewardId: `${crateId}:${drop.dropId}`,
+        canonicalRewardKey: `cycle:event_crate:${txId}`,
+        source: 'events',
+        eventId: event.id,
+        category: 'event_crate',
+        rewardType: applied.cosmeticsGranted.length > 0 ? 'Cosmetic & Crate Drop' : 'Crate Drop',
+        rewardQuantity: applied.diamondsGranted || applied.cashGranted || 1,
+        rewardSummary: crateSummary,
+        cashAdded: applied.cashGranted,
+        gemsAdded: applied.diamondsGranted,
+        buddyCoinsAdded: 0,
+        ...(applied.cosmeticsGranted.length > 0 ? { cosmeticsGranted: applied.cosmeticsGranted } : {}),
+        crateGranted: crateId,
+        repeatable: true,
+        txId,
+        claimedAtMs: Math.floor(nowMs),
+      };
+
       const committed = commitWalletAndSaveInTx({
         tx,
         uid: auth.uid,
@@ -3441,6 +3692,7 @@ export async function handleOpenCrate(
           rollBps,
           cashGranted: applied.cashGranted,
           diamondsGranted: applied.diamondsGranted,
+          claimRecord: crateClaimRecord,
         },
       });
 
@@ -3448,6 +3700,33 @@ export async function handleOpenCrate(
       tx.set(`events/${event.id}/pointLedger/${txId}`, ledgerEntry as unknown as Record<string, unknown>, {
         requireMissing: true,
       });
+      tx.set(
+        `players/${auth.uid}/rewardClaims/${txId}`,
+        {
+          uid: auth.uid,
+          claimId: txId,
+          kind: 'event_crate',
+          rewardId: `${crateId}_${drop.dropId}`.slice(0, 96),
+          periodKey: event.id.slice(0, 48),
+          gemsAdded: applied.diamondsGranted,
+          cashAdded: applied.cashGranted,
+          buddyCoinsAdded: 0,
+          canonicalRewardKey: `cycle:event_crate:${txId}`,
+          txId,
+          source: 'events',
+          eventId: event.id,
+          category: 'event_crate',
+          rewardType: crateClaimRecord.rewardType,
+          rewardQuantity: crateClaimRecord.rewardQuantity,
+          rewardSummary: crateSummary,
+          ...(applied.cosmeticsGranted.length > 0 ? { cosmeticsGranted: applied.cosmeticsGranted } : {}),
+          crateGranted: crateId,
+          claimedAtMs: Math.floor(nowMs),
+          repeatable: true,
+          claimedAt: new Date(nowMs),
+        },
+        { requireMissing: true, serverTimestampFields: ['claimedAt'] },
+      );
 
       return {
         ok: true,
@@ -3463,6 +3742,7 @@ export async function handleOpenCrate(
           cosmeticsGranted: applied.cosmeticsGranted,
         },
         historyEntry,
+        claimRecord: crateClaimRecord,
         participant: nextParticipant,
         leaderboardRow: lbRow,
         ledgerEntry,
@@ -3942,6 +4222,36 @@ export async function handleAdminSaveEvent(
         400,
         { simulation },
       );
+    }
+
+    const existingEvents = await loadAllEvents(db, nowMs, true, canWriteServerDocs);
+    const seenInternalKeys = new Set<string>();
+    const otherCanonicalOwners = new Map<string, string>();
+    for (const ev of existingEvents) {
+      if (ev.id === normalized.id) continue;
+      for (const ms of ev.milestones || []) {
+        const keys = getEventMilestoneCanonicalKeys(ms);
+        otherCanonicalOwners.set(keys.primaryCanonicalKey, ev.title || ev.id);
+      }
+    }
+    for (const ms of normalized.milestones || []) {
+      const keys = getEventMilestoneCanonicalKeys(ms);
+      if (seenInternalKeys.has(keys.primaryCanonicalKey)) {
+        throw new EventServiceError(
+          'DUPLICATE_ONE_TIME_REWARD',
+          `Milestone "${ms.title}" duplicates a one-time reward within this event (${keys.primaryCanonicalKey}).`,
+          400,
+        );
+      }
+      seenInternalKeys.add(keys.primaryCanonicalKey);
+      const conflictEventTitle = otherCanonicalOwners.get(keys.primaryCanonicalKey);
+      if (conflictEventTitle) {
+        throw new EventServiceError(
+          'DUPLICATE_ONE_TIME_REWARD',
+          `Milestone "${ms.title}" recycles a one-time reward already configured in "${conflictEventTitle}". Introduce new reward content instead.`,
+          400,
+        );
+      }
     }
 
     const nextConfig: EventConfig = {

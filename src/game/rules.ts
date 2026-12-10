@@ -94,6 +94,7 @@ import {
   getDailyQuestsView,
   getDailyRewardsView,
 } from './rewards.js';
+import { isStandardRewardPermanentlyClaimed } from './rewardIdentity.js';
 import {
   applyAdvanceLocalMegaProjectStage,
   applyBuyBoosterV2,
@@ -2788,6 +2789,7 @@ export function getUnclaimedRewardsSummary(
   s: GameState,
   nowMs = Date.now(),
   rankPos = 999,
+  claimedCanonicalKeys?: ReadonlySet<string> | readonly string[],
 ): {
   dailyReady: number;
   weeklyReady: number;
@@ -2814,8 +2816,10 @@ export function getUnclaimedRewardsSummary(
   const dqView = getDailyQuestsView(s, dayKeyFor(nowMs), rankPos);
   const questReady = dqView.readyCount;
   const readyQuestIds = dqView.quests.filter((q) => q.ready).map((q) => q.def.id);
-  const achReady = computeReadyAchievementCount(s);
-  const challengeReady = CHALLENGES_ALL.filter((c) => !s.challenges?.[c.id] && c.f(s) >= c.goal).length;
+  const achReady = computeReadyAchievementCount(s, claimedCanonicalKeys);
+  const challengeReady = CHALLENGES_ALL.filter(
+    (c) => !isStandardRewardPermanentlyClaimed('challenge', c.id, claimedCanonicalKeys, s) && c.f(s) >= c.goal,
+  ).length;
 
   return {
     dailyReady,

@@ -2076,5 +2076,40 @@ test('Audit fixes: saves/A6JuiYRdK4SyrW9qzmjL1iMeFWo2, echoExistingBuddyCoins dr
   }
 });
 
+test('Permanent rewardClaims canonical anti-repeat metadata rules enforce strict immutability and owner-only bounds', () => {
+  assert.match(
+    rules,
+    /function isValidRewardClaim\(data\)[\s\S]*'canonicalRewardKey'[\s\S]*'txId'[\s\S]*'repeatable'/,
+  );
+  assert.match(
+    rules,
+    /match \/rewardClaims\/\{claimId\}[\s\S]*allow list: if isOwner\(uid\) && request\.query\.limit <= 50;[\s\S]*allow update, delete: if false;/,
+  );
+  // Client create still restricts kinds to standard client-defined kinds while forbidding arbitrary event/ad forgery
+  assert.match(
+    rules,
+    /data\.kind in \['daily_slot', 'weekly_mission', 'achievement', 'milestone', 'daily_quest', 'challenge', 'sub_daily'\]/,
+  );
+  // Blueprint documents extended permanent claim history fields
+  const rewardClaimProps = (blueprint as unknown as {
+    entities: { RewardClaim: { properties: Record<string, unknown> } };
+  }).entities.RewardClaim.properties;
+  for (const prop of [
+    'canonicalRewardKey',
+    'canonicalLockKeys',
+    'txId',
+    'source',
+    'category',
+    'rewardType',
+    'rewardQuantity',
+    'rewardSummary',
+    'claimedAtMs',
+    'repeatable',
+  ]) {
+    assert.ok(prop in rewardClaimProps, `Missing RewardClaim blueprint property: ${prop}`);
+  }
+});
+
+
 
 

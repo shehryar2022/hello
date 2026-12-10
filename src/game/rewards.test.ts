@@ -3,7 +3,9 @@ import test from 'node:test';
 import {
   DAILY_QUEST_POOL,
   DAILY_SLOT_REWARDS,
+  applyClaimDailyQuest,
   applyClaimDailySlot,
+  computeReadyAchievementCount,
   getDailyRewardsView,
   msUntilNextKarachiDay,
   rewardsDayKey,
@@ -11,13 +13,20 @@ import {
 import {
   applyClaimWeeklyMission,
   cleanSavePayload,
+  dayKeyFor,
   freshState,
   getUnclaimedRewardsSummary,
   migrateState,
   selectWeeklyMissionIds,
   weekKeyFor,
 } from './rules';
-import { WEEKLY_MISSIONS } from './constants';
+import {
+  canonicalDocIdFromKey,
+  collectHistoricalCanonicalClaims,
+  getStandardRewardCanonicalKey,
+  isStandardRewardPermanentlyClaimed,
+} from './rewardIdentity';
+import { ACHIEVEMENTS, CHALLENGES_ALL, WEEKLY_MISSIONS } from './constants';
 
 test('Daily Rewards blocks passive free claims on fresh state, gates Days 1-5 by gameplay challenges, and cycles after Day 5', () => {
   assert.equal(DAILY_SLOT_REWARDS.length, 5);
@@ -177,3 +186,100 @@ test('Diamond rewards remain moderate across Daily Slots, Weekly Missions, and M
     assert.ok(m.r >= 2 && m.r <= 6, `Weekly mission ${m.id} out of 2..6 range`);
   }
 });
+
+test('Permanent one-time locks hide claimed Achievements/Challenges/Milestones even if local save flags are cleared, while preserving balances & rotating daily/weekly cycles', () => {
+  const s = freshState();
+  s.cash = 5_000_000;
+  s.gems = 250;
+  s.buddyCoins = 12;
+  s.b.farms = 160;
+  s.rank = 6;
+  s.hap = 90;
+
+  const firstAch = ACHIEVEMENTS.find((a) => !s.achievements?.[a.id] && a.f(s) >= a.goal)!;
+  const firstChallenge = CHALLENGES_ALL.find((c) => !s.challenges?.[c.id] && c.f(s) >= c.goal)!;
+  assert.ok(firstAch && firstChallenge);
+  const achCanonical = getStandardRewardCanonicalKey('achievement', firstAch.id);
+  const chCanonical = getStandardRewardCanonicalKey('challenge', firstChallenge.id);
+  const msCanonical = getStandardRewardCanonicalKey('milestone', 'ms_1');
+
+  // Even when saveState flags are missing (e.g. reinstall/new device before save hydration), canonical keys lock them permanently
+  assert.equal(isStandardRewardPermanentlyClaimed('achievement', firstAch.id, [achCanonical], s), true);
+  assert.equal(isStandardRewardPermanentlyClaimed('challenge', firstChallenge.id, [chCanonical], s), true);
+  assert.equal(isStandardRewardPermanentlyClaimed('milestone', 'ms_1', [msCanonical], s), true);
+
+  const summaryWithoutFlags = getUnclaimedRewardsSummary(s, Date.UTC(2026, 10, 27, 10, 0, 0), 1);
+  const summaryWithLocks = getUnclaimedRewardsSummary(s, Date.UTC(2026, 10, 27, 10, 0, 0), 1, [achCanonical, chCanonical]);
+  assert.equal(summaryWithLocks.achReady, summaryWithoutFlags.achReady - 1);
+  assert.equal(summaryWithLocks.challengeReady, summaryWithoutFlags.challengeReady - 1);
+  assert.equal(
+    computeReadyAchievementCount(s, [achCanonical]),
+    computeReadyAchievementCount(s) - 1,
+  );
+
+  // Reconcile historical claims across legacy saves, rewardClaims lock docs, and legacy ad aliases without touching cash/gems/buddyCoins
+  const legacySaved = {
+    ...s,
+    achievements: { [ACHIEVEMENTS[1].id]: 1 },
+    challenges: { [firstChallenge.id]: 1 },
+    milestones: { ms_1: 1 },
+  };
+  const reconciled = collectHistoricalCanonicalClaims({
+    uid: 'u_reconcile',
+    saveState: legacySaved,
+    rewardClaimDocs: [
+      {
+        id: canonicalDocIdFromKey(achCanonical),
+        data: {
+          uid: 'u_reconcile',
+          kind: 'canonical_lock',
+          rewardId: firstAch.id,
+          canonicalRewardKey: achCanonical,
+          txId: 'tx_server_ach0',
+          claimedAtMs: 1_780_000_000_000,
+          repeatable: false,
+        },
+      },
+    ],
+    adClaimDocs: [
+      {
+        id: 'ad5',
+        data: {
+          milestoneId: 'ad5',
+          gemsGranted: 5,
+          claimedAtMs: 1_780_000_001_000,
+        },
+      },
+    ],
+  });
+  assert.ok(reconciled.claimedCanonicalKeys.includes(achCanonical));
+  assert.ok(reconciled.claimedCanonicalKeys.includes('std:ad_milestone:diamonds_5'));
+  assert.deepEqual(reconciled.missingSaveFlags.achievements, [firstAch.id]);
+  assert.equal(legacySaved.cash, 5_000_000);
+  assert.equal(legacySaved.gems, 250);
+  assert.equal(legacySaved.buddyCoins, 12);
+
+  // Repeatable Daily Quests & Weekly Missions block same-cycle repeats yet allow new valid day/week cycles
+  const day1 = Date.UTC(2026, 10, 27, 10, 0, 0);
+  const day2 = day1 + 86_400_000;
+  const qRes1 = applyClaimDailyQuest(s, 'dq_bld_20', dayKeyFor(day1), 1);
+  assert.equal(qRes1.ok, true);
+  const qDupSameDay = applyClaimDailyQuest(qRes1.state, 'dq_bld_20', dayKeyFor(day1), 1);
+  assert.equal(qDupSameDay.ok, false);
+  const qNewDay = applyClaimDailyQuest(qRes1.state, 'dq_bld_20', dayKeyFor(day2), 1);
+  assert.equal(qNewDay.ok, true);
+
+  const wk1 = weekKeyFor(day1);
+  const wk2 = weekKeyFor(day1 + 7 * 86_400_000);
+  const wk1Id = WEEKLY_MISSIONS[selectWeeklyMissionIds(wk1)[0]]?.id || 'wk_build_60';
+  const w1 = applyClaimWeeklyMission(s, wk1Id, wk1, 1);
+  if (w1.ok) {
+    const wDup = applyClaimWeeklyMission(w1.state, wk1Id, wk1, 1);
+    assert.equal(wDup.ok, false);
+    if (selectWeeklyMissionIds(wk2).some((idx) => WEEKLY_MISSIONS[idx]?.id === wk1Id)) {
+      const wNextCycle = applyClaimWeeklyMission(w1.state, wk1Id, wk2, 1);
+      assert.equal(wNextCycle.ok, true);
+    }
+  }
+});
+

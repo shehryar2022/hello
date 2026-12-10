@@ -13,6 +13,11 @@ import { GLOBAL_AI_AD_DAILY_LIMIT } from '../src/game/aiAds.js';
 import { CLOUD_MAX_RANK } from '../src/game/constants.js';
 import { MAX_PLAYER_LEVEL } from '../src/game/economy.js';
 import {
+  canonicalDocIdFromKey,
+  getStandardRewardCanonicalKey,
+  normalizeAdMilestoneCanonicalId,
+} from '../src/game/rewardIdentity.js';
+import {
   calculateGdp,
   cleanSavePayload,
   cleanStickersMap,
@@ -526,7 +531,10 @@ export async function handleClaimAdMilestone(
       const replay = await checkAdClaimIdempotentReplay(tx, auth.uid, txId, milestoneIdRaw);
       if (replay) return replay;
 
-      const [saveSnap, walletSnap, playerSnap, progressSnap, claimSnap, legacyClaimSnap, restrictionSnap] =
+      const adCanonicalKey = getStandardRewardCanonicalKey('ad_milestone', milestoneIdRaw);
+      const adCanonicalDocId = canonicalDocIdFromKey(adCanonicalKey);
+
+      const [saveSnap, walletSnap, playerSnap, progressSnap, claimSnap, legacyClaimSnap, canonLockSnap, restrictionSnap] =
         await Promise.all([
           tx.get(`saves/${auth.uid}`),
           tx.get(`players/${auth.uid}/private/wallet`),
@@ -534,6 +542,7 @@ export async function handleClaimAdMilestone(
           tx.get(`players/${auth.uid}/private/adProgress`),
           tx.get(`players/${auth.uid}/adClaims/${milestoneIdRaw}`),
           tx.get(`players/${auth.uid}/adClaims/${legacyDocId}`),
+          tx.get(`players/${auth.uid}/rewardClaims/${adCanonicalDocId}`),
           tx.get(`players/${auth.uid}/private/aiAdRestriction`),
         ]);
 
@@ -561,7 +570,7 @@ export async function handleClaimAdMilestone(
         : 0;
       const cumulativeVerifiedAds = Math.max(rawCum, rawAiCum);
 
-      if (claimSnap.exists || legacyClaimSnap.exists) {
+      if (claimSnap.exists || legacyClaimSnap.exists || canonLockSnap.exists) {
         throw new AdsError('AD_MILESTONE_ALREADY_CLAIMED', 'This milestone has already been claimed.', 409);
       }
 
@@ -628,17 +637,57 @@ export async function handleClaimAdMilestone(
       const activeSub = getActiveSubscription(nextState, nowMs);
       const eqCos = getEquippedCosmetics(nextState);
 
+      const adDef = AD_MILESTONES.find((m) => m.id === milestoneIdRaw);
+      const effectiveTxId = txId || `ad_${milestoneIdRaw}_${Math.floor(nowMs)}`;
       tx.set(
         `players/${auth.uid}/adClaims/${milestoneIdRaw}`,
         {
           uid: auth.uid,
           milestoneId: milestoneIdRaw,
-          requiredAds: AD_MILESTONES.find((m) => m.id === milestoneIdRaw)?.requiredAds || 0,
+          requiredAds: adDef?.requiredAds || 0,
           cumulativeAtClaim: cumulativeVerifiedAds,
           choice: rewardRes.subscriptionGranted?.choice || null,
           buddyCoinsAdded: rewardRes.buddyCoinsAdded,
           diamondsAdded: rewardRes.diamondsAdded,
           subscriptionExp: rewardRes.subscriptionGranted?.exp || null,
+          claimedAtMs: Math.floor(nowMs),
+          txId: effectiveTxId,
+          claimedAt: new Date(nowMs),
+        },
+        { requireMissing: true, serverTimestampFields: ['claimedAt'] },
+      );
+
+      tx.set(
+        `players/${auth.uid}/rewardClaims/${adCanonicalDocId}`,
+        {
+          uid: auth.uid,
+          claimId: adCanonicalDocId,
+          kind: 'ad_milestone',
+          rewardId: normalizeAdMilestoneCanonicalId(milestoneIdRaw),
+          periodKey: 'once',
+          gemsAdded: rewardRes.diamondsAdded,
+          cashAdded: 0,
+          buddyCoinsAdded: rewardRes.buddyCoinsAdded,
+          canonicalRewardKey: adCanonicalKey,
+          canonicalLockKeys: [adCanonicalKey],
+          txId: effectiveTxId,
+          source: 'ads',
+          category: 'ad_milestone',
+          rewardType: rewardRes.subscriptionGranted
+            ? '7-Day Subscription'
+            : rewardRes.buddyCoinsAdded > 0
+              ? 'Buddy Coins'
+              : 'Diamonds',
+          rewardQuantity:
+            rewardRes.buddyCoinsAdded > 0
+              ? rewardRes.buddyCoinsAdded
+              : rewardRes.diamondsAdded > 0
+                ? rewardRes.diamondsAdded
+                : 1,
+          rewardSummary: `${adDef?.title || milestoneIdRaw} (${adDef?.rewardSummary || milestoneIdRaw})`.slice(0, 180),
+          ...(rewardRes.subscriptionGranted ? { subscriptionGranted: rewardRes.subscriptionGranted.choice } : {}),
+          claimedAtMs: Math.floor(nowMs),
+          repeatable: false,
           claimedAt: new Date(nowMs),
         },
         { requireMissing: true, serverTimestampFields: ['claimedAt'] },

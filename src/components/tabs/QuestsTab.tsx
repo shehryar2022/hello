@@ -1,13 +1,18 @@
 import React, { memo } from 'react';
+import type { PermanentRewardClaimRecord } from '../../game/rewardIdentity';
 import type { GameState } from '../../game/types';
 import { RewardsDashboard } from '../rewards/RewardsDashboard';
 
 interface QuestsTabProps {
   state: GameState;
+  uid?: string | null;
   dayKey: string;
   weekKey: string;
   rankPosition: number;
   serverOffsetMs?: number;
+  claimingRewardId?: string | null;
+  claimedCanonicalKeys?: readonly string[];
+  permanentClaimHistory?: readonly PermanentRewardClaimRecord[];
   onClaimDailySlot?: (e: React.MouseEvent<HTMLButtonElement>) => void;
   onClaimDailyQuest?: (questId: string, e: React.MouseEvent<HTMLButtonElement>) => void;
   onClaimWeekly?: (missionId: string, e: React.MouseEvent<HTMLButtonElement>) => void;
@@ -18,10 +23,14 @@ interface QuestsTabProps {
 
 export const QuestsTab: React.FC<QuestsTabProps> = memo(({
   state,
+  uid,
   dayKey,
   weekKey,
   rankPosition,
   serverOffsetMs = 0,
+  claimingRewardId = null,
+  claimedCanonicalKeys,
+  permanentClaimHistory,
   onClaimDailySlot,
   onClaimDailyQuest,
   onClaimWeekly,
@@ -32,10 +41,14 @@ export const QuestsTab: React.FC<QuestsTabProps> = memo(({
   return (
     <RewardsDashboard
       state={state}
+      uid={uid}
       dayKey={dayKey}
       weekKey={weekKey}
       rankPosition={rankPosition}
       serverOffsetMs={serverOffsetMs}
+      claimingRewardId={claimingRewardId}
+      claimedCanonicalKeys={claimedCanonicalKeys}
+      permanentClaimHistory={permanentClaimHistory}
       onClaimDailySlot={onClaimDailySlot}
       onClaimDailyQuest={onClaimDailyQuest}
       onClaimWeekly={onClaimWeekly}
@@ -46,10 +59,14 @@ export const QuestsTab: React.FC<QuestsTabProps> = memo(({
   );
 }, (prev, next) => {
   if (
+    prev.uid !== next.uid ||
     prev.dayKey !== next.dayKey ||
     prev.weekKey !== next.weekKey ||
     prev.rankPosition !== next.rankPosition ||
     prev.serverOffsetMs !== next.serverOffsetMs ||
+    prev.claimingRewardId !== next.claimingRewardId ||
+    prev.claimedCanonicalKeys !== next.claimedCanonicalKeys ||
+    prev.permanentClaimHistory !== next.permanentClaimHistory ||
     prev.onClaimDailySlot !== next.onClaimDailySlot ||
     prev.onClaimDailyQuest !== next.onClaimDailyQuest ||
     prev.onClaimWeekly !== next.onClaimWeekly ||

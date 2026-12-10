@@ -1650,6 +1650,227 @@ test('Rebalance guarantees: legacy Bonus Challenges removed, scaled objectives l
   assert.equal((store.docs.get('players/u_legacy/private/wallet') as { gems: number }).gems, gemsBefore);
 });
 
+test('Permanent Event Anti-Repeat: claimed one-time event rewards stay locked across events even when renamed, legacy claims block without lock doc, and admin cannot save recycled one-time rewards', async () => {
+  const store: MemStore = { docs: new Map() };
+  seedHighAchievementPlayer(store, 'u_xevent', 'CrossEventGov');
+  seedHighAchievementPlayer(store, 'u_legacy_evt', 'LegacyEvtGov');
+
+  const nowMs = DEFAULT_WINTER_START_MS + 3_600_000;
+  const secondStartMs = DEFAULT_WINTER_START_MS + 100_000;
+  const adminDeps = makeDeps(store, {
+    uid: 'u_admin',
+    email: 'geobrand2027@gmail.com',
+    emailVerified: true,
+    nowMs,
+  });
+
+  // 1. Admin trying to publish a new event recycling 'crate_normal' or 'sub_choice' from Winter Festival is rejected (400 DUPLICATE_ONE_TIME_REWARD)
+  const recycledCrateSave = makeReqRes('POST', '/api/events/admin-save', {
+    id: 'spring_event_recycled',
+    title: 'Spring Recycled Event',
+    published: true,
+    startAtMs: secondStartMs,
+    endAtMs: secondStartMs + 30 * 86_400_000,
+    milestones: [
+      {
+        id: 'ms_spring_sneaky',
+        order: 1,
+        title: 'Renamed Normal Box',
+        description: 'Sneaky clone of crate_normal.',
+        pointsRequired: 500,
+        crateId: 'crate_normal',
+        visualAsset: 'chest',
+        reward: { crateId: 'crate_normal' },
+      },
+    ],
+  });
+  await handleAdminSaveEvent(recycledCrateSave.req, recycledCrateSave.res, adminDeps);
+  assert.equal(recycledCrateSave.out.status, 400);
+  assert.equal(recycledCrateSave.out.json.code, 'DUPLICATE_ONE_TIME_REWARD');
+
+  // 2. Admin saves a genuinely new custom event (unique milestone cash/diamond grant) cleanly
+  const springEventStart = secondStartMs;
+  const genuineNewSave = makeReqRes('POST', '/api/events/admin-save', {
+    id: 'spring_event_fresh',
+    title: 'Spring Summit',
+    published: true,
+    startAtMs: springEventStart,
+    endAtMs: springEventStart + 30 * 86_400_000,
+    milestones: [
+      {
+        id: 'ms_spring_unique_1',
+        order: 1,
+        title: 'Spring Treasury Honor',
+        description: 'Unique non-recycled grant.',
+        pointsRequired: 500,
+        visualAsset: 'chest',
+        reward: { cash: 123_456, diamonds: 7 },
+      },
+    ],
+  });
+  await handleAdminSaveEvent(genuineNewSave.req, genuineNewSave.res, adminDeps);
+  assert.equal(genuineNewSave.out.status, 200);
+
+  // Also test cross-event defense in depth: insert a historical event doc directly containing an equivalent crate_normal milestone under a new ID/title
+  store.docs.set('events/legacy_spring_clone', {
+    id: 'legacy_spring_clone',
+    title: 'Legacy Clone Event',
+    subtitle: 'Test Event',
+    theme: 'seasonal_classic',
+    bannerIcon: 'star',
+    status: 'active',
+    published: true,
+    noDailyLoginRewards: true,
+    enforceExact30Days: true,
+    durationDays: 30,
+    startAtMs: nowMs - 1_000,
+    endAtMs: nowMs + 30 * 86_400_000 - 1_000,
+    weeklyResetDays: [7, 7, 7, 9],
+    weeklyPrizeBuddyCoins: WEEKLY_WINNER_BUDDY_COINS,
+    rulesSummary: ['Test'],
+    missions: [],
+    quests: [],
+    milestones: [
+      {
+        id: 'ms_clone_crate',
+        order: 1,
+        title: 'Completely Different Crate Title',
+        description: 'Different text, same crate_normal reward.',
+        pointsRequired: 100,
+        crateId: 'crate_normal',
+        visualAsset: 'chest',
+        reward: { crateId: 'crate_normal' },
+      },
+    ],
+    economyBudget: {
+      maxCoinsPerPlayer: 20_000_000,
+      maxDiamondsPerPlayer: 2_000,
+      maxBuddyCoinsFromMilestonesPerPlayer: 0,
+      maxWeeklyWinnerBuddyCoins: 10,
+      maxSubscriptionDaysPerPlayer: 30,
+    },
+    updatedAtMs: nowMs,
+  });
+
+  // 3. Player claims crate_normal in Winter Festival -> canonical lock written -> renamed clone in 'legacy_spring_clone' is PERMANENTLY BLOCKED (409 ALREADY_CLAIMED)!
+  store.docs.set(`events/${WINTER_FESTIVAL_ID}/participants/u_xevent`, {
+    uid: 'u_xevent',
+    eventId: WINTER_FESTIVAL_ID,
+    overallPoints: 1_000,
+    weeklyPointsByWeek: { '1': 1_000 },
+    weeklyReachedAtByWeek: { '1': nowMs },
+    overallReachedAtMs: nowMs,
+    claimedMissions: {},
+    claimedQuestSteps: {},
+    claimedMilestones: {},
+    claimedWeeklyWins: {},
+    crates: {},
+    inventory: {},
+    crateHistory: [],
+    acceptedMissions: {},
+    updatedAtMs: nowMs,
+  });
+  store.docs.set('events/legacy_spring_clone/participants/u_xevent', {
+    uid: 'u_xevent',
+    eventId: 'legacy_spring_clone',
+    overallPoints: 1_000,
+    weeklyPointsByWeek: { '1': 1_000 },
+    weeklyReachedAtByWeek: { '1': nowMs },
+    overallReachedAtMs: nowMs,
+    claimedMissions: {},
+    claimedQuestSteps: {},
+    claimedMilestones: {},
+    claimedWeeklyWins: {},
+    crates: {},
+    inventory: {},
+    crateHistory: [],
+    acceptedMissions: {},
+    updatedAtMs: nowMs,
+  });
+
+  const xDeps = makeDeps(store, { uid: 'u_xevent', nowMs });
+  const claimWinter = makeReqRes('POST', '/api/events/claim-milestone', {
+    eventId: WINTER_FESTIVAL_ID,
+    milestoneId: 'ms_wf_500',
+    txId: 'tx_xevent_winter_normal',
+    clientNowMs: nowMs,
+  });
+  await handleClaimMilestone(claimWinter.req, claimWinter.res, xDeps);
+  assert.equal(claimWinter.out.status, 200);
+  assert.ok((claimWinter.out.json.claimedCanonicalKeys as string[]).includes('event_once:crate:crate_normal'));
+  assert.ok(claimWinter.out.json.claimRecord);
+
+  // Attempting to claim the renamed clone in the other event fails permanently
+  const claimClone = makeReqRes('POST', '/api/events/claim-milestone', {
+    eventId: 'legacy_spring_clone',
+    milestoneId: 'ms_clone_crate',
+    txId: 'tx_xevent_spring_clone',
+    clientNowMs: nowMs + 1_000,
+  });
+  await handleClaimMilestone(claimClone.req, claimClone.res, xDeps);
+  assert.equal(claimClone.out.status, 409);
+  assert.equal(claimClone.out.json.code, 'ALREADY_CLAIMED');
+
+  // 4. Legacy player who claimed ms_wf_500 BEFORE canonical lock docs existed is ALSO blocked across events via in-tx participant scan
+  store.docs.set(`events/${WINTER_FESTIVAL_ID}/participants/u_legacy_evt`, {
+    uid: 'u_legacy_evt',
+    eventId: WINTER_FESTIVAL_ID,
+    overallPoints: 2_000,
+    weeklyPointsByWeek: { '1': 2_000 },
+    weeklyReachedAtByWeek: { '1': nowMs },
+    overallReachedAtMs: nowMs,
+    claimedMissions: {},
+    claimedQuestSteps: {},
+    claimedMilestones: { ms_wf_500: nowMs - 50_000 },
+    claimedWeeklyWins: {},
+    crates: { crate_normal: 1 },
+    inventory: {},
+    crateHistory: [],
+    acceptedMissions: {},
+    updatedAtMs: nowMs - 50_000,
+  });
+  store.docs.set('events/legacy_spring_clone/participants/u_legacy_evt', {
+    uid: 'u_legacy_evt',
+    eventId: 'legacy_spring_clone',
+    overallPoints: 2_000,
+    weeklyPointsByWeek: { '1': 2_000 },
+    weeklyReachedAtByWeek: { '1': nowMs },
+    overallReachedAtMs: nowMs,
+    claimedMissions: {},
+    claimedQuestSteps: {},
+    claimedMilestones: {},
+    claimedWeeklyWins: {},
+    crates: {},
+    inventory: {},
+    crateHistory: [],
+    acceptedMissions: {},
+    updatedAtMs: nowMs - 50_000,
+  });
+
+  const legacyCloneClaim = makeReqRes('POST', '/api/events/claim-milestone', {
+    eventId: 'legacy_spring_clone',
+    milestoneId: 'ms_clone_crate',
+    txId: 'tx_legacy_clone_blocked',
+    clientNowMs: nowMs + 2_000,
+  });
+  await handleClaimMilestone(
+    legacyCloneClaim.req,
+    legacyCloneClaim.res,
+    makeDeps(store, { uid: 'u_legacy_evt', nowMs: nowMs + 2_000 }),
+  );
+  assert.equal(legacyCloneClaim.out.status, 409);
+  assert.equal(legacyCloneClaim.out.json.code, 'ALREADY_CLAIMED');
+
+  // 5. Overview includes canonical claimed keys and permanent claim history without disturbing unopened crates
+  const ov = makeReqRes('GET', '/api/events/overview', undefined, { eventId: WINTER_FESTIVAL_ID });
+  await handleEventsOverview(ov.req, ov.res, makeDeps(store, { uid: 'u_legacy_evt', nowMs: nowMs + 3_000 }));
+  assert.equal(ov.out.status, 200);
+  assert.ok((ov.out.json.claimedCanonicalKeys as string[]).includes('event_once:crate:crate_normal'));
+  assert.ok((ov.out.json.permanentClaimHistory as unknown[]).length >= 1);
+  assert.equal((ov.out.json.participant as { crates: Record<string, number> }).crates.crate_normal, 1);
+});
+
+
 
 
 
