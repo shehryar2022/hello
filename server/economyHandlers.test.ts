@@ -1177,6 +1177,341 @@ test('handlePurchaseThemeTrial deducts Diamonds atomically and activates/blocks 
   assert.equal(dupReq.result().status, 400);
 });
 
+test('PRODUCTION_TIMER_MANIPULATION false-positive prevention: app updates, SW reloads, 6-theme switches, offline reconnects, wake-from-sleep, and txId retries never restrict legitimate players', async () => {
+  const uid = 'u_legit_resilience';
+  let nowMs = 1_786_500_000_000;
+  const store = seedPlayerStore(uid, { cash: 5_000_000, gems: 1_000, rank: 4, buildings: 30, hap: 85 });
+  const depsWithVersion = (appVersion: string): EconomyHandlerDeps => ({
+    ...makeDeps(uid, store, nowMs),
+  });
+  const withVersionHeader = (
+    p: { authHeader?: string; body?: unknown },
+    appVersion: string,
+  ) => {
+    const mock = makeMockReqRes(p);
+    mock.req.headers['x-cety-app-version'] = appVersion;
+    return mock;
+  };
+
+  // 1. Initial active session tick on v2.19.0
+  const t1 = withVersionHeader(
+    {
+      authHeader: 'Bearer valid-token',
+      body: {
+        sid: 'sid_tab_1',
+        tickSeq: 1,
+        txId: 'tick_legit_0001',
+        documentHidden: false,
+        clientActiveDeltaSec: 25,
+        clientTaxPool: 150,
+        clientNowMs: nowMs,
+      },
+    },
+    '2.19.0',
+  );
+  await handleSyncSessionTick(t1.req, t1.res, depsWithVersion('2.19.0'));
+  assert.equal(t1.result().status, 200);
+  assert.equal(t1.result().json?.allowed, true);
+  assert.equal(t1.result().json?.activeSecToday, 25);
+
+  // 2. Network retry of the exact same txId immediately afterwards -> idempotent 200 (zero double counting, zero false ban)
+  nowMs += 200;
+  const t1Retry = withVersionHeader(
+    {
+      authHeader: 'Bearer valid-token',
+      body: {
+        sid: 'sid_tab_1',
+        tickSeq: 1,
+        txId: 'tick_legit_0001',
+        documentHidden: false,
+        clientActiveDeltaSec: 25,
+        clientTaxPool: 150,
+        clientNowMs: nowMs,
+      },
+    },
+    '2.19.0',
+  );
+  await handleSyncSessionTick(t1Retry.req, t1Retry.res, depsWithVersion('2.19.0'));
+  assert.equal(t1Retry.result().status, 200);
+  assert.equal(t1Retry.result().json?.idempotentReplay, true);
+  assert.equal(t1Retry.result().json?.syncStatus, 'idempotent_replay');
+  assert.equal(t1Retry.result().json?.activeSecToday, 25);
+
+  // 3. Frequent game update / SW activation / page reload (sid changes + appVersion upgrades -> 2.19.1) even with 50s buffered delta after short gap
+  nowMs += 2_000;
+  const tUpdateReload = withVersionHeader(
+    {
+      authHeader: 'Bearer valid-token',
+      body: {
+        sid: 'sid_tab_2',
+        tickSeq: 1,
+        txId: 'tick_legit_0002',
+        documentHidden: false,
+        clientActiveDeltaSec: 50,
+        clientTaxPool: 300,
+        clientNowMs: nowMs,
+        syncReason: 'app_update_reload',
+      },
+    },
+    '2.19.1',
+  );
+  await handleSyncSessionTick(tUpdateReload.req, tUpdateReload.res, depsWithVersion('2.19.1'));
+  assert.equal(tUpdateReload.result().status, 200);
+  assert.equal(tUpdateReload.result().json?.allowed, true);
+  assert.equal(tUpdateReload.result().json?.syncStatus, 'resynced');
+  assert.equal((tUpdateReload.result().json?.restriction as { restricted: boolean }).restricted, false);
+
+  // 4. Switching between all 6 UI themes + periodic sync ticks across active play
+  for (let i = 0; i < 6; i += 1) {
+    nowMs += 25_000;
+    const tTheme = withVersionHeader(
+      {
+        authHeader: 'Bearer valid-token',
+        body: {
+          sid: 'sid_tab_2',
+          tickSeq: i + 2,
+          txId: `tick_theme_000${i}`,
+          documentHidden: false,
+          clientActiveDeltaSec: 25,
+          clientTaxPool: 400 + (i + 1) * 120,
+          clientNowMs: nowMs,
+        },
+      },
+      '2.19.1',
+    );
+    await handleSyncSessionTick(tTheme.req, tTheme.res, depsWithVersion('2.19.1'));
+    assert.equal(tTheme.result().status, 200);
+    assert.equal(tTheme.result().json?.allowed, true);
+  }
+
+  // 5. Wake-from-sleep race: save.t was 15m old -> handleClaimOfflineEarnings bumps lastActiveTickMs,
+  //    then overlapping buffered tick arrives 500ms later -> resynced cleanly without false ban!
+  const saveDoc = store.docs.get(`saves/${uid}`) as { save: Record<string, unknown> };
+  nowMs += 900_000;
+  saveDoc.save.t = nowMs - 900_000;
+  const offWake = withVersionHeader(
+    {
+      authHeader: 'Bearer valid-token',
+      body: { sid: 'sid_tab_2', txId: 'offline_wake_01', clientNowMs: nowMs },
+    },
+    '2.19.1',
+  );
+  await handleClaimOfflineEarnings(offWake.req, offWake.res, depsWithVersion('2.19.1'));
+  assert.equal(offWake.result().status, 200);
+
+  nowMs += 500;
+  const postWakeOverlap = withVersionHeader(
+    {
+      authHeader: 'Bearer valid-token',
+      body: {
+        sid: 'sid_tab_2',
+        tickSeq: 8,
+        txId: 'tick_wake_overlap',
+        documentHidden: false,
+        clientActiveDeltaSec: 52,
+        clientTaxPool: 1_200,
+        clientNowMs: nowMs,
+      },
+    },
+    '2.19.1',
+  );
+  await handleSyncSessionTick(postWakeOverlap.req, postWakeOverlap.res, depsWithVersion('2.19.1'));
+  assert.equal(postWakeOverlap.result().status, 200);
+  assert.equal(postWakeOverlap.result().json?.syncStatus, 'resynced');
+  assert.equal(store.docs.has(`players/${uid}/private/economyRestriction`), false);
+
+  // 6. Stale out-of-order tickSeq arriving late on same session -> resynced cleanly
+  nowMs += 1_000;
+  const staleTick = withVersionHeader(
+    {
+      authHeader: 'Bearer valid-token',
+      body: {
+        sid: 'sid_tab_2',
+        tickSeq: 5,
+        txId: 'tick_stale_seq_05',
+        documentHidden: false,
+        clientActiveDeltaSec: 25,
+        clientTaxPool: 1_200,
+        clientNowMs: nowMs,
+      },
+    },
+    '2.19.1',
+  );
+  await handleSyncSessionTick(staleTick.req, staleTick.res, depsWithVersion('2.19.1'));
+  assert.equal(staleTick.result().status, 200);
+  assert.equal(staleTick.result().json?.syncStatus, 'resynced');
+
+  // 7. Backward client device clock lag (>5m behind server) -> resynced cleanly with authoritative serverNowMs
+  nowMs += 25_000;
+  const behindClock = withVersionHeader(
+    {
+      authHeader: 'Bearer valid-token',
+      body: {
+        sid: 'sid_tab_2',
+        tickSeq: 9,
+        txId: 'tick_clock_behind',
+        documentHidden: false,
+        clientActiveDeltaSec: 25,
+        clientTaxPool: 1_300,
+        clientNowMs: nowMs - 900_000,
+      },
+    },
+    '2.19.1',
+  );
+  await handleSyncSessionTick(behindClock.req, behindClock.res, depsWithVersion('2.19.1'));
+  assert.equal(behindClock.result().status, 200);
+  assert.equal(behindClock.result().json?.serverNowMs, nowMs);
+  assert.equal(behindClock.result().json?.syncStatus, 'resynced');
+
+  // Structured diagnostics were recorded in private/economyAbuse with 0 false bans
+  const abuseDoc = store.docs.get(`players/${uid}/private/economyAbuse`) as {
+    violationCount: number;
+    discrepancyCount: number;
+    recentSyncDiscrepancies: Array<Record<string, unknown>>;
+  };
+  assert.equal(abuseDoc.violationCount, 0);
+  assert.ok(abuseDoc.discrepancyCount >= 4);
+  assert.ok(abuseDoc.recentSyncDiscrepancies.every((d) => d.detectionId && d.serverTimestampMs && d.sessionId));
+});
+
+test('Anti-cheat enforcement: catches real timer speed-hacks, repeated clock anomalies, txId parameter spoofing, and save timestamp backdating with full diagnostics', async () => {
+  // PoC 1: Extreme single-tick speed hack (claiming 150s active play in 10s elapsed wall clock) -> immediate 30m ban
+  {
+    const uid = 'u_poc_extreme_speed';
+    let nowMs = 1_787_000_000_000;
+    const store = seedPlayerStore(uid, { cash: 500_000, buildings: 20, hap: 80 });
+    const deps = () => makeDeps(uid, store, nowMs);
+
+    const t0 = makeMockReqRes({
+      authHeader: 'Bearer valid-token',
+      body: { sid: 's_cheat', tickSeq: 1, txId: 'cheat_seed_01', documentHidden: false, clientActiveDeltaSec: 25, clientTaxPool: 100, clientNowMs: nowMs },
+    });
+    await handleSyncSessionTick(t0.req, t0.res, deps());
+    assert.equal(t0.result().status, 200);
+
+    nowMs += 10_000;
+    const speedHack = makeMockReqRes({
+      authHeader: 'Bearer valid-token',
+      body: { sid: 's_cheat', tickSeq: 2, txId: 'cheat_speed_02', documentHidden: false, clientActiveDeltaSec: 150, clientTaxPool: 1_500, clientNowMs: nowMs },
+    });
+    await handleSyncSessionTick(speedHack.req, speedHack.res, deps());
+    assert.equal(speedHack.result().status, 403);
+    assert.equal(speedHack.result().json?.code, 'ECONOMY_RESTRICTED');
+    assert.equal(
+      (speedHack.result().json?.restriction as { violationCode: string }).violationCode,
+      'PRODUCTION_TIMER_MANIPULATION',
+    );
+    const violKey = [...store.docs.keys()].find((k) => k.startsWith(`players/${uid}/economyViolations/`))!;
+    assert.ok(violKey);
+    const violDoc = store.docs.get(violKey) as { evidence: { diagnostic: Record<string, unknown> } };
+    assert.equal(violDoc.evidence.diagnostic.syncStatus, 'confirmed_violation');
+    assert.equal(violDoc.evidence.diagnostic.confidence, 'high');
+    assert.equal(violDoc.evidence.diagnostic.sessionId, 's_cheat');
+    assert.equal(violDoc.evidence.diagnostic.requestId, 'cheat_speed_02');
+  }
+
+  // PoC 2: Subtle sustained 2.5x speed hack (65s every 25s): strike 1 safely clamps + logs discrepancy, strike 2 confirms PRODUCTION_TIMER_MANIPULATION
+  {
+    const uid = 'u_poc_sustained_speed';
+    let nowMs = 1_787_100_000_000;
+    const store = seedPlayerStore(uid, { cash: 500_000, buildings: 20, hap: 80 });
+    const deps = () => makeDeps(uid, store, nowMs);
+
+    const t0 = makeMockReqRes({
+      authHeader: 'Bearer valid-token',
+      body: { sid: 's_sus', tickSeq: 1, txId: 'sus_tx_0001', documentHidden: false, clientActiveDeltaSec: 25, clientTaxPool: 100, clientNowMs: nowMs },
+    });
+    await handleSyncSessionTick(t0.req, t0.res, deps());
+    assert.equal(t0.result().status, 200);
+
+    // Strike 1: 65s over 25s -> clamped cleanly to <= 25s, resynced, no ban yet
+    nowMs += 25_000;
+    const strike1 = makeMockReqRes({
+      authHeader: 'Bearer valid-token',
+      body: { sid: 's_sus', tickSeq: 2, txId: 'sus_tx_0002', documentHidden: false, clientActiveDeltaSec: 65, clientTaxPool: 400, clientNowMs: nowMs },
+    });
+    await handleSyncSessionTick(strike1.req, strike1.res, deps());
+    assert.equal(strike1.result().status, 200);
+    assert.equal(strike1.result().json?.syncStatus, 'resynced');
+    assert.ok(Number(strike1.result().json?.activeSecToday) <= 50);
+
+    // Strike 2: repeats impossible 65s over another 25s -> CONFIRMED ban!
+    nowMs += 25_000;
+    const strike2 = makeMockReqRes({
+      authHeader: 'Bearer valid-token',
+      body: { sid: 's_sus', tickSeq: 3, txId: 'sus_tx_0003', documentHidden: false, clientActiveDeltaSec: 65, clientTaxPool: 700, clientNowMs: nowMs },
+    });
+    await handleSyncSessionTick(strike2.req, strike2.res, deps());
+    assert.equal(strike2.result().status, 403);
+    assert.equal(
+      (strike2.result().json?.restriction as { violationCode: string }).violationCode,
+      'PRODUCTION_TIMER_MANIPULATION',
+    );
+  }
+
+  // PoC 3: txId reuse with mutated telemetry (replay tampering) rejects with 409 TX_ID_MISMATCH
+  {
+    const uid = 'u_poc_tx_tamper';
+    let nowMs = 1_787_200_000_000;
+    const store = seedPlayerStore(uid, { cash: 500_000, buildings: 20, hap: 80 });
+    const deps = () => makeDeps(uid, store, nowMs);
+
+    const t0 = makeMockReqRes({
+      authHeader: 'Bearer valid-token',
+      body: { sid: 's_tx', tickSeq: 1, txId: 'shared_tick_tx_99', documentHidden: false, clientActiveDeltaSec: 15, clientTaxPool: 80, clientNowMs: nowMs },
+    });
+    await handleSyncSessionTick(t0.req, t0.res, deps());
+    assert.equal(t0.result().status, 200);
+
+    nowMs += 5_000;
+    const spoofedReplay = makeMockReqRes({
+      authHeader: 'Bearer valid-token',
+      body: { sid: 's_tx', tickSeq: 2, txId: 'shared_tick_tx_99', documentHidden: false, clientActiveDeltaSec: 25, clientTaxPool: 80, clientNowMs: nowMs },
+    });
+    await handleSyncSessionTick(spoofedReplay.req, spoofedReplay.res, deps());
+    assert.equal(spoofedReplay.result().status, 409);
+    assert.equal(spoofedReplay.result().json?.code, 'TX_ID_MISMATCH');
+  }
+
+  // PoC 4: Active-session saves/{uid}.t backdating attempt to farm offline earnings yields 0 credited coins
+  {
+    const uid = 'u_poc_save_backdate';
+    let nowMs = 1_787_300_000_000;
+    const store = seedPlayerStore(uid, { cash: 100_000, buildings: 25, hap: 85 });
+    const deps = () => makeDeps(uid, store, nowMs);
+
+    const t0 = makeMockReqRes({
+      authHeader: 'Bearer valid-token',
+      body: { sid: 's_active', tickSeq: 1, txId: 'active_01', documentHidden: false, clientActiveDeltaSec: 25, clientTaxPool: 100, clientNowMs: nowMs },
+    });
+    await handleSyncSessionTick(t0.req, t0.res, deps());
+    assert.equal(t0.result().status, 200);
+
+    nowMs += 90_000;
+    const t1 = makeMockReqRes({
+      authHeader: 'Bearer valid-token',
+      body: { sid: 's_active', tickSeq: 2, txId: 'active_02', documentHidden: false, clientActiveDeltaSec: 25, clientTaxPool: 250, clientNowMs: nowMs },
+    });
+    await handleSyncSessionTick(t1.req, t1.res, deps());
+    assert.equal(t1.result().status, 200);
+
+    // Hacker mutates saves/{uid}.t to 8h ago right after active tick and calls claimOfflineEarnings
+    const saveDoc = store.docs.get(`saves/${uid}`) as { save: Record<string, unknown> };
+    saveDoc.save.t = nowMs - 8 * 3_600_000;
+    saveDoc.save.offClaimT = 0;
+
+    nowMs += 10_000;
+    const claimAttempt = makeMockReqRes({
+      authHeader: 'Bearer valid-token',
+      body: { sid: 's_active', txId: 'claim_backdate_01', clientNowMs: nowMs },
+    });
+    await handleClaimOfflineEarnings(claimAttempt.req, claimAttempt.res, deps());
+    assert.equal(claimAttempt.result().status, 200);
+    assert.equal(claimAttempt.result().json?.credited, 0);
+  }
+});
+
+
 
 
 

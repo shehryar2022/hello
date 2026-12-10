@@ -291,6 +291,33 @@ function parseEconomyRestrictionSnap(
   return emptyEconomyRestriction(vCount, justExpired);
 }
 
+function extractClientAppVersion(req: ApiRequest): string {
+  const raw = req.headers?.['x-cety-app-version'];
+  const s = Array.isArray(raw) ? String(raw[0] || '') : typeof raw === 'string' ? raw : '';
+  return s.trim().slice(0, 32);
+}
+
+export interface SecuritySyncDiagnostic {
+  detectionId: string;
+  serverTimestampMs: number;
+  sessionId: string;
+  previousSessionId: string;
+  authoritativeStartMs: number;
+  authoritativePrevTickMs: number;
+  authoritativeEndMs: number;
+  expectedElapsedSec: number;
+  observedDeltaSec: number;
+  syncStatus: 'confirmed_violation' | 'resynced_discrepancy' | 'session_handoff' | 'idempotent_replay';
+  kind: string;
+  requestId: string;
+  tickSeq: number;
+  appVersion: string;
+  reason: string;
+  confidence: 'high' | 'medium' | 'low';
+}
+
+const DISCREPANCY_CORROBORATION_WINDOW_MS = 15 * 60 * 1000;
+
 function applyEconomyViolationRestrictionInTx(params: {
   tx: DbTx;
   uid: string;
@@ -300,32 +327,68 @@ function applyEconomyViolationRestrictionInTx(params: {
   reason: string;
   evidence: Record<string, unknown>;
   canWriteServerDocs: boolean;
+  diagnostic?: Partial<SecuritySyncDiagnostic>;
 }): EconomyRestrictionStatus {
-  const { tx, uid, abuseSnap, nowMs, code, reason, evidence, canWriteServerDocs } = params;
+  const { tx, uid, abuseSnap, nowMs, code, reason, evidence, canWriteServerDocs, diagnostic } = params;
   const prevData = abuseSnap.exists && abuseSnap.data ? abuseSnap.data : {};
   const prevCount = capNum(prevData.violationCount, 10_000);
   const nextCount = prevCount + 1;
   const prevRecent = Array.isArray(prevData.recentViolations) ? prevData.recentViolations.slice(-14) : [];
+  const prevDiscrepancies = Array.isArray(prevData.recentSyncDiscrepancies)
+    ? prevData.recentSyncDiscrepancies.slice(-20)
+    : [];
+  const prevDiscrepancyCount = capNum(prevData.discrepancyCount, 100_000);
   const violationId = `viol_${Math.floor(nowMs)}_${crypto.randomBytes(4).toString('hex')}`;
   const restrictedUntilMs = Math.floor(nowMs) + ECONOMY_RESTRICTION_DURATION_MS;
+  const cleanCode = sanitizeDocId(code, 48);
+  const cleanReason = String(reason).slice(0, 180);
+
+  const structuredDiagnostic: SecuritySyncDiagnostic = {
+    detectionId: violationId,
+    serverTimestampMs: Math.floor(nowMs),
+    sessionId: String(diagnostic?.sessionId || ''),
+    previousSessionId: String(diagnostic?.previousSessionId || ''),
+    authoritativeStartMs: Math.floor(Number(diagnostic?.authoritativeStartMs) || 0),
+    authoritativePrevTickMs: Math.floor(Number(diagnostic?.authoritativePrevTickMs) || 0),
+    authoritativeEndMs: Math.floor(Number(diagnostic?.authoritativeEndMs) || nowMs),
+    expectedElapsedSec: Number(diagnostic?.expectedElapsedSec) || 0,
+    observedDeltaSec: Number(diagnostic?.observedDeltaSec) || 0,
+    syncStatus: 'confirmed_violation',
+    kind: cleanCode,
+    requestId: String(diagnostic?.requestId || ''),
+    tickSeq: Math.floor(Number(diagnostic?.tickSeq) || 0),
+    appVersion: String(diagnostic?.appVersion || ''),
+    reason: cleanReason,
+    confidence: 'high',
+  };
+
   const entry = {
     violationId,
-    code: sanitizeDocId(code, 48),
-    reason: String(reason).slice(0, 180),
+    code: cleanCode,
+    reason: cleanReason,
     createdAtMs: Math.floor(nowMs),
     restrictedUntilMs,
+    confidence: 'high' as const,
+    sessionId: structuredDiagnostic.sessionId,
+    requestId: structuredDiagnostic.requestId,
   };
 
   if (canWriteServerDocs) {
     tx.set(`players/${uid}/economyViolations/${violationId}`, {
       ...entry,
       uid,
-      evidence,
+      evidence: {
+        ...evidence,
+        diagnostic: structuredDiagnostic,
+      },
     });
     tx.set(`players/${uid}/private/economyAbuse`, {
       uid,
       violationCount: nextCount,
       recentViolations: [...prevRecent, entry],
+      discrepancyCount: prevDiscrepancyCount,
+      recentSyncDiscrepancies: prevDiscrepancies,
+      ...(prevData.lastDiscrepancyAtMs ? { lastDiscrepancyAtMs: prevData.lastDiscrepancyAtMs } : {}),
       lastViolationAtMs: Math.floor(nowMs),
       updatedAtMs: Math.floor(nowMs),
     });
@@ -350,6 +413,39 @@ function applyEconomyViolationRestrictionInTx(params: {
     remainingMs: ECONOMY_RESTRICTION_DURATION_MS,
     justExpired: false,
     violationCount: nextCount,
+  };
+}
+
+function buildUpdatedAbuseDocWithDiscrepancy(params: {
+  uid: string;
+  abuseSnap: DbDocSnapshot;
+  nowMs: number;
+  diagnostic: Omit<SecuritySyncDiagnostic, 'detectionId' | 'serverTimestampMs'>;
+}): Record<string, unknown> {
+  const { uid, abuseSnap, nowMs, diagnostic } = params;
+  const prevData = abuseSnap.exists && abuseSnap.data ? abuseSnap.data : {};
+  const prevViolations = Array.isArray(prevData.recentViolations) ? prevData.recentViolations.slice(-14) : [];
+  const prevDiscrepancies = Array.isArray(prevData.recentSyncDiscrepancies)
+    ? prevData.recentSyncDiscrepancies.slice(-19)
+    : [];
+  const prevDiscrepancyCount = capNum(prevData.discrepancyCount, 100_000);
+  const detectionId = `disc_${Math.floor(nowMs)}_${crypto.randomBytes(4).toString('hex')}`;
+
+  const entry: SecuritySyncDiagnostic = {
+    ...diagnostic,
+    detectionId,
+    serverTimestampMs: Math.floor(nowMs),
+  };
+
+  return {
+    uid,
+    violationCount: capNum(prevData.violationCount, 10_000),
+    recentViolations: prevViolations,
+    ...(prevData.lastViolationAtMs ? { lastViolationAtMs: prevData.lastViolationAtMs } : {}),
+    discrepancyCount: prevDiscrepancyCount + 1,
+    recentSyncDiscrepancies: [...prevDiscrepancies, entry],
+    lastDiscrepancyAtMs: Math.floor(nowMs),
+    updatedAtMs: Math.floor(nowMs),
   };
 }
 
@@ -1724,6 +1820,16 @@ export async function handleGetEconomyRestrictionStatus(
 
 // ==================== 9. AUTHORITATIVE SESSION TICK & ANTI-BACKGROUND-MINING GUARD ====================
 
+interface RecentSessionTickTxRecord {
+  txId: string;
+  sid: string;
+  documentHidden: boolean;
+  rawDeltaSec: number;
+  nowMs: number;
+  activeSecToday: number;
+  syncStatus: 'ok' | 'resynced';
+}
+
 export async function handleSyncSessionTick(
   req: ApiRequest,
   res: ApiResponse,
@@ -1737,6 +1843,10 @@ export async function handleSyncSessionTick(
 
   try {
     const sid = sanitizeSid(body.sid);
+    const txId = sanitizeOptionalTxId(body.txId);
+    const clientTickSeq = capNum(body.tickSeq, 1e9);
+    const appVersion = extractClientAppVersion(req);
+    const syncReason = typeof body.syncReason === 'string' ? sanitizeDocId(body.syncReason, 40) : '';
     const documentHidden = Boolean(body.documentHidden);
     const rawDeltaSec = Number(body.clientActiveDeltaSec ?? 0);
     const rawTaxPool = Number(body.clientTaxPool ?? 0);
@@ -1761,8 +1871,20 @@ export async function handleSyncSessionTick(
             nowMs,
             code: 'INVALID_SESSION_TELEMETRY',
             reason: 'Corrupted or negative production tick telemetry detected.',
-            evidence: { rawDeltaSec, rawTaxPool },
+            evidence: { rawDeltaSec, rawTaxPool, rawPriceIndex },
             canWriteServerDocs,
+            diagnostic: {
+              sessionId: sid,
+              previousSessionId: '',
+              authoritativeStartMs: 0,
+              authoritativePrevTickMs: 0,
+              authoritativeEndMs: nowMs,
+              expectedElapsedSec: 0,
+              observedDeltaSec: Number.isFinite(rawDeltaSec) ? rawDeltaSec : -1,
+              requestId: txId || '',
+              tickSeq: clientTickSeq,
+              appVersion,
+            },
           });
         });
         throw new EconomyError('ECONOMY_RESTRICTED', restricted.reason, 403, { restriction: restricted });
@@ -1792,6 +1914,56 @@ export async function handleSyncSessionTick(
         throw new EconomyError('PLAYER_NOT_READY', 'Player save or wallet not initialized.', 409);
       }
 
+      const sessionData = sessionSnap.exists && sessionSnap.data ? sessionSnap.data : {};
+      const recentTxList = Array.isArray(sessionData.recentTickTxIds)
+        ? (sessionData.recentTickTxIds as RecentSessionTickTxRecord[])
+        : [];
+      if (txId) {
+        const matchedTx = recentTxList.find((entry) => entry && entry.txId === txId);
+        if (matchedTx) {
+          const sameParams =
+            matchedTx.sid === sid &&
+            Boolean(matchedTx.documentHidden) === documentHidden &&
+            Math.abs(Number(matchedTx.rawDeltaSec || 0) - rawDeltaSec) <= 1;
+          if (!sameParams) {
+            throw new EconomyError(
+              'TX_ID_MISMATCH',
+              'Transaction ID was already used for different session tick parameters.',
+              409,
+            );
+          }
+          return {
+            ok: true,
+            serverNowMs: nowMs,
+            allowed: true,
+            syncStatus: 'idempotent_replay' as const,
+            idempotentReplay: true,
+            restriction: emptyEconomyRestriction(restriction.violationCount, restriction.justExpired),
+            activeSecToday: capNum(matchedTx.activeSecToday ?? sessionData.activeSecToday, 86_400),
+          };
+        }
+      }
+
+      const prevSid = sessionSnap.exists && typeof sessionData.sid === 'string' ? sanitizeSid(sessionData.sid, '') : '';
+      const sessionStartedAtMs =
+        capNum(sessionData.sessionStartedAtMs, 1e14) || capNum(sessionData.lastActiveTickMs, 1e14);
+      const prevTickMs = capNum(sessionData.lastActiveTickMs, 1e14);
+      const prevTickSeq = capNum(sessionData.tickSeq, 1e9);
+      const prevAppVersion = typeof sessionData.appVersion === 'string' ? sessionData.appVersion.slice(0, 32) : '';
+      const lastOfflineClaimMs = capNum(sessionData.lastOfflineClaimMs, 1e14);
+      const prevTaxPool = Math.max(0, safeFinite(sessionData.lastTaxPool, 0));
+      const prevTickHidden = Boolean(sessionData.lastTickHidden);
+      const serverElapsedSec = prevTickMs > 0 ? Math.max(0, (nowMs - prevTickMs) / 1000) : 60;
+      const reportedTaxPool = clampCurrency(rawTaxPool, 1e13, 0);
+      const taxPoolDelta = sessionSnap.exists ? Math.max(0, reportedTaxPool - prevTaxPool) : 0;
+
+      const isSameSession = Boolean(prevSid && prevSid === sid);
+      const isAppUpdateHandoff = Boolean(appVersion && prevAppVersion && appVersion !== prevAppVersion);
+      const isSessionHandoff = Boolean(prevSid && prevSid !== sid);
+      const hasRecentOfflineClaimOverlap =
+        lastOfflineClaimMs > 0 && (lastOfflineClaimMs >= prevTickMs - 5_000 || nowMs - lastOfflineClaimMs <= 60_000);
+      const isStaleTickSeq = Boolean(isSameSession && clientTickSeq > 0 && prevTickSeq > 0 && clientTickSeq <= prevTickSeq);
+
       // 1. Detect forward client clock manipulation (> 5 minutes ahead of server time)
       if (Number.isFinite(rawClientNowMs) && rawClientNowMs > nowMs + 300_000) {
         const triggered = applyEconomyViolationRestrictionInTx({
@@ -1803,17 +1975,21 @@ export async function handleSyncSessionTick(
           reason: 'Client clock appears significantly ahead of server-authoritative time.',
           evidence: { rawClientNowMs, nowMs },
           canWriteServerDocs,
+          diagnostic: {
+            sessionId: sid,
+            previousSessionId: prevSid,
+            authoritativeStartMs: sessionStartedAtMs,
+            authoritativePrevTickMs: prevTickMs,
+            authoritativeEndMs: nowMs,
+            expectedElapsedSec: serverElapsedSec,
+            observedDeltaSec: rawDeltaSec,
+            requestId: txId || '',
+            tickSeq: clientTickSeq,
+            appVersion,
+          },
         });
         return { rejectedRestriction: triggered };
       }
-
-      const sessionData = sessionSnap.exists && sessionSnap.data ? sessionSnap.data : {};
-      const prevTickMs = capNum(sessionData.lastActiveTickMs, 1e14);
-      const prevTaxPool = Math.max(0, safeFinite(sessionData.lastTaxPool, 0));
-      const prevTickHidden = Boolean(sessionData.lastTickHidden);
-      const serverElapsedSec = prevTickMs > 0 ? Math.max(0, (nowMs - prevTickMs) / 1000) : 60;
-      const reportedTaxPool = clampCurrency(rawTaxPool, 1e13, 0);
-      const taxPoolDelta = sessionSnap.exists ? Math.max(0, reportedTaxPool - prevTaxPool) : 0;
 
       // 2. Background mining exploit detection: hidden tab attempting to accumulate production.
       // Allow the initial visible -> hidden transition flush tick and <3s duplicate bounce flushes,
@@ -1828,26 +2004,207 @@ export async function handleSyncSessionTick(
           reason: 'Background tab attempted to accumulate mining production while inactive.',
           evidence: { documentHidden, prevTickHidden, rawDeltaSec, taxPoolDelta, serverElapsedSec },
           canWriteServerDocs,
+          diagnostic: {
+            sessionId: sid,
+            previousSessionId: prevSid,
+            authoritativeStartMs: sessionStartedAtMs,
+            authoritativePrevTickMs: prevTickMs,
+            authoritativeEndMs: nowMs,
+            expectedElapsedSec: serverElapsedSec,
+            observedDeltaSec: rawDeltaSec,
+            requestId: txId || '',
+            tickSeq: clientTickSeq,
+            appVersion,
+          },
         });
         return { rejectedRestriction: triggered };
       }
 
-      // 3. Speed-hack / impossible active time delta compared to wall clock
+      let syncStatus: 'ok' | 'resynced' = 'ok';
+      let discrepancyDiagnostic: Omit<SecuritySyncDiagnostic, 'detectionId' | 'serverTimestampMs'> | null = null;
+
+      // 3. Stale out-of-order tickSeq inside the same session: preserve newer server state cleanly without penalizing.
+      if (isStaleTickSeq) {
+        syncStatus = 'resynced';
+        discrepancyDiagnostic = {
+          sessionId: sid,
+          previousSessionId: prevSid,
+          authoritativeStartMs: sessionStartedAtMs,
+          authoritativePrevTickMs: prevTickMs,
+          authoritativeEndMs: nowMs,
+          expectedElapsedSec: serverElapsedSec,
+          observedDeltaSec: rawDeltaSec,
+          syncStatus: 'resynced_discrepancy',
+          kind: 'stale_tick_seq',
+          requestId: txId || '',
+          tickSeq: clientTickSeq,
+          appVersion,
+          reason: `Stale out-of-order tickSeq ${clientTickSeq} arrived after ${prevTickSeq}; preserved authoritative session state.`,
+          confidence: 'low',
+        };
+        if (canWriteServerDocs) {
+          tx.set(
+            `players/${auth.uid}/private/economyAbuse`,
+            buildUpdatedAbuseDocWithDiscrepancy({
+              uid: auth.uid,
+              abuseSnap,
+              nowMs,
+              diagnostic: discrepancyDiagnostic,
+            }),
+          );
+          if (txId) {
+            const nextRecentTx = [
+              ...recentTxList.slice(-7),
+              {
+                txId,
+                sid,
+                documentHidden,
+                rawDeltaSec,
+                nowMs,
+                activeSecToday: capNum(sessionData.activeSecToday, 86_400),
+                syncStatus: 'resynced' as const,
+              },
+            ];
+            tx.set(
+              `players/${auth.uid}/private/economySession`,
+              {
+                ...sessionData,
+                recentTickTxIds: nextRecentTx,
+                updatedAtMs: nowMs,
+              },
+              { merge: true },
+            );
+          }
+        }
+        return {
+          ok: true,
+          serverNowMs: nowMs,
+          allowed: true,
+          syncStatus,
+          restriction: emptyEconomyRestriction(restriction.violationCount, restriction.justExpired),
+          activeSecToday: capNum(sessionData.activeSecToday, 86_400),
+        };
+      }
+
+      // 4. Production timer manipulation audit (distinguish real speed hacks vs handoff/offline-claim/sync jitter)
       if (prevTickMs > 0 && rawDeltaSec > Math.max(45, serverElapsedSec + 30)) {
-        const triggered = applyEconomyViolationRestrictionInTx({
-          tx,
-          uid: auth.uid,
-          abuseSnap,
-          nowMs,
-          code: 'PRODUCTION_TIMER_MANIPULATION',
-          reason: 'Active production time exceeded server-authoritative elapsed wall clock time.',
-          evidence: { rawDeltaSec, serverElapsedSec },
-          canWriteServerDocs,
-        });
-        return { rejectedRestriction: triggered };
+        const isLegitimateTransition =
+          (isSessionHandoff || isAppUpdateHandoff || hasRecentOfflineClaimOverlap) && rawDeltaSec <= 600;
+
+        if (isLegitimateTransition) {
+          syncStatus = 'resynced';
+          const reasonTag = isAppUpdateHandoff
+            ? 'app_update_session_handoff'
+            : isSessionHandoff
+              ? 'session_handoff_overlap'
+              : 'post_offline_claim_overlap';
+          discrepancyDiagnostic = {
+            sessionId: sid,
+            previousSessionId: prevSid,
+            authoritativeStartMs: sessionStartedAtMs,
+            authoritativePrevTickMs: prevTickMs,
+            authoritativeEndMs: nowMs,
+            expectedElapsedSec: serverElapsedSec,
+            observedDeltaSec: rawDeltaSec,
+            syncStatus: isSessionHandoff || isAppUpdateHandoff ? 'session_handoff' : 'resynced_discrepancy',
+            kind: reasonTag,
+            requestId: txId || '',
+            tickSeq: clientTickSeq,
+            appVersion,
+            reason: `Clamped timer discrepancy (${rawDeltaSec}s vs ${serverElapsedSec.toFixed(1)}s server elapsed) during ${reasonTag}${syncReason ? ` (${syncReason})` : ''}.`,
+            confidence: 'low',
+          };
+        } else {
+          const abuseData = abuseSnap.exists && abuseSnap.data ? abuseSnap.data : {};
+          const prevDiscrepancies = Array.isArray(abuseData.recentSyncDiscrepancies)
+            ? (abuseData.recentSyncDiscrepancies as Array<Partial<SecuritySyncDiagnostic>>)
+            : [];
+          const recentTimerStrikes = prevDiscrepancies.filter(
+            (d) =>
+              d &&
+              d.kind === 'timer_delta_mismatch' &&
+              Number(d.serverTimestampMs || 0) >= nowMs - DISCREPANCY_CORROBORATION_WINDOW_MS,
+          );
+          const isExtremeSingleAnomaly =
+            rawDeltaSec > Math.max(120, serverElapsedSec * 2 + 45) ||
+            (serverElapsedSec >= 5 && rawDeltaSec > serverElapsedSec * 2.5 + 30);
+
+          if (isExtremeSingleAnomaly || recentTimerStrikes.length >= 1) {
+            const triggered = applyEconomyViolationRestrictionInTx({
+              tx,
+              uid: auth.uid,
+              abuseSnap,
+              nowMs,
+              code: 'PRODUCTION_TIMER_MANIPULATION',
+              reason:
+                recentTimerStrikes.length >= 1 && !isExtremeSingleAnomaly
+                  ? 'Repeated active production time exceeded server-authoritative elapsed wall clock time.'
+                  : 'Active production time exceeded server-authoritative elapsed wall clock time.',
+              evidence: {
+                rawDeltaSec,
+                serverElapsedSec,
+                isExtremeSingleAnomaly,
+                priorDiscrepancyCountInWindow: recentTimerStrikes.length,
+                isSameSession,
+              },
+              canWriteServerDocs,
+              diagnostic: {
+                sessionId: sid,
+                previousSessionId: prevSid,
+                authoritativeStartMs: sessionStartedAtMs,
+                authoritativePrevTickMs: prevTickMs,
+                authoritativeEndMs: nowMs,
+                expectedElapsedSec: serverElapsedSec,
+                observedDeltaSec: rawDeltaSec,
+                requestId: txId || '',
+                tickSeq: clientTickSeq,
+                appVersion,
+              },
+            });
+            return { rejectedRestriction: triggered };
+          }
+
+          // First borderline discrepancy within unbroken session: safely clamp gain & resync without false ban.
+          syncStatus = 'resynced';
+          discrepancyDiagnostic = {
+            sessionId: sid,
+            previousSessionId: prevSid,
+            authoritativeStartMs: sessionStartedAtMs,
+            authoritativePrevTickMs: prevTickMs,
+            authoritativeEndMs: nowMs,
+            expectedElapsedSec: serverElapsedSec,
+            observedDeltaSec: rawDeltaSec,
+            syncStatus: 'resynced_discrepancy',
+            kind: 'timer_delta_mismatch',
+            requestId: txId || '',
+            tickSeq: clientTickSeq,
+            appVersion,
+            reason: `Unconfirmed single active-delta mismatch (${rawDeltaSec}s vs ${serverElapsedSec.toFixed(1)}s server elapsed); clamped and resynced.`,
+            confidence: 'medium',
+          };
+        }
+      } else if (Number.isFinite(rawClientNowMs) && rawClientNowMs < nowMs - 300_000) {
+        // Device clock noticeably behind server: keep server time authoritative and log for diagnostics without banning.
+        syncStatus = 'resynced';
+        discrepancyDiagnostic = {
+          sessionId: sid,
+          previousSessionId: prevSid,
+          authoritativeStartMs: sessionStartedAtMs,
+          authoritativePrevTickMs: prevTickMs,
+          authoritativeEndMs: nowMs,
+          expectedElapsedSec: serverElapsedSec,
+          observedDeltaSec: rawDeltaSec,
+          syncStatus: 'resynced_discrepancy',
+          kind: 'client_clock_behind_server',
+          requestId: txId || '',
+          tickSeq: clientTickSeq,
+          appVersion,
+          reason: `Client clock lagged ${Math.round((nowMs - rawClientNowMs) / 1000)}s behind server clock; resynced client offset.`,
+          confidence: 'low',
+        };
       }
 
-      // 4. Multi-tab / impossible multiplier tamper check on unsaved tax pool growth
+      // 5. Multi-tab / impossible multiplier tamper check on unsaved tax pool growth
       const ctx = hydrateAuthoritativeState(saveSnap.data, walletSnap.data, nowMs);
       const inc = calculateIncome(ctx.state, { nowMs });
       const savedTaxPool = Math.max(0, safeFinite(ctx.state.taxPool, 0));
@@ -1866,15 +2223,33 @@ export async function handleSyncSessionTick(
           reason: 'Tax pool growth exceeded the maximum server-authoritative production limit.',
           evidence: { taxPoolDelta, unsavedTaxDelta, theoreticalMaxTaxGain, serverElapsedSec },
           canWriteServerDocs,
+          diagnostic: {
+            sessionId: sid,
+            previousSessionId: prevSid,
+            authoritativeStartMs: sessionStartedAtMs,
+            authoritativePrevTickMs: prevTickMs,
+            authoritativeEndMs: nowMs,
+            expectedElapsedSec: serverElapsedSec,
+            observedDeltaSec: rawDeltaSec,
+            requestId: txId || '',
+            tickSeq: clientTickSeq,
+            appVersion,
+          },
         });
         return { rejectedRestriction: triggered };
       }
 
       const todayKey = dayKeyFor(nowMs);
       const sameDay = sessionData.dayKey === todayKey;
-      const clampedDeltaSec = Math.max(0, Math.min(serverElapsedSec + 5, rawDeltaSec));
-      const nextActiveSecToday =
-        (sameDay ? capNum(sessionData.activeSecToday, 86_400) : 0) + Math.floor(clampedDeltaSec);
+      const maxAllowedDelta =
+        syncStatus === 'resynced'
+          ? Math.min(25, Math.max(0, serverElapsedSec + 5))
+          : Math.max(0, serverElapsedSec + 5);
+      const clampedDeltaSec = Math.max(0, Math.min(maxAllowedDelta, rawDeltaSec));
+      const nextActiveSecToday = Math.min(
+        86_400,
+        (sameDay ? capNum(sessionData.activeSecToday, 86_400) : 0) + Math.floor(clampedDeltaSec),
+      );
 
       if (canWriteServerDocs) {
         if (restriction.justExpired) {
@@ -1890,14 +2265,57 @@ export async function handleSyncSessionTick(
             updatedAtMs: nowMs,
           });
         }
+        if (discrepancyDiagnostic) {
+          tx.set(
+            `players/${auth.uid}/private/economyAbuse`,
+            buildUpdatedAbuseDocWithDiscrepancy({
+              uid: auth.uid,
+              abuseSnap,
+              nowMs,
+              diagnostic: discrepancyDiagnostic,
+            }),
+          );
+        }
+        const nextRecentTx = txId
+          ? [
+              ...recentTxList.slice(-7),
+              {
+                txId,
+                sid,
+                documentHidden,
+                rawDeltaSec,
+                nowMs,
+                activeSecToday: nextActiveSecToday,
+                syncStatus,
+              },
+            ]
+          : recentTxList.slice(-8);
+
         tx.set(`players/${auth.uid}/private/economySession`, {
           uid: auth.uid,
           sid,
+          previousSid: isSessionHandoff ? prevSid : (sessionData.previousSid || ''),
+          sessionStartedAtMs: !sessionSnap.exists || isSessionHandoff ? nowMs : sessionStartedAtMs || nowMs,
+          tickSeq: isSameSession ? Math.max(prevTickSeq, clientTickSeq) : clientTickSeq,
           dayKey: todayKey,
-          activeSecToday: Math.min(86_400, nextActiveSecToday),
+          activeSecToday: nextActiveSecToday,
           lastActiveTickMs: nowMs,
           lastTaxPool: reportedTaxPool,
           lastTickHidden: documentHidden,
+          ...(lastOfflineClaimMs > 0 ? { lastOfflineClaimMs } : {}),
+          ...(isSessionHandoff || isAppUpdateHandoff
+            ? {
+                lastTransitionAtMs: nowMs,
+                lastTransitionReason: isAppUpdateHandoff ? 'app_update' : 'session_handoff',
+              }
+            : sessionData.lastTransitionAtMs
+              ? {
+                  lastTransitionAtMs: sessionData.lastTransitionAtMs,
+                  lastTransitionReason: sessionData.lastTransitionReason || 'session_init',
+                }
+              : {}),
+          ...(appVersion ? { appVersion } : prevAppVersion ? { appVersion: prevAppVersion } : {}),
+          ...(nextRecentTx.length > 0 ? { recentTickTxIds: nextRecentTx } : {}),
           updatedAtMs: nowMs,
         });
       }
@@ -1906,8 +2324,9 @@ export async function handleSyncSessionTick(
         ok: true,
         serverNowMs: nowMs,
         allowed: true,
+        syncStatus,
         restriction: emptyEconomyRestriction(restriction.violationCount, restriction.justExpired),
-        activeSecToday: Math.min(86_400, nextActiveSecToday),
+        activeSecToday: nextActiveSecToday,
       };
     });
 
@@ -1940,7 +2359,9 @@ export async function handleClaimOfflineEarnings(
   const canWriteServerDocs = hasServerAdminPrivileges(deps);
 
   try {
+    const reqSid = sanitizeSid(body.sid);
     const txId = sanitizeOptionalTxId(body.txId);
+    const appVersion = extractClientAppVersion(req);
     const rawClientNowMs = body.clientNowMs !== undefined ? Number(body.clientNowMs) : nowMs;
     const suspiciousClientOverride =
       body.forcedAwaySec !== undefined || body.forcedRate !== undefined || body.creditedOverride !== undefined;
@@ -1980,16 +2401,72 @@ export async function handleClaimOfflineEarnings(
           reason: 'Tampered offline earning parameters or forged clock offset detected.',
           evidence: { rawClientNowMs, nowMs, suspiciousClientOverride },
           canWriteServerDocs,
+          diagnostic: {
+            sessionId: reqSid,
+            previousSessionId: String(sessionSnap.data?.sid || ''),
+            authoritativeStartMs: capNum(sessionSnap.data?.sessionStartedAtMs, 1e14),
+            authoritativePrevTickMs: capNum(sessionSnap.data?.lastActiveTickMs, 1e14),
+            authoritativeEndMs: nowMs,
+            expectedElapsedSec: 0,
+            observedDeltaSec: 0,
+            requestId: txId || '',
+            tickSeq: capNum(body.tickSeq, 1e9),
+            appVersion,
+          },
         });
         return { rejectedRestriction: triggered };
       }
 
       const ctx = hydrateAuthoritativeState(saveSnap.data, walletSnap.data, nowMs);
-      // Use authoritative server session timestamps so returning or claiming twice cannot duplicate
+      // Use authoritative server session timestamps so returning or claiming twice cannot duplicate.
+      // If the same long-lived session was actively ticking <60s ago, also anchor against lastActiveTickMs
+      // so client-side saves/{uid}.t backdating cannot fabricate offline away time mid-session.
+      const sessionData = sessionSnap.exists && sessionSnap.data ? sessionSnap.data : {};
+      const prevSid = typeof sessionData.sid === 'string' ? sanitizeSid(sessionData.sid, '') : '';
+      const sessionStartedAtMs = capNum(sessionData.sessionStartedAtMs, 1e14);
+      const serverSessionLastTick = capNum(sessionData.lastActiveTickMs, 1e14);
+      const isMidSessionActiveTick =
+        prevSid === reqSid &&
+        sessionStartedAtMs > 0 &&
+        nowMs - sessionStartedAtMs > 60_000 &&
+        serverSessionLastTick > 0 &&
+        nowMs - serverSessionLastTick <= 60_000;
+
       const saveTime = Math.floor(safeFinite(ctx.state.t, nowMs));
       const lastOffClaim = Math.floor(safeFinite(ctx.state.offClaimT, 0));
-      const serverSessionOfflineClaim = capNum(sessionSnap.data?.lastOfflineClaimMs, 1e14);
-      const lastTickAnchor = Math.max(saveTime, lastOffClaim, serverSessionOfflineClaim);
+      const serverSessionOfflineClaim = capNum(sessionData.lastOfflineClaimMs, 1e14);
+      const lastTickAnchor = Math.max(
+        saveTime,
+        lastOffClaim,
+        serverSessionOfflineClaim,
+        isMidSessionActiveTick ? serverSessionLastTick : 0,
+      );
+      if (isMidSessionActiveTick && saveTime < nowMs - 300_000 && canWriteServerDocs) {
+        tx.set(
+          `players/${auth.uid}/private/economyAbuse`,
+          buildUpdatedAbuseDocWithDiscrepancy({
+            uid: auth.uid,
+            abuseSnap,
+            nowMs,
+            diagnostic: {
+              sessionId: reqSid,
+              previousSessionId: prevSid,
+              authoritativeStartMs: sessionStartedAtMs,
+              authoritativePrevTickMs: serverSessionLastTick,
+              authoritativeEndMs: nowMs,
+              expectedElapsedSec: Math.max(0, (nowMs - serverSessionLastTick) / 1000),
+              observedDeltaSec: Math.max(0, (nowMs - saveTime) / 1000),
+              syncStatus: 'resynced_discrepancy',
+              kind: 'offline_anchor_mismatch',
+              requestId: txId || '',
+              tickSeq: capNum(body.tickSeq, 1e9),
+              appVersion,
+              reason: 'Blocked mid-session save timestamp backdate using authoritative lastActiveTickMs anchor.',
+              confidence: 'medium',
+            },
+          }),
+        );
+      }
       ctx.state.t = Math.min(nowMs, lastTickAnchor || nowMs);
 
       const off = applyOfflineEarnings(ctx.state, nowMs, 0);
@@ -1998,9 +2475,12 @@ export async function handleClaimOfflineEarnings(
           tx.set(
             `players/${auth.uid}/private/economySession`,
             {
-              ...(sessionSnap.exists && sessionSnap.data ? sessionSnap.data : {}),
+              ...sessionData,
               uid: auth.uid,
+              sid: prevSid || reqSid,
+              sessionStartedAtMs: sessionStartedAtMs || nowMs,
               lastOfflineClaimMs: nowMs,
+              ...(appVersion ? { appVersion } : {}),
               updatedAtMs: nowMs,
             },
             { merge: true },
@@ -2029,10 +2509,15 @@ export async function handleClaimOfflineEarnings(
         tx.set(
           `players/${auth.uid}/private/economySession`,
           {
-            ...(sessionSnap.exists && sessionSnap.data ? sessionSnap.data : {}),
+            ...sessionData,
             uid: auth.uid,
+            sid: prevSid || reqSid,
+            sessionStartedAtMs: sessionStartedAtMs || nowMs,
             lastOfflineClaimMs: nowMs,
             lastActiveTickMs: nowMs,
+            lastTransitionAtMs: nowMs,
+            lastTransitionReason: 'offline_claim',
+            ...(appVersion ? { appVersion } : {}),
             updatedAtMs: nowMs,
           },
           { merge: true },

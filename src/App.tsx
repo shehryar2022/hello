@@ -60,6 +60,13 @@ import {
   markUpdateActivationPendingWhatsNew,
 } from './pwa/pwaUpdateState';
 import {
+  advanceClockAndResolveNow,
+  computeActiveTickDeltaSec,
+  createClockAnchorSnapshot,
+  SessionSyncCoordinator,
+  type ClockAnchorSnapshot,
+} from './game/sessionSync';
+import {
   clearInMemoryAvatarCache,
   emitAvatarChange,
   getCachedPlayerAvatar,
@@ -655,9 +662,14 @@ export default function App() {
     saveError: null,
   });
   const inactivityCtrlRef = useRef<InactivityController | null>(null);
-  const activeDeltaSecAccRef = useRef<number>(0);
-  const lastServerSessionTickAtRef = useRef<number>(0);
-  const syncSessionTickBusyRef = useRef<boolean>(false);
+  const sessionSyncCtrlRef = useRef<SessionSyncCoordinator>(new SessionSyncCoordinator());
+  const clockAnchorRef = useRef<ClockAnchorSnapshot>(
+    createClockAnchorSnapshot(
+      Date.now(),
+      typeof performance !== 'undefined' ? performance.now() : null,
+      0,
+    ),
+  );
   const adsProgressAbortRef = useRef<AbortController | null>(null);
   const adsFetchSeqRef = useRef<number>(0);
 
@@ -881,9 +893,13 @@ export default function App() {
     if (srvMs > 0 && Number.isFinite(srvMs)) {
       const prevOffset = serverOffsetMsRef.current;
       const wasVerified = serverTimeVerifiedRef.current;
-      const next = srvMs - Date.now();
+      const nowWall = Date.now();
+      const nowPerf = typeof performance !== 'undefined' ? performance.now() : null;
+      const next = srvMs - nowWall;
       serverOffsetMsRef.current = next;
       serverTimeVerifiedRef.current = true;
+      clockAnchorRef.current = createClockAnchorSnapshot(nowWall, nowPerf, next);
+      sessionSyncCtrlRef.current.noteServerTimeVerified(srvMs, nowWall);
       setServerTimeVerified(true);
       setServerOffsetMs((prev) => (Math.abs(prev - next) >= 1000 ? next : prev));
       if (shouldRefreshPresenceQuery(prevOffset, next, wasVerified)) {
@@ -2009,10 +2025,10 @@ export default function App() {
       setAiRestriction(null);
       setEconomyRestriction(null);
       economyRestrictionRef.current = null;
-      activeDeltaSecAccRef.current = 0;
-      lastServerSessionTickAtRef.current = 0;
-      syncSessionTickBusyRef.current = false;
       const resetNow = Date.now();
+      const resetPerf = typeof performance !== 'undefined' ? performance.now() : null;
+      sessionSyncCtrlRef.current.resetForSession(nextUid, authSeqRef.current, resetNow);
+      clockAnchorRef.current = createClockAnchorSnapshot(resetNow, resetPerf, 0);
       lastActivityRef.current = resetNow;
       inactivityCtrlRef.current?.resetForSession(resetNow);
       refreshCloudStatus();
@@ -2352,6 +2368,13 @@ export default function App() {
             authResolvedRef.current = true;
             setInactivityNotice(null);
             const sessionStartMs = Date.now();
+            const sessionStartPerf = typeof performance !== 'undefined' ? performance.now() : null;
+            sessionSyncCtrlRef.current.resetForSession(u.uid, seq, sessionStartMs);
+            clockAnchorRef.current = createClockAnchorSnapshot(
+              sessionStartMs,
+              sessionStartPerf,
+              serverOffsetMsRef.current,
+            );
             lastActivityRef.current = sessionStartMs;
             inactivityCtrlRef.current?.resetForSession(sessionStartMs);
             writeAccountSave(u.uid, loaded);
@@ -2563,11 +2586,40 @@ export default function App() {
         if (cloudSyncQuotaPausedRef.current && Date.now() - quotaPausedAtRef.current >= 60_000) {
           cloudSyncQuotaPausedRef.current = false;
         }
+        const reconnectUid = uidRef.current;
+        const reconnectSeq = authSeqRef.current;
+        const reconnectNow = Date.now();
+        sessionSyncCtrlRef.current.resetPendingDeltaOnTransition(reconnectNow, true);
         refreshCloudStatus();
         if ((pendingDirtyRef.current || cloudDirtyRef.current) && !cloudSyncQuotaPausedRef.current) {
           void performCloudSync(false);
         } else if (!cloudSyncQuotaPausedRef.current) {
           void triggerHeartbeat();
+        }
+        if (typeof document === 'undefined' || !document.hidden) {
+          void sessionSyncCtrlRef.current
+            .enqueueSerialized(reconnectUid, reconnectSeq, async () => {
+              if (!isSessionStillValid(uidRef.current, reconnectUid, authSeqRef.current, reconnectSeq)) {
+                return null;
+              }
+              return syncEconomySessionTickOnline({
+                sid: sidRef.current,
+                documentHidden: Boolean(document?.hidden),
+                clientActiveDeltaSec: 0,
+                clientTaxPool: stateRef.current.taxPool,
+                tickSeq: sessionSyncCtrlRef.current.nextTickSeq(),
+                syncReason: 'network_reconnect',
+                ...(serverTimeVerifiedRef.current
+                  ? { clientNowMs: Date.now() + serverOffsetMsRef.current }
+                  : {}),
+              });
+            })
+            .then((tickRes) => {
+              if (!tickRes) return;
+              if (tickRes.serverNowMs) updateServerOffset(tickRes.serverNowMs);
+              if (tickRes.restriction) applyEconomyRestrictionFromServer(tickRes.restriction);
+            })
+            .catch(() => null);
         }
       } else {
         refreshCloudStatus();
@@ -2594,60 +2646,78 @@ export default function App() {
     };
     const onVisChange = () => {
       document.body.classList.toggle('doc-hidden', document.visibilityState === 'hidden');
+      const nowVis = Date.now();
+      const visUid = uidRef.current;
+      const visSeq = authSeqRef.current;
       if (document.visibilityState === 'hidden') {
-        activeDeltaSecAccRef.current = 0;
+        sessionSyncCtrlRef.current.resetPendingDeltaOnTransition(nowVis, true);
         lastTickAtRef.current = 0;
-        lastServerSessionTickAtRef.current = Date.now();
         flushStateOnBackground();
         if (
           isOnlineRef.current &&
-          uidRef.current &&
+          visUid &&
           cloudReadyRef.current &&
           !kickedRef.current &&
           !needsOnboardingRef.current
         ) {
-          void syncEconomySessionTickOnline({
-            sid: sidRef.current,
-            documentHidden: true,
-            clientActiveDeltaSec: 0,
-            clientTaxPool: stateRef.current.taxPool,
-            ...(serverTimeVerifiedRef.current
-              ? { clientNowMs: Date.now() + serverOffsetMsRef.current }
-              : {}),
-          })
+          void sessionSyncCtrlRef.current
+            .enqueueSerialized(visUid, visSeq, async () => {
+              if (!isSessionStillValid(uidRef.current, visUid, authSeqRef.current, visSeq)) {
+                return null;
+              }
+              return syncEconomySessionTickOnline({
+                sid: sidRef.current,
+                documentHidden: true,
+                clientActiveDeltaSec: 0,
+                clientTaxPool: stateRef.current.taxPool,
+                tickSeq: sessionSyncCtrlRef.current.nextTickSeq(),
+                syncReason: 'visibility_hidden',
+                ...(serverTimeVerifiedRef.current
+                  ? { clientNowMs: Date.now() + serverOffsetMsRef.current }
+                  : {}),
+              });
+            })
             .then((tickRes) => {
-              if (tickRes.serverNowMs) updateServerOffset(tickRes.serverNowMs);
+              if (tickRes?.serverNowMs) updateServerOffset(tickRes.serverNowMs);
             })
             .catch(() => null);
         }
       } else if (
         document.visibilityState === 'visible' &&
-        uidRef.current &&
+        visUid &&
         cloudReadyRef.current &&
         !kickedRef.current &&
         !needsOnboardingRef.current
       ) {
-        activeDeltaSecAccRef.current = 0;
-        lastTickAtRef.current = Date.now();
-        lastServerSessionTickAtRef.current = Date.now();
+        sessionSyncCtrlRef.current.resetPendingDeltaOnTransition(nowVis, true);
+        lastTickAtRef.current = nowVis;
         if (pendingDirtyRef.current && isOnlineRef.current && !cloudSyncQuotaPausedRef.current) {
           void performCloudSync(false);
         } else if (
-          isHeartbeatDue(lastHeartbeatSuccessAtRef.current, lastHeartbeatAttemptAtRef.current, Date.now(), 60_000, 15_000)
+          isHeartbeatDue(lastHeartbeatSuccessAtRef.current, lastHeartbeatAttemptAtRef.current, nowVis, 60_000, 15_000)
         ) {
           void triggerHeartbeat();
         }
         if (isOnlineRef.current) {
-          void syncEconomySessionTickOnline({
-            sid: sidRef.current,
-            documentHidden: false,
-            clientActiveDeltaSec: 0,
-            clientTaxPool: stateRef.current.taxPool,
-            ...(serverTimeVerifiedRef.current
-              ? { clientNowMs: Date.now() + serverOffsetMsRef.current }
-              : {}),
-          })
+          void sessionSyncCtrlRef.current
+            .enqueueSerialized(visUid, visSeq, async () => {
+              if (!isSessionStillValid(uidRef.current, visUid, authSeqRef.current, visSeq)) {
+                return null;
+              }
+              return syncEconomySessionTickOnline({
+                sid: sidRef.current,
+                documentHidden: false,
+                clientActiveDeltaSec: 0,
+                clientTaxPool: stateRef.current.taxPool,
+                tickSeq: sessionSyncCtrlRef.current.nextTickSeq(),
+                syncReason: 'visibility_visible',
+                ...(serverTimeVerifiedRef.current
+                  ? { clientNowMs: Date.now() + serverOffsetMsRef.current }
+                  : {}),
+              });
+            })
             .then((tickRes) => {
+              if (!tickRes) return;
               if (tickRes.serverNowMs) updateServerOffset(tickRes.serverNowMs);
               if (tickRes.restriction) {
                 applyEconomyRestrictionFromServer(tickRes.restriction);
@@ -2658,9 +2728,8 @@ export default function App() {
       }
     };
     const onPageHide = () => {
-      activeDeltaSecAccRef.current = 0;
+      sessionSyncCtrlRef.current.resetPendingDeltaOnTransition(Date.now(), true);
       lastTickAtRef.current = 0;
-      lastServerSessionTickAtRef.current = Date.now();
       flushStateOnBackground();
     };
     window.addEventListener('offline', onOffline);
@@ -2870,11 +2939,20 @@ export default function App() {
           offClaimT: Math.max(prev.offClaimT || 0, nowForClaim),
         };
       } else if (isOnlineRef.current) {
-        const offRes = await claimOfflineEarningsOnline({
-          sid: sidRef.current,
-          clientNowMs: nowForClaim,
-        }).catch(() => null);
+        const offRes = await sessionSyncCtrlRef.current
+          .enqueueSerialized(uid, capturedSeq, async () => {
+            if (!isSessionStillValid(uidRef.current, uid, authSeqRef.current, capturedSeq)) return null;
+            return claimOfflineEarningsOnline({
+              sid: sidRef.current,
+              clientNowMs: nowForClaim,
+            });
+          })
+          .catch(() => null);
         if (cancelled || !isSessionStillValid(uidRef.current, uid, authSeqRef.current, capturedSeq)) return;
+        sessionSyncCtrlRef.current.resetPendingDeltaOnTransition(Date.now(), false);
+        if (offRes?.serverNowMs) {
+          updateServerOffset(offRes.serverNowMs);
+        }
         if (offRes?.code === 'ECONOMY_RESTRICTED' && offRes.restriction) {
           applyEconomyRestrictionFromServer(offRes.restriction);
           inputForDaily = {
@@ -3894,11 +3972,20 @@ export default function App() {
     const iv = window.setInterval(() => {
       if (pwaMandatoryRef.current) return;
       const now = Date.now();
-      const nowSrv = now + serverOffsetMsRef.current;
+      const nowPerf = typeof performance !== 'undefined' ? performance.now() : null;
+      const isHidden = typeof document !== 'undefined' && document.hidden;
+      const clockStep = advanceClockAndResolveNow({
+        anchor: clockAnchorRef.current,
+        nowWallMs: now,
+        nowPerfMs: nowPerf,
+        serverOffsetMs: serverOffsetMsRef.current,
+        wasHidden: isHidden,
+      });
+      clockAnchorRef.current = clockStep.nextAnchor;
+      const nowSrv = clockStep.protectedNowMs;
       const prevTickWallMs = lastTickAtRef.current;
       lastTickAtRef.current = now;
 
-      const isHidden = typeof document !== 'undefined' && document.hidden;
       const isIdle = now - lastActivityRef.current >= INACTIVITY_TIMEOUT_MS;
       const activeRestriction = economyRestrictionRef.current;
       if (activeRestriction?.restricted && activeRestriction.restrictedUntilMs <= nowSrv) {
@@ -3929,32 +4016,56 @@ export default function App() {
       // Evaluate 2-minute genuine inactivity timer (does not reset activity itself)
       void inactivityCtrlRef.current?.evaluateIdle(now);
 
-      if (!isMiningPaused) {
-        activeDeltaSecAccRef.current += 1;
+      const activeDeltaInc = computeActiveTickDeltaSec({
+        isMiningPaused,
+        wallDeltaMs: clockStep.evaluation.wallDeltaMs,
+        wasSleepGap: clockStep.evaluation.kind === 'sleep_or_resume_gap',
+        isActiveClockJump: clockStep.evaluation.isActiveClockJump,
+      });
+      if (activeDeltaInc > 0) {
+        sessionSyncCtrlRef.current.accumulateActiveSeconds(activeDeltaInc, now, isOnlineRef.current);
       }
 
+      const tickUid = uidRef.current;
+      const tickSeqAuth = authSeqRef.current;
       if (
         !isHidden &&
-        uidRef.current &&
+        tickUid &&
         cloudReadyRef.current &&
         isOnlineRef.current &&
         !needsOnboardingRef.current &&
         !kickedRef.current &&
-        !syncSessionTickBusyRef.current &&
-        now - lastServerSessionTickAtRef.current >= 25_000
+        sessionSyncCtrlRef.current.isDueForPeriodicTick(now)
       ) {
-        syncSessionTickBusyRef.current = true;
-        const delta = activeDeltaSecAccRef.current;
-        activeDeltaSecAccRef.current = 0;
-        lastServerSessionTickAtRef.current = now;
-        void syncEconomySessionTickOnline({
-          sid: sidRef.current,
-          documentHidden: isHidden,
-          clientActiveDeltaSec: delta,
-          clientTaxPool: stateRef.current.taxPool,
-          ...(serverTimeVerifiedRef.current ? { clientNowMs: nowSrv } : {}),
-        })
+        const reserved = sessionSyncCtrlRef.current.takeDeltaForPeriodicTick(now);
+        void sessionSyncCtrlRef.current
+          .enqueueSerialized(tickUid, tickSeqAuth, async (capturedEpoch) => {
+            if (!isSessionStillValid(uidRef.current, tickUid, authSeqRef.current, tickSeqAuth)) {
+              return null;
+            }
+            const hiddenAtSend = typeof document !== 'undefined' && document.hidden;
+            const res = await syncEconomySessionTickOnline({
+              sid: sidRef.current,
+              documentHidden: hiddenAtSend,
+              clientActiveDeltaSec: hiddenAtSend ? 0 : reserved.deltaSec,
+              clientTaxPool: stateRef.current.taxPool,
+              tickSeq: reserved.tickSeq,
+              syncReason: 'periodic',
+              ...(serverTimeVerifiedRef.current
+                ? { clientNowMs: Date.now() + serverOffsetMsRef.current }
+                : {}),
+            });
+            if (!res.usedServer) {
+              sessionSyncCtrlRef.current.restoreDeltaAfterTransientFailure(
+                reserved.deltaSec,
+                capturedEpoch,
+                Date.now(),
+              );
+            }
+            return res;
+          })
           .then((tickRes) => {
+            if (!tickRes) return;
             if (tickRes.serverNowMs) updateServerOffset(tickRes.serverNowMs);
             if (tickRes.code === 'ECONOMY_RESTRICTED' && tickRes.restriction) {
               applyEconomyRestrictionFromServer(tickRes.restriction);
@@ -3962,9 +4073,12 @@ export default function App() {
               applyEconomyRestrictionFromServer(tickRes.restriction);
             }
           })
-          .catch(() => null)
-          .finally(() => {
-            syncSessionTickBusyRef.current = false;
+          .catch(() => {
+            sessionSyncCtrlRef.current.restoreDeltaAfterTransientFailure(
+              reserved.deltaSec,
+              reserved.epoch,
+              Date.now(),
+            );
           });
       }
 
@@ -3978,27 +4092,40 @@ export default function App() {
       let resumeOfflineRes: ReturnType<typeof applyOfflineEarnings> | null = null;
 
       // Wake-from-sleep / resumed gap check: strictly single-claim 20% / max 30m, suppressed if hidden or restricted
-      if (!isHidden && !isEcoRestricted && prevTickWallMs > 0 && now - prevTickWallMs > 60_000) {
+      if (
+        !isHidden &&
+        !isEcoRestricted &&
+        !clockStep.evaluation.isActiveClockJump &&
+        prevTickWallMs > 0 &&
+        now - prevTickWallMs > 60_000
+      ) {
         const wakeUid = uidRef.current;
         const wakeSeq = authSeqRef.current;
         if (wakeUid && HAS_FIREBASE_AUTH) {
           if (isOnlineRef.current && db && !wakeOfflineBusyRef.current) {
             wakeOfflineBusyRef.current = true;
+            sessionSyncCtrlRef.current.resetPendingDeltaOnTransition(now, true);
             const claimAt = Date.now() + serverOffsetMsRef.current;
-            void claimOfflineEarningsOnline({
-              sid: sidRef.current,
-              ...(serverTimeVerifiedRef.current ? { clientNowMs: claimAt } : {}),
-            })
+            void sessionSyncCtrlRef.current
+              .enqueueSerialized(wakeUid, wakeSeq, async () => {
+                if (!isSessionStillValid(uidRef.current, wakeUid, authSeqRef.current, wakeSeq)) {
+                  return null;
+                }
+                return claimOfflineEarningsOnline({
+                  sid: sidRef.current,
+                  ...(serverTimeVerifiedRef.current ? { clientNowMs: claimAt } : {}),
+                });
+              })
               .then(async (srvRes) => {
+                if (!srvRes) return;
                 if (!isSessionStillValid(uidRef.current, wakeUid, authSeqRef.current, wakeSeq)) return;
+                sessionSyncCtrlRef.current.resetPendingDeltaOnTransition(Date.now(), false);
                 if (srvRes.serverNowMs) updateServerOffset(srvRes.serverNowMs);
                 if (srvRes.code === 'ECONOMY_RESTRICTED' && srvRes.restriction) {
                   applyEconomyRestrictionFromServer(srvRes.restriction);
                   return;
                 }
                 if (srvRes.usedServer && !srvRes.rejected) {
-                  activeDeltaSecAccRef.current = 0;
-                  lastServerSessionTickAtRef.current = Date.now();
                   if (typeof srvRes.walletRev === 'number') {
                     walletRevRef.current = Math.max(walletRevRef.current, srvRes.walletRev);
                   }
@@ -9422,6 +9549,7 @@ export default function App() {
   const homeHeroSlot = useMemo(() => <HeroSlot stageEl={heroStageEl} />, [heroStageEl]);
 
   const flushBeforePwaReload = useCallback(async () => {
+    sessionSyncCtrlRef.current.resetPendingDeltaOnTransition(Date.now(), true);
     if (
       uidRef.current &&
       cloudReadyRef.current &&

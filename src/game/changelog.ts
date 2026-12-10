@@ -19,12 +19,52 @@ export interface ChangelogEntry {
   sections: ChangelogSection[];
 }
 
-export const CURRENT_APP_VERSION = '2.19.0';
+export const CURRENT_APP_VERSION = '2.19.1';
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
-    version: '2.19.0',
+    version: '2.19.1',
     badgeLabel: 'New',
+    title: 'Production Timer Sync Reliability & Fair-Play Protection v2.19.1',
+    summary:
+      'Hardened production timer synchronization across app updates, theme switching, page reloads, background/foreground switches, device sleep, and network reconnects so legitimate sessions never receive false restrictions while strengthening real anti-cheat accuracy.',
+    releaseDate: 'Dec 10, 2026',
+    sections: [
+      {
+        category: 'improvements',
+        title: 'Seamless Timer Sync Across Updates, Themes & Reconnects',
+        items: [
+          {
+            id: 'v2191-timer-sync-continuity',
+            title: 'Zero-Interruption Update, Theme & Reload Recovery',
+            description:
+              'Eliminated sync-order races during game updates, service worker refreshes, page reloads, multi-tab handoffs, and switching between Liquid Glass, Claymorphism, Futuristic Neon, Fintech Pro, Aurora Glass, and Neumorphism.',
+          },
+          {
+            id: 'v2191-network-sleep-resilience',
+            title: 'Resilient Reconnect & Sleep/Wake Calibration',
+            description:
+              'Added idempotent request handling and clean clock resynchronization across offline disconnects, screen locks, device sleep wakeups, and tab switches without losing progress or misclassifying legitimate play.',
+          },
+        ],
+      },
+      {
+        category: 'fixes',
+        title: 'Fair-Play Integrity & Exploit Defense',
+        items: [
+          {
+            id: 'v2191-fairplay-hardening',
+            title: 'Authoritative Wall-Clock Validation',
+            description:
+              'Strengthened server-verified protection against clock shifting, accelerated browser timers, duplicate offline claims, and out-of-order replay manipulation while preserving your Coins, Diamonds, saves, and progress.',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    version: '2.19.0',
+    badgeLabel: 'Archive',
     title: 'Six-Theme Desktop & Mobile UI/UX Polish v2.19.0',
     summary:
       'Completed a full desktop and mobile responsive optimization across all six premium design systems—Liquid Glass, Claymorphism, Futuristic Neon, Fintech Pro, Aurora Glass, and Neumorphism—for sharper readability, effortless navigation, and smooth touch ergonomics.',

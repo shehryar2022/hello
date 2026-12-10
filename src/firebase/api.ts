@@ -2092,6 +2092,9 @@ export async function syncEconomySessionTickOnline(params: {
   clientActiveDeltaSec: number;
   clientTaxPool: number;
   clientNowMs?: number;
+  tickSeq?: number;
+  syncReason?: string;
+  txId?: string;
 }): Promise<{
   usedServer: boolean;
   rejected?: boolean;
@@ -2099,12 +2102,16 @@ export async function syncEconomySessionTickOnline(params: {
   code?: string;
   serverNowMs?: number;
   allowed?: boolean;
+  syncStatus?: 'ok' | 'resynced' | 'idempotent_replay';
+  idempotentReplay?: boolean;
   restriction?: EconomyRestrictionInfo;
   activeSecToday?: number;
 }> {
   return postEconomyEndpoint<{
     serverNowMs?: number;
     allowed?: boolean;
+    syncStatus?: 'ok' | 'resynced' | 'idempotent_replay';
+    idempotentReplay?: boolean;
     restriction?: EconomyRestrictionInfo;
     activeSecToday?: number;
   }>(
