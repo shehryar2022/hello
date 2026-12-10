@@ -13,12 +13,15 @@ import {
   applyBuyCosmeticItem,
   applyEquipCosmetic,
   applySelectTheme,
+  applyStartThemeTrial,
   canBuyCosmeticItem,
+  canStartThemeTrial,
   filterAndSortCosmetics,
   formatCoinPrice,
   formatCombinedPrice,
   formatDiamondPrice,
   getActiveThemeId,
+  getActiveThemeTrial,
   getAvailableExclusiveCount,
   getBundlePurchaseQuote,
   getBundleValueSummary,
@@ -27,10 +30,14 @@ import {
   getDiamondAssetBonuses,
   getEquippedCosmetics,
   getRarityStars,
+  getThemeTrialPrice,
   hasActivePreview,
   isCosmeticOwned,
   isThemeOwned,
+  isThemeOwnedOrTrial,
   resolveEffectiveCosmeticPreview,
+  resolveExpiredThemeTrial,
+  resolveThemeDesignSystem,
   sanitizeCosmeticIdField,
   toggleItemInPreviewLoadout,
 } from './cosmetics';
@@ -46,7 +53,7 @@ import {
 test('Diamond Exclusives catalog contains complete categories and balanced items', () => {
   assert.equal(PROFILE_FRAMES.length, 10);
   assert.ok(NAME_EFFECTS.length >= 20 && NAME_EFFECTS.length === 22);
-  assert.equal(THEME_ITEMS.length, 15);
+  assert.equal(THEME_ITEMS.length, 19);
   assert.ok(PREMIUM_ANIMATIONS.length >= 15 && PREMIUM_ANIMATIONS.length === 16);
   assert.equal(EXCLUSIVE_BADGES.length, 12);
   assert.equal(DIAMOND_ASSETS.length, 9);
@@ -56,7 +63,7 @@ test('Diamond Exclusives catalog contains complete categories and balanced items
   assert.ok(counts.leaderboard_anim >= 15 && counts.leaderboard_anim === 16);
   assert.equal(counts.achievement_fx, 6);
   assert.equal(counts.premium_vfx, 6);
-  assert.equal(counts.all, 112);
+  assert.equal(counts.all, 116);
 
   // Verify every paid cosmetic item & bundle strictly obeys 50..599 Diamond pricing
   for (const item of ALL_COSMETIC_ITEMS) {
@@ -280,10 +287,10 @@ test('Marketplace filters, sorting, category counts, bundle math, and coin forma
   s.gems = 50;
 
   const counts = getCosmeticCategoryCounts();
-  assert.equal(counts.all, 112);
+  assert.equal(counts.all, 116);
   assert.equal(counts.bundle, 6);
   assert.equal(counts.diamond_asset, 9);
-  assert.equal(getAvailableExclusiveCount(s), 111); // midnight_galaxy default owned
+  assert.equal(getAvailableExclusiveCount(s), 115); // midnight_galaxy default owned
 
   const asc = filterAndSortCosmetics(s, ALL_COSMETIC_ITEMS, { sortBy: 'price_asc', ownership: 'unowned' });
   assert.ok(asc.length > 0);
@@ -321,4 +328,76 @@ test('Marketplace filters, sorting, category counts, bundle math, and coin forma
   assert.equal(formatCombinedPrice(26, 120_000), '26 Diamonds + 120K Coins');
   assert.equal(formatCoinPrice(120_000).includes('₨'), false);
 });
+
+test('Four flagship UI design systems, 2h/3d trials, expiry auto-restore, and cloud round-trip behave accurately', () => {
+  assert.equal(getCosmeticDef('theme_liquid_glass')?.diamondsCost, 150);
+  assert.equal(getCosmeticDef('theme_claymorphism')?.diamondsCost, 299);
+  assert.equal(getCosmeticDef('theme_futuristic_neon')?.diamondsCost, 449);
+  assert.equal(getCosmeticDef('theme_minimal_modern')?.diamondsCost, 599);
+
+  assert.equal(resolveThemeDesignSystem('liquid_glass'), 'liquid_glass');
+  assert.equal(resolveThemeDesignSystem('claymorphism'), 'claymorphism');
+  assert.equal(resolveThemeDesignSystem('futuristic_neon'), 'futuristic_neon');
+  assert.equal(resolveThemeDesignSystem('minimal_modern'), 'minimal_modern');
+  assert.equal(resolveThemeDesignSystem('midnight_galaxy'), 'default');
+
+  const nowMs = 1_786_000_000_000;
+  let s = freshState();
+  s.gems = 700;
+  s.theme = 'midnight_galaxy';
+
+  const price2h = getThemeTrialPrice('futuristic_neon', '2h');
+  const price3d = getThemeTrialPrice('futuristic_neon', '3d');
+  assert.ok(price2h > 0 && price3d > price2h);
+
+  // Start 2h trial for Futuristic Neon
+  const tr = applyStartThemeTrial(s, 'futuristic_neon', '2h', nowMs);
+  assert.equal(tr.ok, true);
+  assert.equal(tr.diamondsPaid, price2h);
+  s = tr.state;
+  assert.equal(s.gems, 700 - price2h);
+  assert.equal(getActiveThemeId(s, nowMs + 1000), 'futuristic_neon');
+  assert.equal(isThemeOwned(s, 'futuristic_neon'), false);
+  assert.equal(isThemeOwnedOrTrial(s, 'futuristic_neon', nowMs + 1000), true);
+  assert.ok(getActiveThemeTrial(s, nowMs + 1000));
+
+  // Switching back to owned Midnight Galaxy pauses the active trial
+  const swBack = applySelectTheme(s, 'midnight_galaxy', nowMs + 5000);
+  assert.equal(swBack.ok, true);
+  s = swBack.state;
+  assert.equal(getActiveThemeId(s, nowMs + 5000), 'midnight_galaxy');
+  assert.equal(s.themeTrial?.paused, true);
+
+  // Resuming the trialed theme restores Futuristic Neon
+  const resume = applySelectTheme(s, 'futuristic_neon', nowMs + 6000);
+  assert.equal(resume.ok, true);
+  s = resume.state;
+  assert.equal(getActiveThemeId(s, nowMs + 6000), 'futuristic_neon');
+
+  // Round-trip themeTrial via cloud cleanSavePayload/migrateState
+  const packed = cleanSavePayload(s, nowMs + 6000);
+  const restored = migrateState(packed as never, nowMs + 6000);
+  assert.equal(restored.themeTrial?.themeId, 'futuristic_neon');
+  assert.equal(getActiveThemeId(restored, nowMs + 6000), 'futuristic_neon');
+
+  // Expiry automatically restores previous owned theme cleanly
+  const afterExpiry = nowMs + 2 * 60 * 60 * 1000 + 1000;
+  const expiredState = resolveExpiredThemeTrial(restored, afterExpiry);
+  assert.equal(expiredState.themeTrial, null);
+  assert.equal(getActiveThemeId(expiredState, afterExpiry), 'midnight_galaxy');
+
+  // Purchasing permanently while on trial clears active trial cleanly
+  s = applyStartThemeTrial(freshStateWithGems(800), 'liquid_glass', '2h', nowMs).state;
+  assert.equal(canStartThemeTrial(s, 'liquid_glass', '2h', nowMs).ok, false);
+  const ownedRes = applyBuyCosmeticItem(s, 'theme_liquid_glass', true, nowMs + 1000);
+  assert.equal(ownedRes.ok, true);
+  assert.equal(ownedRes.state.themeTrial, null);
+  assert.equal(getActiveThemeId(ownedRes.state, nowMs + 1000), 'liquid_glass');
+});
+
+function freshStateWithGems(gems: number) {
+  const s = freshState();
+  s.gems = gems;
+  return s;
+}
 

@@ -170,6 +170,7 @@ import {
   purchaseQueueSubscriptionOnline,
   purchaseStickerOnline,
   purchaseSubscriptionOnline,
+  purchaseThemeTrialOnline,
   reconcileAdRewardsOnline,
   rejectGiftOffer,
   removeFriendOnline,
@@ -312,6 +313,7 @@ import {
   applyStartBuildingUpgrade,
   applyStartLocalMegaProject,
   applyStartResearch,
+  applyStartThemeTrial,
   applyUnlockTech,
   buyStickerCrate,
   calculateGdp,
@@ -349,6 +351,8 @@ import {
   migrateState,
   resolveEffectiveCosmeticPreview,
   resolveExecutiveDecision,
+  resolveExpiredThemeTrial,
+  resolveThemeDesignSystem,
   rollDynamicEventIfDue,
   rollWeeklySubPromo,
   sanitizeCosmeticIdField,
@@ -408,8 +412,10 @@ import type {
   SocialToastNotification,
   SubscriptionTierId,
   TabId,
+  ThemeTrialDurationKey,
   TradeOffer,
 } from './game/types';
+import { ThemeSystemProvider } from './themes/ThemeContext';
 
 interface ToastItem {
   id: number;
@@ -1201,17 +1207,27 @@ export default function App() {
     setLocalViewedChangelogVer(readLocalViewedChangelogVersion(uid));
   }, [uid]);
 
-  const activeThemeId = previewLoadout.themeId || getActiveThemeId(state);
+  const activeThemeId = previewLoadout.themeId || getActiveThemeId(state, state.t || Date.now() + serverOffsetMs);
+  const activeDesignSystem = resolveThemeDesignSystem(activeThemeId);
   useEffect(() => {
     document.documentElement.dataset.theme = activeThemeId;
+    document.documentElement.dataset.themeSystem = activeDesignSystem;
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
       const bgToken = activeThemeId === 'midnight_galaxy'
         ? '#e7f0ff'
-        : getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() || '#141033';
+        : activeDesignSystem === 'liquid_glass'
+          ? '#e8f3ff'
+          : activeDesignSystem === 'claymorphism'
+            ? '#fdf3e3'
+            : activeDesignSystem === 'futuristic_neon'
+              ? '#050816'
+              : activeDesignSystem === 'minimal_modern'
+                ? '#f8fafc'
+                : getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() || '#141033';
       metaTheme.setAttribute('content', bgToken);
     }
-  }, [activeThemeId]);
+  }, [activeThemeId, activeDesignSystem]);
 
   useEffect(() => {
     if (tab !== 'shop' || shopSubTab !== 'diamond') {
@@ -4258,6 +4274,7 @@ export default function App() {
         if (tickCountRef.current % 15 === 0) {
           nextSim = rollDynamicEventIfDue(nextSim, nowSrv);
         }
+        nextSim = resolveExpiredThemeTrial(nextSim, nowSrv);
         return nextSim;
       });
 
@@ -5788,15 +5805,24 @@ export default function App() {
   const handleResetCosmeticPreview = useCallback(() => {
     setPreviewLoadout({});
     if (isGameplayBlocked()) return;
+    const prevTrial = stateRef.current.themeTrial
+      ? { ...stateRef.current.themeTrial, paused: true }
+      : stateRef.current.themeTrial;
     const nextState: GameState = {
       ...stateRef.current,
       cosEq: {},
       theme: 'midnight_galaxy',
+      ...(prevTrial !== undefined ? { themeTrial: prevTrial } : {}),
     };
     stateRef.current = nextState;
     saveLocal(nextState);
     syncLocalPubCosmetics(nextState);
-    setState((prev) => ({ ...prev, cosEq: {}, theme: 'midnight_galaxy' }));
+    setState((prev) => ({
+      ...prev,
+      cosEq: {},
+      theme: 'midnight_galaxy',
+      ...(prev.themeTrial ? { themeTrial: { ...prev.themeTrial, paused: true } } : {}),
+    }));
     scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
     addToast('Identity & theme reset to Default (Midnight Galaxy).');
   }, [addToast, isGameplayBlocked, saveLocal, scheduleCloudSync, syncLocalPubCosmetics]);
@@ -5878,7 +5904,8 @@ export default function App() {
                 typeof srv.nextGems === 'number' ||
                 srv.nextCos ||
                 srv.nextCosEq ||
-                srv.nextTheme
+                srv.nextTheme ||
+                srv.nextThemeTrial !== undefined
               ) {
                 const patched: GameState = {
                   ...stateRef.current,
@@ -5887,6 +5914,7 @@ export default function App() {
                   ...(srv.nextCos ? { cos: srv.nextCos } : {}),
                   ...(srv.nextCosEq ? { cosEq: srv.nextCosEq } : {}),
                   ...(srv.nextTheme ? { theme: srv.nextTheme } : {}),
+                  ...(srv.nextThemeTrial !== undefined ? { themeTrial: srv.nextThemeTrial } : {}),
                 };
                 stateRef.current = patched;
                 saveLocal(patched, currentUid);
@@ -5898,6 +5926,7 @@ export default function App() {
                   ...(srv.nextCos ? { cos: srv.nextCos } : {}),
                   ...(srv.nextCosEq ? { cosEq: srv.nextCosEq } : {}),
                   ...(srv.nextTheme ? { theme: srv.nextTheme } : {}),
+                  ...(srv.nextThemeTrial !== undefined ? { themeTrial: srv.nextThemeTrial } : {}),
                 }));
               }
               const nowAfter = Date.now() + serverOffsetMsRef.current;
@@ -6027,6 +6056,7 @@ export default function App() {
                 ...(srv.nextCos ? { cos: srv.nextCos } : {}),
                 ...(srv.nextCosEq ? { cosEq: srv.nextCosEq } : {}),
                 ...(srv.nextTheme ? { theme: srv.nextTheme } : {}),
+                ...(srv.nextThemeTrial !== undefined ? { themeTrial: srv.nextThemeTrial } : {}),
               };
               stateRef.current = patched;
               saveLocal(patched, currentUid);
@@ -6038,6 +6068,7 @@ export default function App() {
                 ...(srv.nextCos ? { cos: srv.nextCos } : {}),
                 ...(srv.nextCosEq ? { cosEq: srv.nextCosEq } : {}),
                 ...(srv.nextTheme ? { theme: srv.nextTheme } : {}),
+                ...(srv.nextThemeTrial !== undefined ? { themeTrial: srv.nextThemeTrial } : {}),
               }));
               const nowAfter = Date.now() + serverOffsetMsRef.current;
               lastSyncedAtRef.current = Date.now();
@@ -6144,7 +6175,8 @@ export default function App() {
   const handleSelectTheme = useCallback(
     (themeId: GameThemeId) => {
       if (isGameplayBlocked()) return;
-      const res = applySelectTheme(stateRef.current, themeId);
+      const nowSrv = Date.now() + serverOffsetMsRef.current;
+      const res = applySelectTheme(stateRef.current, themeId, nowSrv);
       if (!res.ok) {
         if (res.reason) addToast(res.reason);
         return;
@@ -6153,7 +6185,7 @@ export default function App() {
       saveLocal(res.state);
       playSfx('win', !!res.state.set.sfx);
       setState((prev) => {
-        const recheck = applySelectTheme(prev, themeId);
+        const recheck = applySelectTheme(prev, themeId, Date.now() + serverOffsetMsRef.current);
         return recheck.ok ? recheck.state : prev;
       });
       setPreviewLoadout((prev) => {
@@ -6162,9 +6194,138 @@ export default function App() {
         return next;
       });
       scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
-      addToast('Theme updated!');
+      const def = getCosmeticDef(`theme_${themeId}`);
+      addToast(`${def?.name || 'Theme'} active!`);
     },
     [addToast, isGameplayBlocked, saveLocal, scheduleCloudSync],
+  );
+
+  const handleStartThemeTrial = useCallback(
+    (themeId: GameThemeId, durationKey: ThemeTrialDurationKey) => {
+      if (isGameplayBlocked() || cosmeticBuyBusyRef.current) return;
+      const nowSrv = Date.now() + serverOffsetMsRef.current;
+      const res = applyStartThemeTrial(stateRef.current, themeId, durationKey, nowSrv);
+      if (!res.ok || !res.trial) {
+        if (res.reason) addToast(res.reason);
+        return;
+      }
+      cosmeticBuyBusyRef.current = true;
+      const preOptimisticState = stateRef.current;
+      stateRef.current = res.state;
+      saveLocal(res.state);
+      playSfx('win', !!res.state.set.sfx);
+      triggerBuzz(20, !!res.state.set.vib);
+      setState((prev) => {
+        const recheck = applyStartThemeTrial(prev, themeId, durationKey, Date.now() + serverOffsetMsRef.current);
+        return recheck.ok ? recheck.state : prev;
+      });
+      setPreviewLoadout((prev) => {
+        const next = { ...prev };
+        delete next.themeId;
+        if (next.focusItemId === `theme_${themeId}`) delete next.focusItemId;
+        return next;
+      });
+      const themeDef = getCosmeticDef(`theme_${themeId}`);
+      addToast(
+        `${themeDef?.name || themeId} ${durationKey === '2h' ? '2h' : '3 Days'} trial activated!`,
+      );
+
+      const currentUid = uidRef.current;
+      const capturedSeq = authSeqRef.current;
+      if (currentUid && cloudReadyRef.current && isOnlineRef.current) {
+        mutationSeqRef.current += 1;
+        pendingDirtyRef.current = true;
+        refreshCloudStatus();
+        void getWriteQueue(currentUid, capturedSeq)
+          .enqueue(async () => {
+            if (!isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
+              return 'aborted' as const;
+            }
+            const srv = await purchaseThemeTrialOnline({
+              themeId,
+              durationKey,
+              sid: sidRef.current,
+            });
+            if (!isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
+              return 'aborted' as const;
+            }
+            if (srv.usedServer && !srv.rejected) {
+              if (typeof srv.walletRev === 'number') {
+                walletRevRef.current = Math.max(walletRevRef.current, srv.walletRev);
+              }
+              const patched: GameState = {
+                ...stateRef.current,
+                ...(typeof srv.nextGems === 'number' ? { gems: capValue(srv.nextGems, 1e9) } : {}),
+                ...(srv.nextTheme ? { theme: srv.nextTheme } : {}),
+                ...(srv.nextThemeTrial !== undefined ? { themeTrial: srv.nextThemeTrial } : {}),
+              };
+              stateRef.current = patched;
+              saveLocal(patched, currentUid);
+              setState((prev) => ({
+                ...prev,
+                ...(typeof srv.nextGems === 'number' ? { gems: capValue(srv.nextGems, 1e9) } : {}),
+                ...(srv.nextTheme ? { theme: srv.nextTheme } : {}),
+                ...(srv.nextThemeTrial !== undefined ? { themeTrial: srv.nextThemeTrial } : {}),
+              }));
+              const nowAfter = Date.now() + serverOffsetMsRef.current;
+              lastSyncedAtRef.current = Date.now();
+              lastSavedSaveHashRef.current = buildMeaningfulSaveFingerprint(stateRef.current, nowAfter);
+              lastPubMetricsHashRef.current = buildPublicMetricsFingerprint(
+                stateRef.current,
+                pubProfileRef.current?.stats,
+                completedTradesRef.current,
+                nowAfter,
+              );
+              pendingDirtyRef.current = false;
+              refreshCloudStatus();
+              return 'server-ok' as const;
+            }
+            if (srv.usedServer && srv.rejected) {
+              rollbackOptimisticMutation(
+                preOptimisticState,
+                currentUid,
+                srv.error || 'Theme trial rejected by server.',
+              );
+              return 'rejected' as const;
+            }
+            return 'fallback' as const;
+          })
+          .then((outcome) => {
+            if (
+              outcome === 'fallback' &&
+              isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)
+            ) {
+              scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
+            }
+          })
+          .catch((err) => {
+            if (isSessionStillValid(uidRef.current, currentUid, authSeqRef.current, capturedSeq)) {
+              rollbackOptimisticMutation(
+                preOptimisticState,
+                currentUid,
+                extractErrorMessage(err) || 'Theme trial could not be verified.',
+              );
+            }
+          })
+          .finally(() => {
+            cosmeticBuyBusyRef.current = false;
+          });
+      } else {
+        scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
+        queueMicrotask(() => {
+          cosmeticBuyBusyRef.current = false;
+        });
+      }
+    },
+    [
+      addToast,
+      getWriteQueue,
+      isGameplayBlocked,
+      refreshCloudStatus,
+      rollbackOptimisticMutation,
+      saveLocal,
+      scheduleCloudSync,
+    ],
   );
 
   const handleEquipSticker = useCallback(
@@ -9352,38 +9513,42 @@ export default function App() {
 
   if (standaloneLegalDoc) {
     return (
-      <LegalPageView
-        standalone
-        docId={standaloneLegalDoc}
-        onSelectDoc={(nextDoc) => {
-          setStandaloneLegalDoc(nextDoc);
-          if (typeof window !== 'undefined') {
-            window.history.pushState({}, '', pathForLegalDoc(nextDoc));
-          }
-        }}
-        onBack={() => {
-          setStandaloneLegalDoc(null);
-          if (typeof window !== 'undefined') {
-            window.history.pushState({}, '', '/');
-          }
-        }}
-      />
+      <ThemeSystemProvider themeId={activeThemeId}>
+        <LegalPageView
+          standalone
+          docId={standaloneLegalDoc}
+          onSelectDoc={(nextDoc) => {
+            setStandaloneLegalDoc(nextDoc);
+            if (typeof window !== 'undefined') {
+              window.history.pushState({}, '', pathForLegalDoc(nextDoc));
+            }
+          }}
+          onBack={() => {
+            setStandaloneLegalDoc(null);
+            if (typeof window !== 'undefined') {
+              window.history.pushState({}, '', '/');
+            }
+          }}
+        />
+      </ThemeSystemProvider>
     );
   }
 
   if (pwa.mandatoryUpdateRequired) {
     return (
-      <MandatoryUpdateScreen
-        visible
-        isOnline={pwa.isOnline}
-        updateInfo={pwa.updateInfo}
-        updatePhase={pwa.updatePhase}
-        updateStatusText={pwa.updateStatusText}
-        updateError={pwa.updateError}
-        hasCriticalOpsActive={pwa.hasCriticalOpsActive}
-        onUpdateNow={() => void pwa.applyUpdateNow()}
-        onRecheckVersion={() => void pwa.verifyVersionNow(true)}
-      />
+      <ThemeSystemProvider themeId={activeThemeId}>
+        <MandatoryUpdateScreen
+          visible
+          isOnline={pwa.isOnline}
+          updateInfo={pwa.updateInfo}
+          updatePhase={pwa.updatePhase}
+          updateStatusText={pwa.updateStatusText}
+          updateError={pwa.updateError}
+          hasCriticalOpsActive={pwa.hasCriticalOpsActive}
+          onUpdateNow={() => void pwa.applyUpdateNow()}
+          onRecheckVersion={() => void pwa.verifyVersionNow(true)}
+        />
+      </ThemeSystemProvider>
     );
   }
 
@@ -9400,38 +9565,42 @@ export default function App() {
 
   if (showLoadingScreen) {
     return (
-      <LoadingScreen
-        loadingState={playerLoadingState}
-        playerEmail={user?.email || null}
-        onRetryFailedStep={() => void handleRetryLoadingStep()}
-        onReturnToLogin={() => void handleSignOut()}
-        onTriggerUpdateNow={() => void pwa.applyUpdateNow()}
-      />
+      <ThemeSystemProvider themeId={activeThemeId}>
+        <LoadingScreen
+          loadingState={playerLoadingState}
+          playerEmail={user?.email || null}
+          onRetryFailedStep={() => void handleRetryLoadingStep()}
+          onReturnToLogin={() => void handleSignOut()}
+          onTriggerUpdateNow={() => void pwa.applyUpdateNow()}
+        />
+      </ThemeSystemProvider>
     );
   }
 
   if (otherTabLocked || kicked) {
     return (
-      <div className="modal" role="alertdialog" aria-modal="true">
-        <div className="card">
-          <h2>{kicked ? 'Signed in elsewhere' : 'Game already open'}</h2>
-          <p>
-            {kicked
-              ? 'Another browser session took over this account to prevent duplicate cloud saves.'
-              : 'Country Economy Tycoon is active in another tab.'}
-          </p>
-          <div className="acts">
-            <button type="button" className="btn gold" onClick={handleClaimTabHere}>
-              Use Here Instead
-            </button>
+      <ThemeSystemProvider themeId={activeThemeId}>
+        <div className="modal" role="alertdialog" aria-modal="true">
+          <div className="card">
+            <h2>{kicked ? 'Signed in elsewhere' : 'Game already open'}</h2>
+            <p>
+              {kicked
+                ? 'Another browser session took over this account to prevent duplicate cloud saves.'
+                : 'Country Economy Tycoon is active in another tab.'}
+            </p>
+            <div className="acts">
+              <button type="button" className="btn gold" onClick={handleClaimTabHere}>
+                Use Here Instead
+              </button>
+            </div>
           </div>
         </div>
-      </div>
+      </ThemeSystemProvider>
     );
   }
 
   return (
-    <>
+    <ThemeSystemProvider themeId={activeThemeId}>
       <OfflineStatusPill isOnline={pwa.isOnline} />
       {latestBannerError && (
         <div id="errBanner" role="alert" aria-live="assertive">
@@ -9991,6 +10160,7 @@ export default function App() {
                     onBuyCosmeticBundle={handleBuyCosmeticBundle}
                     onEquipCosmetic={handleEquipCosmetic}
                     onSelectTheme={handleSelectTheme}
+                    onStartThemeTrial={handleStartThemeTrial}
                   />
                 </Suspense>
               )}
@@ -10106,6 +10276,12 @@ export default function App() {
         }}
         signingOut={isSigningOut}
         onSignOut={handleSignOutCb}
+        onSelectTheme={handleSelectTheme}
+        onOpenDiamondStore={() => {
+          setSettingsOpen(false);
+          setShopSubTab('diamond');
+          setTab('shop');
+        }}
         onClose={handleCloseSettings}
       />
 
@@ -10329,6 +10505,6 @@ export default function App() {
         onSelectDoc={setLegalModalDoc}
         onClose={() => setLegalModalDoc(null)}
       />
-    </>
+    </ThemeSystemProvider>
   );
 }

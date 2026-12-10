@@ -1,5 +1,7 @@
 import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { formatNumber } from '../game/rules';
+import { useThemeDesignSystem } from '../themes/ThemeContext';
+import { getThemeDesignProfileBySystem } from '../themes/themeSystem';
 import { TrendingUp } from './GameIcons';
 
 interface GdpChartProps {
@@ -11,6 +13,8 @@ const CHART_SLICES = [12, 36, 60] as const;
 
 export const GdpChart: React.FC<GdpChartProps> = memo(({ history, currentGdp }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const system = useThemeDesignSystem();
+  const profile = getThemeDesignProfileBySystem(system);
   const [rangeIdx, setRangeIdx] = useState<0 | 1 | 2>(2);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [layoutTick, setLayoutTick] = useState(0);
@@ -66,20 +70,21 @@ export const GdpChart: React.FC<GdpChartProps> = memo(({ history, currentGdp }) 
     const X = (i: number) => pl + (i / (n - 1)) * (w - pl - pr);
     const Y = (v: number) => pt + (1 - (v - mn) / (mx - mn)) * (ht - pt - pb);
 
+    const isAngular = system === 'futuristic_neon' || system === 'minimal_modern';
     const drawPath = () => {
       ctx.beginPath();
       ctx.moveTo(X(0), Y(h[0]));
       for (let i = 1; i < n; i++) {
-        ctx.quadraticCurveTo(X(i - 1), Y(h[i - 1]), (X(i - 1) + X(i)) / 2, (Y(h[i - 1]) + Y(h[i])) / 2);
+        if (isAngular) {
+          ctx.lineTo(X(i), Y(h[i]));
+        } else {
+          ctx.quadraticCurveTo(X(i - 1), Y(h[i - 1]), (X(i - 1) + X(i)) / 2, (Y(h[i - 1]) + Y(h[i])) / 2);
+        }
       }
-      ctx.lineTo(X(n - 1), Y(h[n - 1]));
+      if (!isAngular) ctx.lineTo(X(n - 1), Y(h[n - 1]));
     };
 
-    const cs = getComputedStyle(c);
-    const goldColor = cs.getPropertyValue('--gold').trim() || '#d97706';
-    const goldDeep = cs.getPropertyValue('--gold2').trim() || '#b45309';
-    const gridStroke = cs.getPropertyValue('--border-subtle').trim() || 'rgba(126, 154, 218, 0.35)';
-
+    const colors = profile.chartColors;
     const s = hoverIdx != null ? Math.max(0, Math.min(n - 1, hoverIdx)) : n - 1;
     ctx.clearRect(0, 0, w, ht);
     const px = X(s);
@@ -87,8 +92,8 @@ export const GdpChart: React.FC<GdpChartProps> = memo(({ history, currentGdp }) 
     const bw = Math.max(22 * dpr, ((w - pl - pr) / (n - 1)) * 2);
 
     let g = ctx.createLinearGradient(0, py, 0, ht);
-    g.addColorStop(0, 'rgba(245, 158, 11, 0.26)');
-    g.addColorStop(1, 'rgba(245, 158, 11, 0.03)');
+    g.addColorStop(0, colors.fillTop);
+    g.addColorStop(1, colors.fillBottom);
     ctx.fillStyle = g;
     ctx.fillRect(px - bw / 2, py, bw, ht - py);
 
@@ -97,13 +102,13 @@ export const GdpChart: React.FC<GdpChartProps> = memo(({ history, currentGdp }) 
     ctx.lineTo(X(0), ht);
     ctx.closePath();
     g = ctx.createLinearGradient(0, pt, 0, ht);
-    g.addColorStop(0, 'rgba(245, 158, 11, 0.28)');
-    g.addColorStop(1, 'rgba(245, 158, 11, 0)');
+    g.addColorStop(0, colors.fillTop);
+    g.addColorStop(1, colors.fillBottom);
     ctx.fillStyle = g;
     ctx.fill();
 
-    ctx.setLineDash([5 * dpr, 5 * dpr]);
-    ctx.strokeStyle = gridStroke;
+    ctx.setLineDash(system === 'minimal_modern' ? [2 * dpr, 4 * dpr] : [5 * dpr, 5 * dpr]);
+    ctx.strokeStyle = colors.grid;
     ctx.lineWidth = dpr;
     ctx.beginPath();
     ctx.moveTo(0, py);
@@ -111,47 +116,76 @@ export const GdpChart: React.FC<GdpChartProps> = memo(({ history, currentGdp }) 
     ctx.stroke();
     ctx.setLineDash([]);
 
+    ctx.save();
+    if (system === 'futuristic_neon') {
+      ctx.shadowColor = colors.stroke;
+      ctx.shadowBlur = 10 * dpr;
+    }
     drawPath();
-    ctx.strokeStyle = goldColor;
-    ctx.lineWidth = 2.4 * dpr;
-    ctx.lineJoin = 'round';
-    ctx.lineCap = 'round';
+    ctx.strokeStyle = colors.stroke;
+    ctx.lineWidth = (system === 'claymorphism' ? 3.2 : system === 'minimal_modern' ? 2 : 2.5) * dpr;
+    ctx.lineJoin = isAngular ? 'miter' : 'round';
+    ctx.lineCap = isAngular ? 'butt' : 'round';
     ctx.stroke();
+    ctx.restore();
 
-    ctx.fillStyle = 'rgba(245, 158, 11, 0.28)';
+    ctx.fillStyle = colors.dotRing;
     ctx.beginPath();
-    ctx.arc(px, py, 9 * dpr, 0, Math.PI * 2);
+    if (system === 'futuristic_neon') {
+      const r = 8 * dpr;
+      ctx.rect(px - r, py - r, r * 2, r * 2);
+    } else {
+      ctx.arc(px, py, 9 * dpr, 0, Math.PI * 2);
+    }
     ctx.fill();
 
-    ctx.fillStyle = goldDeep;
-    ctx.strokeStyle = '#fff';
+    ctx.fillStyle = colors.dot;
+    ctx.strokeStyle = system === 'futuristic_neon' ? '#050816' : '#fff';
     ctx.lineWidth = 2 * dpr;
     ctx.beginPath();
-    ctx.arc(px, py, 5 * dpr, 0, Math.PI * 2);
+    if (system === 'futuristic_neon') {
+      const r = 4.5 * dpr;
+      ctx.rect(px - r, py - r, r * 2, r * 2);
+    } else {
+      ctx.arc(px, py, 5 * dpr, 0, Math.PI * 2);
+    }
     ctx.fill();
     ctx.stroke();
 
     const label = `₨ ${formatNumber(h[s])}`;
-    ctx.font = `700 ${12 * dpr}px Fredoka, system-ui, sans-serif`;
+    const fontFamily =
+      system === 'futuristic_neon'
+        ? '"Share Tech Mono", monospace'
+        : system === 'minimal_modern'
+          ? '"IBM Plex Mono", monospace'
+          : system === 'claymorphism'
+            ? 'Fredoka, sans-serif'
+            : '"Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.font = `700 ${12 * dpr}px ${fontFamily}`;
     const tw = ctx.measureText(label).width + 20 * dpr;
     const th = 26 * dpr;
     const bx = Math.min(w - tw - 4 * dpr, Math.max(4 * dpr, px - tw / 2));
     let by = py - th - 14 * dpr;
     if (by < 2 * dpr) by = py + 16 * dpr;
 
-    ctx.fillStyle = '#ff8a1f';
+    ctx.fillStyle = colors.tooltipBg;
+    ctx.strokeStyle = colors.tooltipBorder;
+    ctx.lineWidth = 1.4 * dpr;
     ctx.beginPath();
+    const radius = system === 'futuristic_neon' ? 2 * dpr : system === 'minimal_modern' ? 4 * dpr : 9 * dpr;
     if (typeof ctx.roundRect === 'function') {
-      ctx.roundRect(bx, by, tw, th, 8 * dpr);
+      ctx.roundRect(bx, by, tw, th, radius);
     } else {
       ctx.rect(bx, by, tw, th);
     }
     ctx.fill();
-    ctx.fillStyle = '#fff';
+    ctx.stroke();
+
+    ctx.fillStyle = colors.tooltipText;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(label, bx + tw / 2, by + th / 2 + 0.5 * dpr);
-  }, [h, hasData, hoverIdx, layoutTick]);
+  }, [h, hasData, hoverIdx, layoutTick, profile, system]);
 
   const handlePointer = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!hasData || !canvasRef.current) return;
@@ -161,7 +195,7 @@ export const GdpChart: React.FC<GdpChartProps> = memo(({ history, currentGdp }) 
   };
 
   return (
-    <div className="gdpc">
+    <div className={`gdpc gdpc--${system}`}>
       <div className="gdpc-h">
         <span className="gdpc-ic">
           <TrendingUp size={15} />

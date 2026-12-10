@@ -15,6 +15,7 @@ import {
   handlePurchaseQueueSubscription,
   handlePurchaseSticker,
   handlePurchaseSubscription,
+  handlePurchaseThemeTrial,
   handleSyncSessionTick,
 } from './server/economyHandlers.js';
 import {
@@ -131,6 +132,10 @@ async function startServer(): Promise<void> {
 
   app.all('/api/economy/purchase-sticker', (req, res) => {
     void handlePurchaseSticker(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/economy/purchase-theme-trial', (req, res) => {
+    void handlePurchaseThemeTrial(req as unknown as ApiRequest, res as unknown as ApiResponse);
   });
 
   app.all('/api/economy/restriction-status', (req, res) => {

@@ -5,20 +5,25 @@ import {
   RARITY_COLORS,
   THEME_ITEMS,
   canBuyCosmeticItem,
+  canStartThemeTrial,
   formatCoinPrice,
   formatDiamondPrice,
   getActiveThemeId,
+  getActiveThemeTrial,
   getCosmeticDef,
   getEquippedCosmetics,
   getRarityStars,
+  getThemeTrialPrice,
   hasActivePreview,
   isCosmeticOwned,
   isItemActiveInPreviewLoadout,
+  isThemeTrialAvailableForTheme,
   resolveEffectiveCosmeticPreview,
+  resolveThemeDesignSystem,
   slotForCategory,
   type CosmeticPreviewLoadout,
 } from '../../game/cosmetics';
-import type { CosmeticItemDef, EquippedCosmetics, GameState, GameThemeId } from '../../game/types';
+import type { CosmeticItemDef, EquippedCosmetics, GameState, GameThemeId, ThemeTrialDurationKey } from '../../game/types';
 import {
   CosmeticAvatar,
   CosmeticBadgeChip,
@@ -56,6 +61,7 @@ interface LivePreviewStudioProps {
   onEquipCosmetic: (slot: keyof EquippedCosmetics, itemId: string | null) => void;
   onSelectTheme: (themeId: GameThemeId) => void;
   onRequestPurchase: (item: CosmeticItemDef) => void;
+  onRequestThemeTrial?: (item: CosmeticItemDef, durationKey: ThemeTrialDurationKey) => void;
 }
 
 const CATEGORY_DISPLAY: Record<string, string> = {
@@ -83,12 +89,15 @@ export const LivePreviewStudio = memo(function LivePreviewStudio({
   onEquipCosmetic,
   onSelectTheme,
   onRequestPurchase,
+  onRequestThemeTrial,
 }: LivePreviewStudioProps) {
   const [studioMode, setStudioMode] = useState<'identity' | 'theme'>('identity');
   const [quickQuery, setQuickQuery] = useState('');
 
+  const nowMs = state.t || Date.now();
   const equipped = useMemo(() => getEquippedCosmetics(state), [state.cos, state.cosEq]);
-  const activeThemeId = useMemo(() => getActiveThemeId(state), [state.cos, state.theme]);
+  const activeThemeId = useMemo(() => getActiveThemeId(state, nowMs), [state.cos, state.theme, state.themeTrial, nowMs]);
+  const activeTrial = useMemo(() => getActiveThemeTrial(state, nowMs), [state.cos, state.themeTrial, nowMs]);
   const resolved = useMemo(
     () => resolveEffectiveCosmeticPreview(state, previewLoadout),
     [state, previewLoadout],
@@ -396,10 +405,11 @@ export const LivePreviewStudio = memo(function LivePreviewStudio({
               )}
             </CosmeticCardWrap>
           ) : (
-            /* REQUIREMENT 7: Full Multi-Surface Theme Preview using real [data-theme] tokens */
+            /* REQUIREMENT 7: Full Multi-Surface Theme Preview using real [data-theme] & [data-theme-system] tokens */
             <div
               className="lps-theme-canvas"
               data-theme={resolved.themeId}
+              data-theme-system={resolveThemeDesignSystem(resolved.themeId)}
               data-testid="theme-surface-preview"
             >
               <div className="lps-tm-top">
@@ -539,28 +549,57 @@ export const LivePreviewStudio = memo(function LivePreviewStudio({
                     </span>
                   )
                 ) : (
-                  <button
-                    type="button"
-                    className={`lps-cyan-cta${focusBuyCheck?.ok ? '' : ' is-muted'}`}
-                    disabled={!focusBuyCheck?.ok}
-                    title={focusBuyCheck?.reason}
-                    onClick={() => onRequestPurchase(activeFocusItem)}
-                  >
-                    {focusBuyCheck?.ok ? (
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                        <span>Unlock · {activeFocusItem.diamondsCost}</span>
-                        <GemDiamondIcon size={13} />
-                        {activeFocusItem.coinsCost ? (
-                          <>
-                            <span>+ {formatCoinPrice(activeFocusItem.coinsCost)}</span>
-                            <CashCoinIcon size={12} />
-                          </>
-                        ) : null}
-                      </span>
-                    ) : (
-                      focusBuyCheck?.reason || 'Locked'
-                    )}
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      className={`lps-cyan-cta${focusBuyCheck?.ok ? '' : ' is-muted'}`}
+                      disabled={!focusBuyCheck?.ok}
+                      title={focusBuyCheck?.reason}
+                      onClick={() => onRequestPurchase(activeFocusItem)}
+                    >
+                      {focusBuyCheck?.ok ? (
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                          <span>Unlock · {activeFocusItem.diamondsCost}</span>
+                          <GemDiamondIcon size={13} />
+                          {activeFocusItem.coinsCost ? (
+                            <>
+                              <span>+ {formatCoinPrice(activeFocusItem.coinsCost)}</span>
+                              <CashCoinIcon size={12} />
+                            </>
+                          ) : null}
+                        </span>
+                      ) : (
+                        focusBuyCheck?.reason || 'Locked'
+                      )}
+                    </button>
+                    {activeFocusItem.category === 'theme' &&
+                      activeFocusItem.themeId &&
+                      isThemeTrialAvailableForTheme(activeFocusItem.themeId) &&
+                      onRequestThemeTrial && (() => {
+                        const tid = activeFocusItem.themeId!;
+                        const t2h = canStartThemeTrial(state, tid, '2h', nowMs);
+                        const isTrialing = activeTrial?.themeId === tid;
+                        return isTrialing && activeTrial?.paused ? (
+                          <button
+                            type="button"
+                            className="btn sm mint"
+                            onClick={() => onSelectTheme(tid)}
+                          >
+                            Resume Trial
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn sm"
+                            disabled={!t2h.ok}
+                            title={t2h.reason || 'Activate 2 Hours Trial'}
+                            onClick={() => onRequestThemeTrial(activeFocusItem, '2h')}
+                          >
+                            {isTrialing ? 'Trial Active' : `2h Trial · ${getThemeTrialPrice(tid, '2h')} 💎`}
+                          </button>
+                        );
+                      })()}
+                  </>
                 )}
 
                 <button

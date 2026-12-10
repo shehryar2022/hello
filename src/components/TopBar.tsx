@@ -5,9 +5,11 @@ import {
   resolveViewedChangelogVersion,
 } from '../game/changelog';
 import { MAX_RANK, RANKS, TAB_META } from '../game/constants';
-import { getEquippedCosmetics } from '../game/cosmetics';
+import { getActiveThemeTrial, getCosmeticDef, getEquippedCosmetics } from '../game/cosmetics';
 import { formatCoinsCompact, formatNumber, getActiveSubscription } from '../game/rules';
 import type { GameState, GovtSubTab, PlayerProfile, ShopSubTab, TabId } from '../game/types';
+import { useThemeDesignSystem } from '../themes/ThemeContext';
+import { THEME_DESIGN_PROFILES } from '../themes/themeSystem';
 import { CosmeticName } from './CosmeticIdentity';
 import { AnimatedNumber } from './ui';
 import {
@@ -17,6 +19,7 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronUp,
+  Clock,
   Coins,
   Crown,
   FlaskConical,
@@ -55,6 +58,18 @@ interface TopBarProps {
   onOpenDiamondStore: () => void;
 }
 
+function formatTrialCountdown(msLeft: number): string {
+  if (!Number.isFinite(msLeft) || msLeft <= 0) return '0m';
+  const totalSec = Math.floor(msLeft / 1000);
+  const d = Math.floor(totalSec / 86_400);
+  const h = Math.floor((totalSec % 86_400) / 3_600);
+  const m = Math.floor((totalSec % 3_600) / 60);
+  if (d > 0) return `${d}d ${h}h`;
+  if (h > 0) return `${h}h ${m}m`;
+  if (m > 0) return `${m}m`;
+  return `${Math.max(1, totalSec)}s`;
+}
+
 export const TopBar = React.memo<TopBarProps>(({
   state,
   uid,
@@ -72,13 +87,18 @@ export const TopBar = React.memo<TopBarProps>(({
   onOpenAuth,
   onOpenDiamondStore,
 }) => {
+  const designSystem = useThemeDesignSystem();
+  const designProfile = THEME_DESIGN_PROFILES[designSystem] || THEME_DESIGN_PROFILES.default;
+  const nowMs = state.t || Date.now();
   const rankDef = RANKS[Math.max(1, Math.min(MAX_RANK, state.rank || 1))] || RANKS[1];
   const cc = state.country?.[0] || 'PK';
   const countryName = state.country?.[1] || 'Pakistan';
   const equipped = getEquippedCosmetics(state);
   const activeFrame = previewFrameId || equipped.frame;
   const activeNameFx = previewNameEffectId || equipped.nameEffect;
-  const activeSub = getActiveSubscription(state, state.t || Date.now());
+  const activeSub = getActiveSubscription(state, nowMs);
+  const activeTrial = getActiveThemeTrial(state, nowMs);
+  const trialThemeName = activeTrial ? getCosmeticDef(`theme_${activeTrial.themeId}`)?.name || 'Theme' : null;
   const displayName = pubProfile?.username || countryName;
 
   const prevCashRef = useRef<number>(Math.floor(state.cash));
@@ -105,7 +125,7 @@ export const TopBar = React.memo<TopBarProps>(({
   }, [unreadNotifs]);
 
   return (
-    <header className="top" data-testid="top-bar">
+    <header className={`top top--${designSystem}`} data-ui-system={designSystem} data-testid="top-bar">
       <div className="who">
         <button
           type="button"
@@ -120,10 +140,16 @@ export const TopBar = React.memo<TopBarProps>(({
           <span className="who-meta">
             <span className="who-country-row">
               <b>Country</b>
-              <small className="who-app-sub">Economy Tycoon</small>
+              <small className="who-app-sub">
+                {designSystem === 'futuristic_neon'
+                  ? 'ECON // HUD'
+                  : designSystem === 'minimal_modern'
+                    ? 'Economy'
+                    : 'Economy Tycoon'}
+              </small>
             </span>
             <small className="who-date-desktop">
-              {countryName} · #{rankPosition} Global · {rankDef.n}
+              {countryName} · #{rankPosition} Global · {designSystem === 'default' ? rankDef.n : designProfile.name}
             </small>
           </span>
         </button>
@@ -169,6 +195,22 @@ export const TopBar = React.memo<TopBarProps>(({
       </div>
 
       <div className="acts2">
+        {activeTrial && (
+          <button
+            type="button"
+            className="trial-top-pill"
+            data-testid="active-theme-trial-pill"
+            title={`${trialThemeName} Trial (${activeTrial.paused ? 'Paused' : `${formatTrialCountdown(activeTrial.expiresAtMs - nowMs)} left`}) — Open Diamond Store`}
+            onClick={onOpenDiamondStore}
+          >
+            <Clock size={12} />
+            <span>
+              {activeTrial.paused
+                ? `${trialThemeName?.split(' ')[0]} · Paused`
+                : `${trialThemeName?.split(' ')[0]} · ${formatTrialCountdown(activeTrial.expiresAtMs - nowMs)}`}
+            </span>
+          </button>
+        )}
         <button type="button" className="profbtn bell" title="Notifications" aria-label="Notifications" onClick={onOpenNotifications}>
           <Bell size={18} strokeWidth={2.1} className={bellRinging ? 'li-bell-ring' : undefined} />
           {unreadNotifs > 0 && <i>{unreadNotifs > 9 ? '9+' : unreadNotifs}</i>}
@@ -254,6 +296,8 @@ export const TopBar = React.memo<TopBarProps>(({
     p.eqStk === n.eqStk &&
     p.cosEq === n.cosEq &&
     p.cos === n.cos &&
+    p.theme === n.theme &&
+    p.themeTrial === n.themeTrial &&
     p.sub?.tier === n.sub?.tier &&
     p.sub?.exp === n.sub?.exp &&
     p.queueSub?.tier === n.queueSub?.tier &&
@@ -291,6 +335,7 @@ export const NavBar = React.memo<NavBarProps>(({
   onOpenGovtSub,
   onOpenSettings,
 }) => {
+  const designSystem = useThemeDesignSystem();
   const [isMobile, setIsMobile] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth < 1024 : false,
   );
@@ -338,12 +383,12 @@ export const NavBar = React.memo<NavBarProps>(({
 
   if (isMobile) {
     return (
-      <div className="mob-dock-wrap" ref={dockRef}>
+      <div className={`mob-dock-wrap mob-dock-wrap--${designSystem}`} data-ui-system={designSystem} ref={dockRef}>
         {moreOpen && (
           <div className="nav-more-backdrop" aria-hidden="true" onClick={() => setMoreOpen(false)} />
         )}
         {moreOpen && (
-          <div className="nav-more-sheet" role="menu" aria-label="More destinations">
+          <div className="nav-more-sheet" data-ui-system={designSystem} role="menu" aria-label="More destinations">
             <div className="nav-more-head">
               <span>Explore Nation</span>
               <button
@@ -526,7 +571,7 @@ export const NavBar = React.memo<NavBarProps>(({
           </div>
         )}
 
-        <nav id="nav" className="nav--mobile" aria-label="Main navigation">
+        <nav id="nav" className={`nav--mobile nav--${designSystem}`} data-ui-system={designSystem} aria-label="Main navigation">
           {MOBILE_PRIMARY_TABS.map((key) => {
             const meta = TAB_META[key];
             const isOn = activeTab === key;
@@ -578,7 +623,7 @@ export const NavBar = React.memo<NavBarProps>(({
   }
 
   return (
-    <nav id="nav" aria-label="Main navigation">
+    <nav id="nav" className={`nav--desktop nav--${designSystem}`} data-ui-system={designSystem} aria-label="Main navigation">
       <button
         type="button"
         className={activeTab === 'home' ? 'on' : ''}
@@ -654,7 +699,7 @@ export const NavBar = React.memo<NavBarProps>(({
       >
         <span className="nav-ic"><TabIcon tab="events" size={17} active={activeTab === 'events'} /></span>
         <span className="nav-lbl">Events</span>
-        <em className="nb">☃️</em>
+        <em className="nb">Live</em>
       </button>
 
       <button

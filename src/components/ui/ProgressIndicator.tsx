@@ -1,4 +1,5 @@
 import React from 'react';
+import { useThemeDesignSystem } from '../../themes/ThemeContext';
 import { clampPct } from '../../utils/motion';
 
 interface ProgressIndicatorProps {
@@ -18,10 +19,12 @@ export const ProgressIndicator: React.FC<ProgressIndicatorProps> = ({
   animated = true,
   className = '',
 }) => {
+  const system = useThemeDesignSystem();
   const pct = clampPct(value, max);
   return (
     <div
-      className={`bar ui-progress ${animated ? 'ui-progress--animated' : ''} ${className}`.trim()}
+      data-ui-system={system}
+      className={`bar ui-progress ui-progress--${system} ${animated ? 'ui-progress--animated' : ''} ${className}`.trim()}
       style={height ? { height } : undefined}
       role="progressbar"
       aria-valuenow={Math.round(pct)}

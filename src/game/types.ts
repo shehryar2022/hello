@@ -40,8 +40,30 @@ export type CosmeticRarity =
   | 'Exclusive'
   | 'Ultra Exclusive';
 
+export type ThemeDesignSystemId =
+  | 'default'
+  | 'liquid_glass'
+  | 'claymorphism'
+  | 'futuristic_neon'
+  | 'minimal_modern';
+
+export type ThemeTrialDurationKey = '2h' | '3d';
+
+export interface ThemeTrialState {
+  themeId: GameThemeId;
+  durationKey: ThemeTrialDurationKey;
+  startedAtMs: number;
+  expiresAtMs: number;
+  prevThemeId?: GameThemeId;
+  paused?: boolean;
+}
+
 export type GameThemeId =
   | 'midnight_galaxy'
+  | 'liquid_glass'
+  | 'claymorphism'
+  | 'futuristic_neon'
+  | 'minimal_modern'
   | 'cyber_neon'
   | 'royal_gold'
   | 'diamond_crystal'
@@ -743,6 +765,7 @@ export interface GameState {
   cosEq?: EquippedCosmetics;
   cosHist?: CosmeticPurchaseHistoryEntry[];
   theme?: GameThemeId;
+  themeTrial?: ThemeTrialState | null;
   dSlot?: number;
   dLastDay?: string;
   dHist?: RewardHistoryEntry[];

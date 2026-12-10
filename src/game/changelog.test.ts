@@ -11,7 +11,7 @@ import {
 test('changelog defines current version and truthful non-empty sections', () => {
   const latest = getLatestChangelogEntry();
   assert.equal(latest.version, CURRENT_APP_VERSION);
-  assert.equal(CURRENT_APP_VERSION, '2.16.0');
+  assert.equal(CURRENT_APP_VERSION, '2.17.0');
   assert.equal(latest.releaseDate, 'Dec 10, 2026');
   assert.ok(CHANGELOG_ENTRIES.length >= 2);
   assert.ok(latest.sections.length >= 1);
@@ -27,10 +27,23 @@ test('changelog defines current version and truthful non-empty sections', () => 
     .map((i) => `${i.title} ${i.description}`)
     .join(' ')
     .toLowerCase();
-  assert.match(latestCopy, /mandatory update/);
-  assert.match(latestCopy, /per-player essential synchronization/);
-  assert.match(latestCopy, /background/);
-  assert.match(latestCopy, /retry/);
+  assert.match(latestCopy, /liquid glass/);
+  assert.match(latestCopy, /claymorphism/);
+  assert.match(latestCopy, /futuristic neon/);
+  assert.match(latestCopy, /minimal modern/);
+  assert.match(latestCopy, /2 hours & 3 days/);
+
+  const v2160 = CHANGELOG_ENTRIES.find((e) => e.version === '2.16.0');
+  assert.ok(v2160);
+  const v2160Copy = v2160.sections
+    .flatMap((s) => s.items)
+    .map((i) => `${i.title} ${i.description}`)
+    .join(' ')
+    .toLowerCase();
+  assert.match(v2160Copy, /mandatory update/);
+  assert.match(v2160Copy, /per-player essential synchronization/);
+  assert.match(v2160Copy, /background/);
+  assert.match(v2160Copy, /retry/);
 
   const v2152 = CHANGELOG_ENTRIES.find((e) => e.version === '2.15.2');
   assert.ok(v2152);

@@ -18,6 +18,7 @@ import type {
   ShopSubTab,
   TabId,
 } from '../game/types';
+import { useThemeDesignSystem } from '../themes/ThemeContext';
 import { GdpChart } from './GdpChart';
 import {
   ArrowRight,
@@ -72,6 +73,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = memo(({
   onOpenAvatarEditor,
   onOpenPlayerProfile,
 }) => {
+  const designSystem = useThemeDesignSystem();
   const [lbFilter, setLbFilter] = useState<'global' | 'friends' | 'country'>('global');
 
   const nowSrv = state.t || Date.now() + serverOffsetMs;
@@ -170,7 +172,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = memo(({
   const third = topPodium[2];
 
   return (
-    <div className="home-dash" data-testid="home-dashboard">
+    <div className={`home-dash home-dash--${designSystem}`} data-ui-system={designSystem} data-testid="home-dashboard">
       {/* Top Profile & Currency + Promo Summary Row */}
       <div className="home-top-grid">
         <div className="ref-card home-profile-card">

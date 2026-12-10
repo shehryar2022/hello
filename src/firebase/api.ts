@@ -1741,6 +1741,7 @@ export async function purchaseCosmeticOnline(params: {
   nextCos?: string[];
   nextCosEq?: GameState['cosEq'];
   nextTheme?: GameState['theme'];
+  nextThemeTrial?: GameState['themeTrial'];
 }> {
   return postEconomyEndpoint<{
     nextCash?: number;
@@ -1749,6 +1750,7 @@ export async function purchaseCosmeticOnline(params: {
     nextCos?: string[];
     nextCosEq?: GameState['cosEq'];
     nextTheme?: GameState['theme'];
+    nextThemeTrial?: GameState['themeTrial'];
   }>(
     '/api/economy/purchase-cosmetic',
     { itemId: params.itemId, sid: params.sid, txId: params.txId },
@@ -1773,6 +1775,7 @@ export async function purchaseBundleOnline(params: {
   nextCos?: string[];
   nextCosEq?: GameState['cosEq'];
   nextTheme?: GameState['theme'];
+  nextThemeTrial?: GameState['themeTrial'];
 }> {
   return postEconomyEndpoint<{
     unlockedIds?: string[];
@@ -1782,10 +1785,41 @@ export async function purchaseBundleOnline(params: {
     nextCos?: string[];
     nextCosEq?: GameState['cosEq'];
     nextTheme?: GameState['theme'];
+    nextThemeTrial?: GameState['themeTrial'];
   }>(
     '/api/economy/purchase-bundle',
     { bundleId: params.bundleId, sid: params.sid, txId: params.txId },
     'BUNDLE_PURCHASE_REJECTED',
+  );
+}
+
+export async function purchaseThemeTrialOnline(params: {
+  themeId: GameState['theme'];
+  durationKey: '2h' | '3d';
+  sid: string;
+  txId?: string;
+}): Promise<{
+  usedServer: boolean;
+  rejected?: boolean;
+  error?: string;
+  code?: string;
+  restriction?: EconomyRestrictionInfo;
+  nextCash?: number;
+  nextGems?: number;
+  walletRev?: number;
+  nextTheme?: GameState['theme'];
+  nextThemeTrial?: GameState['themeTrial'];
+}> {
+  return postEconomyEndpoint<{
+    nextCash?: number;
+    nextGems?: number;
+    walletRev?: number;
+    nextTheme?: GameState['theme'];
+    nextThemeTrial?: GameState['themeTrial'];
+  }>(
+    '/api/economy/purchase-theme-trial',
+    { themeId: params.themeId, durationKey: params.durationKey, sid: params.sid, txId: params.txId },
+    'THEME_TRIAL_REJECTED',
   );
 }
 

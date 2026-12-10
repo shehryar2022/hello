@@ -44,6 +44,7 @@ import {
   handlePurchaseQueueSubscription,
   handlePurchaseSticker,
   handlePurchaseSubscription,
+  handlePurchaseThemeTrial,
   handleSyncSessionTick,
   type EconomyHandlerDeps,
 } from './economyHandlers';
@@ -1142,6 +1143,38 @@ test('Permanent Anti-Repeat: one-time rewards create lock docs & persistent clai
   assert.ok(missingFlags.achievements.includes(achNew.id));
   assert.equal((store.docs.get(`players/${uid}/private/wallet`) as { cash: number }).cash, cashBeforeHist);
   assert.equal((store.docs.get(`players/${uid}/private/wallet`) as { gems: number }).gems, gemsBeforeHist);
+});
+
+test('handlePurchaseThemeTrial deducts Diamonds atomically and activates/blocks duplicate 2h and 3d trials', async () => {
+  const uid = 'u_theme_trial';
+  const nowMs = 1_786_000_000_000;
+  const store = seedPlayerStore(uid, { cash: 500_000, gems: 300, rank: 2 });
+
+  const badReq = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { themeId: 'midnight_galaxy', durationKey: '2h', txId: 'tx_trial_bad' },
+  });
+  await handlePurchaseThemeTrial(badReq.req, badReq.res, makeDeps(uid, store, nowMs));
+  assert.equal(badReq.result().status, 400);
+
+  const okReq = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { themeId: 'claymorphism', durationKey: '2h', txId: 'tx_trial_clay_2h' },
+  });
+  await handlePurchaseThemeTrial(okReq.req, okReq.res, makeDeps(uid, store, nowMs));
+  assert.equal(okReq.result().status, 200);
+  const resJson = okReq.result().json!;
+  assert.equal(resJson.ok, true);
+  assert.ok((resJson.nextGems as number) < 300);
+  assert.equal((resJson.nextThemeTrial as { themeId: string; durationKey: string }).themeId, 'claymorphism');
+  assert.equal((resJson.nextThemeTrial as { themeId: string; durationKey: string }).durationKey, '2h');
+
+  const dupReq = makeMockReqRes({
+    authHeader: 'Bearer valid-token',
+    body: { themeId: 'claymorphism', durationKey: '2h', txId: 'tx_trial_clay_2h_dup' },
+  });
+  await handlePurchaseThemeTrial(dupReq.req, dupReq.res, makeDeps(uid, store, nowMs + 1000));
+  assert.equal(dupReq.result().status, 400);
 });
 
 

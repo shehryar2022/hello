@@ -8,12 +8,13 @@ import {
   SUBSCRIPTIONS,
 } from '../src/game/constants.js';
 import { applyBuyQueueSubscription, MAX_PLAYER_LEVEL } from '../src/game/economy.js';
-import { COSMETIC_BUNDLES } from '../src/game/cosmetics.js';
+import { COSMETIC_BUNDLES, VALID_THEME_ID_SET } from '../src/game/cosmetics.js';
 import { auditLegacyBalance, clampCurrency, safeFinite } from '../src/game/numberSafety.js';
 import {
   applyBuyBooster,
   applyBuyCosmeticBundle,
   applyBuyCosmeticItem,
+  applyStartThemeTrial,
   applyBuyRank,
   applyBuyStickerWithDiamonds,
   applyBuySubscription,
@@ -55,7 +56,7 @@ import {
   getStandardRewardLockKeys,
   type PermanentRewardClaimRecord,
 } from '../src/game/rewardIdentity.js';
-import type { GameState } from '../src/game/types.js';
+import type { GameState, GameThemeId, ThemeTrialDurationKey } from '../src/game/types.js';
 import {
   getAdminConfigDiagnostic,
   isFirebaseAdminCredentialError,
@@ -122,6 +123,7 @@ type EconomyReceiptKind =
   | 'promote_rank'
   | 'cosmetic_item'
   | 'cosmetic_bundle'
+  | 'theme_trial'
   | 'reward_claim'
   | 'subscription'
   | 'queue_subscription'
@@ -811,6 +813,7 @@ export async function handlePurchaseCosmetic(
         nextCos: buyRes.state.cos || [],
         nextCosEq: buyRes.state.cosEq || {},
         nextTheme: buyRes.state.theme,
+        nextThemeTrial: buyRes.state.themeTrial ?? null,
         ...committed,
       };
     });
@@ -901,6 +904,7 @@ export async function handlePurchaseBundle(
         nextCos: buyRes.state.cos || [],
         nextCosEq: buyRes.state.cosEq || {},
         nextTheme: buyRes.state.theme,
+        nextThemeTrial: buyRes.state.themeTrial ?? null,
         ...committed,
       };
     });
@@ -908,6 +912,85 @@ export async function handlePurchaseBundle(
     sendJson(res, 200, out);
   } catch (err) {
     handleEconomyFailure(res, err, 'BUNDLE_PURCHASE_FAILED', deps);
+  }
+}
+
+// ==================== 3B. THEME TRIAL PURCHASE (2H / 3D) ====================
+
+export async function handlePurchaseThemeTrial(
+  req: ApiRequest,
+  res: ApiResponse,
+  deps?: EconomyHandlerDeps,
+): Promise<void> {
+  const prep = await prepareAuthorizedRequest(req, res, deps);
+  if (!prep) return;
+  const { auth, body, db } = prep;
+  const nowMs = (deps?.nowFn || Date.now)();
+
+  try {
+    const rawThemeId = sanitizeDocId(body.themeId, 40) as GameThemeId;
+    if (!rawThemeId || !VALID_THEME_ID_SET.has(rawThemeId)) {
+      throw new EconomyError('INVALID_THEME_ID', 'Invalid theme ID.', 400);
+    }
+    const rawDur = String(body.durationKey ?? '').trim();
+    if (rawDur !== '2h' && rawDur !== '3d') {
+      throw new EconomyError('INVALID_TRIAL_DURATION', 'Trial duration must be 2h or 3d.', 400);
+    }
+    const durationKey = rawDur as ThemeTrialDurationKey;
+    const txId = sanitizeOptionalTxId(body.txId);
+
+    const out = await db.runTransaction(async (tx) => {
+      const targetId = `trial_${durationKey}_${rawThemeId}`;
+      const replay = await checkIdempotentReplay(tx, auth.uid, txId, 'theme_trial', targetId);
+      if (replay) return replay;
+
+      const [saveSnap, walletSnap, playerSnap] = await Promise.all([
+        tx.get(`saves/${auth.uid}`),
+        tx.get(`players/${auth.uid}/private/wallet`),
+        tx.get(`players/${auth.uid}`),
+      ]);
+      if (!saveSnap.exists || !walletSnap.exists || !playerSnap.exists) {
+        throw new EconomyError('PLAYER_NOT_READY', 'Player save or wallet not initialized.', 409);
+      }
+
+      const ctx = hydrateAuthoritativeState(saveSnap.data, walletSnap.data, nowMs);
+      const trialRes = applyStartThemeTrial(ctx.state, rawThemeId, durationKey, nowMs);
+      if (!trialRes.ok || !trialRes.trial) {
+        throw new EconomyError('THEME_TRIAL_REJECTED', trialRes.reason || 'Theme trial rejected.', 400);
+      }
+
+      const committed = commitAuthoritativeMutation({
+        tx,
+        uid: auth.uid,
+        ctx,
+        nextState: trialRes.state,
+        nowMs,
+        sid: sanitizeSid(body.sid, ctx.walletSid),
+        txId,
+        receiptKind: 'theme_trial',
+        targetId,
+        meta: {
+          themeId: rawThemeId,
+          durationKey,
+          diamondsPaid: trialRes.diamondsPaid,
+          expiresAtMs: trialRes.trial.expiresAtMs,
+        },
+      });
+
+      return {
+        ok: true,
+        themeId: rawThemeId,
+        durationKey,
+        diamondsPaid: trialRes.diamondsPaid,
+        nextTheme: trialRes.state.theme,
+        nextThemeTrial: trialRes.trial,
+        ...committed,
+      };
+    });
+
+    sendJson(res, 200, out);
+  } catch (err) {
+    handleEconomyFailure(res, err, 'THEME_TRIAL_FAILED', deps);
   }
 }
 

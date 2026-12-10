@@ -20,6 +20,7 @@ import type {
 } from '../game/types';
 import { City3D } from './City3D';
 import { CosmeticCardWrap } from './CosmeticIdentity';
+import { useThemeDesignSystem } from '../themes/ThemeContext';
 import { AnimatedNumber, ProgressIndicator } from './ui';
 import {
   Activity,
@@ -101,6 +102,7 @@ export const HeroPanel: React.FC<HeroPanelProps> = memo(({
   onPerfStats,
   economyRestriction,
 }) => {
+  const designSystem = useThemeDesignSystem();
   const now = state.t || Date.now() + serverOffsetMs;
   const isTaxCollectionRestricted = Boolean(
     economyRestriction?.restricted && economyRestriction.restrictedUntilMs > now,
@@ -163,7 +165,8 @@ export const HeroPanel: React.FC<HeroPanelProps> = memo(({
 
   return (
     <div
-      className={`list hero-col${hidden || hiddenMobile ? ' is-hidden-dashboard' : ''}`}
+      className={`list hero-col hero-col--${designSystem}${hidden || hiddenMobile ? ' is-hidden-dashboard' : ''}`}
+      data-ui-system={designSystem}
       data-testid="city-dashboard"
     >
       <CosmeticCardWrap

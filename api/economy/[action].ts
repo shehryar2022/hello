@@ -10,6 +10,7 @@ import {
   handlePurchaseQueueSubscription,
   handlePurchaseSticker,
   handlePurchaseSubscription,
+  handlePurchaseThemeTrial,
   handleSyncSessionTick,
 } from '../../server/economyHandlers.js';
 import {
@@ -43,6 +44,7 @@ const ECONOMY_ACTION_HANDLERS: Record<
   'purchase-queue-subscription': handlePurchaseQueueSubscription,
   'purchase-sticker': handlePurchaseSticker,
   'purchase-subscription': handlePurchaseSubscription,
+  'purchase-theme-trial': handlePurchaseThemeTrial,
   'restriction-status': handleGetEconomyRestrictionStatus,
   'sync-buddy-coins': handleSyncBuddyCoins,
   'sync-session-tick': handleSyncSessionTick,

@@ -35,6 +35,7 @@ import type {
   QueueSubscriptionTierId,
   ShopSubTab,
   SubscriptionTierId,
+  ThemeTrialDurationKey,
 } from '../../game/types';
 import {
   ArrowRight,
@@ -104,6 +105,7 @@ interface ShopTabProps {
   onBuyCosmeticBundle?: (bundleId: string) => void;
   onEquipCosmetic?: (slot: keyof EquippedCosmetics, itemId: string | null) => void;
   onSelectTheme?: (themeId: GameThemeId) => void;
+  onStartThemeTrial?: (themeId: GameThemeId, durationKey: ThemeTrialDurationKey) => void;
 }
 
 export const ShopTab: React.FC<ShopTabProps> = memo(({
@@ -130,6 +132,7 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
   onBuyCosmeticBundle,
   onEquipCosmetic,
   onSelectTheme,
+  onStartThemeTrial,
 }) => {
   const nowMs = state.t || Date.now() + serverOffsetMs;
   const currentRankNum = Math.max(1, Math.min(MAX_RANK, Math.floor(state.rank || 1)));
@@ -272,6 +275,7 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
           onBuyBundle={(bundleId) => onBuyCosmeticBundle?.(bundleId)}
           onEquipCosmetic={(slot, itemId) => onEquipCosmetic?.(slot, itemId)}
           onSelectTheme={(themeId) => onSelectTheme?.(themeId)}
+          onStartThemeTrial={(themeId, durationKey) => onStartThemeTrial?.(themeId, durationKey)}
         />
       ) : subTab === 'rank' ? (
         <div>
@@ -831,7 +835,8 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
     prev.onBuyCosmeticItem !== next.onBuyCosmeticItem ||
     prev.onBuyCosmeticBundle !== next.onBuyCosmeticBundle ||
     prev.onEquipCosmetic !== next.onEquipCosmetic ||
-    prev.onSelectTheme !== next.onSelectTheme
+    prev.onSelectTheme !== next.onSelectTheme ||
+    prev.onStartThemeTrial !== next.onStartThemeTrial
   ) {
     return false;
   }
@@ -853,7 +858,8 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
     p.boosterCd !== n.boosterCd ||
     p.cos !== n.cos ||
     p.cosEq !== n.cosEq ||
-    p.theme !== n.theme
+    p.theme !== n.theme ||
+    p.themeTrial !== n.themeTrial
   ) {
     return false;
   }

@@ -114,11 +114,12 @@ test('Vercel Hobby Serverless Function count is <= 12 and matches consolidated /
   assert.deepEqual(actualRelFiles, expectedFiles);
 });
 
-test('POST /api/economy/* handles all 11 consolidated economy routes (OPTIONS, 401 unauthenticated, 405 wrong method)', async () => {
+test('POST /api/economy/* handles all 12 consolidated economy routes (OPTIONS, 401 unauthenticated, 405 wrong method)', async () => {
   const economyActions = [
     'promote-rank',
     'purchase-cosmetic',
     'purchase-bundle',
+    'purchase-theme-trial',
     'claim-reward',
     'purchase-subscription',
     'purchase-queue-subscription',

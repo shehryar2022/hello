@@ -1,4 +1,5 @@
 import React from 'react';
+import { useThemeDesignSystem } from '../../themes/ThemeContext';
 
 interface GlassCardProps extends React.HTMLAttributes<HTMLDivElement> {
   variant?: 'glass' | 'clay' | 'elevated' | 'hero';
@@ -11,6 +12,7 @@ export const GlassCard: React.FC<GlassCardProps> = ({
   children,
   ...rest
 }) => {
+  const system = useThemeDesignSystem();
   const variantClass =
     variant === 'clay'
       ? 'ui-glass-card ui-glass-card--clay'
@@ -20,7 +22,11 @@ export const GlassCard: React.FC<GlassCardProps> = ({
           ? 'ui-glass-card ui-glass-card--hero'
           : 'ui-glass-card';
   return (
-    <div className={`${variantClass} ${className}`.trim()} {...rest}>
+    <div
+      data-ui-system={system}
+      className={`${variantClass} ui-glass-card--${system} ${className}`.trim()}
+      {...rest}
+    >
       {children}
     </div>
   );

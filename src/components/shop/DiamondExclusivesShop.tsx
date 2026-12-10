@@ -4,12 +4,16 @@ import {
   ALL_COSMETIC_ITEMS,
   COSMETIC_BUNDLES,
   DIAMOND_ASSETS,
+  PREMIUM_DESIGN_THEME_IDS,
   RARITY_COLORS,
+  THEME_TRIAL_DURATIONS,
   canBuyCosmeticBundle,
   canBuyCosmeticItem,
+  canStartThemeTrial,
   filterAndSortCosmetics,
   formatCoinPrice,
   getActiveThemeId,
+  getActiveThemeTrial,
   getAvailableExclusiveCount,
   getBundlePurchaseQuote,
   getBundleValueSummary,
@@ -18,9 +22,12 @@ import {
   getEquippedCosmetics,
   getOwnedCosmeticsSet,
   getRarityStars,
+  getThemeTrialPrice,
   isCosmeticOwned,
   isItemActiveInPreviewLoadout,
+  isThemeTrialAvailableForTheme,
   raritySlug,
+  resolveThemeDesignSystem,
   slotForCategory,
   type CosmeticPreviewLoadout,
   type DxCategoryFilter,
@@ -36,12 +43,15 @@ import type {
   EquippedCosmetics,
   GameState,
   GameThemeId,
+  ThemeTrialDurationKey,
 } from '../../game/types';
+import { THEME_DESIGN_PROFILES } from '../../themes/themeSystem';
 import {
   Award,
   BadgeCheck,
   CashCoinIcon,
   CheckCircle2,
+  Clock,
   CosmeticItemIcon,
   Crown,
   Eye,
@@ -57,7 +67,7 @@ import {
   Sparkles,
   Zap,
 } from '../GameIcons';
-import { CollectionArtwork, CosmeticItemArtwork, RarityCrestGem } from './CosmeticArtwork';
+import { CollectionArtwork, CosmeticItemArtwork, RarityCrestGem, ThemeMiniPreview } from './CosmeticArtwork';
 import { LandmarkPreviewCanvas } from './LandmarkPreviewCanvas';
 import { LivePreviewStudio } from './LivePreviewStudio';
 
@@ -83,7 +93,25 @@ type PendingConfirm =
       diamondsCost: number;
       coinsCost: number;
       unlockCount: number;
+    }
+  | {
+      kind: 'trial';
+      item: CosmeticItemDef;
+      themeId: GameThemeId;
+      durationKey: ThemeTrialDurationKey;
+      diamondsCost: number;
     };
+
+function formatTrialLeftText(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return 'Ended';
+  const totalSec = Math.floor(ms / 1000);
+  const d = Math.floor(totalSec / 86_400);
+  const h = Math.floor((totalSec % 86_400) / 3_600);
+  const m = Math.floor((totalSec % 3_600) / 60);
+  if (d > 0) return `${d}d ${h}h left`;
+  if (h > 0) return `${h}h ${m}m left`;
+  return `${Math.max(1, m)}m left`;
+}
 
 interface DiamondExclusivesShopProps {
   state: GameState;
@@ -100,6 +128,7 @@ interface DiamondExclusivesShopProps {
   onBuyBundle: (bundleId: string) => void;
   onEquipCosmetic: (slot: keyof EquippedCosmetics, itemId: string | null) => void;
   onSelectTheme: (themeId: GameThemeId) => void;
+  onStartThemeTrial?: (themeId: GameThemeId, durationKey: ThemeTrialDurationKey) => void;
 }
 
 export const DiamondExclusivesShop = memo(function DiamondExclusivesShop({
@@ -117,6 +146,7 @@ export const DiamondExclusivesShop = memo(function DiamondExclusivesShop({
   onBuyBundle,
   onEquipCosmetic,
   onSelectTheme,
+  onStartThemeTrial,
 }: DiamondExclusivesShopProps) {
   const [catFilter, setCatFilter] = useState<DxCategoryFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -129,10 +159,18 @@ export const DiamondExclusivesShop = memo(function DiamondExclusivesShop({
   const [isPurchasing, setIsPurchasing] = useState(false);
   const buyLockRef = useRef(false);
 
+  const nowMs = state.t || Date.now();
   const studioRef = useRef<HTMLDivElement | null>(null);
   const ownedSet = useMemo(() => getOwnedCosmeticsSet(state), [state.cos]);
   const equipped = useMemo(() => getEquippedCosmetics(state), [state.cos, state.cosEq]);
-  const activeThemeId = useMemo(() => getActiveThemeId(state), [state.cos, state.theme]);
+  const activeThemeId = useMemo(
+    () => getActiveThemeId(state, nowMs),
+    [state.cos, state.theme, state.themeTrial, nowMs],
+  );
+  const activeTrial = useMemo(
+    () => getActiveThemeTrial(state, nowMs),
+    [state.cos, state.themeTrial, nowMs],
+  );
   const categoryCounts = useMemo(() => getCosmeticCategoryCounts(), []);
   const availableExclusiveCount = useMemo(() => getAvailableExclusiveCount(state), [state.cos]);
 
@@ -203,6 +241,19 @@ export const DiamondExclusivesShop = memo(function DiamondExclusivesShop({
     });
   };
 
+  const requestStartTrial = (item: CosmeticItemDef, durationKey: ThemeTrialDurationKey) => {
+    if (!item.themeId || isPurchasing) return;
+    const check = canStartThemeTrial(state, item.themeId, durationKey, nowMs);
+    if (!check.ok) return;
+    setPendingConfirm({
+      kind: 'trial',
+      item,
+      themeId: item.themeId,
+      durationKey,
+      diamondsCost: check.diamondsCost,
+    });
+  };
+
   const handleConfirmPurchase = () => {
     if (!pendingConfirm || isPurchasing || buyLockRef.current) return;
     buyLockRef.current = true;
@@ -210,8 +261,10 @@ export const DiamondExclusivesShop = memo(function DiamondExclusivesShop({
     try {
       if (pendingConfirm.kind === 'item') {
         onBuyItem(pendingConfirm.item.id);
-      } else {
+      } else if (pendingConfirm.kind === 'bundle') {
         onBuyBundle(pendingConfirm.bundle.id);
+      } else if (pendingConfirm.kind === 'trial') {
+        onStartThemeTrial?.(pendingConfirm.themeId, pendingConfirm.durationKey);
       }
       setPendingConfirm(null);
     } finally {
@@ -272,6 +325,193 @@ export const DiamondExclusivesShop = memo(function DiamondExclusivesShop({
         </div>
       </header>
 
+      {/* 2B. 4 FLAGSHIP COMPLETE UI DESIGN SYSTEMS SHOWCASE */}
+      <section
+        className="dx-flagship-wrap"
+        aria-label="Flagship UI Design Systems"
+        data-testid="flagship-themes-showcase"
+      >
+        <div className="dx-flagship-hdr">
+          <div className="dx-flagship-title">
+            <Palette size={20} color="var(--cy)" />
+            <div>
+              <h3>Complete UI Theme Transformations</h3>
+              <p>
+                4 distinct design systems — custom typography, icons, navigation &amp; responsive layouts. Preview, Trial (2h / 3 Days), or Own permanently.
+              </p>
+            </div>
+          </div>
+          <span className="dx-flagship-badge">
+            <Sparkles size={13} />
+            <span>Preview · Trial · Permanent</span>
+          </span>
+        </div>
+
+        {activeTrial && (() => {
+          const trialItem = getCosmeticDef(`theme_${activeTrial.themeId}`);
+          const upgradeCheck = trialItem ? canBuyCosmeticItem(state, trialItem.id) : null;
+          return (
+            <div className="dx-trial-active-banner" data-testid="dx-active-trial-banner">
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                <Clock size={15} color="var(--cy)" />
+                <span>
+                  {activeTrial.paused ? 'Trial Paused:' : 'Trial Active:'}{' '}
+                  <b>{trialItem?.name || activeTrial.themeId}</b> ·{' '}
+                  {formatTrialLeftText(activeTrial.expiresAtMs - nowMs)}
+                </span>
+              </span>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                {activeTrial.paused && (
+                  <button
+                    type="button"
+                    className="btn sm mint"
+                    onClick={() => onSelectTheme(activeTrial.themeId)}
+                  >
+                    Resume Trial
+                  </button>
+                )}
+                {trialItem && (
+                  <button
+                    type="button"
+                    className={`btn sm ${upgradeCheck?.ok ? 'gold' : 'no'}`}
+                    disabled={!upgradeCheck?.ok}
+                    title={upgradeCheck?.reason}
+                    onClick={() => requestBuyItem(trialItem)}
+                  >
+                    {upgradeCheck?.ok ? `Upgrade to Own · ${trialItem.diamondsCost}` : upgradeCheck?.reason || 'Locked'}
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })()}
+
+        <div className="dx-flagship-grid">
+          {PREMIUM_DESIGN_THEME_IDS.map((themeId) => {
+            const item = getCosmeticDef(`theme_${themeId}`);
+            if (!item) return null;
+            const sysId = resolveThemeDesignSystem(themeId);
+            const profile = THEME_DESIGN_PROFILES[sysId];
+            const owned = isCosmeticOwned(state, item.id);
+            const isEquipped = activeThemeId === themeId;
+            const isPreviewing = previewLoadout.themeId === themeId;
+            const isTrialingThis = Boolean(activeTrial && activeTrial.themeId === themeId);
+            const buyCheck = canBuyCosmeticItem(state, item.id);
+            const trial2hCheck = canStartThemeTrial(state, themeId, '2h', nowMs);
+            const trial3dCheck = canStartThemeTrial(state, themeId, '3d', nowMs);
+
+            return (
+              <article
+                key={themeId}
+                className={`dx-flagship-card${isEquipped ? ' is-equipped' : ''}`}
+                data-testid={`flagship-theme-card-${themeId}`}
+              >
+                <div className="dx-flagship-card-head">
+                  <strong>{item.name}</strong>
+                  <span className="dx-flagship-price">
+                    <GemDiamondIcon size={12} />
+                    <span>{item.diamondsCost}</span>
+                  </span>
+                </div>
+
+                <ThemeMiniPreview themeId={themeId} />
+
+                <div className="dx-flagship-copy">
+                  <span className="dx-flagship-tagline">{profile.tagline}</span>
+                  <span className="dx-flagship-specs">
+                    {profile.typographySummary} · {profile.layoutSummary}
+                  </span>
+                  <div className="dx-flagship-swatches" aria-hidden="true">
+                    {profile.swatches.map((hex) => (
+                      <i key={hex} style={{ background: hex }} />
+                    ))}
+                  </div>
+                </div>
+
+                <div className="dx-flagship-actions">
+                  <div className="dx-flagship-row">
+                    <button
+                      type="button"
+                      className={`btn sm${isPreviewing ? ' mint' : ''}`}
+                      data-testid={`flagship-preview-${themeId}`}
+                      onClick={() => onTogglePreviewItem(item)}
+                    >
+                      {isPreviewing ? 'Previewing' : 'Preview'}
+                    </button>
+
+                    {owned ? (
+                      <button
+                        type="button"
+                        className={`btn sm ${isEquipped ? 'no' : 'mint'}`}
+                        disabled={isEquipped}
+                        data-testid={`flagship-equip-${themeId}`}
+                        onClick={() => onSelectTheme(themeId)}
+                      >
+                        {isEquipped ? 'Equipped' : 'Equip'}
+                      </button>
+                    ) : isTrialingThis && activeTrial?.paused ? (
+                      <button
+                        type="button"
+                        className="btn sm mint"
+                        onClick={() => onSelectTheme(themeId)}
+                      >
+                        Resume Trial
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className={`btn sm ${buyCheck.ok ? 'gold' : 'no'}`}
+                        disabled={!buyCheck.ok}
+                        title={buyCheck.reason}
+                        data-testid={`flagship-buy-${themeId}`}
+                        onClick={() => requestBuyItem(item)}
+                      >
+                        {buyCheck.ok ? 'Buy' : buyCheck.reason || 'Locked'}
+                      </button>
+                    )}
+                  </div>
+
+                  {!owned && (
+                    <div className="dx-flagship-trials">
+                      <button
+                        type="button"
+                        className="dx-trial-btn"
+                        disabled={!trial2hCheck.ok}
+                        title={trial2hCheck.reason || 'Activate 2 Hours Trial'}
+                        data-testid={`flagship-trial-2h-${themeId}`}
+                        onClick={() => requestStartTrial(item, '2h')}
+                      >
+                        <Clock size={11} />
+                        <span>
+                          {isTrialingThis && activeTrial?.durationKey === '2h'
+                            ? '2h Active'
+                            : `2h · ${getThemeTrialPrice(themeId, '2h')} 💎`}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className="dx-trial-btn"
+                        disabled={!trial3dCheck.ok}
+                        title={trial3dCheck.reason || 'Activate 3 Days Trial'}
+                        data-testid={`flagship-trial-3d-${themeId}`}
+                        onClick={() => requestStartTrial(item, '3d')}
+                      >
+                        <Clock size={11} />
+                        <span>
+                          {isTrialingThis && activeTrial?.durationKey === '3d'
+                            ? '3d Active'
+                            : `3d · ${getThemeTrialPrice(themeId, '3d')} 💎`}
+                        </span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      </section>
+
       {/* 3. LIVE IDENTITY & THEME STUDIO CENTERPIECE */}
       <div ref={studioRef}>
         <LivePreviewStudio
@@ -287,6 +527,7 @@ export const DiamondExclusivesShop = memo(function DiamondExclusivesShop({
           onEquipCosmetic={onEquipCosmetic}
           onSelectTheme={onSelectTheme}
           onRequestPurchase={requestBuyItem}
+          onRequestThemeTrial={requestStartTrial}
         />
       </div>
 
@@ -925,6 +1166,36 @@ export const DiamondExclusivesShop = memo(function DiamondExclusivesShop({
                               </button>
                             )}
                           </div>
+
+                          {!owned && item.category === 'theme' && item.themeId && isThemeTrialAvailableForTheme(item.themeId) && (() => {
+                            const tid = item.themeId!;
+                            const t2h = canStartThemeTrial(state, tid, '2h', nowMs);
+                            const t3d = canStartThemeTrial(state, tid, '3d', nowMs);
+                            return (
+                              <div className="dx-flagship-trials" style={{ marginTop: 6 }}>
+                                <button
+                                  type="button"
+                                  className="dx-trial-btn"
+                                  disabled={!t2h.ok}
+                                  title={t2h.reason || 'Try for 2 Hours'}
+                                  onClick={() => requestStartTrial(item, '2h')}
+                                >
+                                  <Clock size={11} />
+                                  <span>2h · {getThemeTrialPrice(tid, '2h')}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="dx-trial-btn"
+                                  disabled={!t3d.ok}
+                                  title={t3d.reason || 'Try for 3 Days'}
+                                  onClick={() => requestStartTrial(item, '3d')}
+                                >
+                                  <Clock size={11} />
+                                  <span>3d · {getThemeTrialPrice(tid, '3d')}</span>
+                                </button>
+                              </div>
+                            );
+                          })()}
                         </div>
                       </article>
                     );
@@ -993,7 +1264,12 @@ export const DiamondExclusivesShop = memo(function DiamondExclusivesShop({
               <h2>
                 <GemDiamondIcon size={20} />
                 <span>
-                  Confirm {pendingConfirm.kind === 'bundle' ? 'Collection' : 'Exclusive'} Unlock
+                  Confirm{' '}
+                  {pendingConfirm.kind === 'bundle'
+                    ? 'Collection Unlock'
+                    : pendingConfirm.kind === 'trial'
+                      ? `${THEME_TRIAL_DURATIONS[pendingConfirm.durationKey].label}`
+                      : 'Exclusive Unlock'}
                 </span>
               </h2>
 
@@ -1020,8 +1296,15 @@ export const DiamondExclusivesShop = memo(function DiamondExclusivesShop({
               <p style={{ margin: '10px 0 6px', fontWeight: 700, fontSize: 15 }}>
                 {pendingConfirm.kind === 'bundle'
                   ? `${pendingConfirm.bundle.name} (${pendingConfirm.unlockCount} new items)`
-                  : `${pendingConfirm.item.name} · ${pendingConfirm.item.rarity}`}
+                  : pendingConfirm.kind === 'trial'
+                    ? `${pendingConfirm.item.name} · ${THEME_TRIAL_DURATIONS[pendingConfirm.durationKey].label}`
+                    : `${pendingConfirm.item.name} · ${pendingConfirm.item.rarity}`}
               </p>
+              {pendingConfirm.kind === 'trial' && (
+                <p className="dim" style={{ margin: '0 0 8px', fontSize: 12 }}>
+                  Temporarily activates the complete {pendingConfirm.item.name} UI system across your game and auto-restores your previous theme when expired.
+                </p>
+              )}
 
               <div className="dx-confirm-ledger">
                 <div className="dx-confirm-row">
@@ -1037,7 +1320,7 @@ export const DiamondExclusivesShop = memo(function DiamondExclusivesShop({
                     <b>{Math.max(0, safeGems - pendingConfirm.diamondsCost).toLocaleString('en-US')} Diamonds</b>
                   </span>
                 </div>
-                {pendingConfirm.coinsCost > 0 && (
+                {pendingConfirm.kind !== 'trial' && pendingConfirm.coinsCost > 0 && (
                   <>
                     <div className="dx-confirm-row">
                       <span>Coins Cost</span>

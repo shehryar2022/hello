@@ -19,12 +19,52 @@ export interface ChangelogEntry {
   sections: ChangelogSection[];
 }
 
-export const CURRENT_APP_VERSION = '2.16.0';
+export const CURRENT_APP_VERSION = '2.17.0';
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
-    version: '2.16.0',
+    version: '2.17.0',
     badgeLabel: 'New',
+    title: 'Complete Multi-Theme UI Design Systems & Theme Trials v2.17.0',
+    summary:
+      'Introduced four complete architectural UI design systems—Liquid Glass, Claymorphism, Futuristic Neon, and Minimal Modern—transforming typography, custom SVG icons, navigation structures, dashboards, and responsive layouts alongside live Preview, 2h/3 Days Trials, and permanent Diamond Store ownership.',
+    releaseDate: 'Dec 10, 2026',
+    sections: [
+      {
+        category: 'features',
+        title: 'Four Distinct Multi-Theme UI Architectures',
+        items: [
+          {
+            id: 'v2170-flagship-themes',
+            title: 'Liquid Glass, Claymorphism, Futuristic Neon & Minimal Modern',
+            description:
+              'Unlocked four distinct UI design systems in the Diamond Store (150, 299, 449, and 599 Diamonds) that transform headings, monospace financial numerals, custom SVG icon strokes and glows, navigation rails, mobile docks, dashboards, modals, and 3D inspection cards.',
+          },
+          {
+            id: 'v2170-theme-trials',
+            title: '2 Hours & 3 Days Theme Trials + Live Preview Studio',
+            description:
+              'Added temporary 2 Hours and 3 Days theme trials verified server-side alongside instant non-destructive live previewing, active HUD countdown pills, quick-switch controls in Settings, and automatic restoration of your previous owned theme on expiry.',
+          },
+        ],
+      },
+      {
+        category: 'improvements',
+        title: 'Adaptive Icons, Charts & Cross-Screen Consistency',
+        items: [
+          {
+            id: 'v2170-adaptive-icons-charts',
+            title: 'Theme-Adaptive Vector Icons, GDP Charts & Preserved Progress',
+            description:
+              'Every game icon, GDP trend chart, loading state, crate sequence, and store dialog now renders natively in your active design system across desktop and mobile while keeping all Classic themes, coins, diamonds, buildings, and existing saves 100% preserved.',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    version: '2.16.0',
+    badgeLabel: 'Archive',
     title: 'Mandatory Updates, Independent Loading & Error Recovery v2.16.0',
     summary:
       'Added full-screen Mandatory Game Updates with live server version enforcement, strict per-player independent loading so players never wait on others, non-blocking background tabs and 3D city loading, and real-time loading diagnostics with step-level Retry recovery.',

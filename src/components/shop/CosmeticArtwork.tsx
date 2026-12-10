@@ -1,5 +1,5 @@
 import React, { memo } from 'react';
-import { getCosmeticDef, raritySlug } from '../../game/cosmetics';
+import { getCosmeticDef, raritySlug, resolveThemeDesignSystem } from '../../game/cosmetics';
 import type { CosmeticBundleDef, CosmeticItemDef, CosmeticRarity } from '../../game/types';
 import { CosmeticAvatar, CosmeticBadgeChip, CosmeticName } from '../CosmeticIdentity';
 import { CosmeticItemIcon } from '../GameIcons';
@@ -42,6 +42,43 @@ export const RarityCrestGem = memo(function RarityCrestGem({
       <path d="M12 2L16.5 9.2H7.5L12 2Z" fill={p.hi} fillOpacity="0.72" />
       <path d="M7.5 9.2L12 21L16.5 9.2H7.5Z" fill={p.hi} fillOpacity="0.22" />
     </svg>
+  );
+});
+
+export const ThemeMiniPreview = memo(function ThemeMiniPreview({
+  themeId,
+}: {
+  themeId: NonNullable<CosmeticItemDef['themeId']>;
+}) {
+  const sys = resolveThemeDesignSystem(themeId);
+  return (
+    <div className={`dx-art dx-art--theme dx-art--sys-${sys}`} data-theme={themeId} data-theme-system={sys}>
+      <div className={`dx-theme-mini dx-theme-mini--${sys}`}>
+        <div className="dx-theme-mini-top">
+          <span className="dx-theme-mini-dot" />
+          <span className="dx-theme-mini-bar" />
+          <span className="dx-theme-mini-pill">
+            {sys === 'futuristic_neon' ? 'HUD' : sys === 'minimal_modern' ? 'SYS' : 'GDP'}
+          </span>
+        </div>
+        <div className="dx-theme-mini-body">
+          <div className="dx-theme-mini-side">
+            <i />
+            <i />
+            <i />
+          </div>
+          <div className="dx-theme-mini-cards">
+            <div className="dx-theme-mini-hero">
+              <span className="dx-theme-mini-spark" />
+            </div>
+            <div className="dx-theme-mini-row">
+              <span />
+              <span />
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
   );
 });
 
@@ -102,31 +139,7 @@ export const CosmeticItemArtwork = memo(function CosmeticItemArtwork({
   }
 
   if (item.category === 'theme' && item.themeId) {
-    return (
-      <div className="dx-art dx-art--theme" data-theme={item.themeId}>
-        <div className="dx-theme-mini">
-          <div className="dx-theme-mini-top">
-            <span className="dx-theme-mini-dot" />
-            <span className="dx-theme-mini-bar" />
-            <span className="dx-theme-mini-pill">GDP</span>
-          </div>
-          <div className="dx-theme-mini-body">
-            <div className="dx-theme-mini-side">
-              <i />
-              <i />
-              <i />
-            </div>
-            <div className="dx-theme-mini-cards">
-              <div className="dx-theme-mini-hero" />
-              <div className="dx-theme-mini-row">
-                <span />
-                <span />
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
+    return <ThemeMiniPreview themeId={item.themeId} />;
   }
 
   if (item.category === 'badge') {

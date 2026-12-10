@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import { recordAppError } from './firebase/errorLog.ts';
 import './index.css';
+import './themes/themes.css';
 
 interface BoundaryState {
   hasError: boolean;

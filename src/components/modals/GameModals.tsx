@@ -14,7 +14,23 @@ import {
   isProfileSubActive,
   MAX_PLAYER_LEVEL,
 } from '../../game/rules';
-import type { EquippedCosmetics, GameState, GraphicsSettings, NotificationItem, PlayerProfile, RuntimePerfStats } from '../../game/types';
+import {
+  PREMIUM_DESIGN_THEME_IDS,
+  getActiveThemeId,
+  getActiveThemeTrial,
+  getCosmeticDef,
+  isThemeOwnedOrTrial,
+} from '../../game/cosmetics';
+import type {
+  EquippedCosmetics,
+  GameState,
+  GameThemeId,
+  GraphicsSettings,
+  NotificationItem,
+  PlayerProfile,
+  RuntimePerfStats,
+} from '../../game/types';
+import { THEME_DESIGN_PROFILES } from '../../themes/themeSystem';
 import { CosmeticBadgeChip, CosmeticCardWrap, CosmeticName } from '../CosmeticIdentity';
 import { GraphicsSettingsPanel } from '../GraphicsSettingsPanel';
 import { PlayerAvatar } from '../PlayerAvatar';
@@ -44,6 +60,7 @@ import {
   LogOut,
   Mail,
   NotifIcon,
+  Palette,
   RankEmblem,
   RefreshCw,
   ShieldAlert,
@@ -332,6 +349,8 @@ interface SettingsModalProps {
   onOpenBuddyCoinAdmin?: () => void;
   signingOut?: boolean;
   onSignOut: () => void;
+  onSelectTheme?: (themeId: GameThemeId) => void;
+  onOpenDiamondStore?: () => void;
   onClose: () => void;
 }
 
@@ -361,6 +380,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = memo(({
   onOpenBuddyCoinAdmin,
   signingOut = false,
   onSignOut,
+  onSelectTheme,
+  onOpenDiamondStore,
   onClose,
 }) => {
   const [section, setSection] = useState<'general' | 'graphics' | 'about' | 'help'>('general');
@@ -542,6 +563,70 @@ export const SettingsModal: React.FC<SettingsModalProps> = memo(({
                 <ChevronRight size={16} color="var(--mu)" />
               </button>
 
+              {(() => {
+                const nowMs = state.t || Date.now();
+                const currentTheme = getActiveThemeId(state, nowMs);
+                const trial = getActiveThemeTrial(state, nowMs);
+                const switchOptions: GameThemeId[] = ['midnight_galaxy', ...PREMIUM_DESIGN_THEME_IDS];
+                return (
+                  <div className="settings-row-item" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+                        <span className="settings-row-ic settings-row-ic--indigo"><Palette size={16} /></span>
+                        <span className="settings-row-copy">
+                          <b>UI Design System</b>
+                          <small>
+                            {trial
+                              ? `Trial active: ${getCosmeticDef(`theme_${trial.themeId}`)?.name || trial.themeId}`
+                              : `Active: ${getCosmeticDef(`theme_${currentTheme}`)?.name || 'Classic'}`}
+                          </small>
+                        </span>
+                      </span>
+                      {onOpenDiamondStore && (
+                        <button type="button" className="btn sm" onClick={onOpenDiamondStore}>
+                          Store &amp; Trials
+                        </button>
+                      )}
+                    </div>
+                    <div className="theme-sys-switcher" role="group" aria-label="Switch UI Design System">
+                      {switchOptions.map((tid) => {
+                        const def = getCosmeticDef(`theme_${tid}`);
+                        const sysProfile =
+                          tid === 'midnight_galaxy'
+                            ? THEME_DESIGN_PROFILES.default
+                            : THEME_DESIGN_PROFILES[tid as keyof typeof THEME_DESIGN_PROFILES] || THEME_DESIGN_PROFILES.default;
+                        const unlocked = isThemeOwnedOrTrial(state, tid, nowMs);
+                        const isActive = currentTheme === tid;
+                        return (
+                          <button
+                            key={tid}
+                            type="button"
+                            className={`theme-sys-chip${isActive ? ' on' : ''}`}
+                            data-testid={`settings-theme-chip-${tid}`}
+                            onClick={() => {
+                              if (unlocked && onSelectTheme) {
+                                onSelectTheme(tid);
+                              } else if (onOpenDiamondStore) {
+                                onOpenDiamondStore();
+                              }
+                            }}
+                          >
+                            <b>{tid === 'midnight_galaxy' ? 'Classic' : def?.name || sysProfile.name}</b>
+                            <small>
+                              {isActive
+                                ? 'Active'
+                                : unlocked
+                                  ? 'Tap to Equip'
+                                  : `${def?.diamondsCost || 150} 💎 · Store`}
+                            </small>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
+
               {pwa && <PwaInstallSection pwa={pwa} />}
 
               {isAdmin && onOpenBuddyCoinAdmin && (
@@ -693,6 +778,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = memo(({
     prev.open === next.open &&
     prev.state.set === next.state.set &&
     prev.state.cosEq === next.state.cosEq &&
+    prev.state.cos === next.state.cos &&
+    prev.state.theme === next.state.theme &&
+    prev.state.themeTrial === next.state.themeTrial &&
     prev.graphics === next.graphics &&
     prev.perfStats === next.perfStats &&
     prev.uid === next.uid &&
@@ -719,6 +807,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = memo(({
     prev.onRequestReset === next.onRequestReset &&
     prev.signingOut === next.signingOut &&
     prev.onSignOut === next.onSignOut &&
+    prev.onSelectTheme === next.onSelectTheme &&
+    prev.onOpenDiamondStore === next.onOpenDiamondStore &&
     prev.onClose === next.onClose
   );
 });

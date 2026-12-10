@@ -1,4 +1,5 @@
 import React from 'react';
+import { useThemeDesignSystem } from '../../themes/ThemeContext';
 
 export type ClayTone = 'blue' | 'gold' | 'mint' | 'red' | 'neutral';
 
@@ -21,6 +22,7 @@ export const ClayButton: React.FC<ClayButtonProps> = ({
   children,
   ...rest
 }) => {
+  const system = useThemeDesignSystem();
   const toneCls =
     tone === 'gold'
       ? 'gold'
@@ -38,7 +40,8 @@ export const ClayButton: React.FC<ClayButtonProps> = ({
     <button
       type={type}
       disabled={disabled || loading}
-      className={`btn ui-clay-btn ${sizeCls} ${toneCls} ${glowCls} ${loadingCls} ${disabled ? 'no' : ''} ${className}`.trim()}
+      data-ui-system={system}
+      className={`btn ui-clay-btn ui-clay-btn--${system} ${sizeCls} ${toneCls} ${glowCls} ${loadingCls} ${disabled ? 'no' : ''} ${className}`.trim()}
       {...rest}
     >
       {children}

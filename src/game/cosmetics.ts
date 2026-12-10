@@ -10,6 +10,9 @@ import type {
   EquippedCosmetics,
   GameState,
   GameThemeId,
+  ThemeDesignSystemId,
+  ThemeTrialDurationKey,
+  ThemeTrialState,
 } from './types.js';
 
 export const PROFILE_FRAMES: CosmeticItemDef[] = [
@@ -647,6 +650,63 @@ export const THEME_ITEMS: CosmeticItemDef[] = [
     desc: 'Signature deep-space indigo & royal violet command interface.',
     accentColor: '#9b6dff',
     secondaryColor: '#3fd2ff',
+  },
+  // 4 Flagship UI Architecture Themes (Complete Typography, Icon, Layout & Component Systems)
+  {
+    id: 'theme_liquid_glass',
+    name: 'Liquid Glass',
+    category: 'theme',
+    rarity: 'Mythic',
+    diamondsCost: 150,
+    themeId: 'liquid_glass',
+    previewTag: 'Apple Frosted UI',
+    icon: '💧',
+    desc: 'Translucent Apple-inspired glass panels, specular thin-line icons, floating pill navigation & refined hierarchy.',
+    accentColor: '#38bdf8',
+    secondaryColor: '#e0f2fe',
+    limitedLabel: 'Flagship UI',
+  },
+  {
+    id: 'theme_claymorphism',
+    name: 'Claymorphism',
+    category: 'theme',
+    rarity: 'Mythic',
+    diamondsCost: 299,
+    themeId: 'claymorphism',
+    previewTag: 'Soft 3D Tactile UI',
+    icon: '🧱',
+    desc: 'Warm extruded 3D clay surfaces, rounded Fredoka typography, tactile 3D icons & bouncy sculpted navigation.',
+    accentColor: '#fb923c',
+    secondaryColor: '#34d399',
+    limitedLabel: 'Flagship UI',
+  },
+  {
+    id: 'theme_futuristic_neon',
+    name: 'Futuristic Neon',
+    category: 'theme',
+    rarity: 'Mythic',
+    diamondsCost: 449,
+    themeId: 'futuristic_neon',
+    previewTag: 'Sci-Fi Cyber HUD',
+    icon: '⚡',
+    desc: 'Angular chamfered HUD frames, Orbitron telemetry typography, neon-etched vectors & tactical command rail.',
+    accentColor: '#00f5ff',
+    secondaryColor: '#d946ef',
+    limitedLabel: 'Flagship UI',
+  },
+  {
+    id: 'theme_minimal_modern',
+    name: 'Minimal Modern',
+    category: 'theme',
+    rarity: 'Mythic',
+    diamondsCost: 599,
+    themeId: 'minimal_modern',
+    previewTag: 'Swiss Editorial UI',
+    icon: '◆',
+    desc: 'Architectural hairline cards, crisp DM Sans alignment, understated monochrome clarity & cobalt accents.',
+    accentColor: '#2563eb',
+    secondaryColor: '#0f172a',
+    limitedLabel: 'Flagship UI',
   },
   {
     id: 'theme_ocean_blue',
@@ -1823,12 +1883,210 @@ export function getEquippedCosmetics(s: GameState): EquippedCosmetics {
   };
 }
 
-export function getActiveThemeId(s: GameState): GameThemeId {
+export const PREMIUM_DESIGN_THEME_IDS: readonly GameThemeId[] = [
+  'liquid_glass',
+  'claymorphism',
+  'futuristic_neon',
+  'minimal_modern',
+] as const;
+
+export const THEME_TRIAL_DURATIONS: Record<
+  ThemeTrialDurationKey,
+  {
+    key: ThemeTrialDurationKey;
+    label: string;
+    shortLabel: string;
+    durationMs: number;
+    priceFactor: number;
+    minDiamonds: number;
+  }
+> = {
+  '2h': {
+    key: '2h',
+    label: '2 Hours Trial',
+    shortLabel: '2h Trial',
+    durationMs: 2 * 60 * 60 * 1000,
+    priceFactor: 0.1,
+    minDiamonds: 15,
+  },
+  '3d': {
+    key: '3d',
+    label: '3 Days Trial',
+    shortLabel: '3 Days Trial',
+    durationMs: 3 * 24 * 60 * 60 * 1000,
+    priceFactor: 0.3,
+    minDiamonds: 35,
+  },
+};
+
+export function resolveThemeDesignSystem(themeId?: GameThemeId | string | null): ThemeDesignSystemId {
+  switch (themeId) {
+    case 'liquid_glass':
+      return 'liquid_glass';
+    case 'claymorphism':
+      return 'claymorphism';
+    case 'futuristic_neon':
+      return 'futuristic_neon';
+    case 'minimal_modern':
+      return 'minimal_modern';
+    default:
+      return 'default';
+  }
+}
+
+export function isThemeTrialAvailableForTheme(themeId: GameThemeId): boolean {
+  if (themeId === 'midnight_galaxy') return false;
+  const def = THEME_ITEMS.find((t) => t.themeId === themeId);
+  return Boolean(def && !def.isDefaultFree && def.diamondsCost > 0);
+}
+
+export function getThemeTrialPrice(
+  themeId: GameThemeId,
+  durationKey: ThemeTrialDurationKey,
+): number {
+  const def = THEME_ITEMS.find((t) => t.themeId === themeId);
+  const dur = THEME_TRIAL_DURATIONS[durationKey];
+  if (!def || def.isDefaultFree || !dur) return 0;
+  return Math.max(dur.minDiamonds, Math.round(def.diamondsCost * dur.priceFactor));
+}
+
+export function getActiveThemeTrial(
+  s: GameState,
+  nowMs = Date.now(),
+): ThemeTrialState | null {
+  const tr = s.themeTrial;
+  if (!tr || !tr.themeId || !VALID_THEME_ID_SET.has(tr.themeId)) return null;
+  if (!Number.isFinite(tr.expiresAtMs) || tr.expiresAtMs <= nowMs) return null;
+  if (isThemeOwned(s, tr.themeId)) return null;
+  return tr;
+}
+
+export function isThemeOwnedOrTrial(
+  s: GameState,
+  themeId: GameThemeId,
+  nowMs = Date.now(),
+): boolean {
+  if (isThemeOwned(s, themeId)) return true;
+  const trial = getActiveThemeTrial(s, nowMs);
+  return Boolean(trial && trial.themeId === themeId);
+}
+
+export function getActiveThemeId(s: GameState, nowMs = Date.now()): GameThemeId {
+  const trial = getActiveThemeTrial(s, nowMs);
+  if (trial && !trial.paused) {
+    return trial.themeId;
+  }
   const t = s.theme;
   if (t && VALID_THEME_ID_SET.has(t) && isThemeOwned(s, t)) {
     return t;
   }
   return 'midnight_galaxy';
+}
+
+export function canStartThemeTrial(
+  s: GameState,
+  themeId: GameThemeId,
+  durationKey: ThemeTrialDurationKey,
+  nowMs = Date.now(),
+): { ok: boolean; reason?: string; diamondsCost: number } {
+  if (!VALID_THEME_ID_SET.has(themeId) || !isThemeTrialAvailableForTheme(themeId)) {
+    return { ok: false, reason: 'Theme does not support trials', diamondsCost: 0 };
+  }
+  if (isThemeOwned(s, themeId)) {
+    return { ok: false, reason: 'You already own this theme permanently', diamondsCost: 0 };
+  }
+  const activeTrial = getActiveThemeTrial(s, nowMs);
+  if (activeTrial && activeTrial.themeId === themeId && activeTrial.durationKey === durationKey) {
+    return { ok: false, reason: `${THEME_TRIAL_DURATIONS[durationKey].label} already active`, diamondsCost: 0 };
+  }
+  const diamondsCost = getThemeTrialPrice(themeId, durationKey);
+  const safeGems = Number.isFinite(s.gems) ? Math.max(0, Math.floor(s.gems)) : 0;
+  if (safeGems < diamondsCost) {
+    return { ok: false, reason: `Need ${diamondsCost} Diamonds`, diamondsCost };
+  }
+  return { ok: true, diamondsCost };
+}
+
+export function applyStartThemeTrial(
+  s: GameState,
+  themeId: GameThemeId,
+  durationKey: ThemeTrialDurationKey,
+  nowMs = Date.now(),
+): { ok: boolean; state: GameState; trial?: ThemeTrialState; diamondsPaid: number; reason?: string } {
+  const check = canStartThemeTrial(s, themeId, durationKey, nowMs);
+  if (!check.ok) {
+    return { ok: false, state: s, diamondsPaid: 0, reason: check.reason };
+  }
+  const dur = THEME_TRIAL_DURATIONS[durationKey];
+  const safeGems = Math.max(0, Math.floor(Number(s.gems) || 0));
+  const ts = Math.max(0, Math.floor(Number.isFinite(nowMs) ? nowMs : Date.now()));
+  const prevOwnedTheme =
+    s.theme && VALID_THEME_ID_SET.has(s.theme) && isThemeOwned(s, s.theme)
+      ? s.theme
+      : s.themeTrial?.prevThemeId && isThemeOwned(s, s.themeTrial.prevThemeId)
+        ? s.themeTrial.prevThemeId
+        : 'midnight_galaxy';
+
+  const existingSameTrial = s.themeTrial && s.themeTrial.themeId === themeId && s.themeTrial.expiresAtMs > ts;
+  const baseStart = existingSameTrial ? Math.max(ts, s.themeTrial!.expiresAtMs) : ts;
+  const trial: ThemeTrialState = {
+    themeId,
+    durationKey,
+    startedAtMs: ts,
+    expiresAtMs: baseStart + dur.durationMs,
+    prevThemeId: prevOwnedTheme,
+    paused: false,
+  };
+  const def = THEME_ITEMS.find((t) => t.themeId === themeId);
+  const entry: CosmeticPurchaseHistoryEntry = {
+    id: `tr_${ts}_${themeId.slice(0, 12)}`,
+    itemId: `trial_${durationKey}_${themeId}`.slice(0, 48),
+    name: `${def?.name || themeId} (${dur.shortLabel})`,
+    kind: 'item',
+    diamondsPaid: check.diamondsCost,
+    coinsPaid: 0,
+    atMs: ts,
+  };
+  const nextHist = [entry, ...(Array.isArray(s.cosHist) ? s.cosHist : [])].slice(0, 25);
+  return {
+    ok: true,
+    trial,
+    diamondsPaid: check.diamondsCost,
+    state: {
+      ...s,
+      gems: Math.max(0, safeGems - check.diamondsCost),
+      theme: prevOwnedTheme,
+      themeTrial: trial,
+      cosHist: nextHist,
+    },
+  };
+}
+
+export function resolveExpiredThemeTrial(s: GameState, nowMs = Date.now()): GameState {
+  if (!s.themeTrial) return s;
+  const trial = s.themeTrial;
+  const ownedPermanent = isThemeOwned(s, trial.themeId);
+  if (ownedPermanent) {
+    return {
+      ...s,
+      theme: trial.themeId,
+      themeTrial: null,
+    };
+  }
+  if (trial.expiresAtMs <= nowMs) {
+    const fallbackTheme: GameThemeId =
+      s.theme && VALID_THEME_ID_SET.has(s.theme) && isThemeOwned(s, s.theme)
+        ? s.theme
+        : trial.prevThemeId && isThemeOwned(s, trial.prevThemeId)
+          ? trial.prevThemeId
+          : 'midnight_galaxy';
+    return {
+      ...s,
+      theme: fallbackTheme,
+      themeTrial: null,
+    };
+  }
+  return s;
 }
 
 export function canBuyCosmeticItem(
@@ -1927,6 +2185,11 @@ export function applyBuyCosmeticItem(
   };
   const nextHist = [entry, ...(Array.isArray(s.cosHist) ? s.cosHist : [])].slice(0, 25);
 
+  let nextTrial = s.themeTrial ?? null;
+  if (def.category === 'theme' && def.themeId && nextTrial?.themeId === def.themeId) {
+    nextTrial = null;
+  }
+
   return {
     ok: true,
     item: def,
@@ -1938,6 +2201,7 @@ export function applyBuyCosmeticItem(
       cosEq: nextEq,
       cosHist: nextHist,
       theme: nextTheme,
+      ...(nextTrial !== s.themeTrial ? { themeTrial: nextTrial } : {}),
     },
   };
 }
@@ -2176,6 +2440,11 @@ export function applyBuyCosmeticBundle(
   };
   const nextHist = [entry, ...(Array.isArray(s.cosHist) ? s.cosHist : [])].slice(0, 25);
 
+  let nextTrial = s.themeTrial ?? null;
+  if (nextTrial && nextOwned.has(`theme_${nextTrial.themeId}`)) {
+    nextTrial = null;
+  }
+
   return {
     ok: true,
     unlockedIds: quote.unownedItemIds,
@@ -2188,6 +2457,7 @@ export function applyBuyCosmeticBundle(
       cosEq: nextEq,
       cosHist: nextHist,
       theme: nextTheme,
+      ...(nextTrial !== s.themeTrial ? { themeTrial: nextTrial } : {}),
     },
   };
 }
@@ -2221,18 +2491,31 @@ export function applyEquipCosmetic(
 export function applySelectTheme(
   s: GameState,
   themeId: GameThemeId,
+  nowMs = Date.now(),
 ): { ok: boolean; state: GameState; reason?: string } {
   if (!VALID_THEME_ID_SET.has(themeId)) {
     return { ok: false, state: s, reason: 'Unknown theme' };
   }
-  if (!isThemeOwned(s, themeId)) {
+  const owned = isThemeOwned(s, themeId);
+  const trial = getActiveThemeTrial(s, nowMs);
+  if (!owned && (!trial || trial.themeId !== themeId)) {
     return { ok: false, state: s, reason: 'Unlock this theme first' };
+  }
+  if (!owned && trial && trial.themeId === themeId) {
+    return {
+      ok: true,
+      state: {
+        ...s,
+        themeTrial: { ...trial, paused: false },
+      },
+    };
   }
   return {
     ok: true,
     state: {
       ...s,
       theme: themeId,
+      ...(trial ? { themeTrial: { ...trial, paused: true } } : {}),
     },
   };
 }
