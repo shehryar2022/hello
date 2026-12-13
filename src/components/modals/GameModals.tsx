@@ -28,6 +28,7 @@ import type {
   GraphicsSettings,
   NotificationItem,
   PlayerProfile,
+  RuntimePerfStats,
 } from '../../game/types';
 import { THEME_DESIGN_PROFILES } from '../../themes/themeSystem';
 import { CosmeticBadgeChip, CosmeticCardWrap, CosmeticName } from '../CosmeticIdentity';
@@ -63,6 +64,7 @@ import {
   RankEmblem,
   RefreshCw,
   ShieldAlert,
+  ShieldCheck,
   SlidersHorizontal,
   Smartphone,
   Sparkles,
@@ -326,6 +328,7 @@ interface SettingsModalProps {
   open: boolean;
   state: GameState;
   graphics: GraphicsSettings;
+  perfStats: RuntimePerfStats;
   uid: string | null;
   email: string | null;
   username: string;
@@ -346,6 +349,8 @@ interface SettingsModalProps {
   onRequestReset: () => void;
   isAdmin?: boolean;
   onOpenBuddyCoinAdmin?: () => void;
+  isOwnerCoAdmin?: boolean;
+  onOpenOwnerCoAdmin?: () => void;
   signingOut?: boolean;
   onSignOut: () => void;
   onSelectTheme?: (themeId: GameThemeId) => void;
@@ -357,6 +362,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = memo(({
   open,
   state,
   graphics,
+  perfStats,
   uid,
   email,
   username,
@@ -377,6 +383,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = memo(({
   onRequestReset,
   isAdmin = false,
   onOpenBuddyCoinAdmin,
+  isOwnerCoAdmin = false,
+  onOpenOwnerCoAdmin,
   signingOut = false,
   onSignOut,
   onSelectTheme,
@@ -644,6 +652,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = memo(({
                 </button>
               )}
 
+              {isOwnerCoAdmin && onOpenOwnerCoAdmin && (
+                <button
+                  type="button"
+                  className="settings-row-btn"
+                  data-testid="settings-owner-coadmin-btn"
+                  onClick={onOpenOwnerCoAdmin}
+                >
+                  <span className="settings-row-ic settings-row-ic--amber"><ShieldCheck size={16} /></span>
+                  <span className="settings-row-copy">
+                    <b>Private Co-Admin</b>
+                    <small>View player accounts, login methods, and account activity</small>
+                  </span>
+                  <ChevronRight size={16} color="var(--mu)" />
+                </button>
+              )}
+
               <button
                 type="button"
                 className="settings-row-btn"
@@ -706,6 +730,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = memo(({
         ) : section === 'graphics' ? (
           <GraphicsSettingsPanel
             settings={graphics}
+            perfStats={perfStats}
             onApply={(next) => onApplyGraphics(next)}
             onCancel={() => setSection('general')}
           />
@@ -783,6 +808,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = memo(({
     (!(prev.state.themeTrial || next.state.themeTrial) ||
       Math.floor((prev.state.t || 0) / 1000) === Math.floor((next.state.t || 0) / 1000)) &&
     prev.graphics === next.graphics &&
+    prev.perfStats === next.perfStats &&
     prev.uid === next.uid &&
     prev.email === next.email &&
     prev.username === next.username &&
