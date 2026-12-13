@@ -97,7 +97,7 @@ export const CETY_BUILT_IN_PROMOS: readonly BuiltInPromoSpec[] = [
     id: 'cety_gameplay_showcase',
     title: 'Country Economy Tycoon Gameplay',
     description:
-      'Build 3D city districts, balance fiscal policies & research, fund 3-stage mega projects, collect stickers, and climb the live GDP leaderboard.',
+      'Build specialized city districts, balance fiscal policies & research, fund 3-stage mega projects, collect stickers, and climb the live GDP leaderboard.',
     theme: 'cety_gameplay',
     videoUrl: '/promo-videos/cety-gameplay-showcase.mp4',
     thumbnailUrl: '/promo-videos/cety-gameplay-showcase.webp',
