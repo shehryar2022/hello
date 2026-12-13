@@ -48,8 +48,6 @@ import {
 import type {
   BoosterDef,
   BuildingPolicyId,
-  CityTimeMode,
-  CityWeatherMode,
   CosmeticPurchaseHistoryEntry,
   EconomicCyclePhase,
   EquippedCosmetics,
@@ -320,8 +318,6 @@ export function freshState(): GameState {
     weeklyDay: '',
     weeklyClaimed: {},
     decisionsCd: {},
-    cityTimeMode: 'auto',
-    cityWeather: 'clear',
     cos: [],
     cosEq: {},
     cosHist: [],
@@ -467,8 +463,6 @@ interface PackedV2Extension {
   wk?: string;
   wc?: Record<string, number>;
   dc?: Record<string, number>;
-  ct?: CityTimeMode;
-  cw?: CityWeatherMode;
   co?: string[];
   ce?: EquippedCosmetics;
   ch2?: CosmeticPurchaseHistoryEntry[];
@@ -894,11 +888,6 @@ export function migrateState(
     }
   }
   s.decisionsCd = cleanDc;
-
-  const rawCt = raw?.cityTimeMode ?? v2Pack?.ct;
-  s.cityTimeMode = rawCt === 'day' || rawCt === 'sunset' || rawCt === 'night' ? rawCt : 'auto';
-  const rawCw = raw?.cityWeather ?? v2Pack?.cw;
-  s.cityWeather = rawCw === 'overcast' || rawCw === 'rain' ? rawCw : 'clear';
 
   const rawCos = Array.isArray(raw?.cos) ? raw.cos : v2Pack?.co;
   const cosSet = new Set<string>();
@@ -1376,8 +1365,6 @@ export function cleanSavePayload(s: GameState, nowMs = Date.now()): Record<strin
   if (normalized.weeklyDay) pack.wk = normalized.weeklyDay;
   if (normalized.weeklyClaimed && Object.keys(normalized.weeklyClaimed).length > 0) pack.wc = normalized.weeklyClaimed;
   if (normalized.decisionsCd && Object.keys(normalized.decisionsCd).length > 0) pack.dc = normalized.decisionsCd;
-  if (normalized.cityTimeMode && normalized.cityTimeMode !== 'auto') pack.ct = normalized.cityTimeMode;
-  if (normalized.cityWeather && normalized.cityWeather !== 'clear') pack.cw = normalized.cityWeather;
   if (normalized.cos && normalized.cos.length > 0) pack.co = normalized.cos;
   if (normalized.cosEq && Object.keys(normalized.cosEq).length > 0) pack.ce = normalized.cosEq;
   if (normalized.cosHist && normalized.cosHist.length > 0) pack.ch2 = normalized.cosHist.slice(0, 25);

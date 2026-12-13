@@ -1,44 +1,25 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {
-  applyGraphicsPreset,
-  DEFAULT_GRAPHICS_SETTINGS,
-  detectGraphicsPreset,
-  GRAPHICS_PRESETS,
-  graphicsStorageKeyForUid,
-  normalizeGraphicsSettings,
-  resolveNumericFpsCap,
-} from './graphics';
+import { DEFAULT_GRAPHICS_SETTINGS, graphicsStorageKeyForUid, normalizeGraphicsSettings } from './graphics';
 
-test('graphics presets apply cleanly and normalize clamps out-of-range settings', () => {
-  const low = applyGraphicsPreset('low');
-  assert.equal(low.preset, 'low');
-  assert.equal(low.shadowQuality, 'off');
-  assert.equal(low.fpsTarget, 30);
-  assert.equal(detectGraphicsPreset(low), 'low');
-
-  const custom = { ...DEFAULT_GRAPHICS_SETTINGS, renderScale: 1.15 };
-  assert.equal(detectGraphicsPreset(custom), 'custom');
-
+test('interface settings normalize legacy renderer settings without retaining them', () => {
   const normalized = normalizeGraphicsSettings({
-    renderScale: 9,
-    fpsTarget: 999 as never,
-    shadowQuality: 'invalid' as never,
-    adaptiveOptimization: false,
+    renderScale: 1.5,
+    fpsTarget: 120,
+    shadowQuality: 'ultra',
+    uiAnimationQuality: 'medium',
+    reducedMotion: true,
+    uiEffectsEnabled: false,
   });
-  assert.equal(normalized.renderScale, 1.5);
-  assert.equal(normalized.fpsTarget, 'auto');
-  assert.equal(normalized.shadowQuality, DEFAULT_GRAPHICS_SETTINGS.shadowQuality);
-  assert.equal(normalized.adaptiveOptimization, false);
-  assert.equal(Object.keys(GRAPHICS_PRESETS).length, 4);
+  assert.deepEqual(normalized, {
+    uiAnimationQuality: 'medium',
+    reducedMotion: true,
+    uiEffectsEnabled: false,
+  });
 });
 
-test('software WebGL and Auto FPS cap resolution stay safe and UID storage keys are isolated', () => {
-  assert.equal(resolveNumericFpsCap('auto', true), 30);
-  assert.equal(resolveNumericFpsCap('auto', false), 60);
-  assert.equal(resolveNumericFpsCap(120, true), 45);
-  assert.equal(resolveNumericFpsCap(90, false), 90);
-
+test('interface graphics defaults and account-specific storage keys remain stable', () => {
+  assert.deepEqual(normalizeGraphicsSettings({}), DEFAULT_GRAPHICS_SETTINGS);
   assert.notEqual(graphicsStorageKeyForUid('uid_A'), graphicsStorageKeyForUid('uid_B'));
   assert.equal(graphicsStorageKeyForUid(null), 'cet_gfx_v2_offline');
 });

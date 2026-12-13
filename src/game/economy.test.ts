@@ -127,11 +127,11 @@ test('1. Idempotent legacy migration consolidates provinces & 24 old buildings w
   assert.equal(Object.keys(cleaned.b as Record<string, unknown>).length, 35);
 });
 
-test('2. 227 buildings across 10 categories & 227 3D city plots, unlock gates, timed construction queue (max 5), and completion', () => {
+test('2. 227 buildings across 10 categories & 227 national city plots, unlock gates, timed construction queue (max 5), and completion', () => {
   assert.equal(BUILDINGS.length, 227);
   assert.equal(CITY_PLOTS.length, 227);
   for (const def of BUILDINGS) {
-    assert.ok(PLOT_BY_ID[def.id], `Missing 3D city plot for building ${def.id}`);
+    assert.ok(PLOT_BY_ID[def.id], `Missing city plot for building ${def.id}`);
   }
   const cats = new Set(BUILDINGS.map((b) => b.cat));
   assert.deepEqual(
@@ -479,7 +479,7 @@ test('8. Building demolition refunds 45%, per-building policies enforce exclusio
   assert.equal(applyEnactNationalDecision(decRes.state, dec.id, now + 5000).ok, false);
 });
 
-test('9. Lossless v2 packing preserves Rank 25, all 107 active buildings, policies & achievements through Firestore rule cap', () => {
+test('9. Lossless v2 packing preserves Rank 25, all active buildings, policies & achievements through Firestore rule cap', () => {
   const rich = freshState();
   rich.rank = 25;
   for (const d of BUILDINGS) {
@@ -490,8 +490,6 @@ test('9. Lossless v2 packing preserves Rank 25, all 107 active buildings, polici
   rich.achievements = { ach_city_15: 1, ach_rank_15: 1, ach_sectors_10: 1 };
   rich.weeklyDay = '2026-W48';
   rich.weeklyClaimed = { wk_build_60: 1 };
-  rich.cityTimeMode = 'night';
-  rich.cityWeather = 'rain';
 
   const packed = cleanSavePayload(rich);
   assert.ok(Object.keys(packed.b as Record<string, unknown>).length <= 60);
@@ -509,8 +507,6 @@ test('9. Lossless v2 packing preserves Rank 25, all 107 active buildings, polici
   assert.equal(restored.achievements?.ach_sectors_10, 1);
   assert.equal(restored.weeklyDay, '2026-W48');
   assert.equal(restored.weeklyClaimed?.wk_build_60, 1);
-  assert.equal(restored.cityTimeMode, 'night');
-  assert.equal(restored.cityWeather, 'rain');
 });
 
 test('10. Weekly missions rotate per ISO week, achievements grant idempotent rewards, and leaderboard sorting is deterministic', () => {

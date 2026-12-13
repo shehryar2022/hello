@@ -16,7 +16,7 @@ export type PlayersSubTab = 'lb' | 'friends' | 'dm';
 export type GiftsSubTab = 'in' | 'out' | 'hist' | 'find';
 export type ShopSubTab = 'rank' | 'sub' | 'boost' | 'diamond';
 export type ShopWing = 'regular' | 'exclusives';
-export type GovtSubTab = 'infra' | 'projects' | 'decisions' | 'research' | 'ecosystem' | 'stats';
+export type GovtSubTab = 'stats';
 
 export type CosmeticCategory =
   | 'profile_effect'
@@ -628,56 +628,15 @@ export interface SettingsState {
   anim: number;
 }
 
-export type CityTimeMode = 'auto' | 'day' | 'sunset' | 'night';
-export type CityWeatherMode = 'clear' | 'overcast' | 'rain';
-export type CameraPresetMode = 'free' | 'aerial' | 'closeup';
-
-export type GraphicsPresetId = 'low' | 'medium' | 'high' | 'ultra' | 'custom';
-export type FpsTargetOption = 20 | 30 | 45 | 60 | 90 | 120 | 'auto';
-export type ShadowQuality = 'off' | 'low' | 'medium' | 'high';
-export type AntiAliasingMode = 'off' | 'fxaa' | 'msaa';
-export type TextureQuality = 'low' | 'medium' | 'high';
-export type DensityLevel = 'off' | 'low' | 'medium' | 'high';
 export type UiAnimationQuality = 'low' | 'medium' | 'high';
 
 export interface GraphicsSettings {
-  preset: GraphicsPresetId;
-  fpsTarget: FpsTargetOption;
-  shadowQuality: ShadowQuality;
-  antiAliasing: AntiAliasingMode;
-  textureQuality: TextureQuality;
-  renderScale: number; // 0.5 .. 1.5
-  viewDistance: 'near' | 'medium' | 'far';
-  ambientOcclusion: boolean;
-  reflections: boolean;
-  particles: boolean;
-  trafficDensity: DensityLevel;
-  pedestrianDensity: DensityLevel;
-  weatherEffects: boolean;
-  dayNightCycle: boolean;
-  bloom: boolean;
-  motionBlur: boolean;
-  adaptiveOptimization: boolean;
   uiAnimationQuality?: UiAnimationQuality;
   reducedMotion?: boolean;
   uiEffectsEnabled?: boolean;
 }
 
-export interface RuntimePerfStats {
-  fps: number;
-  avgFps: number;
-  frameTimeMs: number;
-  webglActive: boolean;
-  isSoftwareGl: boolean;
-  rendererName: string;
-  effectiveScale: number;
-  pixelRatio: number;
-  activePreset: GraphicsPresetId;
-  adaptiveActive: boolean;
-  adaptiveStepDown: number;
-  drawCalls: number;
-  triangles: number;
-}
+
 
 export interface ChallengeDef {
   id: string;
@@ -762,8 +721,6 @@ export interface GameState {
   weeklyDay?: string;
   weeklyClaimed?: Record<string, number>;
   decisionsCd?: Record<string, number>;
-  cityTimeMode?: CityTimeMode;
-  cityWeather?: CityWeatherMode;
   // Diamond Exclusives Cosmetics & Rewards Dashboard (v2 cloud pack compatible)
   cos?: string[];
   cosEq?: EquippedCosmetics;

@@ -172,8 +172,6 @@ export function buildMeaningfulSaveFingerprint(state: GameState, nowSrvMs?: numb
     achievements: state.achievements,
     weeklyDay: state.weeklyDay,
     weeklyClaimed: state.weeklyClaimed,
-    cityTimeMode: state.cityTimeMode,
-    cityWeather: state.cityWeather,
     pol: state.pol,
     upgQueue: state.upgQueue,
     upgHistLen: state.upgHist?.length || 0,

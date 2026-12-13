@@ -280,7 +280,6 @@ import {
   WEEKLY_MISSIONS,
 } from './game/constants';
 import {
-  DEFAULT_PERF_STATS,
   normalizeGraphicsSettings,
   readGraphicsSettings,
   writeGraphicsSettings,
@@ -395,11 +394,8 @@ import { playSfx, triggerBuzz } from './game/sound';
 import type {
   BuddyStreakInfo,
   BuildingPolicyId,
-  CityTimeMode,
-  CityWeatherMode,
   CosmeticItemDef,
   CountryTuple,
-  DiamondAssetDef,
   DmMessageExtended,
   DmRecipient,
   EquippedCosmetics,
@@ -417,7 +413,6 @@ import type {
   PolicyCategoryId,
   ProjectType,
   QueueSubscriptionTierId,
-  RuntimePerfStats,
   ShopSubTab,
   SocialToastNotification,
   SubscriptionTierId,
@@ -530,7 +525,7 @@ export default function App() {
   const [tab, setTab] = useState<TabId>('home');
   const tabRef = useRef<TabId>(tab);
   tabRef.current = tab;
-  const [govtSubTab, setGovtSubTab] = useState<GovtSubTab>('infra');
+  const [govtSubTab, setGovtSubTab] = useState<GovtSubTab>('stats');
   const [playersSubTab, setPlayersSubTab] = useState<PlayersSubTab>('lb');
   const playersSubTabRef = useRef<PlayersSubTab>(playersSubTab);
   playersSubTabRef.current = playersSubTab;
@@ -615,11 +610,6 @@ export default function App() {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [floats, setFloats] = useState<FloatPop[]>([]);
   const [graphicsSettings, setGraphicsSettings] = useState<GraphicsSettings>(() => readGraphicsSettings(null));
-  const [perfStats, setPerfStats] = useState<RuntimePerfStats>(DEFAULT_PERF_STATS);
-  const perfStatsRef = useRef<RuntimePerfStats>(DEFAULT_PERF_STATS);
-  const [selectedBuildingId, setSelectedBuildingId] = useState<string | null>(null);
-  const [focusRequest, setFocusRequest] = useState<{ id: string; seq: number } | null>(null);
-  const focusSeqRef = useRef<number>(0);
 
   useEffect(() => {
     setGraphicsSettings(readGraphicsSettings(uid));
@@ -627,14 +617,6 @@ export default function App() {
 
   // Modals
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const settingsOpenRef = useRef<boolean>(false);
-  settingsOpenRef.current = settingsOpen;
-  const handlePerfStats = useCallback((stats: RuntimePerfStats) => {
-    perfStatsRef.current = stats;
-    if (settingsOpenRef.current) {
-      setPerfStats(stats);
-    }
-  }, []);
   const [errorLogOpen, setErrorLogOpen] = useState(false);
   const [notifsOpen, setNotifsOpen] = useState(false);
   const [avatarModalOpen, setAvatarModalOpen] = useState(false);
@@ -778,8 +760,6 @@ export default function App() {
   const walletRevRef = useRef<number>(0);
   const expectedWalletRevRef = useRef<number | null>(null);
   const [previewLoadout, setPreviewLoadout] = useState<CosmeticPreviewLoadout>({});
-  const [landmarkFocusRequest, setLandmarkFocusRequest] = useState<{ id: string; seq: number } | null>(null);
-  const landmarkFocusSeqRef = useRef(0);
   const [unlockModal, setUnlockModal] = useState<UnlockCelebrationInfo | null>(null);
   const [claimedCanonicalKeys, setClaimedCanonicalKeys] = useState<string[]>([]);
   const [permanentClaimHistory, setPermanentClaimHistory] = useState<PermanentRewardClaimRecord[]>([]);
@@ -2097,12 +2077,9 @@ export default function App() {
       setPermanentClaimHistory([]);
       setClaimingRewardId(null);
       setPreviewLoadout({});
-      setSelectedBuildingId(null);
-      setFocusRequest(null);
-      setLandmarkFocusRequest(null);
       setAuthMsg('');
       setTab('home');
-      setGovtSubTab('infra');
+      setGovtSubTab('stats');
       setPlayersSubTab('lb');
       setGiftsSubTab('in');
       setShopSubTab('rank');
@@ -5147,17 +5124,6 @@ export default function App() {
     addToast('×2 Boost active for 30s!');
   }, [isGameplayBlocked, addToast, saveLocal, scheduleCloudSync]);
 
-  const handleSelectBuilding = useCallback((id: string | null) => {
-    setSelectedBuildingId(id);
-  }, []);
-
-  const handleFocusBuilding = useCallback((id: string) => {
-    focusSeqRef.current += 1;
-    setSelectedBuildingId(id);
-    setFocusRequest({ id, seq: focusSeqRef.current });
-    setTab('build');
-  }, []);
-
   const handleBuyBuilding = useCallback(
     (id: string, qty: 1 | 5, e?: React.MouseEvent<HTMLButtonElement>) => {
       if (isGameplayBlocked()) return;
@@ -5238,20 +5204,6 @@ export default function App() {
       addToast(`Updated policy for ${def?.n || id}!`);
     },
     [isGameplayBlocked, addToast, saveLocal, scheduleCloudSync],
-  );
-
-  const handleChangeTimeMode = useCallback(
-    (mode: CityTimeMode) => {
-      updateState((prev) => ({ ...prev, cityTimeMode: mode }), 2500);
-    },
-    [updateState],
-  );
-
-  const handleChangeWeather = useCallback(
-    (mode: CityWeatherMode) => {
-      updateState((prev) => ({ ...prev, cityWeather: mode }), 2500);
-    },
-    [updateState],
   );
 
   const handleFixInfra = useCallback(
@@ -6181,18 +6133,6 @@ export default function App() {
     scheduleCloudSync(SYNC_IMMEDIATE_DELAY_MS);
     addToast('Identity & theme reset to Default (Midnight Galaxy).');
   }, [addToast, isGameplayBlocked, saveLocal, scheduleCloudSync, syncLocalPubCosmetics]);
-
-  const handlePreviewLandmarkInCity = useCallback((asset: DiamondAssetDef) => {
-    setPreviewLoadout((prev) => ({
-      ...prev,
-      landmarkId: asset.id,
-      focusItemId: asset.id,
-    }));
-    landmarkFocusSeqRef.current += 1;
-    setLandmarkFocusRequest({ id: asset.id, seq: landmarkFocusSeqRef.current });
-    setTab('build');
-    addToast(`Previewing ${asset.name} in your 3D Capital!`);
-  }, [addToast]);
 
   const handleBuyCosmeticItem = useCallback(
     (itemId: string) => {
@@ -9084,7 +9024,6 @@ export default function App() {
     }
   }, [addToast]);
   const handleOpenSettings = useCallback(() => {
-    setPerfStats(perfStatsRef.current);
     setSettingsOpen(true);
   }, []);
   const handleCloseSettings = useCallback(() => setSettingsOpen(false), []);
@@ -9419,7 +9358,7 @@ export default function App() {
       const normalized = normalizeGraphicsSettings(next);
       writeGraphicsSettings(uidRef.current, normalized);
       setGraphicsSettings(normalized);
-      addToast(`Graphics preset updated (${normalized.preset.toUpperCase()})`);
+      addToast(`Interface settings updated (${normalized.uiAnimationQuality} animations)`);
     },
     [addToast],
   );
@@ -9630,7 +9569,6 @@ export default function App() {
   const previewFrameId = previewLoadout.frame;
   const previewNameEffectId = previewLoadout.nameEffect;
   const previewAnimId = previewLoadout.anim;
-  const previewLandmarkId = effectiveCosmetics.landmarkId || null;
 
   const friendUids = useMemo(() => friendships.map((f) => f.friendUid), [friendships]);
   const activeSocialPeerKey = useMemo(() => {
@@ -10141,25 +10079,12 @@ export default function App() {
             tradeTier={tradeTier}
             rankPosition={rankPosition}
             serverOffsetMs={serverOffsetMs}
-            showCity={tab === 'home' || tab === 'build'}
             hidden={tab !== 'home' && tab !== 'build'}
-            selectedBuildingId={selectedBuildingId}
-            focusRequest={focusRequest}
             previewAnimId={previewAnimId}
-            previewLandmarkId={previewLandmarkId}
-            landmarkFocusRequest={landmarkFocusRequest}
             economyRestriction={economyRestriction}
             onCollectTax={handleCollectTax}
             onActivateGemBoost={handleActivateGemBoost}
             onNavigateTab={setTab}
-            onSelectBuilding={handleSelectBuilding}
-            onBuyBuilding={handleBuyBuilding}
-            onUpgradeBuilding={handleUpgradeBuilding}
-            onDemolishBuilding={handleDemolishBuilding}
-            onSetBuildingPolicy={handleSetBuildingPolicy}
-            onChangeTimeMode={handleChangeTimeMode}
-            onChangeWeather={handleChangeWeather}
-            onPerfStats={handlePerfStats}
           />,
           heroStageEl,
         )}
@@ -10221,10 +10146,6 @@ export default function App() {
                 <BuildTab
                   state={state}
                   serverOffsetMs={serverOffsetMs}
-                  onBuyBuilding={handleBuyBuilding}
-                  onUpgradeBuilding={handleUpgradeBuilding}
-                  onDemolishBuilding={handleDemolishBuilding}
-                  onFocusBuilding={handleFocusBuilding}
                   onOpenQueueStore={handleOpenQueueStore}
                 />
               )}
@@ -10241,32 +10162,7 @@ export default function App() {
                     </div>
                   }
                 >
-                  <GovtTab
-                    state={state}
-                    subTab={govtSubTab}
-                    uid={uid}
-                    projects={projects}
-                    liveProjectProgress={liveProjectProgress}
-                    serverOffsetMs={serverOffsetMs}
-                    isUserActive={Date.now() - lastActivityRef.current < INACTIVITY_TIMEOUT_MS}
-                    onChangeSubTab={setGovtSubTab}
-                    onFixInfra={handleFixInfra}
-                    onUpgradeBuilding={handleUpgradeBuilding}
-                    onStartProject={handleStartProjectCb}
-                    onPayProjectStage={handlePayProjectStageCb}
-                    onUnlockTech={handleUnlockTech}
-                    onStartResearch={handleStartResearch}
-                    onStartLocalMegaProject={handleStartLocalMegaProject}
-                    onAdvanceLocalMegaProjectStage={handleAdvanceLocalMegaProjectStage}
-                    onClaimLocalMegaProjectStageMilestone={handleClaimLocalMegaProjectStageMilestone}
-                    onClaimLocalMegaProject={handleClaimLocalMegaProject}
-                    onEnactDecision={handleEnactDecision}
-                    onBorrowBond={handleBorrowBond}
-                    onRepayBond={handleRepayBond}
-                    onSendEnvoy={handleSendEnvoy}
-                    onSignTreaty={handleSignTreaty}
-                    onResolveDynamicEvent={handleResolveDynamicEvent}
-                  />
+                  <GovtTab state={state} serverOffsetMs={serverOffsetMs} />
                 </Suspense>
               )}
               {tab === 'policy' && (
@@ -10288,8 +10184,7 @@ export default function App() {
                     serverOffsetMs={serverOffsetMs}
                     onCommitFiscalReform={handleCommitFiscalReform}
                     onChangePolicyStance={handleChangePolicyStance}
-                    onSetBuildingPolicy={handleSetBuildingPolicy}
-                    onChangeGov={handleChangeGov}
+                            onChangeGov={handleChangeGov}
                     onResetGame={handleResetGame}
                     onSaveCloudNow={handleSaveCloudNow}
                   />
@@ -10530,7 +10425,6 @@ export default function App() {
                     onTogglePreviewCosmetic={handleTogglePreviewCosmetic}
                     onCancelCosmeticPreview={handleCancelCosmeticPreview}
                     onResetCosmeticPreview={handleResetCosmeticPreview}
-                    onPreviewLandmarkInCity={handlePreviewLandmarkInCity}
                     onBuyCosmeticItem={handleBuyCosmeticItem}
                     onBuyCosmeticBundle={handleBuyCosmeticBundle}
                     onEquipCosmetic={handleEquipCosmetic}
@@ -10627,7 +10521,6 @@ export default function App() {
         state={state}
         serverOffsetMs={serverOffsetMs}
         graphics={graphicsSettings}
-        perfStats={perfStats}
         uid={uid}
         email={user?.email || null}
         username={pubProfile?.username || state.country?.[1] || 'National Leader'}
