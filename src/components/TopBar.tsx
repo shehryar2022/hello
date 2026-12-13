@@ -335,7 +335,7 @@ const MOBILE_PRIMARY_TABS: TabId[] = ['home', 'build', 'gov', 'quest'];
 export const NavBar = React.memo<NavBarProps>(({
   activeTab,
   shopSubTab = 'rank',
-  govtSubTab = 'infra',
+  govtSubTab = 'stats',
   pendingIncomingGifts,
   unclaimedRewardsCount = 0,
   viewedChangelogVersion,
@@ -813,50 +813,6 @@ export const NavBar = React.memo<NavBarProps>(({
           >
             <BarChart3 size={15} />
             <span>Economy Stats</span>
-          </button>
-          <button
-            type="button"
-            className={activeTab === 'gov' && govtSubTab === 'ecosystem' ? 'on' : ''}
-            onClick={() => {
-              onOpenGovtSub?.('ecosystem');
-              onSelectTab('gov');
-            }}
-          >
-            <Coins size={15} />
-            <span>Ecosystem &amp; Finance</span>
-          </button>
-          <button
-            type="button"
-            className={activeTab === 'gov' && govtSubTab === 'research' ? 'on' : ''}
-            onClick={() => {
-              onOpenGovtSub?.('research');
-              onSelectTab('gov');
-            }}
-          >
-            <FlaskConical size={15} />
-            <span>Research Lab</span>
-          </button>
-          <button
-            type="button"
-            className={activeTab === 'gov' && govtSubTab === 'projects' ? 'on' : ''}
-            onClick={() => {
-              onOpenGovtSub?.('projects');
-              onSelectTab('gov');
-            }}
-          >
-            <Hammer size={15} />
-            <span>Mega Projects</span>
-          </button>
-          <button
-            type="button"
-            className={activeTab === 'gov' && govtSubTab === 'decisions' ? 'on' : ''}
-            onClick={() => {
-              onOpenGovtSub?.('decisions');
-              onSelectTab('gov');
-            }}
-          >
-            <Zap size={15} />
-            <span>Cabinet Decisions</span>
           </button>
           <button
             type="button"

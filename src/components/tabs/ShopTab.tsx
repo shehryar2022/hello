@@ -28,7 +28,6 @@ import {
 } from '../../game/rules';
 import type {
   CosmeticItemDef,
-  DiamondAssetDef,
   EquippedCosmetics,
   GameState,
   GameThemeId,
@@ -100,7 +99,6 @@ interface ShopTabProps {
   onTogglePreviewCosmetic?: (item: CosmeticItemDef) => void;
   onCancelCosmeticPreview?: () => void;
   onResetCosmeticPreview?: () => void;
-  onPreviewLandmarkInCity?: (asset: DiamondAssetDef) => void;
   onBuyCosmeticItem?: (itemId: string) => void;
   onBuyCosmeticBundle?: (bundleId: string) => void;
   onEquipCosmetic?: (slot: keyof EquippedCosmetics, itemId: string | null) => void;
@@ -127,7 +125,6 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
   onTogglePreviewCosmetic,
   onCancelCosmeticPreview,
   onResetCosmeticPreview,
-  onPreviewLandmarkInCity,
   onBuyCosmeticItem,
   onBuyCosmeticBundle,
   onEquipCosmetic,
@@ -216,7 +213,7 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
             <GemDiamondIcon size={16} />
             <span>Diamond Store</span>
           </b>
-          <small>Profile FX, Themes, Badges, Animations &amp; 3D Landmarks</small>
+          <small>Profile FX, Themes, Badges, Animations &amp; Capital Landmarks</small>
         </button>
       </div>
 
@@ -224,7 +221,7 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
         <div className="store-dia-promo" data-testid="diamond-store-banner">
           <div>
             <h3>Expand Queue Slots &amp; Collectibles</h3>
-            <p>Use Diamonds for Construction Queue Passes (up to 20 slots), signature collections &amp; 3D capital monuments!</p>
+            <p>Use Diamonds for Construction Queue Passes (up to 20 slots), signature collections &amp; national monuments!</p>
             <button
               type="button"
               className="store-dia-cta"
@@ -271,7 +268,6 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
           onTogglePreviewItem={(item) => onTogglePreviewCosmetic?.(item)}
           onCancelPreview={() => onCancelCosmeticPreview?.()}
           onResetToDefault={() => onResetCosmeticPreview?.()}
-          onPreviewLandmarkInCity={(asset) => onPreviewLandmarkInCity?.(asset)}
           onBuyItem={(itemId) => onBuyCosmeticItem?.(itemId)}
           onBuyBundle={(bundleId) => onBuyCosmeticBundle?.(bundleId)}
           onEquipCosmetic={(slot, itemId) => onEquipCosmetic?.(slot, itemId)}
@@ -832,7 +828,6 @@ export const ShopTab: React.FC<ShopTabProps> = memo(({
     prev.onTogglePreviewCosmetic !== next.onTogglePreviewCosmetic ||
     prev.onCancelCosmeticPreview !== next.onCancelCosmeticPreview ||
     prev.onResetCosmeticPreview !== next.onResetCosmeticPreview ||
-    prev.onPreviewLandmarkInCity !== next.onPreviewLandmarkInCity ||
     prev.onBuyCosmeticItem !== next.onBuyCosmeticItem ||
     prev.onBuyCosmeticBundle !== next.onBuyCosmeticBundle ||
     prev.onEquipCosmetic !== next.onEquipCosmetic ||

@@ -28,7 +28,6 @@ import type {
   GraphicsSettings,
   NotificationItem,
   PlayerProfile,
-  RuntimePerfStats,
 } from '../../game/types';
 import { THEME_DESIGN_PROFILES } from '../../themes/themeSystem';
 import { CosmeticBadgeChip, CosmeticCardWrap, CosmeticName } from '../CosmeticIdentity';
@@ -327,7 +326,6 @@ interface SettingsModalProps {
   open: boolean;
   state: GameState;
   graphics: GraphicsSettings;
-  perfStats: RuntimePerfStats;
   uid: string | null;
   email: string | null;
   username: string;
@@ -359,7 +357,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = memo(({
   open,
   state,
   graphics,
-  perfStats,
   uid,
   email,
   username,
@@ -709,7 +706,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = memo(({
         ) : section === 'graphics' ? (
           <GraphicsSettingsPanel
             settings={graphics}
-            perfStats={perfStats}
             onApply={(next) => onApplyGraphics(next)}
             onCancel={() => setSection('general')}
           />
@@ -787,7 +783,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = memo(({
     (!(prev.state.themeTrial || next.state.themeTrial) ||
       Math.floor((prev.state.t || 0) / 1000) === Math.floor((next.state.t || 0) / 1000)) &&
     prev.graphics === next.graphics &&
-    prev.perfStats === next.perfStats &&
     prev.uid === next.uid &&
     prev.email === next.email &&
     prev.username === next.username &&

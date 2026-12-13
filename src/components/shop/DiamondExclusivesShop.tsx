@@ -68,7 +68,6 @@ import {
   Zap,
 } from '../GameIcons';
 import { CollectionArtwork, CosmeticItemArtwork, RarityCrestGem, ThemeMiniPreview } from './CosmeticArtwork';
-import { LandmarkPreviewCanvas } from './LandmarkPreviewCanvas';
 import { LivePreviewStudio } from './LivePreviewStudio';
 
 const DX_CATEGORY_TABS: Array<{ id: DxCategoryFilter; label: string; icon: React.ReactNode }> = [
@@ -82,7 +81,7 @@ const DX_CATEGORY_TABS: Array<{ id: DxCategoryFilter; label: string; icon: React
   { id: 'achievement_fx', label: 'Achievement FX', icon: <Award size={14} /> },
   { id: 'premium_vfx', label: 'Premium VFX', icon: <Sparkles size={14} /> },
   { id: 'profile_effect', label: 'Static Borders', icon: <ShieldCheck size={14} /> },
-  { id: 'diamond_asset', label: '3D Landmarks', icon: <Landmark size={14} /> },
+  { id: 'diamond_asset', label: 'Capital Landmarks', icon: <Landmark size={14} /> },
 ];
 
 type PendingConfirm =
@@ -124,7 +123,6 @@ interface DiamondExclusivesShopProps {
   onTogglePreviewItem: (item: CosmeticItemDef) => void;
   onCancelPreview: () => void;
   onResetToDefault: () => void;
-  onPreviewLandmarkInCity: (asset: DiamondAssetDef) => void;
   onBuyItem: (itemId: string) => void;
   onBuyBundle: (bundleId: string) => void;
   onEquipCosmetic: (slot: keyof EquippedCosmetics, itemId: string | null) => void;
@@ -143,7 +141,6 @@ export const DiamondExclusivesShop = memo(function DiamondExclusivesShop({
   onTogglePreviewItem,
   onCancelPreview,
   onResetToDefault,
-  onPreviewLandmarkInCity,
   onBuyItem,
   onBuyBundle,
   onEquipCosmetic,
@@ -300,7 +297,7 @@ export const DiamondExclusivesShop = memo(function DiamondExclusivesShop({
               <span>DIAMOND EXCLUSIVES</span>
             </h3>
             <p>
-              Curated premium cosmetics, interactive themes, signature collections &amp; 3D capital monuments.
+              Curated premium cosmetics, interactive themes, signature collections &amp; national monuments.
             </p>
           </div>
 
@@ -790,34 +787,42 @@ export const DiamondExclusivesShop = memo(function DiamondExclusivesShop({
             </section>
           )}
 
-          {/* 8. DEDICATED 3D LANDMARK MARKETPLACE */}
+          {/* 8. CAPITAL LANDMARK MARKETPLACE */}
           {(catFilter === 'all' || catFilter === 'diamond_asset') && (
-            <section className="dx-sec-block" aria-label="3D Landmarks Marketplace" data-testid="landmarks-marketplace">
+            <section className="dx-sec-block" aria-label="Capital Landmarks Marketplace" data-testid="landmarks-marketplace">
               <div className="dx-sec-hdr">
                 <div>
                   <h4>
                     <Landmark size={16} color="#7ee8ff" />
-                    <span>3D Capital Landmarks</span>
+                    <span>Capital Landmarks</span>
                   </h4>
-                  <small>Architectural waterfront monuments rendered live in your 3D Capital</small>
+                  <small>National monuments with permanent economic bonuses</small>
                 </div>
               </div>
 
               {filteredLandmarks.length === 0 ? (
-                <div className="dx-empty">No 3D Landmarks match your active filters.</div>
+                <div className="dx-empty">No Capital Landmarks match your active filters.</div>
               ) : (
                 <div className="dx-landmark-stage-wrap">
-                  {/* Single active WebGL 3D showroom */}
+                  {/* Static landmark artwork and national bonus details */}
                   <div className="dx-landmark-inspector">
-                    <LandmarkPreviewCanvas asset={inspectedLandmark} height={235} />
+                    <div className="dx-landmark-static-art">
+                      <CosmeticItemArtwork
+                        item={inspectedLandmark}
+                        uid={uid}
+                        username={username}
+                        countryCode={countryCode}
+                        avatarUrl={avatarUrl}
+                      />
+                    </div>
                     <div className="dx-landmark-insp-body">
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                         <div>
                           <h5>{inspectedLandmark.name}</h5>
                           <small className="dim">
                             {isCosmeticOwned(state, inspectedLandmark.id)
-                              ? 'Placed in 3D Capital'
-                              : 'Available for Waterfront Placement'}
+                              ? 'Owned by your country'
+                              : 'Available to unlock'}
                             {inspectedLandmark.reqRank ? ` · Requires Rank ${inspectedLandmark.reqRank}+` : ''}
                           </small>
                         </div>
@@ -832,18 +837,9 @@ export const DiamondExclusivesShop = memo(function DiamondExclusivesShop({
                         )}
                       </div>
                       <div className="dx-landmark-insp-acts">
-                        <button
-                          type="button"
-                          className="btn sm"
-                          data-testid="preview-in-3d-capital-btn"
-                          onClick={() => onPreviewLandmarkInCity(inspectedLandmark)}
-                        >
-                          <Eye size={13} />
-                          <span>Preview in 3D Capital</span>
-                        </button>
                         {isCosmeticOwned(state, inspectedLandmark.id) ? (
                           <span className="lv" style={{ borderColor: 'var(--mint)', color: 'var(--mint)' }}>
-                            Placed in 3D Capital
+                            Owned by your country
                           </span>
                         ) : (
                           (() => {
@@ -880,7 +876,6 @@ export const DiamondExclusivesShop = memo(function DiamondExclusivesShop({
                       const check = canBuyCosmeticItem(state, asset.id);
                       const rarityStyle = RARITY_COLORS[asset.rarity];
                       const isInspected = inspectedLandmark.id === asset.id;
-                      const isPreviewingCity = isItemActiveInPreviewLoadout(previewLoadout, asset);
 
                       return (
                         <article
@@ -920,7 +915,7 @@ export const DiamondExclusivesShop = memo(function DiamondExclusivesShop({
                                 {asset.rarity}
                               </span>
                               <span className="dx-status-chip">
-                                {owned ? 'Placed' : asset.reqRank ? `Rank ${asset.reqRank}+` : 'All Ranks'}
+                                {owned ? 'Owned' : asset.reqRank ? `Rank ${asset.reqRank}+` : 'All Ranks'}
                               </span>
                             </div>
                           </div>
@@ -946,7 +941,7 @@ export const DiamondExclusivesShop = memo(function DiamondExclusivesShop({
                               {owned ? (
                                 <span className="ok" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                                   <CheckCircle2 size={13} />
-                                  <span>Placed in 3D Capital</span>
+                                  <span>Owned</span>
                                 </span>
                               ) : (
                                 <>
@@ -968,12 +963,9 @@ export const DiamondExclusivesShop = memo(function DiamondExclusivesShop({
                               <button
                                 type="button"
                                 className="btn sm"
-                                onClick={() => {
-                                  setInspectedLandmarkId(asset.id);
-                                  onPreviewLandmarkInCity(asset);
-                                }}
+                                onClick={() => setInspectedLandmarkId(asset.id)}
                               >
-                                {isPreviewingCity ? 'Viewing 3D' : 'Preview 3D'}
+                                {isInspected ? 'Selected' : 'View Details'}
                               </button>
                               {!owned && (
                                 <button

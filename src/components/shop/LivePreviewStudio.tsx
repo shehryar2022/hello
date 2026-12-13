@@ -74,7 +74,7 @@ const CATEGORY_DISPLAY: Record<string, string> = {
   badge: 'Badge',
   achievement_fx: 'Achievement FX',
   premium_vfx: 'Premium VFX',
-  diamond_asset: '3D Landmark',
+  diamond_asset: 'Capital Landmark',
 };
 
 export const LivePreviewStudio = memo(function LivePreviewStudio({
@@ -403,7 +403,7 @@ export const LivePreviewStudio = memo(function LivePreviewStudio({
                 <div className="lps-stage-landmark-pill">
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                     <Landmark size={13} />
-                    <span>3D Landmark Preview:</span>
+                    <span>Capital Landmark Preview:</span>
                   </span>
                   <b>{getCosmeticDef(resolved.landmarkId)?.name}</b>
                 </div>
@@ -550,7 +550,7 @@ export const LivePreviewStudio = memo(function LivePreviewStudio({
                   ) : (
                     <span className="lps-owned-pill">
                       <CheckCircle2 size={14} color="#3fe0b0" />
-                      <span>Active in 3D Capital</span>
+                      <span>Owned by your country</span>
                     </span>
                   )
                 ) : (

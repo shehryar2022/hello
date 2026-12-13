@@ -195,12 +195,12 @@ export const LegalPageView: React.FC<LegalPageViewProps> = ({
               <section className="legal-feature-card">
                 <div className="legal-feature-head">
                   <Building2 size={18} color="var(--blue)" />
-                  <h3>3D City &amp; 227 Buildings Across 10 Sectors</h3>
+                  <h3>National Building Catalog &amp; 227 Buildings Across 10 Sectors</h3>
                 </div>
                 <p>
                   Construct and upgrade 227 distinct buildings spanning Residential, Commercial, Industry, Energy,
                   Infrastructure, Agriculture, Technology, Health &amp; Education, Public Services, and Special
-                  landmarks inside an interactive Three.js 3D city with day/night and weather modes, construction queues,
+                  landmarks with dedicated artwork and permanent economic bonuses, construction queues,
                   and a 6-category Recommended Buildings analyzer.
                 </p>
               </section>

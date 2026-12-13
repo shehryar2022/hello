@@ -350,7 +350,7 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
           <h2>Profile Photo</h2>
           <button
             type="button"
-            className="city3d-icon-btn avatar-crop-close-btn"
+            className="icon-action-btn avatar-crop-close-btn"
             aria-label="Close photo editor"
             disabled={cancelDisabled}
             onClick={handleCancelOrClose}

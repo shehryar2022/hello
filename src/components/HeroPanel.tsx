@@ -10,15 +10,10 @@ import {
 } from '../game/rules';
 import { getEquippedCosmetics } from '../game/cosmetics';
 import type {
-  BuildingPolicyId,
-  CityTimeMode,
-  CityWeatherMode,
   GameState,
   GraphicsSettings,
-  RuntimePerfStats,
   TabId,
 } from '../game/types';
-import { City3D } from './City3D';
 import { CosmeticCardWrap } from './CosmeticIdentity';
 import { useThemeDesignSystem } from '../themes/ThemeContext';
 import { AnimatedNumber, ProgressIndicator } from './ui';
@@ -49,25 +44,12 @@ interface HeroPanelProps {
   tradeTier: number;
   rankPosition?: number;
   serverOffsetMs?: number;
-  showCity: boolean;
   hidden?: boolean;
   hiddenMobile?: boolean;
-  selectedBuildingId: string | null;
-  focusRequest?: { id: string; seq: number } | null;
   previewAnimId?: string;
-  previewLandmarkId?: string | null;
-  landmarkFocusRequest?: { id: string; seq: number } | null;
   onCollectTax: (e: React.MouseEvent<HTMLButtonElement>) => void;
   onActivateGemBoost: () => void;
   onNavigateTab?: (tab: TabId) => void;
-  onSelectBuilding: (id: string | null) => void;
-  onBuyBuilding: (id: string, qty: 1 | 5) => void;
-  onUpgradeBuilding: (id: string) => void;
-  onDemolishBuilding: (id: string, qty: 1 | 5) => void;
-  onSetBuildingPolicy: (id: string, policyId: BuildingPolicyId) => void;
-  onChangeTimeMode: (mode: CityTimeMode) => void;
-  onChangeWeather: (mode: CityWeatherMode) => void;
-  onPerfStats: (stats: RuntimePerfStats) => void;
   economyRestriction?: {
     restricted: boolean;
     reason: string;
@@ -81,25 +63,12 @@ export const HeroPanel: React.FC<HeroPanelProps> = memo(({
   tradeTier,
   rankPosition = 1,
   serverOffsetMs = 0,
-  showCity,
   hidden = false,
   hiddenMobile = false,
-  selectedBuildingId,
-  focusRequest,
   previewAnimId,
-  previewLandmarkId = null,
-  landmarkFocusRequest,
   onCollectTax,
   onActivateGemBoost,
   onNavigateTab,
-  onSelectBuilding,
-  onBuyBuilding,
-  onUpgradeBuilding,
-  onDemolishBuilding,
-  onSetBuildingPolicy,
-  onChangeTimeMode,
-  onChangeWeather,
-  onPerfStats,
   economyRestriction,
 }) => {
   const designSystem = useThemeDesignSystem();
@@ -175,28 +144,6 @@ export const HeroPanel: React.FC<HeroPanelProps> = memo(({
         animationsEnabled={state.set?.anim !== 0 && !graphics.reducedMotion && graphics.uiEffectsEnabled !== false}
         className="card hero"
       >
-        <div className="hero-city-stage">
-          <City3D
-            state={state}
-            graphics={graphics}
-            visible={showCity}
-            tradeTier={tradeTier}
-            serverOffsetMs={serverOffsetMs}
-            selectedBuildingId={selectedBuildingId}
-            focusRequest={focusRequest}
-            previewLandmarkId={previewLandmarkId}
-            landmarkFocusRequest={landmarkFocusRequest}
-            onSelectBuilding={onSelectBuilding}
-            onBuyBuilding={onBuyBuilding}
-            onUpgradeBuilding={onUpgradeBuilding}
-            onDemolishBuilding={onDemolishBuilding}
-            onSetBuildingPolicy={onSetBuildingPolicy}
-            onChangeTimeMode={onChangeTimeMode}
-            onChangeWeather={onChangeWeather}
-            onPerfStats={onPerfStats}
-          />
-        </div>
-
         <div className="inc hero-gdp-panel">
           <div className="hero-gdp-main">
             <div className="hero-gdp-copy">
@@ -429,100 +376,4 @@ export const HeroPanel: React.FC<HeroPanelProps> = memo(({
       </div>
     </div>
   );
-}, (prev, next) => {
-  if (
-    prev.showCity !== next.showCity ||
-    prev.graphics !== next.graphics ||
-    prev.hidden !== next.hidden ||
-    prev.hiddenMobile !== next.hiddenMobile ||
-    prev.economyRestriction !== next.economyRestriction
-  ) {
-    return false;
-  }
-  if (!next.showCity && (next.hidden || next.hiddenMobile || !prev.showCity)) {
-    return true;
-  }
-  if (
-    prev.tradeTier !== next.tradeTier ||
-    prev.rankPosition !== next.rankPosition ||
-    prev.serverOffsetMs !== next.serverOffsetMs ||
-    prev.selectedBuildingId !== next.selectedBuildingId ||
-    prev.focusRequest !== next.focusRequest ||
-    prev.previewAnimId !== next.previewAnimId ||
-    prev.previewLandmarkId !== next.previewLandmarkId ||
-    prev.landmarkFocusRequest !== next.landmarkFocusRequest ||
-    prev.onCollectTax !== next.onCollectTax ||
-    prev.onActivateGemBoost !== next.onActivateGemBoost ||
-    prev.onNavigateTab !== next.onNavigateTab ||
-    prev.onSelectBuilding !== next.onSelectBuilding ||
-    prev.onBuyBuilding !== next.onBuyBuilding ||
-    prev.onUpgradeBuilding !== next.onUpgradeBuilding ||
-    prev.onDemolishBuilding !== next.onDemolishBuilding ||
-    prev.onSetBuildingPolicy !== next.onSetBuildingPolicy ||
-    prev.onChangeTimeMode !== next.onChangeTimeMode ||
-    prev.onChangeWeather !== next.onChangeWeather ||
-    prev.onPerfStats !== next.onPerfStats
-  ) {
-    return false;
-  }
-  const p = prev.state;
-  const n = next.state;
-  if (
-    p.b !== n.b ||
-    p.gx.lvl !== n.gx.lvl ||
-    p.tech !== n.tech ||
-    p.techLvls !== n.techLvls ||
-    p.pol !== n.pol ||
-    p.bPolicies !== n.bPolicies ||
-    p.milestones !== n.milestones ||
-    p.rank !== n.rank ||
-    p.gov !== n.gov ||
-    p.tax !== n.tax ||
-    p.sub !== n.sub ||
-    p.queueSub !== n.queueSub ||
-    p.cos !== n.cos ||
-    p.cosEq !== n.cosEq ||
-    p.set !== n.set ||
-    p.upgQueue !== n.upgQueue ||
-    p.megaProjects !== n.megaProjects ||
-    p.resources !== n.resources ||
-    p.finance !== n.finance ||
-    p.diplomacy !== n.diplomacy ||
-    p.dynEvent !== n.dynEvent ||
-    p.activeFx !== n.activeFx ||
-    p.boosterCd !== n.boosterCd ||
-    p.cityTimeMode !== n.cityTimeMode ||
-    p.cityWeather !== n.cityWeather ||
-    Math.floor(p.taxPool || 0) !== Math.floor(n.taxPool || 0) ||
-    Math.floor(p.gems || 0) !== Math.floor(n.gems || 0) ||
-    Math.round(p.hap) !== Math.round(n.hap) ||
-    Math.round(p.appr) !== Math.round(n.appr) ||
-    p.pop.toFixed(1) !== n.pop.toFixed(1)
-  ) {
-    return false;
-  }
-  if (next.selectedBuildingId && Math.floor(p.cash) !== Math.floor(n.cash)) {
-    return false;
-  }
-  const pNow = p.t || 0;
-  const nNow = n.t || 0;
-  const hasActiveCountdown =
-    (p.boost || 0) > 0 ||
-    (n.boost || 0) > 0 ||
-    Boolean(p.activeFx?.incomeBoostEnd && p.activeFx.incomeBoostEnd > pNow) ||
-    Boolean(n.activeFx?.incomeBoostEnd && n.activeFx.incomeBoostEnd > nNow) ||
-    getBoosterActivationInfo(p, 'prod_boost', pNow).active ||
-    getBoosterActivationInfo(n, 'prod_boost', nNow).active ||
-    getBoosterActivationInfo(p, 'build_speed_boost', pNow).active ||
-    getBoosterActivationInfo(n, 'build_speed_boost', nNow).active ||
-    (p.upgQueue?.length || 0) > 0 ||
-    (n.upgQueue?.length || 0) > 0 ||
-    Boolean(next.selectedBuildingId);
-  if (hasActiveCountdown) {
-    return (
-      Math.ceil(p.boost || 0) === Math.ceil(n.boost || 0) &&
-      Math.floor(pNow / 1000) === Math.floor(nNow / 1000)
-    );
-  }
-  return Math.floor(pNow / 30_000) === Math.floor(nNow / 30_000);
 });

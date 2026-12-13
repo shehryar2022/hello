@@ -278,7 +278,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = memo(({
       {/* Main Two-Column Analytical Workspace */}
       <div className="home-main-grid">
         <div className="home-col-left">
-          {/* Country GDP + Interactive 3D City Card */}
+          {/* Country GDP + National Overview Card */}
           <section className="ref-card home-gdp-card">
             <div className="home-gdp-hdr">
               <div>

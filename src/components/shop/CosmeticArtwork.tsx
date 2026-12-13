@@ -268,7 +268,7 @@ export const CosmeticItemArtwork = memo(function CosmeticItemArtwork({
     );
   }
 
-  // diamond_asset (3D Landmark vignette)
+  // diamond_asset (capital landmark artwork)
   return (
     <div
       className="dx-art dx-art--landmark"
@@ -283,7 +283,7 @@ export const CosmeticItemArtwork = memo(function CosmeticItemArtwork({
           <CosmeticItemIcon id={item.id} category={item.category} size={28} color={item.accentColor} />
         </span>
       </div>
-      <span className="dx-art-tag">3D Capital Landmark</span>
+      <span className="dx-art-tag">Capital Landmark</span>
     </div>
   );
 });

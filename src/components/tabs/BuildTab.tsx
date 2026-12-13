@@ -51,7 +51,6 @@ import {
   CashCoinIcon,
   Check,
   Clock,
-  Compass,
   Crown,
   Eye,
   GemDiamondIcon,
@@ -73,7 +72,6 @@ interface BuildTabProps {
   onBuyBuilding: (id: string, qty: 1 | 5, e: React.MouseEvent<HTMLButtonElement>) => void;
   onUpgradeBuilding?: (id: string) => void;
   onDemolishBuilding?: (id: string, qty: 1 | 5) => void;
-  onFocusBuilding?: (id: string) => void;
   onOpenSubscriptions?: () => void;
   onOpenQueueStore?: () => void;
 }
@@ -129,7 +127,6 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
   onBuyBuilding,
   onUpgradeBuilding,
   onDemolishBuilding,
-  onFocusBuilding,
   onOpenSubscriptions,
   onOpenQueueStore,
 }) => {
@@ -411,7 +408,7 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
                       <div style={{ display: 'flex', gap: 6, marginLeft: 'auto' }}>
                         <button
                           type="button"
-                          className="city3d-icon-btn"
+                          className="icon-action-btn"
                           style={{ width: 28, height: 28 }}
                           title={`Inspect ${entry.def.n}`}
                           onClick={() => setInspectId(entry.def.id)}
@@ -532,7 +529,7 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
             </div>
             <button
               type="button"
-              className="city3d-icon-btn"
+              className="icon-action-btn"
               onClick={() => setInspectId(null)}
               aria-label="Close building details panel"
             >
@@ -661,16 +658,6 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
                 : `Next: Lv ${inspectedQuote.nextLevel} (${inspectedQuote.tier.label}) · Duration ${formatBuildSec(inspectedQuote.durSec)}`}
             </div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              {onFocusBuilding && (
-                <button
-                  type="button"
-                  className="btn sm"
-                  onClick={() => onFocusBuilding(inspectedQuote.def.id)}
-                >
-                  <Compass size={13} />
-                  <span>View in 3D</span>
-                </button>
-              )}
               {onUpgradeBuilding && !inspectedQuote.isMax && (
                 <button
                   type="button"
@@ -946,7 +933,7 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
                   <div className="build-icon-act-grp">
                     <button
                       type="button"
-                      className="city3d-icon-btn build-icon-act-btn"
+                      className="icon-action-btn build-icon-act-btn"
                       style={{
                         color: inspectId === d.id ? 'var(--mint)' : upgCheck?.ok ? 'var(--cy)' : undefined,
                       }}
@@ -956,17 +943,6 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
                     >
                       {count > 0 ? <TrendingUp size={13} /> : <Eye size={13} />}
                     </button>
-                    {onFocusBuilding && (
-                      <button
-                        type="button"
-                        className="city3d-icon-btn build-icon-act-btn"
-                        title={`Focus ${d.n} in 3D City`}
-                        aria-label={`Focus ${d.n} in 3D city`}
-                        onClick={() => onFocusBuilding(d.id)}
-                      >
-                        <Compass size={13} />
-                      </button>
-                    )}
                     {onDemolishBuilding && demoCheck.ok && (
                       confirmDemoId === d.id ? (
                         <button
@@ -983,7 +959,7 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
                       ) : (
                         <button
                           type="button"
-                          className="city3d-icon-btn build-icon-act-btn"
+                          className="icon-action-btn build-icon-act-btn"
                           style={{ color: 'var(--pink)' }}
                           title={`Demolish 1 unit (+₨ ${formatNumber(refund1)} refund)`}
                           aria-label={`Demolish ${d.n}`}
@@ -1029,7 +1005,6 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
     prev.onBuyBuilding !== next.onBuyBuilding ||
     prev.onUpgradeBuilding !== next.onUpgradeBuilding ||
     prev.onDemolishBuilding !== next.onDemolishBuilding ||
-    prev.onFocusBuilding !== next.onFocusBuilding ||
     prev.onOpenSubscriptions !== next.onOpenSubscriptions ||
     prev.onOpenQueueStore !== next.onOpenQueueStore ||
     prev.state.cash !== next.state.cash ||
