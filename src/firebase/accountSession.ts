@@ -111,6 +111,28 @@ export function readAccountSave(
 }
 
 /**
+ * Reads the original timestamp from the UID-scoped browser checkpoint without
+ * running migrations. This lets recovery reject clock-skewed timestamps even if
+ * migrateState() has normalized an invalid timestamp on the returned game state.
+ */
+export function readAccountSaveTimestamp(
+  uid: string | null,
+  storage: StorageLike | null = getDefaultStorage(),
+): number | null {
+  if (!storage) return null;
+  try {
+    let raw = storage.getItem(saveStorageKeyForUid(uid));
+    if (!raw && uid === null) raw = storage.getItem(SAVE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { t?: unknown } | null;
+    const timestamp = Number(parsed?.t);
+    return Number.isFinite(timestamp) && timestamp > 0 ? timestamp : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Persists game state strictly to the UID-scoped key (or offline key when uid is null).
  */
 export function writeAccountSave(
@@ -162,6 +184,39 @@ export function buildInitialCloudState(
     ...base,
     country: matched || [countryCode || 'PK', countryName || 'Pakistan'],
   };
+}
+
+/**
+ * Returns true when this account's browser checkpoint is demonstrably newer than
+ * its cloud save. Timestamps are compared as ages relative to each clock so a
+ * normal device/server clock offset does not make an old local save look newer.
+ * Authenticated callers must pass only the UID-scoped save returned by
+ * readAccountSave(uid); this helper never selects a save from another account.
+ */
+export function isLocalSaveNewerThanCloud(
+  localSave: Partial<GameState> | null | undefined,
+  cloudSave: Partial<GameState> | null | undefined,
+  localNowMs = Date.now(),
+  serverNowMs = Date.now(),
+  minimumLeadMs = 500,
+): boolean {
+  const localSavedAt = Number(localSave?.t);
+  if (!Number.isFinite(localSavedAt) || localSavedAt <= 0) return false;
+  if (!Number.isFinite(localNowMs) || !Number.isFinite(serverNowMs)) return false;
+
+  // A wildly future-dated checkpoint is more likely to be a clock/configuration
+  // problem than trustworthy unsynced progress. Never auto-promote it.
+  const futureToleranceMs = 5 * 60 * 1000;
+  if (localSavedAt > localNowMs + futureToleranceMs) return false;
+
+  const cloudSavedAt = Number(cloudSave?.t);
+  if (!cloudSave || !Number.isFinite(cloudSavedAt) || cloudSavedAt <= 0) return true;
+  if (cloudSavedAt > serverNowMs + futureToleranceMs) return false;
+
+  const localAgeMs = Math.max(0, localNowMs - localSavedAt);
+  const cloudAgeMs = Math.max(0, serverNowMs - cloudSavedAt);
+  const leadMs = Number.isFinite(minimumLeadMs) ? Math.max(0, minimumLeadMs) : 500;
+  return localAgeMs + leadMs < cloudAgeMs;
 }
 
 /**
