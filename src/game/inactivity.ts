@@ -1,6 +1,7 @@
 /**
- * Two-minute genuine-activity inactivity monitor with durable save confirmation
- * before Firebase sign-out and clean cross-account reset.
+ * Two-minute genuine-activity monitor.
+ * After two minutes without input, gameplay pauses behind a verification gate.
+ * The signed-in Firebase session is deliberately kept alive.
  */
 
 export const INACTIVITY_TIMEOUT_MS = 120_000; // 2 consecutive minutes
@@ -13,13 +14,14 @@ export const GENUINE_ACTIVITY_EVENTS = [
   'click',
 ] as const;
 
-export type InactivityPhase = 'active' | 'saving' | 'signed_out' | 'save_failed';
+export type InactivityPhase = 'active' | 'verification_required';
 
 export interface InactivityState {
   phase: InactivityPhase;
   lastActivityAtMs: number;
   idleElapsedMs: number;
   saveError: string | null;
+  verificationCode: string | null;
 }
 
 export interface DurableSaveResult {
@@ -30,32 +32,55 @@ export interface DurableSaveResult {
 export interface InactivityControllerOptions {
   timeoutMs?: number;
   now?: () => number;
+  randomValues?: (values: Uint32Array) => Uint32Array;
   isEnabled?: () => boolean;
-  saveDurably: () => Promise<DurableSaveResult>;
-  signOutAndReset: () => Promise<void> | void;
+  saveDurably?: () => Promise<DurableSaveResult>;
   onStateChange?: (state: InactivityState) => void;
+}
+
+const VERIFICATION_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+/** Six readable, randomly generated characters. Ambiguous O/0 and I/1 are excluded. */
+export function createInactivityVerificationCode(
+  randomValues?: (values: Uint32Array) => Uint32Array,
+): string {
+  const values = new Uint32Array(6);
+  const fillRandom =
+    randomValues ??
+    ((target: Uint32Array) => {
+      if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+        return crypto.getRandomValues(target);
+      }
+      for (let i = 0; i < target.length; i += 1) {
+        target[i] = Math.floor(Math.random() * 0x1_0000_0000);
+      }
+      return target;
+    });
+  fillRandom(values);
+  return Array.from(values, (value) => VERIFICATION_ALPHABET[value % VERIFICATION_ALPHABET.length]).join('');
 }
 
 export class InactivityController {
   private readonly timeoutMs: number;
   private readonly now: () => number;
+  private readonly randomValues?: (values: Uint32Array) => Uint32Array;
   private readonly isEnabled: () => boolean;
-  private readonly saveDurably: () => Promise<DurableSaveResult>;
-  private readonly signOutAndReset: () => Promise<void> | void;
+  private readonly saveDurably?: () => Promise<DurableSaveResult>;
   private readonly onStateChange?: (state: InactivityState) => void;
 
   private phase: InactivityPhase = 'active';
   private lastActivityAtMs: number;
   private saveError: string | null = null;
-  private inFlightPromise: Promise<boolean> | null = null;
+  private verificationCode: string | null = null;
   private disposed = false;
+  private saveAttempt = 0;
 
   constructor(options: InactivityControllerOptions) {
     this.timeoutMs = Math.max(5_000, Math.floor(options.timeoutMs ?? INACTIVITY_TIMEOUT_MS));
     this.now = options.now ?? (() => Date.now());
+    this.randomValues = options.randomValues;
     this.isEnabled = options.isEnabled ?? (() => true);
     this.saveDurably = options.saveDurably;
-    this.signOutAndReset = options.signOutAndReset;
     this.onStateChange = options.onStateChange;
     this.lastActivityAtMs = this.now();
   }
@@ -67,6 +92,7 @@ export class InactivityController {
       lastActivityAtMs: this.lastActivityAtMs,
       idleElapsedMs: Math.max(0, current - this.lastActivityAtMs),
       saveError: this.saveError,
+      verificationCode: this.verificationCode,
     };
   }
 
@@ -74,27 +100,12 @@ export class InactivityController {
     this.onStateChange?.(this.getSnapshot());
   }
 
-  /**
-   * Records genuine human input (pointer/touch/key/gameplay interaction).
-   * Background intervals, passive polls, and render ticks must NEVER call this.
-   */
+  /** Records genuine human input. Inputs are ignored while the verification gate is active. */
   recordActivity(explicitTimestampMs?: number): boolean {
-    if (this.disposed) return false;
-    // Never interrupt an active durable save or already completed logout
-    if (this.phase === 'saving' || this.phase === 'signed_out') {
-      return false;
-    }
+    if (this.disposed || this.phase === 'verification_required') return false;
     const ts = Number.isFinite(explicitTimestampMs) ? Number(explicitTimestampMs) : this.now();
-    const hadError = this.phase === 'save_failed';
-    if (!hadError && ts - this.lastActivityAtMs < ACTIVITY_RECORD_THROTTLE_MS) {
-      return false;
-    }
+    if (ts - this.lastActivityAtMs < ACTIVITY_RECORD_THROTTLE_MS) return false;
     this.lastActivityAtMs = ts;
-    if (hadError) {
-      this.phase = 'active';
-      this.saveError = null;
-      this.emit();
-    }
     return true;
   }
 
@@ -103,82 +114,72 @@ export class InactivityController {
     this.phase = 'active';
     this.lastActivityAtMs = ts;
     this.saveError = null;
-    this.inFlightPromise = null;
+    this.verificationCode = null;
+    this.saveAttempt += 1;
     this.emit();
   }
 
   dispose(): void {
     this.disposed = true;
-    this.inFlightPromise = null;
+    this.saveAttempt += 1;
   }
 
   /**
-   * Evaluates whether 2 consecutive minutes of inactivity have elapsed.
-   * Safe to invoke periodically from a background tick — never counts as activity.
+   * Checks for two minutes of inactivity. Once reached, it pauses behind a code
+   * prompt and attempts a durable save without ever signing the player out.
    */
-  async evaluateIdle(nowMs?: number): Promise<'active' | 'disabled' | 'in_flight' | 'signed_out' | 'save_failed'> {
-    if (this.disposed || !this.isEnabled()) {
-      return 'disabled';
-    }
-    if (this.phase === 'signed_out') return 'signed_out';
-    if (this.phase === 'saving' || this.inFlightPromise) return 'in_flight';
-    if (this.phase === 'save_failed') return 'save_failed';
+  async evaluateIdle(nowMs?: number): Promise<'active' | 'disabled' | 'verification_required'> {
+    if (this.disposed || !this.isEnabled()) return 'disabled';
+    if (this.phase === 'verification_required') return 'verification_required';
 
     const current = Number.isFinite(nowMs) ? Number(nowMs) : this.now();
-    if (current - this.lastActivityAtMs < this.timeoutMs) {
-      return 'active';
-    }
+    if (current - this.lastActivityAtMs < this.timeoutMs) return 'active';
 
-    const signedOut = await this.triggerDurableSaveAndLogout();
-    return signedOut ? 'signed_out' : 'save_failed';
-  }
-
-  /**
-   * Executes single-flight durable save first; ONLY signs out if save confirmation succeeds.
-   */
-  async triggerDurableSaveAndLogout(): Promise<boolean> {
-    if (this.disposed) return false;
-    if (this.phase === 'signed_out') return true;
-    if (this.inFlightPromise) return this.inFlightPromise;
-
-    this.phase = 'saving';
+    this.phase = 'verification_required';
+    this.verificationCode = createInactivityVerificationCode(this.randomValues);
     this.saveError = null;
+    const saveAttempt = ++this.saveAttempt;
     this.emit();
 
-    const run = (async (): Promise<boolean> => {
-      try {
-        const res = await this.saveDurably();
-        if (this.disposed) return false;
-        if (!res || !res.ok) {
-          this.phase = 'save_failed';
+    if (this.saveDurably) {
+      void Promise.resolve()
+        .then(() => this.saveDurably?.())
+        .then((result) => {
+          if (this.disposed || saveAttempt !== this.saveAttempt || this.phase !== 'verification_required') return;
+          if (!result?.ok) {
+            this.saveError = result?.error || 'Cloud save could not be confirmed. Your session remains active.';
+            this.emit();
+          }
+        })
+        .catch((error: unknown) => {
+          if (this.disposed || saveAttempt !== this.saveAttempt || this.phase !== 'verification_required') return;
           this.saveError =
-            res?.error ||
-            'Cloud save failed due to a connection issue. Your session has been kept safe so no progress is lost.';
+            error instanceof Error && error.message
+              ? error.message
+              : 'Cloud save could not be confirmed. Your session remains active.';
           this.emit();
-          return false;
-        }
+        });
+    }
 
-        // Durable save confirmed — proceed atomically to sign-out
-        this.phase = 'signed_out';
-        this.saveError = null;
-        this.emit();
-        await this.signOutAndReset();
-        return true;
-      } catch (err) {
-        if (this.disposed) return false;
-        this.phase = 'save_failed';
-        this.saveError =
-          err instanceof Error && err.message
-            ? err.message
-            : 'Auto-save could not complete. Session kept open to protect your progress.';
-        this.emit();
-        return false;
-      } finally {
-        this.inFlightPromise = null;
-      }
-    })();
+    return 'verification_required';
+  }
 
-    this.inFlightPromise = run;
-    return run;
+  /** Correct code resumes the current session. Incorrect input rotates the code. */
+  verifyCode(candidate: string): boolean {
+    if (this.disposed || this.phase !== 'verification_required' || !this.verificationCode) return false;
+
+    if (candidate.trim().toUpperCase() === this.verificationCode) {
+      this.phase = 'active';
+      this.lastActivityAtMs = this.now();
+      this.verificationCode = null;
+      this.saveError = null;
+      this.saveAttempt += 1;
+      this.emit();
+      return true;
+    }
+
+    this.verificationCode = createInactivityVerificationCode(this.randomValues);
+    this.emit();
+    return false;
   }
 }

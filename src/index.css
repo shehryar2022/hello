@@ -7946,7 +7946,6 @@ body.ui-fx-low .cos-nova-beams {
 }
 .avatar-crop-stage.is-draggable {
   cursor: grab;
-  touch-action: none;
 }
 .avatar-crop-stage.is-draggable:active {
   cursor: grabbing;
@@ -8006,7 +8005,6 @@ body.ui-fx-low .cos-nova-beams {
   height: 28px;
   background: transparent;
   accent-color: var(--blue);
-  touch-action: none;
   cursor: pointer;
 }
 .avatar-zoom-row input[type="range"]:disabled {
@@ -12549,3 +12547,147 @@ body.ui-fx-off .bcw-pod,
   }
 }
 
+
+
+/* ==================== TWO-MINUTE INACTIVITY VERIFICATION ==================== */
+.inactivity-verification-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 99999;
+  display: grid;
+  place-items: center;
+  padding: max(18px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+    max(18px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: rgba(5, 9, 20, 0.82);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+.inactivity-verification-card {
+  width: min(100%, 440px);
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  padding: 28px 24px 22px;
+  border-radius: 24px;
+  color: var(--tx);
+  background: var(--clay);
+  border: 1px solid var(--line);
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.42), var(--out);
+  text-align: center;
+  animation: modalCardEnter 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.inactivity-verification-icon {
+  width: 54px;
+  height: 54px;
+  display: grid;
+  place-items: center;
+  color: var(--gold);
+  background: color-mix(in srgb, var(--gold) 13%, transparent);
+  border: 1px solid color-mix(in srgb, var(--gold) 34%, transparent);
+  border-radius: 18px;
+}
+.inactivity-verification-eyebrow {
+  color: var(--gold);
+  font: 800 10px var(--d);
+  letter-spacing: 0.17em;
+}
+.inactivity-verification-card h2 {
+  margin: 0;
+  font: 800 25px var(--d);
+}
+.inactivity-verification-card p {
+  max-width: 350px;
+  margin: 0;
+  color: var(--mu);
+  font: 500 13px/1.6 var(--b);
+}
+.inactivity-verification-code {
+  display: flex;
+  justify-content: center;
+  gap: 7px;
+  margin: 6px 0 2px;
+}
+.inactivity-verification-code span {
+  width: 42px;
+  height: 50px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--border-subtle);
+  border-radius: 11px;
+  background: var(--well);
+  color: var(--tx);
+  font: 800 21px var(--m);
+  box-shadow: var(--dent);
+}
+.inactivity-verification-form {
+  width: 100%;
+  display: grid;
+  gap: 9px;
+  text-align: left;
+}
+.inactivity-verification-form label {
+  color: var(--mu);
+  font: 700 11px var(--d);
+}
+.inactivity-verification-form input {
+  width: 100%;
+  min-height: 48px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 10px 14px;
+  outline: none;
+  background: var(--well);
+  color: var(--tx);
+  text-align: center;
+  font: 800 17px var(--m);
+  letter-spacing: 0.2em;
+}
+.inactivity-verification-form input:focus {
+  border-color: var(--gold);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--gold) 18%, transparent);
+}
+.inactivity-verification-form input[aria-invalid="true"] {
+  border-color: var(--pink);
+}
+.inactivity-verification-form button {
+  min-height: 46px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 2px;
+  border: 0;
+  border-radius: 12px;
+  padding: 10px 16px;
+  background: var(--gold);
+  color: #211507;
+  font: 800 13px var(--d);
+  cursor: pointer;
+  transition: filter 0.15s ease, transform 0.15s ease;
+}
+.inactivity-verification-form button:hover:not(:disabled) {
+  filter: brightness(1.06);
+  transform: translateY(-1px);
+}
+.inactivity-verification-form button:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+.inactivity-verification-error,
+.inactivity-verification-save-note {
+  font: 600 11px/1.5 var(--b);
+  text-align: center;
+}
+.inactivity-verification-error { color: var(--pink); }
+.inactivity-verification-save-note { color: var(--mu); }
+.inactivity-verification-footnote {
+  color: var(--mu);
+  font: 600 10px var(--b);
+}
+@media (max-width: 420px) {
+  .inactivity-verification-card { padding: 24px 16px 18px; }
+  .inactivity-verification-code { gap: 5px; }
+  .inactivity-verification-code span { width: 38px; height: 46px; font-size: 19px; }
+}

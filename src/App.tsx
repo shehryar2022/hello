@@ -23,10 +23,11 @@ import {
 } from 'firebase/firestore';
 import { AvatarCropModal, type CroppedAvatarPayload } from './components/AvatarCropModal';
 import { UnlockCelebrationModal, type UnlockCelebrationInfo } from './components/CosmeticIdentity';
-import { AlertTriangle, BuddyCoinIcon, CashCoinIcon, Clock, GemDiamondIcon, Landmark, RarityStars, ShieldAlert, StickerArt, TabIcon } from './components/GameIcons';
+import { AlertTriangle, BuddyCoinIcon, CashCoinIcon, GemDiamondIcon, Landmark, RarityStars, ShieldAlert, StickerArt, TabIcon } from './components/GameIcons';
 import { HeroPanel } from './components/HeroPanel';
 import { HomeDashboard } from './components/HomeDashboard';
 import { LoginGate } from './components/LoginGate';
+import { InactivityVerificationModal } from './components/InactivityVerificationModal';
 import { SocialToastStack } from './components/social/SocialToastStack';
 import {
   getSocialToastDurationMs,
@@ -395,7 +396,7 @@ import {
   GENUINE_ACTIVITY_EVENTS,
   INACTIVITY_TIMEOUT_MS,
   InactivityController,
-  type InactivityPhase,
+  type InactivityState,
 } from './game/inactivity';
 import { playSfx, triggerBuzz } from './game/sound';
 import type {
@@ -682,10 +683,12 @@ export default function App() {
   const [economyRestriction, setEconomyRestriction] = useState<EconomyRestrictionInfo | null>(null);
   const economyRestrictionRef = useRef<EconomyRestrictionInfo | null>(null);
   economyRestrictionRef.current = economyRestriction;
-  const [inactivityNotice, setInactivityNotice] = useState<string | null>(null);
-  const [inactivityState, setInactivityState] = useState<{ phase: InactivityPhase; saveError: string | null }>({
+  const [inactivityState, setInactivityState] = useState<InactivityState>({
     phase: 'active',
+    lastActivityAtMs: Date.now(),
+    idleElapsedMs: 0,
     saveError: null,
+    verificationCode: null,
   });
   const inactivityCtrlRef = useRef<InactivityController | null>(null);
   const sessionSyncCtrlRef = useRef<SessionSyncCoordinator>(new SessionSyncCoordinator());
@@ -1019,8 +1022,17 @@ export default function App() {
 
   const recordGenuineActivity = useCallback(() => {
     const now = Date.now();
+    const ctrl = inactivityCtrlRef.current;
+    // Input behind the verification gate must not resume gameplay or reset the idle clock.
+    if (ctrl?.getSnapshot().phase === 'verification_required') return;
     lastActivityRef.current = now;
-    inactivityCtrlRef.current?.recordActivity(now);
+    ctrl?.recordActivity(now);
+  }, []);
+
+  const verifyInactivityCode = useCallback((candidate: string) => {
+    const verified = inactivityCtrlRef.current?.verifyCode(candidate) ?? false;
+    if (verified) lastActivityRef.current = Date.now();
+    return verified;
   }, []);
 
   const triggerHeartbeat = useCallback(async () => {
@@ -2567,7 +2579,6 @@ export default function App() {
             setCloudReady(true);
             setAuthResolved(true);
             authResolvedRef.current = true;
-            setInactivityNotice(null);
             const sessionStartMs = Date.now();
             const sessionStartPerf = typeof performance !== 'undefined' ? performance.now() : null;
             sessionSyncCtrlRef.current.resetForSession(u.uid, seq, sessionStartMs);
@@ -3042,7 +3053,7 @@ export default function App() {
     if (entryDlg) setDialog(entryDlg);
   }, [authResolved, gateOpen, uid, buildEntryDialog, saveLocal, addToast]);
 
-  // Two-minute genuine inactivity auto-save before Firebase sign-out (preserves session if durable save fails)
+  // Two-minute genuine inactivity pause: save progress, then require a code without signing out.
   useEffect(() => {
     const ctrl = new InactivityController({
       timeoutMs: INACTIVITY_TIMEOUT_MS,
@@ -3061,13 +3072,14 @@ export default function App() {
       saveDurably: async () => {
         const curUid = uidRef.current;
         if (!curUid) return { ok: false, error: 'No signed-in session to save.' };
+        // Always checkpoint locally first, including when the player is offline.
+        saveLocal(stateRef.current, curUid);
         if ((typeof navigator !== 'undefined' && navigator.onLine === false) || !isOnlineRef.current) {
           return {
             ok: false,
-            error: 'Connection offline — your session was kept open so your latest progress stays safe locally.',
+            error: 'Connection offline — progress is saved locally and cloud sync will retry later.',
           };
         }
-        saveLocal(stateRef.current, curUid);
         const synced = await performCloudSync(true);
         if (
           !synced ||
@@ -3085,38 +3097,8 @@ export default function App() {
         }
         return { ok: true };
       },
-      signOutAndReset: async () => {
-        if (signingOutRef.current) return;
-        signingOutRef.current = true;
-        setIsSigningOut(true);
-        try {
-          teardownActiveListeners();
-          markExplicitLogout(true);
-          if (auth) {
-            await signOut(auth);
-          }
-          authSeqRef.current += 1;
-          prevAuthUidRef.current = null;
-          uidRef.current = null;
-          userRef.current = null;
-          entryCheckedKeyRef.current = 'signed-out';
-          resetSessionStateForAccountSwitch(null);
-          resetAdsSyncCache();
-          setUser(null);
-          setUid(null);
-          authResolvedRef.current = true;
-          setAuthResolved(true);
-          setInactivityNotice(
-            'Signed out automatically after 2 minutes of inactivity. Your latest progress was saved safely.',
-          );
-          setGateOpen(true);
-        } finally {
-          signingOutRef.current = false;
-          setIsSigningOut(false);
-        }
-      },
       onStateChange: (snap) => {
-        setInactivityState({ phase: snap.phase, saveError: snap.saveError });
+        setInactivityState(snap);
       },
     });
     inactivityCtrlRef.current = ctrl;
@@ -3126,7 +3108,7 @@ export default function App() {
         inactivityCtrlRef.current = null;
       }
     };
-  }, [performCloudSync, resetSessionStateForAccountSwitch, saveLocal, teardownActiveListeners]);
+  }, [performCloudSync, saveLocal]);
 
   // Run deferred daily & offline check once server clock is calibrated if initial login read missed serverTimestamp
   useEffect(() => {
@@ -4216,6 +4198,19 @@ export default function App() {
   );
   const tradeTierRef = useRef<number>(tradeTier);
   tradeTierRef.current = tradeTier;
+
+  // Freeze any playing ad/media while the inactivity verification gate is visible.
+  useEffect(() => {
+    if (inactivityState.phase !== 'verification_required') return;
+    const media = Array.from(document.querySelectorAll<HTMLMediaElement>('video, audio'));
+    const wasPlaying = media.filter((element) => !element.paused);
+    for (const element of wasPlaying) element.pause();
+    return () => {
+      for (const element of wasPlaying) {
+        void element.play().catch(() => undefined);
+      }
+    };
+  }, [inactivityState.phase]);
 
   // Main 1-second simulation & save loop
   const tickCountRef = useRef(0);
@@ -8282,7 +8277,6 @@ export default function App() {
     }
     if (authBusyRef.current) return;
     authBusyRef.current = true;
-    setInactivityNotice(null);
     setAuthMsg('Signing in with Google…');
     try {
       await signInWithPopup(auth, new GoogleAuthProvider());
@@ -8325,7 +8319,6 @@ export default function App() {
       return;
     }
     authBusyRef.current = true;
-    setInactivityNotice(null);
     setAuthMsg(register ? 'Creating account…' : 'Signing in…');
     try {
       if (register) {
@@ -8384,7 +8377,6 @@ export default function App() {
         resetAdsSyncCache();
         setUser(null);
         setUid(null);
-        setInactivityNotice(null);
         authResolvedRef.current = true;
         setAuthResolved(true);
         setGateOpen(true);
@@ -10089,7 +10081,6 @@ export default function App() {
           onPlayOffline={handlePlayOffline}
           onOpenLegalDoc={handleOpenLegalDoc}
           authMsg={authMsg}
-          inactivityNotice={inactivityNotice}
         />
       ) : uid && aiRestriction?.restricted && aiRestriction.restrictedUntilMs > Date.now() + serverOffsetMs ? (
         <TemporaryRestrictionScreen
@@ -10131,37 +10122,6 @@ export default function App() {
           onOpenAuth={handleOpenAuth}
           onOpenDiamondStore={handleOpenDiamondStore}
         />
-
-        {(inactivityState.phase === 'saving' || inactivityState.phase === 'save_failed') && (
-          <div
-            role="status"
-            aria-live="polite"
-            className={`app-status-banner ${
-              inactivityState.phase === 'save_failed'
-                ? 'app-status-banner--danger'
-                : 'app-status-banner--info'
-            }`}
-          >
-            <span className="app-status-main">
-              <Clock size={15} className="app-status-icon" />
-              <span>
-                {inactivityState.phase === 'saving'
-                  ? 'Two minutes of inactivity detected — saving your latest progress safely before sign-out…'
-                  : inactivityState.saveError ||
-                    'Auto-save failed due to a connection error. Your session is kept open so no progress is lost.'}
-              </span>
-            </span>
-            {inactivityState.phase === 'save_failed' && (
-              <button
-                type="button"
-                className="btn sm gold"
-                onClick={() => void inactivityCtrlRef.current?.triggerDurableSaveAndLogout()}
-              >
-                Retry Save &amp; Sign Out
-              </button>
-            )}
-          </div>
-        )}
 
         {economyRestriction?.restricted &&
           economyRestriction.restrictedUntilMs > (state.t || Date.now() + serverOffsetMs) && (() => {
@@ -10938,6 +10898,13 @@ export default function App() {
         </>
       )}
 
+      {!gateOpen && uid && inactivityState.phase === 'verification_required' && inactivityState.verificationCode && (
+        <InactivityVerificationModal
+          code={inactivityState.verificationCode}
+          saveError={inactivityState.saveError}
+          onVerify={verifyInactivityCode}
+        />
+      )}
       <ErrorLogModal
         open={errorLogOpen}
         errors={appErrors}
