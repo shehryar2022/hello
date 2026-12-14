@@ -11,7 +11,7 @@ import {
 test('changelog defines current version and truthful non-empty sections', () => {
   const latest = getLatestChangelogEntry();
   assert.equal(latest.version, CURRENT_APP_VERSION);
-  assert.equal(CURRENT_APP_VERSION, '2.19.2');
+  assert.equal(CURRENT_APP_VERSION, '2.19.3');
   assert.equal(latest.releaseDate, 'Dec 14, 2026');
   assert.ok(CHANGELOG_ENTRIES.length >= 2);
   assert.ok(latest.sections.length >= 1);

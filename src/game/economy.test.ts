@@ -544,16 +544,16 @@ test('10. Weekly missions rotate per ISO week, achievements grant idempotent rew
   assert.equal(sortLeaderboardProfiles([pA, pB], 'buildingDev')[0].id, 'a');
 });
 
-test('11. Building Levels 1..50 enforce 5 progression tiers, diminishing returns, queue cap (3), and Lv 50 max cap', () => {
-  assert.equal(MAX_BUILDING_LEVEL, 50);
+test('11. Building Levels 1..20 enforce progression tiers, diminishing returns, queue cap (3), and Lv 20 max cap', () => {
+  assert.equal(MAX_BUILDING_LEVEL, 20);
   const m1 = getBuildingLevelMultiplier(1);
   const m10 = getBuildingLevelMultiplier(10);
-  const m25 = getBuildingLevelMultiplier(25);
-  const m50 = getBuildingLevelMultiplier(50);
+  const m15 = getBuildingLevelMultiplier(15);
+  const m20 = getBuildingLevelMultiplier(20);
   assert.equal(m1, 1);
-  assert.ok(m10 > m1 && m25 > m10 && m50 > m25);
-  // Diminishing marginal gain per level: (m50 - m25)/25 < (m10 - m1)/9
-  assert.ok((m50 - m25) / 25 < (m10 - m1) / 9);
+  assert.ok(m10 > m1 && m15 > m10 && m20 > m15);
+  // Diminishing marginal gain per level: (m20 - m15)/5 < (m10 - m1)/9
+  assert.ok((m20 - m15) / 5 < (m10 - m1) / 9);
 
   const now = 1_750_000_000_000;
   let state = freshState();

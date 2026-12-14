@@ -26,15 +26,15 @@ function countVertices(obj: THREE.Object3D): number {
   return total;
 }
 
-test('getVisualUpgradeStage maps Lv 1..50 cleanly across 5 distinct visual stages', () => {
+test('getVisualUpgradeStage maps Lv 1..20 cleanly across 5 distinct visual stages', () => {
   assert.equal(getVisualUpgradeStage(1), 1);
   assert.equal(getVisualUpgradeStage(2), 2);
   assert.equal(getVisualUpgradeStage(3), 3);
   assert.equal(getVisualUpgradeStage(10), 3);
   assert.equal(getVisualUpgradeStage(11), 4);
-  assert.equal(getVisualUpgradeStage(30), 4);
-  assert.equal(getVisualUpgradeStage(31), 5);
-  assert.equal(getVisualUpgradeStage(50), 5);
+  assert.equal(getVisualUpgradeStage(15), 4);
+  assert.equal(getVisualUpgradeStage(16), 5);
+  assert.equal(getVisualUpgradeStage(20), 5);
 });
 
 test('all 227 city plots build with merged LOD meshes, valid hitboxes, and growing stage geometry', () => {

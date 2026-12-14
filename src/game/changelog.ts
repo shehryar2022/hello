@@ -19,9 +19,31 @@ export interface ChangelogEntry {
   sections: ChangelogSection[];
 }
 
-export const CURRENT_APP_VERSION = '2.19.2';
+export const CURRENT_APP_VERSION = '2.19.3';
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
+  {
+    version: '2.19.3',
+    badgeLabel: 'Fix',
+    title: 'Building Level Cap Restoration v2.19.3',
+    summary:
+      'Restored the maximum building upgrade level to 20 throughout gameplay, calculations, upgrade tiers, visual progression, achievements, and save migration while retaining the national revenue and building economy rebalance.',
+    releaseDate: 'Dec 14, 2026',
+    sections: [
+      {
+        category: 'fixes',
+        title: 'Consistent Building Upgrade Limit',
+        items: [
+          {
+            id: 'v2193-building-level-cap-20',
+            title: 'Building Upgrades Capped at Level 20',
+            description:
+              'Restored Level 20 as the maximum for every building. Existing saved building levels above 20 are safely clamped to Level 20 instead of being reset, and upgrade tiers, achievements, and displayed progression now match the cap.',
+          },
+        ],
+      },
+    ],
+  },
   {
     version: '2.19.2',
     badgeLabel: 'New',

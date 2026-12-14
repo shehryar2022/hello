@@ -1,3 +1,5 @@
+import { MAX_BUILDING_LEVEL } from './buildingLevelConfig.js';
+export { MAX_BUILDING_LEVEL } from './buildingLevelConfig.js';
 import type {
   AchievementDef,
   BoosterDef,
@@ -2323,7 +2325,6 @@ export const GX_ROADS: Array<[string, string, string, number]> = [
   ['hway', 'Highways', '🚧', 1.4],
 ];
 
-export const MAX_BUILDING_LEVEL = 50;
 
 export const BUILDING_UPGRADE_TIERS: ReadonlyArray<{
   tier: number;
@@ -2334,11 +2335,11 @@ export const BUILDING_UPGRADE_TIERS: ReadonlyArray<{
   baseDurSec: number;
   color: string;
 }> = [
-  { tier: 1, minLvl: 1, maxLvl: 10, label: 'Tier I · Foundation', costFactor: 1.095, baseDurSec: 8, color: '#3fe0b0' },
-  { tier: 2, minLvl: 11, maxLvl: 20, label: 'Tier II · Expansion', costFactor: 1.095, baseDurSec: 48, color: '#5ccbff' },
-  { tier: 3, minLvl: 21, maxLvl: 30, label: 'Tier III · Advanced', costFactor: 1.095, baseDurSec: 88, color: '#a78bfa' },
-  { tier: 4, minLvl: 31, maxLvl: 40, label: 'Tier IV · Industrial', costFactor: 1.095, baseDurSec: 128, color: '#ffc23d' },
-  { tier: 5, minLvl: 41, maxLvl: 50, label: 'Tier V · Apex', costFactor: 1.095, baseDurSec: 168, color: '#fb7185' },
+  { tier: 1, minLvl: 1, maxLvl: 4, label: 'Tier I · Foundation', costFactor: 1.095, baseDurSec: 8, color: '#3fe0b0' },
+  { tier: 2, minLvl: 5, maxLvl: 8, label: 'Tier II · Expansion', costFactor: 1.095, baseDurSec: 28, color: '#5ccbff' },
+  { tier: 3, minLvl: 9, maxLvl: 12, label: 'Tier III · Advanced', costFactor: 1.095, baseDurSec: 48, color: '#a78bfa' },
+  { tier: 4, minLvl: 13, maxLvl: 16, label: 'Tier IV · Industrial', costFactor: 1.095, baseDurSec: 68, color: '#ffc23d' },
+  { tier: 5, minLvl: 17, maxLvl: 20, label: 'Tier V · Apex', costFactor: 1.095, baseDurSec: 88, color: '#fb7185' },
 ];
 
 export function getBuildingLevelMultiplier(lvl: number): number {

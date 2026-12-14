@@ -1019,7 +1019,7 @@ export function tickConstructionQueue(
   };
 }
 
-// ---------- Building Upgrade System (Levels 1..50 with 5 progression tiers & diminishing returns) ----------
+// ---------- Building Upgrade System (Levels 1..20 with 5 progression tiers & diminishing returns) ----------
 
 export function getBuildingUpgradeTier(lvl: number) {
   const safe = Math.max(1, Math.min(MAX_BUILDING_LEVEL, Math.floor(Number(lvl) || 1)));
