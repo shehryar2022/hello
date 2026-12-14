@@ -760,7 +760,7 @@ export function migrateState(
   const lvl: Record<string, number> = {};
   for (const d of BUILDINGS) {
     const v = Math.floor(Number(rawLvlSource[d.id]));
-    lvl[d.id] = v >= 1 && v <= MAX_BUILDING_LEVEL ? v : 1;
+    lvl[d.id] = Number.isFinite(v) && v >= 1 ? Math.min(MAX_BUILDING_LEVEL, v) : 1;
   }
   const rawExp = gx.exp && typeof gx.exp === 'object' ? (gx.exp as unknown as Record<string, unknown>) : null;
   const cleanExp = rawExp

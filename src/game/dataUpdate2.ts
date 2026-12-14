@@ -1,3 +1,4 @@
+import { MAX_BUILDING_LEVEL } from './buildingLevelConfig.js';
 import type {
   AchievementDef,
   BuildingDef,
@@ -1206,7 +1207,7 @@ export const NEW_TECHS_2_0: TechDef[] = [
   { id: 'cobots_assembly', n: 'Collaborative Workshop Cobots', cat: 'robotics', cost: 320_000, reqBuildings: 14, reqRank: 2, durSec: 25, buildSpeedPct: 8, d: 'Assists light manufacturing & pre-fab crews.', effectLabel: '+8% build speed' },
   { id: 'warehouse_drones', n: 'Autonomous Warehouse Fleets', cat: 'robotics', cost: 1_450_000, reqBuildings: 30, reqRank: 5, durSec: 48, prereq: ['cobots_assembly'], tradeBonusPct: 6, maintReductionPct: 2.5, d: 'Automated pallet retrieval reduces depot waste.', effectLabel: '+6% trade · −2.5% maint' },
   { id: 'servo_robotics', n: 'Precision Servo Actuators', cat: 'robotics', cost: 7_200_000, reqBuildings: 68, reqRank: 9, durSec: 90, prereq: ['warehouse_drones', 'civil_corps'], unlocksBuildings: ['robotics_facility'], incomeBonusPct: 3.5, d: 'Unlocks Industrial Robotics Facility.', effectLabel: 'Unlocks Robotics Facility · +3.5% income' },
-  { id: 'autonomous_construction', n: 'Robotic Crane Swarms', cat: 'robotics', cost: 28_000_000, reqBuildings: 115, reqRank: 14, durSec: 135, prereq: ['servo_robotics'], buildSpeedPct: 16, maintReductionPct: 3, d: 'Accelerates Lv 1–50 upgrades and mega-projects.', effectLabel: '+16% build/upgrade speed · −3% maint' },
+  { id: 'autonomous_construction', n: 'Robotic Crane Swarms', cat: 'robotics', cost: 28_000_000, reqBuildings: 115, reqRank: 14, durSec: 135, prereq: ['servo_robotics'], buildSpeedPct: 16, maintReductionPct: 3, d: 'Accelerates Lv 1–20 upgrades and mega-projects.', effectLabel: '+16% build/upgrade speed · −3% maint' },
 
   // Advanced Manufacturing (4 + legacy eco_catalysis = 5)
   { id: 'lean_tooling', n: 'Modular CNC Tooling', cat: 'manufacturing', cost: 140_000, reqBuildings: 8, reqRank: 1, durSec: 18, incomeBonusPct: 2, d: 'Standardizes spare parts & shortens factory retooling.', effectLabel: '+2% income' },
@@ -1547,7 +1548,7 @@ function estimateNationalJobs(s: { b?: Record<string, number>; gx?: { lvl?: Reco
     if (count <= 0) continue;
     const spec = ALL_BUILDING_SPEC_MAP[id];
     if (!spec) continue;
-    const lvl = Math.max(1, Math.min(50, Math.floor(Number(s.gx?.lvl?.[id]) || 1)));
+    const lvl = Math.max(1, Math.min(MAX_BUILDING_LEVEL, Math.floor(Number(s.gx?.lvl?.[id]) || 1)));
     jobs += spec.jobs * count * (1 + (lvl - 1) * 0.04);
   }
   return Math.round(jobs);
@@ -1561,7 +1562,7 @@ function estimateGridSurplusMw(s: { b?: Record<string, number>; gx?: { lvl?: Rec
     if (count <= 0) continue;
     const spec = ALL_BUILDING_SPEC_MAP[id];
     if (!spec) continue;
-    const lvl = Math.max(1, Math.min(50, Math.floor(Number(s.gx?.lvl?.[id]) || 1)));
+    const lvl = Math.max(1, Math.min(MAX_BUILDING_LEVEL, Math.floor(Number(s.gx?.lvl?.[id]) || 1)));
     if (spec.energy > 0) {
       supply += spec.energy * count * (1 + Math.pow(lvl - 1, 0.72) * 0.12);
     } else if (spec.energy < 0) {
@@ -1575,8 +1576,8 @@ export const NEW_ACHIEVEMENTS_2_0: AchievementDef[] = [
   { id: 'ach_city_500', n: 'Continental Metropolis', tier: 'Diamond', cat: 'city', desc: 'Own 500 buildings across all 10 sectors.', f: (s) => Object.values(s.b || {}).reduce((a, v) => a + (Number(v) || 0), 0), goal: 500, rewardGems: 12, rewardCash: 50_000_000 },
   { id: 'ach_city_800', n: 'Global Megacity', tier: 'Diamond', cat: 'city', desc: 'Command 800 national structures.', f: (s) => Object.values(s.b || {}).reduce((a, v) => a + (Number(v) || 0), 0), goal: 800, rewardGems: 16, rewardCash: 150_000_000 },
   { id: 'ach_upg_10', n: 'Modernization Drive', tier: 'Bronze', cat: 'city', desc: 'Reach Building Level 10 on any structure.', f: (s) => Math.max(1, ...Object.values(s.gx?.lvl || {}).map((v) => Number(v) || 1)), goal: 10, rewardGems: 3, rewardCash: 120_000 },
-  { id: 'ach_upg_25', n: 'Advanced Engineering', tier: 'Silver', cat: 'city', desc: 'Upgrade any building to Level 25.', f: (s) => Math.max(1, ...Object.values(s.gx?.lvl || {}).map((v) => Number(v) || 1)), goal: 25, rewardGems: 6, rewardCash: 2_500_000 },
-  { id: 'ach_upg_50', n: 'Apex Level 50', tier: 'Diamond', cat: 'city', desc: 'Master a building to maximum Level 50.', f: (s) => Math.max(1, ...Object.values(s.gx?.lvl || {}).map((v) => Number(v) || 1)), goal: 50, rewardGems: 18, rewardCash: 100_000_000 },
+  { id: 'ach_upg_25', n: 'Advanced Engineering', tier: 'Silver', cat: 'city', desc: 'Upgrade any building to Level 15.', f: (s) => Math.max(1, ...Object.values(s.gx?.lvl || {}).map((v) => Number(v) || 1)), goal: 15, rewardGems: 6, rewardCash: 2_500_000 },
+  { id: 'ach_upg_50', n: 'Apex Builder', tier: 'Diamond', cat: 'city', desc: 'Master a building to the new maximum Level 20.', f: (s) => Math.max(1, ...Object.values(s.gx?.lvl || {}).map((v) => Number(v) || 1)), goal: MAX_BUILDING_LEVEL, rewardGems: 18, rewardCash: 100_000_000 },
   { id: 'ach_sectors_10', n: 'Balanced Republic', tier: 'Silver', cat: 'city', desc: 'Construct at least 1 building in all 10 economic sectors.', f: (s) => countDistinctOwnedSectors(s), goal: 10, rewardGems: 4, rewardCash: 400_000 },
   { id: 'ach_cash_1b', n: 'Billion-Coin Treasury', tier: 'Gold', cat: 'economy', desc: 'Hold ₨ 1,000,000,000 in treasury Coins.', f: (s) => Math.floor(s.cash || 0), goal: 1_000_000_000, rewardGems: 8, rewardCash: 40_000_000 },
   { id: 'ach_cash_50b', n: 'Sovereign Wealth Titan', tier: 'Diamond', cat: 'economy', desc: 'Hold ₨ 50,000,000,000 in liquid Coins.', f: (s) => Math.floor(s.cash || 0), goal: 50_000_000_000, rewardGems: 15, rewardCash: 500_000_000 },

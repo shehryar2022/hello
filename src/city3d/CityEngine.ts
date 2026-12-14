@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { BUILDINGS, GX_PROJECT_TYPES } from '../game/constants';
+import { MAX_BUILDING_LEVEL, BUILDINGS, GX_PROJECT_TYPES } from '../game/constants';
 import { DEFAULT_PERF_STATS, resolveNumericFpsCap } from '../game/graphics';
 import { getConstructionQueue, getUpgradeQueue } from '../game/rules';
 import type {
@@ -757,7 +757,7 @@ export class CityEngine {
 
     for (const plot of CITY_PLOTS) {
       const count = Math.max(0, Math.floor(state.b?.[plot.id] || 0));
-      const level = Math.max(1, Math.min(50, Math.floor(state.gx?.lvl?.[plot.id] || 1)));
+      const level = Math.max(1, Math.min(MAX_BUILDING_LEVEL, Math.floor(state.gx?.lvl?.[plot.id] || 1)));
       const visualStage = getVisualUpgradeStage(level);
       const underConstruction = queuedIds.has(plot.id);
       const tierBucket = count === 0 ? 0 : count < 4 ? 1 : count < 10 ? 2 : 3;

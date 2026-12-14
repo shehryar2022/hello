@@ -1247,7 +1247,7 @@ test('PRODUCTION_TIMER_MANIPULATION false-positive prevention: app updates, SW r
   assert.equal(t1Retry.result().json?.syncStatus, 'idempotent_replay');
   assert.equal(t1Retry.result().json?.activeSecToday, 25);
 
-  // 3. Frequent game update / SW activation / page reload (sid changes + appVersion upgrades -> 2.19.1) even with 50s buffered delta after short gap
+  // 3. Frequent game update / SW activation / page reload (sid changes + appVersion upgrades -> 2.19.2) even with 50s buffered delta after short gap
   nowMs += 2_000;
   const tUpdateReload = withVersionHeader(
     {
@@ -1263,9 +1263,9 @@ test('PRODUCTION_TIMER_MANIPULATION false-positive prevention: app updates, SW r
         syncReason: 'app_update_reload',
       },
     },
-    '2.19.1',
+    '2.19.2',
   );
-  await handleSyncSessionTick(tUpdateReload.req, tUpdateReload.res, depsWithVersion('2.19.1'));
+  await handleSyncSessionTick(tUpdateReload.req, tUpdateReload.res, depsWithVersion('2.19.2'));
   assert.equal(tUpdateReload.result().status, 200);
   assert.equal(tUpdateReload.result().json?.allowed, true);
   assert.equal(tUpdateReload.result().json?.syncStatus, 'resynced');
@@ -1287,9 +1287,9 @@ test('PRODUCTION_TIMER_MANIPULATION false-positive prevention: app updates, SW r
           clientNowMs: nowMs,
         },
       },
-      '2.19.1',
+      '2.19.2',
     );
-    await handleSyncSessionTick(tTheme.req, tTheme.res, depsWithVersion('2.19.1'));
+    await handleSyncSessionTick(tTheme.req, tTheme.res, depsWithVersion('2.19.2'));
     assert.equal(tTheme.result().status, 200);
     assert.equal(tTheme.result().json?.allowed, true);
   }
@@ -1304,9 +1304,9 @@ test('PRODUCTION_TIMER_MANIPULATION false-positive prevention: app updates, SW r
       authHeader: 'Bearer valid-token',
       body: { sid: 'sid_tab_2', txId: 'offline_wake_01', clientNowMs: nowMs },
     },
-    '2.19.1',
+    '2.19.2',
   );
-  await handleClaimOfflineEarnings(offWake.req, offWake.res, depsWithVersion('2.19.1'));
+  await handleClaimOfflineEarnings(offWake.req, offWake.res, depsWithVersion('2.19.2'));
   assert.equal(offWake.result().status, 200);
 
   nowMs += 500;
@@ -1323,9 +1323,9 @@ test('PRODUCTION_TIMER_MANIPULATION false-positive prevention: app updates, SW r
         clientNowMs: nowMs,
       },
     },
-    '2.19.1',
+    '2.19.2',
   );
-  await handleSyncSessionTick(postWakeOverlap.req, postWakeOverlap.res, depsWithVersion('2.19.1'));
+  await handleSyncSessionTick(postWakeOverlap.req, postWakeOverlap.res, depsWithVersion('2.19.2'));
   assert.equal(postWakeOverlap.result().status, 200);
   assert.equal(postWakeOverlap.result().json?.syncStatus, 'resynced');
   assert.equal(store.docs.has(`players/${uid}/private/economyRestriction`), false);
@@ -1345,9 +1345,9 @@ test('PRODUCTION_TIMER_MANIPULATION false-positive prevention: app updates, SW r
         clientNowMs: nowMs,
       },
     },
-    '2.19.1',
+    '2.19.2',
   );
-  await handleSyncSessionTick(staleTick.req, staleTick.res, depsWithVersion('2.19.1'));
+  await handleSyncSessionTick(staleTick.req, staleTick.res, depsWithVersion('2.19.2'));
   assert.equal(staleTick.result().status, 200);
   assert.equal(staleTick.result().json?.syncStatus, 'resynced');
 
@@ -1366,9 +1366,9 @@ test('PRODUCTION_TIMER_MANIPULATION false-positive prevention: app updates, SW r
         clientNowMs: nowMs - 900_000,
       },
     },
-    '2.19.1',
+    '2.19.2',
   );
-  await handleSyncSessionTick(behindClock.req, behindClock.res, depsWithVersion('2.19.1'));
+  await handleSyncSessionTick(behindClock.req, behindClock.res, depsWithVersion('2.19.2'));
   assert.equal(behindClock.result().status, 200);
   assert.equal(behindClock.result().json?.serverNowMs, nowMs);
   assert.equal(behindClock.result().json?.syncStatus, 'resynced');

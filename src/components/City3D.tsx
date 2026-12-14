@@ -494,7 +494,7 @@ const City3DInner: React.FC<City3DProps> = ({
               <div>
                 <b>{selectedData.def.n}</b>
                 <small>
-                  {CAT_LABEL_BY_ID[selectedData.def.cat] || selectedData.def.cat} · {selectedData.count} owned · Lv {selectedData.lv}/{MAX_BUILDING_LEVEL} (Stage {getVisualUpgradeStage(selectedData.lv)}/5)
+                  {CAT_LABEL_BY_ID[selectedData.def.cat] || selectedData.def.cat} · {selectedData.count} owned · Lv {selectedData.lv}/{MAX_BUILDING_LEVEL} (Stage {getVisualUpgradeStage(selectedData.lv)}/4)
                   {selectedData.isQueued ? ` · Building (${selectedData.queueLeftSec}s)` : ''}
                   {selectedData.upgInProgress ? ` · Upgrading (${selectedData.upgLeftSec}s)` : ''}
                 </small>

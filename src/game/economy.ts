@@ -1015,7 +1015,7 @@ export function tickConstructionQueue(
   };
 }
 
-// ---------- Building Upgrade System (Levels 1..50 with 5 progression tiers & diminishing returns) ----------
+// ---------- Building Upgrade System (Levels 1..20 with 2 progression tiers & diminishing returns) ----------
 
 export function getBuildingUpgradeTier(lvl: number) {
   const safe = Math.max(1, Math.min(MAX_BUILDING_LEVEL, Math.floor(Number(lvl) || 1)));
@@ -3431,8 +3431,8 @@ export function migrateLegacySaveToNational(
     if (Number.isFinite(qty) && qty > 0) {
       nextB[targetId] = Math.min(10_000, (nextB[targetId] || 0) + qty);
       const oldLvl = Math.floor(Number(rawLvl[legacyKey]));
-      if (Number.isFinite(oldLvl) && oldLvl >= 1 && oldLvl <= MAX_BUILDING_LEVEL) {
-        nextLvl[targetId] = Math.max(nextLvl[targetId] || 1, oldLvl);
+      if (Number.isFinite(oldLvl) && oldLvl >= 1) {
+        nextLvl[targetId] = Math.min(MAX_BUILDING_LEVEL, Math.max(nextLvl[targetId] || 1, oldLvl));
       }
     }
   }

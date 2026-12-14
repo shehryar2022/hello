@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { BuildingDef, LocalMegaProjectSlot, ProjectTypeDef } from '../game/types';
+import { MAX_BUILDING_LEVEL } from '../game/buildingLevelConfig.js';
 import type { CityPlotDef, MegaProjectSlotDef } from './cityLayout';
 import {
   createCityMaterialLibrary,
@@ -10,23 +11,18 @@ import {
 
 export { createCityMaterialLibrary, type AnimatedCityPart, type CityMaterialLibrary };
 
-export type VisualUpgradeStage = 1 | 2 | 3 | 4 | 5;
+export type VisualUpgradeStage = 1 | 2 | 3 | 4;
 
 /**
- * Deterministic 5-stage visual milestone mapping across building levels 1..50:
- * - Stage 1 (Lv 1): Starter / basic architecture
- * - Stage 2 (Lv 2): Expanded footprint, extra wing, bay, or dispensers
- * - Stage 3 (Lv 3..10): Modern amenities, signage, courtyard trees, secondary structures
- * - Stage 4 (Lv 11..30): Advanced multi-story / industrial expansion & rooftop helipads/arrays
- * - Stage 5 (Lv 31..50): Futuristic flagship tier with skyline crown, solar & beacon systems
+ * Four visual milestone stages across building levels 1..20.
+ * Levels above the current cap are clamped to the final stage for old saves.
  */
 export function getVisualUpgradeStage(level: number): VisualUpgradeStage {
-  const lv = Math.max(1, Math.min(50, Math.floor(Number(level) || 1)));
+  const lv = Math.max(1, Math.min(MAX_BUILDING_LEVEL, Math.floor(Number(level) || 1)));
   if (lv === 1) return 1;
   if (lv === 2) return 2;
   if (lv <= 10) return 3;
-  if (lv <= 30) return 4;
-  return 5;
+  return 4;
 }
 
 const _pos = new THREE.Vector3();
@@ -286,7 +282,7 @@ export function attachPlotProxy(group: THREE.Group, plot: CityPlotDef, height = 
 /**
  * Constructs a polished Style No. 11 Futuristic Low-Poly 3D building wrapped in a 2-level THREE.LOD
  * (high detail 0..145 units, clean simplified silhouette 145+ units).
- * Every building preserves its true catalog identity across all 5 visual upgrade stages (Lv 1..50).
+ * Every building preserves its true catalog identity across four visual upgrade stages (Lv 1..20).
  */
 export function buildPlotGroup(params: {
   plot: CityPlotDef;
@@ -304,9 +300,9 @@ export function buildPlotGroup(params: {
   g.name = `plot:${plot.id}`;
 
   const { w, d, archetype } = plot;
-  const rawLvl = Math.max(1, Math.min(50, Math.floor(level || 1)));
+  const rawLvl = Math.max(1, Math.min(MAX_BUILDING_LEVEL, Math.floor(level || 1)));
   const stage = getVisualUpgradeStage(rawLvl);
-  // Continuous subtle vertical refinement within stages up to Lv 50
+  // Continuous subtle vertical refinement within stages up to Lv 20
   const lvGrowth = Math.log1p(rawLvl - 1) * 0.42;
 
   if (count <= 0) {

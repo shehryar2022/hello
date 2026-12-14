@@ -1,3 +1,4 @@
+import { MAX_BUILDING_LEVEL } from './buildingLevelConfig.js';
 import {
   BUILDINGS,
   GX_PROJECT_TYPES,
@@ -70,7 +71,7 @@ export function computeResourceEcosystem(s: GameState): ResourceEcosystemReport 
     const qty = Math.max(0, Math.floor(Number(b[def.id]) || 0));
     if (qty <= 0) continue;
     const meta = resolveBuildingMeta(def);
-    const lvl = Math.max(1, Math.min(50, Math.floor(Number(lvls[def.id]) || 1)));
+    const lvl = Math.max(1, Math.min(MAX_BUILDING_LEVEL, Math.floor(Number(lvls[def.id]) || 1)));
     const scale = qty * (1 + (lvl - 1) * 0.05);
 
     if (meta.produces) {
@@ -215,7 +216,7 @@ export function computeWorkforceMetrics(
   const lvlScale = (id: string) => {
     const qty = Math.max(0, Number(b[id]) || 0);
     if (qty <= 0) return 0;
-    const lvl = Math.max(1, Math.min(50, Math.floor(Number(lvls[id]) || 1)));
+    const lvl = Math.max(1, Math.min(MAX_BUILDING_LEVEL, Math.floor(Number(lvls[id]) || 1)));
     return qty * (1 + (lvl - 1) * 0.04);
   };
 
@@ -225,7 +226,7 @@ export function computeWorkforceMetrics(
   for (const def of BUILDINGS) {
     const qty = Math.max(0, Math.floor(Number(b[def.id]) || 0));
     if (qty <= 0) continue;
-    const lvl = Math.max(1, Math.min(50, Math.floor(Number(lvls[def.id]) || 1)));
+    const lvl = Math.max(1, Math.min(MAX_BUILDING_LEVEL, Math.floor(Number(lvls[def.id]) || 1)));
     const jobs = (def.jobs || 0) * qty * (1 + (lvl - 1) * 0.04);
     const meta = resolveBuildingMeta(def);
     totalRawJobs += jobs;

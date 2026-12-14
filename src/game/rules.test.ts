@@ -893,7 +893,7 @@ test('atomic gameplay updaters prevent double-click double-spend, double-collect
     fused: -5,
     gx: {
       cond: {},
-      lvl: {},
+      lvl: { farms: 50 },
       acc: 0,
       blk: 0,
       pb: 0,
@@ -903,6 +903,7 @@ test('atomic gameplay updaters prevent double-click double-spend, double-collect
     },
   });
   assert.equal(sanitized.fused, 0);
+  assert.equal(sanitized.gx.lvl.farms, MAX_BUILDING_LEVEL);
   assert.equal(sanitized.gx.log.length, 2);
   assert.equal(sanitized.gx.log[1].length, 120);
   assert.equal(sanitized.gx.exp?.sal, 0);

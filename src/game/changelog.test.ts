@@ -11,8 +11,8 @@ import {
 test('changelog defines current version and truthful non-empty sections', () => {
   const latest = getLatestChangelogEntry();
   assert.equal(latest.version, CURRENT_APP_VERSION);
-  assert.equal(CURRENT_APP_VERSION, '2.19.1');
-  assert.equal(latest.releaseDate, 'Dec 10, 2026');
+  assert.equal(CURRENT_APP_VERSION, '2.19.2');
+  assert.equal(latest.releaseDate, 'Dec 14, 2026');
   assert.ok(CHANGELOG_ENTRIES.length >= 2);
   assert.ok(latest.sections.length >= 1);
   const validCategories = new Set(['features', 'improvements', 'fixes', 'removed', 'notices']);
@@ -27,13 +27,26 @@ test('changelog defines current version and truthful non-empty sections', () => 
     .map((i) => `${i.title} ${i.description}`)
     .join(' ')
     .toLowerCase();
-  assert.match(latestCopy, /timer/);
-  assert.match(latestCopy, /liquid glass/);
-  assert.match(latestCopy, /claymorphism/);
-  assert.match(latestCopy, /futuristic neon/);
-  assert.match(latestCopy, /fintech pro/);
-  assert.match(latestCopy, /aurora glass/);
-  assert.match(latestCopy, /neumorphism/);
+  assert.match(latestCopy, /two minutes/);
+  assert.match(latestCopy, /six-character code/);
+  assert.match(latestCopy, /remains signed in/);
+  assert.match(latestCopy, /level 20/);
+  assert.match(latestCopy, /owner-access/);
+
+  const v2191 = CHANGELOG_ENTRIES.find((e) => e.version === '2.19.1');
+  assert.ok(v2191);
+  const v2191Copy = v2191.sections
+    .flatMap((s) => s.items)
+    .map((i) => `${i.title} ${i.description}`)
+    .join(' ')
+    .toLowerCase();
+  assert.match(v2191Copy, /timer/);
+  assert.match(v2191Copy, /liquid glass/);
+  assert.match(v2191Copy, /claymorphism/);
+  assert.match(v2191Copy, /futuristic neon/);
+  assert.match(v2191Copy, /fintech pro/);
+  assert.match(v2191Copy, /aurora glass/);
+  assert.match(v2191Copy, /neumorphism/);
 
   const v2190 = CHANGELOG_ENTRIES.find((e) => e.version === '2.19.0');
   assert.ok(v2190);

@@ -19,9 +19,55 @@ export interface ChangelogEntry {
   sections: ChangelogSection[];
 }
 
-export const CURRENT_APP_VERSION = '2.19.1';
+export const CURRENT_APP_VERSION = '2.19.2';
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
+  {
+    version: '2.19.2',
+    badgeLabel: 'New',
+    title: 'Idle Resume Check & Building Progression Update v2.19.2',
+    summary:
+      'Replaced the two-minute inactivity logout with a save-and-pause verification prompt, removed the additional owner-access feature, and set the maximum individual building upgrade level to 20.',
+    releaseDate: 'Dec 14, 2026',
+    sections: [
+      {
+        category: 'improvements',
+        title: 'Pause & Resume Instead of Inactivity Logout',
+        items: [
+          {
+            id: 'v2192-idle-resume-code',
+            title: 'Two-Minute Idle Pause with a Fresh Resume Code',
+            description:
+              'After two minutes without interaction, the game saves locally and attempts cloud sync, pauses gameplay, and asks the player to enter a newly generated six-character code. A wrong code generates a different code; the player remains signed in and can retry.',
+          },
+        ],
+      },
+      {
+        category: 'improvements',
+        title: 'Building Upgrade Level Rebalance',
+        items: [
+          {
+            id: 'v2192-building-level-cap-20',
+            title: 'Building Upgrade Maximum Reduced to Level 20',
+            description:
+              'Individual building upgrades now stop at Level 20. Existing saved building levels above 20 are safely clamped to Level 20, preserving the building and the rest of the player save.',
+          },
+        ],
+      },
+      {
+        category: 'removed',
+        title: 'Administration Cleanup',
+        items: [
+          {
+            id: 'v2192-remove-owner-access',
+            title: 'Removed Additional Owner Access',
+            description:
+              'Removed the additional owner-access settings, modal, client API helpers, and server endpoint implementation.',
+          },
+        ],
+      },
+    ],
+  },
   {
     version: '2.19.1',
     badgeLabel: 'New',
