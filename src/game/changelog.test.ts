@@ -27,11 +27,9 @@ test('changelog defines current version and truthful non-empty sections', () => 
     .map((i) => `${i.title} ${i.description}`)
     .join(' ')
     .toLowerCase();
-  assert.match(latestCopy, /two minutes/);
-  assert.match(latestCopy, /six-character code/);
-  assert.match(latestCopy, /remains signed in/);
-  assert.match(latestCopy, /level 20/);
-  assert.match(latestCopy, /owner-access/);
+  assert.match(latestCopy, /300\/min/);
+  assert.match(latestCopy, /50%/);
+  assert.match(latestCopy, /1\.65/);
 
   const v2191 = CHANGELOG_ENTRIES.find((e) => e.version === '2.19.1');
   assert.ok(v2191);

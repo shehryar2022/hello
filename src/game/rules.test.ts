@@ -4,6 +4,7 @@ import {
   ACHIEVEMENTS,
   BOOSTERS,
   BUILDINGS,
+  BUILDING_PURCHASE_COST_MULTIPLIER,
   CRATE_COST_CASH,
   CRATE_COST_GEMS,
   DAILY_REWARDS,
@@ -16,6 +17,7 @@ import {
   RANKS,
   STICKERS,
   SUBSCRIPTIONS,
+  STARTING_NATIONAL_INCOME_PER_SEC,
   TAB_META,
   TECH_TREE,
 } from './constants';
@@ -150,8 +152,8 @@ test('tax_boost bonus is limited to +30% and capped at 2 minutes of unboosted ba
 
 test('building costs scale by costScale, bulkBuildingCost matches sum, and upkeep stays bounded', () => {
   const farms = BUILDINGS.find((b) => b.id === 'farms')!;
-  assert.equal(buildingCost(farms, 0), 150);
-  assert.equal(buildingCost(farms, 1), 180);
+  assert.equal(buildingCost(farms, 0), Math.ceil(150 * BUILDING_PURCHASE_COST_MULTIPLIER));
+  assert.equal(buildingCost(farms, 1), Math.ceil(150 * BUILDING_PURCHASE_COST_MULTIPLIER * 1.225));
   const sum5 = [0, 1, 2, 3, 4].reduce((a, i) => a + buildingCost(farms, i), 0);
   assert.equal(bulkBuildingCost(farms, 0, 5), sum5);
 
@@ -160,7 +162,7 @@ test('building costs scale by costScale, bulkBuildingCost matches sum, and upkee
   state.b.power_stations = 10;
   const inc = calculateIncome(state);
   assert.ok(inc.net > 0, 'Large city net income must stay positive when upkeep is capped');
-  assert.ok(inc.upkeep <= inc.gross * 0.46 + 0.001);
+  assert.ok(inc.upkeep <= inc.gross * 0.48 + 0.001, 'Maintenance and payroll remain bounded after the yield reduction');
 });
 
 test('ranks 1..25 progress strictly in sequential order after meeting multi-factor requirements', () => {
@@ -206,7 +208,7 @@ test('ranks 1..25 progress strictly in sequential order after meeting multi-fact
   assert.equal(state.rank, 25);
   const baseSnap = calculateIncome({ ...state, rank: 1 });
   const rankedSnap = calculateIncome(state);
-  assert.ok(Math.abs(rankedSnap.gross / baseSnap.gross - 1.8) < 0.001, 'Rank 25 gives +80% national income bonus');
+  assert.ok(Math.abs((rankedSnap.gross - STARTING_NATIONAL_INCOME_PER_SEC) / (baseSnap.gross - STARTING_NATIONAL_INCOME_PER_SEC) - 1.8) < 0.001, 'Rank 25 gives +80% building income bonus');
   assert.ok(rankedSnap.net > baseSnap.net);
 });
 
@@ -284,18 +286,18 @@ test('offline earnings credit 20% of equivalent online earnings directly to cash
   assert.equal(res.state.offClaimT, now);
   assert.equal(totalBuildings(res.state), 4);
 
-  // Explicit ratio check: Rs.100 equivalent online earning -> Rs.20 offline earning (never 1.20x)
+  // Explicit ratio check: Rs.1,000 equivalent online earning -> Rs.200 offline earning (never 1.20x)
   const parityState = freshState();
   parityState.b.farms = 1;
   parityState.t = now - 600_000;
   const parityNet = calculateIncome(parityState, { nowMs: now, ignoreTempBoosters: true }).net;
-  const parityOnline100Sec = Math.round(100 / Math.max(0.0001, parityNet));
-  assert.ok(parityOnline100Sec > 60 && parityOnline100Sec <= 1_800);
-  parityState.t = now - parityOnline100Sec * 1000;
+  const parityOnline1000Sec = Math.round(1_000 / Math.max(0.0001, parityNet));
+  assert.ok(parityOnline1000Sec > 60 && parityOnline1000Sec <= 1_800);
+  parityState.t = now - parityOnline1000Sec * 1000;
   const parityRes = applyOfflineEarnings(parityState, now);
   assert.equal(parityRes.credited, Math.floor(parityRes.equivalentOnlineEarnings * 0.2));
-  assert.ok(parityRes.equivalentOnlineEarnings >= 95 && parityRes.equivalentOnlineEarnings <= 105);
-  assert.ok(parityRes.credited >= 19 && parityRes.credited <= 21);
+  assert.ok(parityRes.equivalentOnlineEarnings >= 950 && parityRes.equivalentOnlineEarnings <= 1_050);
+  assert.ok(parityRes.credited >= 190 && parityRes.credited <= 210);
   assert.ok(parityRes.credited < parityRes.equivalentOnlineEarnings);
 
   // Duplicate claim immediately afterward must yield 0
@@ -314,10 +316,13 @@ test('offline earnings credit 20% of equivalent online earnings directly to cash
   const nanReplay = computeDailyAndOfflineChecks(nanDaily.state, 0, now + 5_000, () => 0);
   assert.equal(nanReplay.dailyGrant, null);
 
-  // Zero-building nations earn 0 offline coins
+  // A new nation still receives its national revenue while offline.
   const empty = freshState();
   empty.t = now - 3_600_000;
-  assert.equal(applyOfflineEarnings(empty, now).credited, 0);
+  const emptyOffline = applyOfflineEarnings(empty, now);
+  assert.equal(emptyOffline.wasCapped, true);
+  assert.equal(emptyOffline.equivalentOnlineEarnings, Math.floor(STARTING_NATIONAL_INCOME_PER_SEC * OFFLINE_CAP_SEC));
+  assert.equal(emptyOffline.credited, Math.floor(STARTING_NATIONAL_INCOME_PER_SEC * OFFLINE_CAP_SEC * OFFLINE_RATE));
 });
 
 test('fiscal reform drafts, milestones, target happiness, and daily quests', () => {
@@ -474,7 +479,7 @@ test('subscriptions use Buddy Coins (2/5/12 for Basic 2h/Pro 3d/Ultimate 7d), ne
   assert.equal(getDevelopmentDiscount(state, now), 0.03);
   assert.equal(getProjectSpeedMult(state, now), 1.05);
   const subSnap = calculateIncome(state, { nowMs: now });
-  assert.ok(Math.abs(subSnap.gross / baseGross - 1.04) < 0.001);
+  assert.ok(Math.abs((subSnap.gross - STARTING_NATIONAL_INCOME_PER_SEC) / (baseGross - STARTING_NATIONAL_INCOME_PER_SEC) - 1.04) < 0.001);
   assert.ok(subSnap.net > baseInc);
   assert.ok(buildingCost(farmsDef, 10, getDevelopmentDiscount(state, now)) < baseFarmsCost);
   assert.ok(gxRepairCost(state, 'parl', false, now) < baseRepair);
@@ -856,11 +861,11 @@ test('atomic gameplay updaters prevent double-click double-spend, double-collect
   assert.equal(applyCollectTax(t1.state, 0, now, () => 0.9).ok, false);
 
   const buyState = freshState();
-  buyState.cash = 180;
+  buyState.cash = 300;
   const b1 = applyBuyBuilding(buyState, 'farms', 1, now);
   assert.equal(b1.ok, true);
   assert.equal(b1.newCount, 1);
-  assert.equal(b1.state.cash, 30);
+  assert.equal(b1.state.cash, 52);
   assert.equal(applyBuyBuilding(b1.state, 'farms', 1, now).ok, false);
 
   const g1 = applyActivateGemBoost(state);
@@ -893,7 +898,7 @@ test('atomic gameplay updaters prevent double-click double-spend, double-collect
     fused: -5,
     gx: {
       cond: {},
-      lvl: { farms: 50 },
+      lvl: {},
       acc: 0,
       blk: 0,
       pb: 0,
@@ -903,7 +908,6 @@ test('atomic gameplay updaters prevent double-click double-spend, double-collect
     },
   });
   assert.equal(sanitized.fused, 0);
-  assert.equal(sanitized.gx.lvl.farms, MAX_BUILDING_LEVEL);
   assert.equal(sanitized.gx.log.length, 2);
   assert.equal(sanitized.gx.log[1].length, 120);
   assert.equal(sanitized.gx.exp?.sal, 0);

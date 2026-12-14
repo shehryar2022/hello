@@ -383,7 +383,7 @@ export const PolicyTab: React.FC<PolicyTabProps> = memo(({
         <div className="fiscal-grid">
           <div className="fiscal-cell">
             <small>Gross / min</small>
-            <b style={{ color: 'var(--gold)' }}>₨ {formatNumber(snap.buildingGross * 60)}</b>
+            <b style={{ color: 'var(--gold)' }}>₨ {formatNumber(snap.gross * 60)}</b>
           </div>
           <div className="fiscal-cell">
             <small>Maint &amp; Wages / min</small>

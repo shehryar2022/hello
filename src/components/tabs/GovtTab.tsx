@@ -31,9 +31,9 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({ state, serverOffsetMs = 0
   const circumference = 2 * Math.PI * radius;
   const dashOffset = circumference * (1 - growthPct / 100);
   const expensesPerMin = (econSnap.maintCost + econSnap.salaryCost + econSnap.welfareCost) * 60;
-  const incomePerMin = econSnap.buildingGross * 60;
+  const incomePerMin = econSnap.gross * 60;
   const netProfitPerMin = econSnap.net * 60;
-  const tradePerMin = incomePerMin * Math.max(0, econSnap.tradeExportBonus);
+  const tradePerMin = econSnap.buildingGross * 60 * Math.max(0, econSnap.tradeExportBonus);
 
   return (
 <div data-testid="economy-stats-view">
@@ -122,7 +122,7 @@ export const GovtTab: React.FC<GovtTabProps> = memo(({ state, serverOffsetMs = 0
     <div className="econ-tile">
       <small>Net Income / min</small>
       <b style={{ color: 'var(--mint)' }}>₨ {formatNumber(econSnap.net * 60)}</b>
-      <span>Gross ₨ {formatNumber(econSnap.buildingGross * 60)}/m</span>
+      <span>Gross ₨ {formatNumber(econSnap.gross * 60)}/m</span>
     </div>
     <div className="econ-tile">
       <small>Operating Costs / min</small>

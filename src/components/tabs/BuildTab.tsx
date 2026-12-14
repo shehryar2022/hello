@@ -2,6 +2,7 @@ import React, { memo, useMemo, useState } from 'react';
 import {
   BUILDING_CATEGORIES,
   BUILDING_META_OVERRIDES_16,
+  BUILDING_INCOME_MULTIPLIER,
   BUILDINGS,
   MAX_BUILDING_LEVEL,
   MAX_CONSTRUCTION_QUEUE_CAP,
@@ -174,9 +175,9 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
     }
     if (sortBy === 'roi') {
       return [...list].sort((a, b) => {
-        const roiA = (a.inc * getBuildingLevelMultiplier(state.gx?.lvl?.[a.id] || 1)) /
+        const roiA = (a.inc * BUILDING_INCOME_MULTIPLIER * getBuildingLevelMultiplier(state.gx?.lvl?.[a.id] || 1)) /
           Math.max(1, bulkBuildingCost(a, state.b[a.id] || 0, qty, disc));
-        const roiB = (b.inc * getBuildingLevelMultiplier(state.gx?.lvl?.[b.id] || 1)) /
+        const roiB = (b.inc * BUILDING_INCOME_MULTIPLIER * getBuildingLevelMultiplier(state.gx?.lvl?.[b.id] || 1)) /
           Math.max(1, bulkBuildingCost(b, state.b[b.id] || 0, qty, disc));
         return roiB - roiA;
       });
@@ -782,7 +783,7 @@ export const BuildTab: React.FC<BuildTabProps> = memo(({
             const demoCheck = canDemolishBuilding(state, d.id, 1);
             const refund1 = getDemolishRefund(d, 1);
 
-            const rate = d.inc * upgMult * polDef.incomeMult;
+            const rate = d.inc * BUILDING_INCOME_MULTIPLIER * upgMult * polDef.incomeMult;
             const rateLabel = rate >= 1000 ? formatNumber(rate) : rate >= 100 ? Math.round(rate) : rate.toFixed(2);
             const durLabel = check.durationSec > 0 ? formatBuildSec(check.durationSec) : formatBuildSec(Math.ceil(d.buildSec / speedMult));
             const ecoMeta = resolveBuildingEcoMeta(d);

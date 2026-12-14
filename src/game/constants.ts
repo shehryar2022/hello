@@ -1,6 +1,3 @@
-import { MAX_BUILDING_LEVEL } from './buildingLevelConfig.js';
-export { MAX_BUILDING_LEVEL } from './buildingLevelConfig.js';
-
 import type {
   AchievementDef,
   BoosterDef,
@@ -89,6 +86,13 @@ export const MAX_CONSTRUCTION_QUEUE = 5;
 export const MAX_CONSTRUCTION_QUEUE_CAP = 20;
 export const MAX_UPGRADE_QUEUE = 3;
 export const PROJECT_STAGES = 3;
+
+// Economy pacing: a small, steady national tax base funds brand-new countries,
+// while lower building yields and a steeper purchase curve prevent runaway cash growth.
+export const STARTING_NATIONAL_INCOME_PER_SEC = 5; // Rs 300/min net baseline
+export const BUILDING_INCOME_MULTIPLIER = 0.5; // 50% of catalog yield
+export const BUILDING_PURCHASE_COST_MULTIPLIER = 1.65; // 65% higher base purchase/upgrade costs
+export const BUILDING_COST_SCALE_BONUS = 0.025; // slightly steeper repeat-purchase curve
 
 export const CRATE_COST_CASH = 100_000;
 export const CRATE_CD_MS = 300_000; // 5 minutes
@@ -2319,6 +2323,8 @@ export const GX_ROADS: Array<[string, string, string, number]> = [
   ['hway', 'Highways', '🚧', 1.4],
 ];
 
+export const MAX_BUILDING_LEVEL = 50;
+
 export const BUILDING_UPGRADE_TIERS: ReadonlyArray<{
   tier: number;
   minLvl: number;
@@ -2329,7 +2335,10 @@ export const BUILDING_UPGRADE_TIERS: ReadonlyArray<{
   color: string;
 }> = [
   { tier: 1, minLvl: 1, maxLvl: 10, label: 'Tier I · Foundation', costFactor: 1.095, baseDurSec: 8, color: '#3fe0b0' },
-  { tier: 2, minLvl: 11, maxLvl: MAX_BUILDING_LEVEL, label: 'Tier II · Expansion', costFactor: 1.095, baseDurSec: 48, color: '#5ccbff' },
+  { tier: 2, minLvl: 11, maxLvl: 20, label: 'Tier II · Expansion', costFactor: 1.095, baseDurSec: 48, color: '#5ccbff' },
+  { tier: 3, minLvl: 21, maxLvl: 30, label: 'Tier III · Advanced', costFactor: 1.095, baseDurSec: 88, color: '#a78bfa' },
+  { tier: 4, minLvl: 31, maxLvl: 40, label: 'Tier IV · Industrial', costFactor: 1.095, baseDurSec: 128, color: '#ffc23d' },
+  { tier: 5, minLvl: 41, maxLvl: 50, label: 'Tier V · Apex', costFactor: 1.095, baseDurSec: 168, color: '#fb7185' },
 ];
 
 export function getBuildingLevelMultiplier(lvl: number): number {

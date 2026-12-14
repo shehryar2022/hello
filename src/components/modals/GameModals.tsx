@@ -64,6 +64,7 @@ import {
   RankEmblem,
   RefreshCw,
   ShieldAlert,
+  ShieldCheck,
   SlidersHorizontal,
   Smartphone,
   Sparkles,
@@ -348,6 +349,8 @@ interface SettingsModalProps {
   onRequestReset: () => void;
   isAdmin?: boolean;
   onOpenBuddyCoinAdmin?: () => void;
+  isOwnerCoAdmin?: boolean;
+  onOpenOwnerCoAdmin?: () => void;
   signingOut?: boolean;
   onSignOut: () => void;
   onSelectTheme?: (themeId: GameThemeId) => void;
@@ -380,6 +383,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = memo(({
   onRequestReset,
   isAdmin = false,
   onOpenBuddyCoinAdmin,
+  isOwnerCoAdmin = false,
+  onOpenOwnerCoAdmin,
   signingOut = false,
   onSignOut,
   onSelectTheme,
@@ -642,6 +647,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = memo(({
                   <span className="settings-row-copy">
                     <b>Buddy Coins &amp; Anti-Cheat Monitor</b>
                     <small>Inspect balances, transactions, and flagged activity</small>
+                  </span>
+                  <ChevronRight size={16} color="var(--mu)" />
+                </button>
+              )}
+
+              {isOwnerCoAdmin && onOpenOwnerCoAdmin && (
+                <button
+                  type="button"
+                  className="settings-row-btn"
+                  data-testid="settings-owner-coadmin-btn"
+                  onClick={onOpenOwnerCoAdmin}
+                >
+                  <span className="settings-row-ic settings-row-ic--amber"><ShieldCheck size={16} /></span>
+                  <span className="settings-row-copy">
+                    <b>Private Co-Admin</b>
+                    <small>View player accounts, login methods, and account activity</small>
                   </span>
                   <ChevronRight size={16} color="var(--mu)" />
                 </button>

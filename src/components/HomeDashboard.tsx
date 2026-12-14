@@ -398,7 +398,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = memo(({
             <div className="home-kpi-2x2">
               <div className="home-kpi-tile">
                 <span className="home-kpi-lbl home-kpi-lbl--up">Income / min</span>
-                <b>₨ {formatCoinsCompact(snap.buildingGross * 60)}</b>
+                <b>₨ {formatCoinsCompact(snap.gross * 60)}</b>
                 <small className="home-pos-delta">{capUtil}% capacity · ×{snap.prodMult.toFixed(2)} output</small>
               </div>
               <div className="home-kpi-tile">

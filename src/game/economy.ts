@@ -4,6 +4,10 @@ import {
   BUILDING_META_OVERRIDES_16,
   BUILDING_POLICIES,
   BUILDING_UPGRADE_TIERS,
+  BUILDING_INCOME_MULTIPLIER,
+  BUILDING_PURCHASE_COST_MULTIPLIER,
+  BUILDING_COST_SCALE_BONUS,
+  STARTING_NATIONAL_INCOME_PER_SEC,
   BUILDINGS,
   CHALLENGES_ALL,
   FISCAL_COMMIT_BASE_COST,
@@ -789,8 +793,8 @@ export function getBuildSpeedMultiplier(s: GameState, nowMs = Date.now()): numbe
 }
 
 export function buildingCost(def: BuildingDef, level: number, discountRate = 0): number {
-  const scale = def.costScale || 1.22;
-  const raw = def.cost * Math.pow(scale, Math.max(0, level));
+  const scale = Math.min(1.55, (def.costScale || 1.22) + BUILDING_COST_SCALE_BONUS);
+  const raw = def.cost * BUILDING_PURCHASE_COST_MULTIPLIER * Math.pow(scale, Math.max(0, level));
   const clampedDisc = Math.max(0, Math.min(0.45, discountRate));
   return Math.max(1, Math.ceil(raw * (1 - clampedDisc)));
 }
@@ -1015,7 +1019,7 @@ export function tickConstructionQueue(
   };
 }
 
-// ---------- Building Upgrade System (Levels 1..20 with 2 progression tiers & diminishing returns) ----------
+// ---------- Building Upgrade System (Levels 1..50 with 5 progression tiers & diminishing returns) ----------
 
 export function getBuildingUpgradeTier(lvl: number) {
   const safe = Math.max(1, Math.min(MAX_BUILDING_LEVEL, Math.floor(Number(lvl) || 1)));
@@ -1036,7 +1040,7 @@ export function getBuildingUpgradeCostAndDur(
   const disc = getDevelopmentDiscount(s, nowMs);
   const countFactor = Math.max(1, Math.pow(count, 0.72));
   const lvlIdx = Math.max(0, Math.floor(curLevel) - 1);
-  const rawCost = def.cost * countFactor * 0.48 * Math.pow(1.095, lvlIdx);
+  const rawCost = def.cost * BUILDING_PURCHASE_COST_MULTIPLIER * countFactor * 0.48 * Math.pow(1.095, lvlIdx);
   const cost = Math.max(25, Math.ceil(rawCost * (1 - disc)));
 
   const speed = getBuildSpeedMultiplier(s, nowMs);
@@ -1078,7 +1082,7 @@ function statsForLevel(def: BuildingDef, count: number, lvl: number): BuildingLe
   const safeCount = Math.max(0, count);
   const safeLvl = Math.max(1, Math.min(MAX_BUILDING_LEVEL, lvl));
   const mult = getBuildingLevelMultiplier(safeLvl);
-  const incPerSec = Number((def.inc * safeCount * mult).toFixed(2));
+  const incPerSec = Number((def.inc * BUILDING_INCOME_MULTIPLIER * safeCount * mult).toFixed(2));
   const maintPerSec = Number((def.maint * safeCount * (1 + Math.pow(safeLvl - 1, 0.85) * 0.14)).toFixed(2));
   const jobs = Math.round(def.jobs * safeCount * (1 + (safeLvl - 1) * 0.04));
   const energy =
@@ -1246,7 +1250,7 @@ export function getDemolishRefund(def: BuildingDef, qty = 1): number {
     return 0;
   }
   const pct = Number.isFinite(def.demolishRefundPct) ? (def.demolishRefundPct as number) : 0.45;
-  return Math.max(1, Math.floor(def.cost * pct * Math.floor(qty)));
+  return Math.max(1, Math.floor(def.cost * BUILDING_PURCHASE_COST_MULTIPLIER * pct * Math.floor(qty)));
 }
 
 export function canDemolishBuilding(
@@ -2247,7 +2251,7 @@ export function computeBuildingOperationalInfo(
     Math.max(35, Math.min(105, Math.min(sectorUtilVal, inputFactor * powerFactor * 100))),
   );
   const lvl = Math.max(1, Math.min(MAX_BUILDING_LEVEL, Math.floor(Number(s.gx?.lvl?.[def.id]) || 1)));
-  const unitGross = def.inc * getBuildingLevelMultiplier(lvl) * (utilPct / 100);
+  const unitGross = def.inc * BUILDING_INCOME_MULTIPLIER * getBuildingLevelMultiplier(lvl) * (utilPct / 100);
   const unitMaint = def.maint * (1 + Math.pow(lvl - 1, 0.85) * 0.14);
   const unitWage = def.jobs * 0.011;
   const unitCost = unitMaint + unitWage;
@@ -2660,7 +2664,7 @@ export function computeEconomySnapshot(
       catIncomeMult *= 0.94;
     }
 
-    const baseOut = d.inc * count * lvlMult * catIncomeMult * bPol.incomeMult;
+    const baseOut = d.inc * BUILDING_INCOME_MULTIPLIER * count * lvlMult * catIncomeMult * bPol.incomeMult;
     sectorPotential[d.cat] += baseOut;
     activeEvals.push({ d, count, lvl, baseOut, skilledShare, inputCover });
 
@@ -3130,12 +3134,13 @@ export function computeEconomySnapshot(
   const stabilityScore = computeNationalStability(s, energyRatio, inflationRate, realGdp);
   const bondLimits = getBondLimits(s, realGdp, stabilityScore);
   const bondInterestCost = Math.min(Math.max(0, Math.max(0, preDebtNet) * 0.35), bondLimits.interestPerSec);
-  const net = safeFinite(preDebtNet - bondInterestCost, 0);
+  const nationalGross = buildingGross + STARTING_NATIONAL_INCOME_PER_SEC;
+  const net = safeFinite(preDebtNet - bondInterestCost + STARTING_NATIONAL_INCOME_PER_SEC, 0);
 
   const totalOpEx = maintCost + salaryCost + welfareCost + storageCost + megaMaintCost + bondInterestCost;
   const operatingMarginPct =
-    buildingGross > 0
-      ? Math.round(((buildingGross - totalOpEx) / buildingGross) * 1000) / 10
+    nationalGross > 0
+      ? Math.round(((nationalGross - totalOpEx) / nationalGross) * 1000) / 10
       : 0;
 
   // Derive GDP growth trend & Cycle explanation accurately for dashboards
@@ -3155,7 +3160,7 @@ export function computeEconomySnapshot(
   });
 
   const result: EconomySnapshot = {
-    gross: buildingGross,
+    gross: nationalGross,
     net,
     buildingGross,
     maintCost,
@@ -3431,8 +3436,8 @@ export function migrateLegacySaveToNational(
     if (Number.isFinite(qty) && qty > 0) {
       nextB[targetId] = Math.min(10_000, (nextB[targetId] || 0) + qty);
       const oldLvl = Math.floor(Number(rawLvl[legacyKey]));
-      if (Number.isFinite(oldLvl) && oldLvl >= 1) {
-        nextLvl[targetId] = Math.min(MAX_BUILDING_LEVEL, Math.max(nextLvl[targetId] || 1, oldLvl));
+      if (Number.isFinite(oldLvl) && oldLvl >= 1 && oldLvl <= MAX_BUILDING_LEVEL) {
+        nextLvl[targetId] = Math.max(nextLvl[targetId] || 1, oldLvl);
       }
     }
   }

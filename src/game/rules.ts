@@ -4,6 +4,7 @@ import {
   BUILDING_META_OVERRIDES_16,
   BUILDING_POLICIES,
   BUILDINGS,
+  BUILDING_INCOME_MULTIPLIER,
   CHALLENGES_16,
   CHALLENGES_2_0,
   CHALLENGES_ALL,
@@ -760,7 +761,7 @@ export function migrateState(
   const lvl: Record<string, number> = {};
   for (const d of BUILDINGS) {
     const v = Math.floor(Number(rawLvlSource[d.id]));
-    lvl[d.id] = Number.isFinite(v) && v >= 1 ? Math.min(MAX_BUILDING_LEVEL, v) : 1;
+    lvl[d.id] = v >= 1 && v <= MAX_BUILDING_LEVEL ? v : 1;
   }
   const rawExp = gx.exp && typeof gx.exp === 'object' ? (gx.exp as unknown as Record<string, unknown>) : null;
   const cleanExp = rawExp
@@ -1893,7 +1894,7 @@ export function applyOfflineEarnings(
     Number.isFinite(rawOct) && rawOct > 0 && rawOct <= nowMs + 60_000 ? rawOct : 0;
   const effectiveLastT = Math.min(nowMs, Math.max(clampedT, validOffClaimT));
   const rawAway = Math.max(0, (nowMs - effectiveLastT) / 1000);
-  if (!Number.isFinite(rawAway) || rawAway <= 60 || totalBuildings(working) === 0) {
+  if (!Number.isFinite(rawAway) || rawAway <= 60) {
     return {
       state: { ...working, t: nowMs },
       credited: 0,
@@ -2132,7 +2133,7 @@ export function claimSubscriptionDaily(
 export function gxBuildDevelopment(s: GameState): number {
   let dev = 0;
   for (const d of BUILDINGS) {
-    dev += d.inc * (s.b?.[d.id] || 0) * gxLevelMult(s, d.id);
+    dev += d.inc * BUILDING_INCOME_MULTIPLIER * (s.b?.[d.id] || 0) * gxLevelMult(s, d.id);
   }
   return dev;
 }
@@ -2474,7 +2475,7 @@ export function getRecommendedBuildings(
     const check = canStartBuildingConstruction(s, d.id, qty, nowMs);
     const cost = check.cost || bulkBuildingCost(d, count, qty, disc);
     const upgMult = gxLevelMult(s, d.id);
-    const roi = (d.inc * upgMult * qty) / Math.max(1, cost);
+    const roi = (d.inc * BUILDING_INCOME_MULTIPLIER * upgMult * qty) / Math.max(1, cost);
     return { def: d, cost, roi, count, buildable: check.ok };
   });
 

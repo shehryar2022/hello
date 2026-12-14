@@ -88,6 +88,9 @@ const GiftTableModal = lazy(() =>
 const BuddyCoinAdminModal = lazy(() =>
   import('./components/modals/BuddyCoinAdminModal').then((m) => ({ default: m.BuddyCoinAdminModal })),
 );
+const OwnerCoAdminModal = lazy(() =>
+  import('./components/modals/OwnerCoAdminModal').then((m) => ({ default: m.OwnerCoAdminModal })),
+);
 const GiftsTab = lazy(() =>
   import('./components/tabs/GiftsTab').then((m) => ({ default: m.GiftsTab })),
 );
@@ -165,6 +168,7 @@ import {
   fetchPlayerAvatar,
   fetchPlayerAvatarUrl,
   fetchPlayerProfile,
+  fetchOwnerCoAdminAccessOnline,
   fetchRewardClaimHistoryOnline,
   finishGovProject,
   getFirebaseAuthToken,
@@ -391,7 +395,6 @@ import {
   GENUINE_ACTIVITY_EVENTS,
   INACTIVITY_TIMEOUT_MS,
   InactivityController,
-  generateInactivityVerificationCode,
   type InactivityPhase,
 } from './game/inactivity';
 import { playSfx, triggerBuzz } from './game/sound';
@@ -644,6 +647,21 @@ export default function App() {
   const [avatarModalOpen, setAvatarModalOpen] = useState(false);
   const [isBuddyAdmin, setIsBuddyAdmin] = useState(false);
   const [buddyCoinAdminOpen, setBuddyCoinAdminOpen] = useState(false);
+  const [ownerCoAdminOpen, setOwnerCoAdminOpen] = useState(false);
+  const [isOwnerCoAdmin, setIsOwnerCoAdmin] = useState(false);
+
+  // Owner Co-Admin access is confirmed by a server-side email allowlist.
+  // The UI never grants access on the basis of a client-side email check alone.
+  useEffect(() => {
+    let cancelled = false;
+    setIsOwnerCoAdmin(false);
+    setOwnerCoAdminOpen(false);
+    if (!user) return () => { cancelled = true; };
+    void fetchOwnerCoAdminAccessOnline().then((result) => {
+      if (!cancelled) setIsOwnerCoAdmin(Boolean(result.ok && result.authorized));
+    });
+    return () => { cancelled = true; };
+  }, [user?.uid, user?.email, user?.emailVerified]);
   const [ownAvatarUrl, setOwnAvatarUrl] = useState<string | null | undefined>(undefined);
   const ownAvatarUrlRef = useRef<string | null | undefined>(undefined);
   ownAvatarUrlRef.current = ownAvatarUrl;
@@ -669,10 +687,6 @@ export default function App() {
     phase: 'active',
     saveError: null,
   });
-  const [inactivityChallengeCode, setInactivityChallengeCode] = useState('');
-  const [inactivityChallengeInput, setInactivityChallengeInput] = useState('');
-  const [inactivityChallengeMessage, setInactivityChallengeMessage] = useState('');
-  const inactivityChallengeOpenRef = useRef(false);
   const inactivityCtrlRef = useRef<InactivityController | null>(null);
   const sessionSyncCtrlRef = useRef<SessionSyncCoordinator>(new SessionSyncCoordinator());
   const clockAnchorRef = useRef<ClockAnchorSnapshot>(
@@ -1004,11 +1018,9 @@ export default function App() {
   );
 
   const recordGenuineActivity = useCallback(() => {
-    const controller = inactivityCtrlRef.current;
-    if (controller?.isInteractionLocked) return;
     const now = Date.now();
     lastActivityRef.current = now;
-    controller?.recordActivity(now);
+    inactivityCtrlRef.current?.recordActivity(now);
   }, []);
 
   const triggerHeartbeat = useCallback(async () => {
@@ -3030,8 +3042,7 @@ export default function App() {
     if (entryDlg) setDialog(entryDlg);
   }, [authResolved, gateOpen, uid, buildEntryDialog, saveLocal, addToast]);
 
-  // Two minutes of inactivity saves progress, pauses gameplay, and asks for a short resume code.
-  // The player is NEVER signed out by this inactivity flow.
+  // Two-minute genuine inactivity auto-save before Firebase sign-out (preserves session if durable save fails)
   useEffect(() => {
     const ctrl = new InactivityController({
       timeoutMs: INACTIVITY_TIMEOUT_MS,
@@ -3051,22 +3062,13 @@ export default function App() {
         const curUid = uidRef.current;
         if (!curUid) return { ok: false, error: 'No signed-in session to save.' };
         if ((typeof navigator !== 'undefined' && navigator.onLine === false) || !isOnlineRef.current) {
-          saveLocal(stateRef.current, curUid);
           return {
             ok: false,
-            error: 'You are offline. Your progress was saved locally; cloud sync will retry when connection returns.',
+            error: 'Connection offline — your session was kept open so your latest progress stays safe locally.',
           };
         }
         saveLocal(stateRef.current, curUid);
-        let saveTimeout: number | null = null;
-        const synced = await Promise.race([
-          performCloudSync(true),
-          new Promise<boolean>((resolve) => {
-            saveTimeout = window.setTimeout(() => resolve(false), 8_000);
-          }),
-        ]).finally(() => {
-          if (saveTimeout !== null) window.clearTimeout(saveTimeout);
-        });
+        const synced = await performCloudSync(true);
         if (
           !synced ||
           pendingDirtyRef.current ||
@@ -3078,24 +3080,42 @@ export default function App() {
             ok: false,
             error:
               syncErrorRef.current.label ||
-              'Cloud save could not be confirmed. Your local progress is retained and cloud sync can retry later.',
+              'Cloud auto-save did not confirm cleanly — keeping your session active.',
           };
         }
         return { ok: true };
       },
+      signOutAndReset: async () => {
+        if (signingOutRef.current) return;
+        signingOutRef.current = true;
+        setIsSigningOut(true);
+        try {
+          teardownActiveListeners();
+          markExplicitLogout(true);
+          if (auth) {
+            await signOut(auth);
+          }
+          authSeqRef.current += 1;
+          prevAuthUidRef.current = null;
+          uidRef.current = null;
+          userRef.current = null;
+          entryCheckedKeyRef.current = 'signed-out';
+          resetSessionStateForAccountSwitch(null);
+          resetAdsSyncCache();
+          setUser(null);
+          setUid(null);
+          authResolvedRef.current = true;
+          setAuthResolved(true);
+          setInactivityNotice(
+            'Signed out automatically after 2 minutes of inactivity. Your latest progress was saved safely.',
+          );
+          setGateOpen(true);
+        } finally {
+          signingOutRef.current = false;
+          setIsSigningOut(false);
+        }
+      },
       onStateChange: (snap) => {
-        if (snap.phase === 'challenge_required' && !inactivityChallengeOpenRef.current) {
-          inactivityChallengeOpenRef.current = true;
-          setInactivityChallengeCode(generateInactivityVerificationCode());
-          setInactivityChallengeInput('');
-          setInactivityChallengeMessage('');
-        }
-        if (snap.phase === 'active') {
-          inactivityChallengeOpenRef.current = false;
-          setInactivityChallengeCode('');
-          setInactivityChallengeInput('');
-          setInactivityChallengeMessage('');
-        }
         setInactivityState({ phase: snap.phase, saveError: snap.saveError });
       },
     });
@@ -3106,7 +3126,7 @@ export default function App() {
         inactivityCtrlRef.current = null;
       }
     };
-  }, [performCloudSync, saveLocal]);
+  }, [performCloudSync, resetSessionStateForAccountSwitch, saveLocal, teardownActiveListeners]);
 
   // Run deferred daily & offline check once server clock is calibrated if initial login read missed serverTimestamp
   useEffect(() => {
@@ -4232,9 +4252,7 @@ export default function App() {
       const prevTickWallMs = lastTickAtRef.current;
       lastTickAtRef.current = now;
 
-      const isIdle =
-        now - lastActivityRef.current >= INACTIVITY_TIMEOUT_MS ||
-        Boolean(inactivityCtrlRef.current?.isInteractionLocked);
+      const isIdle = now - lastActivityRef.current >= INACTIVITY_TIMEOUT_MS;
       const activeRestriction = economyRestrictionRef.current;
       if (activeRestriction?.restricted && activeRestriction.restrictedUntilMs <= nowSrv) {
         economyRestrictionRef.current = null;
@@ -4261,13 +4279,8 @@ export default function App() {
         Boolean(aiRestrictionRef.current?.restricted);
       const isUserActive = !isMiningPaused;
 
-      // Evaluate 2-minute genuine inactivity timer (does not reset activity itself).
+      // Evaluate 2-minute genuine inactivity timer (does not reset activity itself)
       void inactivityCtrlRef.current?.evaluateIdle(now);
-      // Freeze the complete gameplay/economy tick while saving or waiting for the resume code.
-      if (inactivityCtrlRef.current?.isInteractionLocked) {
-        lastTickAtRef.current = now;
-        return;
-      }
 
       const activeDeltaInc = computeActiveTickDeltaSec({
         isMiningPaused,
@@ -10119,111 +10132,36 @@ export default function App() {
           onOpenDiamondStore={handleOpenDiamondStore}
         />
 
-        {inactivityState.phase === 'saving' && (
-          <div role="status" aria-live="polite" className="app-status-banner app-status-banner--info">
+        {(inactivityState.phase === 'saving' || inactivityState.phase === 'save_failed') && (
+          <div
+            role="status"
+            aria-live="polite"
+            className={`app-status-banner ${
+              inactivityState.phase === 'save_failed'
+                ? 'app-status-banner--danger'
+                : 'app-status-banner--info'
+            }`}
+          >
             <span className="app-status-main">
               <Clock size={15} className="app-status-icon" />
-              <span>Two minutes of inactivity detected — saving your progress and pausing the game…</span>
+              <span>
+                {inactivityState.phase === 'saving'
+                  ? 'Two minutes of inactivity detected — saving your latest progress safely before sign-out…'
+                  : inactivityState.saveError ||
+                    'Auto-save failed due to a connection error. Your session is kept open so no progress is lost.'}
+              </span>
             </span>
-          </div>
-        )}
-
-        {inactivityState.phase === 'challenge_required' && (
-          <div
-            className="inactivity-challenge-shield"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="inactivity-challenge-title"
-            aria-describedby="inactivity-challenge-description"
-            onPointerDown={(event) => event.stopPropagation()}
-            onClick={(event) => event.stopPropagation()}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape') {
-                event.preventDefault();
-                return;
-              }
-              if (event.key === 'Tab') {
-                const focusable = Array.from(
-                  event.currentTarget.querySelectorAll<HTMLElement>('input:not([disabled]), button:not([disabled])'),
-                );
-                if (focusable.length <= 1) {
-                  event.preventDefault();
-                  focusable[0]?.focus();
-                  return;
-                }
-                const first = focusable[0];
-                const last = focusable[focusable.length - 1];
-                if (event.shiftKey && document.activeElement === first) {
-                  event.preventDefault();
-                  last.focus();
-                } else if (!event.shiftKey && document.activeElement === last) {
-                  event.preventDefault();
-                  first.focus();
-                }
-              }
-            }}
-          >
-            <section className="inactivity-challenge-card">
-              <div className="inactivity-challenge-icon" aria-hidden="true">⏸</div>
-              <p className="inactivity-challenge-eyebrow">GAME PAUSED</p>
-              <h2 id="inactivity-challenge-title">Still there?</h2>
-              <p id="inactivity-challenge-description">
-                Your game was paused after 2 minutes without activity. Enter the code below to continue.
-              </p>
-              <div className="inactivity-challenge-code" aria-label={`Verification code ${inactivityChallengeCode}`}>
-                {inactivityChallengeCode.split('').map((character, index) => (
-                  <span key={`${character}-${index}`}>{character}</span>
-                ))}
-              </div>
-              <form
-                className="inactivity-challenge-form"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  if (
-                    inactivityChallengeCode &&
-                    inactivityChallengeInput.trim().toUpperCase() === inactivityChallengeCode
-                  ) {
-                    const resumedAt = Date.now();
-                    lastActivityRef.current = resumedAt;
-                    inactivityCtrlRef.current?.resumeAfterChallenge(resumedAt);
-                    return;
-                  }
-                  setInactivityChallengeCode(generateInactivityVerificationCode());
-                  setInactivityChallengeInput('');
-                  setInactivityChallengeMessage('That code did not match. A new code has been generated. Try again.');
-                }}
+            {inactivityState.phase === 'save_failed' && (
+              <button
+                type="button"
+                className="btn sm gold"
+                onClick={() => void inactivityCtrlRef.current?.triggerDurableSaveAndLogout()}
               >
-                <label htmlFor="inactivity-challenge-input">Enter the code shown above</label>
-                <input
-                  id="inactivity-challenge-input"
-                  type="text"
-                  value={inactivityChallengeInput}
-                  onChange={(event) => setInactivityChallengeInput(event.target.value.toUpperCase().slice(0, 6))}
-                  autoComplete="off"
-                  autoCapitalize="characters"
-                  spellCheck={false}
-                  maxLength={6}
-                  autoFocus
-                  placeholder="6-character code"
-                  aria-label="Enter the six-character verification code"
-                />
-                {inactivityChallengeMessage && (
-                  <p className="inactivity-challenge-error" role="alert">{inactivityChallengeMessage}</p>
-                )}
-                {inactivityState.saveError && (
-                  <p className="inactivity-challenge-save-note" role="status">
-                    {inactivityState.saveError} Your session has not been logged out.
-                  </p>
-                )}
-                <button type="submit" disabled={inactivityChallengeInput.trim().length !== 6}>
-                  Resume game
-                </button>
-              </form>
-              <p className="inactivity-challenge-footnote">Your account stays signed in. A wrong code simply generates another one.</p>
-            </section>
+                Retry Save &amp; Sign Out
+              </button>
+            )}
           </div>
         )}
-
 
         {economyRestriction?.restricted &&
           economyRestriction.restrictedUntilMs > (state.t || Date.now() + serverOffsetMs) && (() => {
@@ -10369,10 +10307,7 @@ export default function App() {
                     projects={projects}
                     liveProjectProgress={liveProjectProgress}
                     serverOffsetMs={serverOffsetMs}
-                    isUserActive={
-                      Date.now() - lastActivityRef.current < INACTIVITY_TIMEOUT_MS &&
-                      !Boolean(inactivityCtrlRef.current?.isInteractionLocked)
-                    }
+                    isUserActive={Date.now() - lastActivityRef.current < INACTIVITY_TIMEOUT_MS}
                     onChangeSubTab={setGovtSubTab}
                     onFixInfra={handleFixInfra}
                     onUpgradeBuilding={handleUpgradeBuilding}
@@ -10774,6 +10709,11 @@ export default function App() {
           setSettingsOpen(false);
           setBuddyCoinAdminOpen(true);
         }}
+        isOwnerCoAdmin={isOwnerCoAdmin}
+        onOpenOwnerCoAdmin={() => {
+          setSettingsOpen(false);
+          setOwnerCoAdminOpen(true);
+        }}
         signingOut={isSigningOut}
         onSignOut={handleSignOutCb}
         onSelectTheme={handleSelectTheme}
@@ -10791,6 +10731,15 @@ export default function App() {
             open={buddyCoinAdminOpen}
             onClose={() => setBuddyCoinAdminOpen(false)}
             onToast={addToast}
+          />
+        </Suspense>
+      )}
+
+      {ownerCoAdminOpen && isOwnerCoAdmin && (
+        <Suspense fallback={null}>
+          <OwnerCoAdminModal
+            open={ownerCoAdminOpen}
+            onClose={() => setOwnerCoAdminOpen(false)}
           />
         </Suspense>
       )}

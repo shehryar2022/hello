@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   BOOSTERS,
+  BUILDING_INCOME_MULTIPLIER,
   BUILDING_POLICIES,
   BUILDINGS,
+  STARTING_NATIONAL_INCOME_PER_SEC,
   CLOUD_MAX_RANK,
   FISCAL_COMMIT_CD_MS,
   getBuildingLevelMultiplier,
@@ -431,7 +433,7 @@ import {
   sortLeaderboardProfiles,
   weekKeyFor,
 } from './rules';
-import { ACHIEVEMENTS, WEEKLY_MISSIONS } from './constants';
+import { ACHIEVEMENTS, BUILDING_PURCHASE_COST_MULTIPLIER, WEEKLY_MISSIONS } from './constants';
 
 test('8. Building demolition refunds 45%, per-building policies enforce exclusions, and Cabinet Decisions enforce cooldowns', () => {
   const now = 1_750_000_000_000;
@@ -460,6 +462,7 @@ test('8. Building demolition refunds 45%, per-building policies enforce exclusio
   assert.equal(dem.ok, true);
   assert.equal(dem.newCount, 3);
   assert.equal(dem.refund, getDemolishRefund(factoryDef, 1));
+  assert.equal(dem.refund, Math.floor(factoryDef.cost * BUILDING_PURCHASE_COST_MULTIPLIER * 0.45));
   assert.equal(dem.state.cash, cashBeforeDemolish + dem.refund);
   state = dem.state;
 
@@ -541,17 +544,16 @@ test('10. Weekly missions rotate per ISO week, achievements grant idempotent rew
   assert.equal(sortLeaderboardProfiles([pA, pB], 'buildingDev')[0].id, 'a');
 });
 
-test('11. Building Levels 1..20 enforce 2 progression tiers, diminishing returns, queue cap (3), and Lv 20 max cap', () => {
-  assert.equal(MAX_BUILDING_LEVEL, 20);
+test('11. Building Levels 1..50 enforce 5 progression tiers, diminishing returns, queue cap (3), and Lv 50 max cap', () => {
+  assert.equal(MAX_BUILDING_LEVEL, 50);
   const m1 = getBuildingLevelMultiplier(1);
   const m10 = getBuildingLevelMultiplier(10);
-  const m15 = getBuildingLevelMultiplier(15);
-  const m20 = getBuildingLevelMultiplier(20);
+  const m25 = getBuildingLevelMultiplier(25);
+  const m50 = getBuildingLevelMultiplier(50);
   assert.equal(m1, 1);
-  assert.ok(m10 > m1 && m15 > m10 && m20 > m15);
-  assert.equal(getBuildingLevelMultiplier(50), m20);
-  // Diminishing marginal gain per level over the upper progression band.
-  assert.ok((m20 - m15) / 5 < (m10 - m1) / 9);
+  assert.ok(m10 > m1 && m25 > m10 && m50 > m25);
+  // Diminishing marginal gain per level: (m50 - m25)/25 < (m10 - m1)/9
+  assert.ok((m50 - m25) / 25 < (m10 - m1) / 9);
 
   const now = 1_750_000_000_000;
   let state = freshState();
@@ -563,6 +565,9 @@ test('11. Building Levels 1..20 enforce 2 progression tiers, diminishing returns
 
   const qQuote = getBuildingUpgradeQuote(state, 'farms', now);
   assert.ok(qQuote && !qQuote.isMax && qQuote.cost > 0 && qQuote.durSec >= 3);
+  const farmDef = BUILDINGS.find((b) => b.id === 'farms')!;
+  assert.equal(qQuote.curStats.incPerSec, Number((farmDef.inc * BUILDING_INCOME_MULTIPLIER * state.b.farms * getBuildingLevelMultiplier(1)).toFixed(2)));
+  assert.equal(BUILDING_INCOME_MULTIPLIER, 0.5, 'Every building uses half of its former catalog yield');
 
   const u1 = applyStartBuildingUpgrade(state, 'farms', now);
   assert.equal(u1.ok, true);
@@ -663,13 +668,14 @@ test('13. Demolishing last unit of a building prunes its orphaned upgrade queue 
   assert.equal(getUpgradeQueue(ticked.state).length, 0);
 });
 
-test('14. MEDIUM economy rebalance enforces 0-building zero income, cash-independent GDP, monotonic upgrades, and tech rank gates', () => {
+test('14. MEDIUM economy rebalance provides Rs 300/min base revenue, cash-independent GDP, monotonic upgrades, and tech rank gates', () => {
   const now = 1_750_000_000_000;
-  // 0 buildings produce 0 gross and 0 net (no free ghost income)
+  // A new country begins with Rs 5/sec (Rs 300/min) national tax-base revenue.
   const bare = freshState();
   const bareIncome = calculateIncome(bare, { nowMs: now });
-  assert.equal(bareIncome.gross, 0);
-  assert.equal(bareIncome.net, 0);
+  assert.equal(bareIncome.gross, STARTING_NATIONAL_INCOME_PER_SEC);
+  assert.equal(bareIncome.net, STARTING_NATIONAL_INCOME_PER_SEC);
+  assert.equal(bareIncome.snapshot.buildingGross, 0, 'National base revenue stays separate from building output');
 
   // Real GDP does not inflate when cash changes from 260 to 100,000,000
   const lowCash = { ...freshState(), cash: 260, b: { ...freshState().b, farms: 6 }, hap: 60 };

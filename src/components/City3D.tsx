@@ -1,7 +1,7 @@
 import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { CityEngine, type CameraPresetMode } from '../city3d/CityEngine';
 import { getVisualUpgradeStage } from '../city3d/buildingModels';
-import { BUILDING_CATEGORIES, BUILDING_POLICIES, BUILDINGS, getBuildingLevelMultiplier, MAX_BUILDING_LEVEL } from '../game/constants';
+import { BUILDING_CATEGORIES, BUILDING_INCOME_MULTIPLIER, BUILDING_POLICIES, BUILDINGS, getBuildingLevelMultiplier, MAX_BUILDING_LEVEL } from '../game/constants';
 import {
   buildingCost,
   bulkBuildingCost,
@@ -265,7 +265,7 @@ const City3DInner: React.FC<City3DProps> = ({
     const disc = getDevelopmentDiscount(state, selectedNowMs);
     const snap = computeEconomySnapshot(state, { tradeTier, nowMs: selectedNowMs });
 
-    const incPerUnit = def.inc * lvMult * activePolicy.incomeMult;
+    const incPerUnit = def.inc * BUILDING_INCOME_MULTIPLIER * lvMult * activePolicy.incomeMult;
     const maintPerUnit = def.maint * (1 + Math.pow(lv - 1, 0.85) * 0.14) * activePolicy.maintMult;
     const jobsPerUnit = Math.round(def.jobs * (1 + (lv - 1) * 0.04) * activePolicy.jobsMult);
     const sharePct =
@@ -494,7 +494,7 @@ const City3DInner: React.FC<City3DProps> = ({
               <div>
                 <b>{selectedData.def.n}</b>
                 <small>
-                  {CAT_LABEL_BY_ID[selectedData.def.cat] || selectedData.def.cat} · {selectedData.count} owned · Lv {selectedData.lv}/{MAX_BUILDING_LEVEL} (Stage {getVisualUpgradeStage(selectedData.lv)}/4)
+                  {CAT_LABEL_BY_ID[selectedData.def.cat] || selectedData.def.cat} · {selectedData.count} owned · Lv {selectedData.lv}/{MAX_BUILDING_LEVEL} (Stage {getVisualUpgradeStage(selectedData.lv)}/5)
                   {selectedData.isQueued ? ` · Building (${selectedData.queueLeftSec}s)` : ''}
                   {selectedData.upgInProgress ? ` · Upgrading (${selectedData.upgLeftSec}s)` : ''}
                 </small>
