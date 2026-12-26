@@ -1767,5 +1767,113 @@ service cloud.firestore {
         allow delete: if false;
       }
     }
+
+    function isEmpireAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && (
+          exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+          || isEventAdmin()
+        );
+    }
+
+    function isValidEmpireLeaderboardEntry(data) {
+      return data is map
+        && data.keys().hasAll([
+          'uid', 'username', 'netWorthWhiteCash', 'businessCount', 'propertyCount', 'updatedAtMs'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'username', 'netWorthWhiteCash', 'businessCount', 'propertyCount',
+          'vehicleCount', 'stockValueWhiteCash', 'cryptoValueBlackCash', 'updatedAtMs'
+        ])
+        && isValidId(data.uid)
+        && data.username is string && data.username.size() >= 1 && data.username.size() <= 24
+        && data.netWorthWhiteCash is number && data.netWorthWhiteCash >= 0 && data.netWorthWhiteCash <= 100000000000000
+        && data.businessCount is number && data.businessCount >= 0 && data.businessCount <= 5000
+        && data.propertyCount is number && data.propertyCount >= 0 && data.propertyCount <= 5000
+        && (!('vehicleCount' in data) || (data.vehicleCount is number && data.vehicleCount >= 0 && data.vehicleCount <= 5000))
+        && (!('stockValueWhiteCash' in data) || (data.stockValueWhiteCash is number && data.stockValueWhiteCash >= 0 && data.stockValueWhiteCash <= 10000000000000))
+        && (!('cryptoValueBlackCash' in data) || (data.cryptoValueBlackCash is number && data.cryptoValueBlackCash >= 0 && data.cryptoValueBlackCash <= 100000000000000))
+        && data.updatedAtMs is number && data.updatedAtMs >= 0 && data.updatedAtMs <= 10000000000000;
+    }
+
+    match /empireLeaderboard/{uid} {
+      allow get: if isSignedIn() && isValidId(uid);
+      allow list: if isSignedIn() && request.query.limit <= 50;
+      allow create, update: if isOwner(uid)
+        && isValidId(uid)
+        && isValidEmpireLeaderboardEntry(incoming())
+        && incoming().uid == uid;
+      allow delete: if false;
+    }
+
+    match /empireConfig/{docId} {
+      allow get: if isSignedIn() && docId == 'economy';
+      allow list: if false;
+      allow create, update: if isEmpireAdmin() && docId == 'economy';
+      allow delete: if false;
+    }
+
+    match /empireAdminAudit/{logId} {
+      allow get, list: if isEmpireAdmin();
+      allow create: if isEmpireAdmin()
+        && isValidId(logId)
+        && incoming().id == logId;
+      allow update, delete: if false;
+    }
+
+    // ==================== BUSINESS EMPIRE — BY DOWNFALL ====================
+    match /empireStates/{uid} {
+      allow get: if isOwner(uid) && isValidId(uid);
+      allow list: if false;
+      allow create: if isOwner(uid)
+        && isValidId(uid)
+        && incoming().uid == uid
+        && incoming().schemaVersion == 3
+        && incoming().blackCash is number && incoming().blackCash >= 0 && incoming().blackCash <= 1000000000000
+        && incoming().whiteCash is number && incoming().whiteCash >= 0 && incoming().whiteCash <= 1000000000000
+        && incoming().be is number && incoming().be >= 0 && incoming().be <= 10000000
+        && incoming().dailyExchangeUsedBlack is number
+        && incoming().dailyExchangeUsedBlack >= 0
+        && incoming().dailyExchangeUsedBlack <= 500000;
+      allow update: if isOwner(uid)
+        && isValidId(uid)
+        && incoming().uid == uid
+        && existing().uid == uid
+        && incoming().schemaVersion == 3
+        && incoming().blackCash is number && incoming().blackCash >= 0 && incoming().blackCash <= 1000000000000
+        && incoming().whiteCash is number && incoming().whiteCash >= 0 && incoming().whiteCash <= 1000000000000
+        && incoming().be is number && incoming().be >= 0 && incoming().be <= 10000000
+        && incoming().dailyExchangeUsedBlack is number
+        && incoming().dailyExchangeUsedBlack >= 0
+        && incoming().dailyExchangeUsedBlack <= 500000
+        && incoming().rev >= existing().rev;
+      allow delete: if false;
+
+      match /receipts/{txId} {
+        allow get: if isOwner(uid) && isValidId(uid) && isValidId(txId);
+        allow list: if isOwner(uid) && isValidId(uid) && request.query.limit <= 50;
+        allow create: if isOwner(uid)
+          && isValidId(uid)
+          && isValidId(txId)
+          && incoming().txId == txId
+          && incoming().uid == uid;
+        allow update, delete: if false;
+      }
+
+      match /exchangeDaily/{dayKey} {
+        allow get: if isOwner(uid) && isValidId(uid) && dayKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+        allow list: if false;
+        allow create, update: if isOwner(uid)
+          && isValidId(uid)
+          && dayKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+          && incoming().uid == uid
+          && incoming().dayKey == dayKey
+          && incoming().usedBlack is number
+          && incoming().usedBlack >= 0
+          && incoming().usedBlack <= 500000;
+        allow delete: if false;
+      }
+    }
   }
 }

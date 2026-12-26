@@ -1,9 +1,8 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
-import App from './App.tsx';
+import EmpireApp from './empire/EmpireApp.tsx';
 import { recordAppError } from './firebase/errorLog.ts';
 import './index.css';
-import './themes/themes.css';
 
 interface BoundaryState {
   hasError: boolean;
@@ -37,19 +36,24 @@ class ErrorBoundary extends React.Component<{ children: React.ReactNode }, Bound
   render() {
     if (this.state.hasError) {
       return (
-        <div className="modal" role="alert">
-          <div className="card">
-            <h2>⚠️ Something went wrong</h2>
-            <p className="dim">{this.state.message}</p>
+        <div
+          role="alert"
+          className="min-h-screen w-full bg-[#090b10] text-[#f3f5f8] flex items-center justify-center p-6"
+        >
+          <div className="w-full max-w-lg p-6 rounded-2xl bg-[#11151d] border border-white/[0.1] space-y-4">
+            <h2 className="font-[Outfit,sans-serif] text-xl font-semibold text-white">
+              Something went wrong
+            </h2>
+            <p className="text-sm text-[#9aa5b5]">{this.state.message}</p>
             {this.state.details && (
-              <pre className="err-details" style={{ textAlign: 'left', marginBottom: 12 }}>
+              <pre className="p-3 rounded-xl bg-black/40 border border-white/[0.06] text-[11px] font-mono text-[#cbd3df] overflow-auto max-h-48 text-left">
                 {this.state.details}
               </pre>
             )}
-            <div className="acts">
+            <div className="flex flex-wrap gap-2.5">
               <button
                 type="button"
-                className="btn mint"
+                className="min-h-[42px] px-4 rounded-xl bg-white/[0.08] text-white text-sm font-medium hover:bg-white/[0.14]"
                 onClick={() => {
                   const text = `${this.state.message}\n\n${this.state.details}`;
                   void navigator.clipboard?.writeText(text).catch(() => {});
@@ -59,7 +63,7 @@ class ErrorBoundary extends React.Component<{ children: React.ReactNode }, Bound
               </button>
               <button
                 type="button"
-                className="btn gold"
+                className="min-h-[42px] px-4 rounded-xl bg-[#d4a84f] text-[#090b10] text-sm font-semibold hover:bg-[#e1b762]"
                 onClick={() => window.location.reload()}
               >
                 Reload Game
@@ -75,6 +79,6 @@ class ErrorBoundary extends React.Component<{ children: React.ReactNode }, Bound
 
 createRoot(document.getElementById('root')!).render(
   <ErrorBoundary>
-    <App />
+    <EmpireApp />
   </ErrorBoundary>,
 );

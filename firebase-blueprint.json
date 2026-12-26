@@ -826,6 +826,48 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["version"]
+    },
+    "EmpireState": {
+      "title": "EmpireState",
+      "description": "Owner-only Business Empire — By Downfall v3 game state holding 3 currencies (blackCash, whiteCash, be), businesses, properties, bank, market holdings, receipts, and legacy CETY archive.",
+      "type": "object",
+      "properties": {
+        "schemaVersion": { "type": "integer", "minimum": 3, "maximum": 3 },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "username": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "blackCash": { "type": "number", "minimum": 0 },
+        "whiteCash": { "type": "number", "minimum": 0 },
+        "be": { "type": "integer", "minimum": 0 },
+        "dailyExchangeDayKey": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "dailyExchangeUsedBlack": { "type": "integer", "minimum": 0, "maximum": 500000 },
+        "rev": { "type": "integer", "minimum": 1 }
+      },
+      "required": ["schemaVersion", "uid", "username", "blackCash", "whiteCash", "be", "dailyExchangeUsedBlack", "rev"]
+    },
+    "EmpireReceipt": {
+      "title": "EmpireReceipt",
+      "description": "Immutable per-transaction receipt index for idempotency and Digital Ownership Deeds.",
+      "type": "object",
+      "properties": {
+        "txId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "action": { "type": "string" },
+        "netWorth": { "type": "number", "minimum": 0 },
+        "createdAtMs": { "type": "number", "minimum": 0 }
+      },
+      "required": ["txId", "uid", "action", "createdAtMs"]
+    },
+    "EmpireExchangeDaily": {
+      "title": "EmpireExchangeDaily",
+      "description": "Daily Black Cash -> White Cash exchange quota ledger enforcing 500,000 BC/day per player.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "dayKey": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "usedBlack": { "type": "integer", "minimum": 0, "maximum": 500000 },
+        "updatedAtMs": { "type": "number", "minimum": 0 }
+      },
+      "required": ["uid", "dayKey", "usedBlack"]
     }
   },
   "firestore": {
@@ -1040,6 +1082,18 @@
     "/events/{eventId}/suspicious/{entryId}": {
       "schema": { "$ref": "#/entities/EventSuspiciousActivity" },
       "description": "Admin-only event anti-cheat and suspicious activity log."
+    },
+    "/empireStates/{uid}": {
+      "schema": { "$ref": "#/entities/EmpireState" },
+      "description": "Owner-only Business Empire — By Downfall primary v3 state document."
+    },
+    "/empireStates/{uid}/receipts/{txId}": {
+      "schema": { "$ref": "#/entities/EmpireReceipt" },
+      "description": "Immutable idempotent purchase receipt & ownership deed audit entry."
+    },
+    "/empireStates/{uid}/exchangeDaily/{dayKey}": {
+      "schema": { "$ref": "#/entities/EmpireExchangeDaily" },
+      "description": "Daily Black Cash conversion quota ledger (max 500,000 BC/day)."
     }
   }
 }

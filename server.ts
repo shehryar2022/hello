@@ -67,6 +67,17 @@ import {
   handleVerifyQuestStep,
   handleWeeklyLeaderboard,
 } from './server/eventHandlers.js';
+import {
+  handleOwnerCoAdminAccess,
+  handleOwnerCoAdminAccounts,
+} from './server/ownerAdminHandlers.js';
+import {
+  handleEmpireAction,
+  handleEmpireAdminEconomy,
+  handleEmpireLeaderboard,
+  handleEmpireQuotes,
+  handleEmpireState,
+} from './server/empireHandlers.js';
 import { enforceMinimumClientVersion, type ApiRequest, type ApiResponse } from './server/httpHelpers.js';
 
 const PORT = 3000;
@@ -79,7 +90,7 @@ async function startServer(): Promise<void> {
   app.disable('x-powered-by');
   app.use(express.json({ limit: '256kb' }));
 
-  app.use(['/api/economy', '/api/events', '/api/ads', '/api/social'], (req, res, next) => {
+  app.use(['/api/economy', '/api/events', '/api/ads', '/api/social', '/api/owner-admin'], (req, res, next) => {
     if (!enforceMinimumClientVersion(req as unknown as ApiRequest, res as unknown as ApiResponse)) {
       return;
     }
@@ -296,6 +307,34 @@ async function startServer(): Promise<void> {
 
   app.all('/api/events/admin-audit', (req, res) => {
     void handleAdminAuditView(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/owner-admin/access', (req, res) => {
+    void handleOwnerCoAdminAccess(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/owner-admin/accounts', (req, res) => {
+    void handleOwnerCoAdminAccounts(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/empire/quotes', (req, res) => {
+    void handleEmpireQuotes(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/empire/state', (req, res) => {
+    void handleEmpireState(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/empire/action', (req, res) => {
+    void handleEmpireAction(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/empire/leaderboard', (req, res) => {
+    void handleEmpireLeaderboard(req as unknown as ApiRequest, res as unknown as ApiResponse);
+  });
+
+  app.all('/api/empire/admin-economy', (req, res) => {
+    void handleEmpireAdminEconomy(req as unknown as ApiRequest, res as unknown as ApiResponse);
   });
 
   // Never let unknown /api/* routes fall through to SPA index.html

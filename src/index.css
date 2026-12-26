@@ -12691,3 +12691,90 @@ body.ui-fx-off .bcw-pod,
   .inactivity-verification-code { gap: 5px; }
   .inactivity-verification-code span { width: 38px; height: 46px; font-size: 19px; }
 }
+
+/* ==================== BUSINESS EMPIRE — SAPPHIRE GLASS & GOLD SYSTEM ==================== */
+.be-navy-canvas {
+  background:
+    radial-gradient(ellipse 90% 55% at 22% 0%, rgba(32, 92, 210, 0.28) 0%, transparent 65%),
+    radial-gradient(ellipse 70% 50% at 88% 12%, rgba(28, 86, 200, 0.22) 0%, transparent 60%),
+    linear-gradient(168deg, #040915 0%, #07122b 48%, #040a19 100%);
+}
+
+.be-glass {
+  background: linear-gradient(155deg, rgba(12, 30, 70, 0.78) 0%, rgba(7, 18, 44, 0.86) 100%);
+  backdrop-filter: blur(18px) saturate(145%);
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  border: 1px solid rgba(68, 152, 255, 0.34);
+  box-shadow:
+    inset 0 1px 0 rgba(160, 208, 255, 0.16),
+    0 12px 34px rgba(2, 8, 24, 0.6),
+    0 0 22px rgba(37, 99, 235, 0.14);
+}
+
+.be-glass-active {
+  background: linear-gradient(135deg, rgba(246, 194, 72, 0.24) 0%, rgba(16, 40, 88, 0.88) 100%);
+  border: 1px solid rgba(246, 201, 84, 0.68);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 229, 148, 0.35),
+    0 0 18px rgba(245, 184, 46, 0.24);
+}
+
+.be-clay-card {
+  background: linear-gradient(155deg, rgba(17, 41, 90, 0.82) 0%, rgba(9, 23, 55, 0.94) 100%);
+  border: 1px solid rgba(74, 156, 255, 0.28);
+  box-shadow:
+    inset 0 1px 0 rgba(173, 215, 255, 0.15),
+    inset 0 -3px 10px rgba(2, 8, 24, 0.55),
+    0 10px 24px rgba(2, 7, 20, 0.48);
+}
+
+.be-clay-btn {
+  border-radius: 12px;
+  border: 1px solid rgba(112, 178, 255, 0.24);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    inset 0 -2px 6px rgba(2, 8, 22, 0.38),
+    0 6px 18px rgba(3, 9, 26, 0.4);
+  transition: transform 0.16s cubic-bezier(0.16, 1, 0.3, 1), filter 0.16s ease, box-shadow 0.16s ease;
+}
+.be-clay-btn:hover:not(:disabled) {
+  filter: brightness(1.07);
+  transform: translateY(-1px);
+}
+.be-clay-btn:active:not(:disabled) {
+  transform: translateY(1px) scale(0.985);
+}
+
+.be-gold-btn {
+  background: linear-gradient(135deg, #fdd766 0%, #eca925 55%, #d18c11 100%);
+  color: #071124;
+  border: 1px solid rgba(255, 234, 163, 0.65);
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 248, 214, 0.72),
+    inset 0 -3px 6px rgba(133, 81, 4, 0.45),
+    0 6px 20px rgba(235, 169, 34, 0.32);
+}
+
+.be-clay-icon {
+  border-radius: 14px;
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.24),
+    inset 0 -2px 5px rgba(2, 8, 22, 0.48),
+    0 6px 14px rgba(2, 8, 22, 0.35);
+}
+
+/* Low-end Android / Reduced Glass graceful fallback */
+.be-lite .be-glass,
+.be-lite [class*="backdrop-blur"] {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background: #0a1736 !important;
+}
+.be-lite .be-clay-card,
+.be-lite .be-clay-btn,
+.be-lite .be-gold-btn {
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.35) !important;
+  transition: none !important;
+}
+
+
